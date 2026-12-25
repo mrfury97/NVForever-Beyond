@@ -1,0 +1,111 @@
+{
+  "schema": "nvf.nvse.probe.catalog/1",
+  "catalog_id": "image_omitted_trait_defaults",
+  "description": "Read-only isolated staging probe for omitted alpha/brightness/visible and red/green/blue defaults on <image> tiles and closed <menu> (InventoryMenu). official_masters lists the 10 canonical base masters required by harness.py's schema validator; the 2026-12-17 isolated staging run itself loaded FalloutNV.esm only (no DLC masters enabled).",
+  "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
+  "xnvse_version": "6.4.9",
+  "official_masters": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "CaravanPack.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm"
+  ],
+  "extender_versions": {
+    "JIP LN NVSE": "57.30 (5730)",
+    "JohnnyGuitarNVSE": "528"
+  },
+  "batches": [
+    {
+      "id": "ui_image_omitted_trait_defaults",
+      "title": "Omitted alpha/brightness/visible and RGB defaults on <image> and <menu> tiles",
+      "extender": "JIP LN NVSE",
+      "required_plugins": [
+        "jip_nvse.dll"
+      ],
+      "probes": [
+        {
+          "id": "p_image_omitted_trait_defaults",
+          "bucket": "ui_trait_defaults",
+          "extender": "JIP LN NVSE",
+          "required_plugins": [
+            "jip_nvse.dll"
+          ],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": false,
+          "requires_fixture": null,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/menu-xml.md",
+          "spec_line": 984,
+          "functions_tested": [
+            "GetUIFloat"
+          ],
+          "claim": "Verify live omitted alpha/brightness/visible and red/green/blue values on <image> tiles (XPPointer, crippled_limb_indicator\\Head, DDTIcon, IM_Headline_v1, IM_Headline_h1, IM_CompassRose, IM_Background) and closed <menu> (InventoryMenu).",
+          "expected": "xpp=255,255,0; head=0,255,1; ddt=255,255,0; im_v1=255,255,1; im_h1=255,255,1; im_rose=255,255,1; im_bg=255,90,1; im_menu=-999,-999,0; xpp_rgb=255,255,255; head_rgb=255,255,255; ddt_rgb=255,255,255; im_v1_rgb=255,255,255; im_h1_rgb=255,255,255; im_rose_rgb=255,255,255; im_bg_rgb=255,255,255; im_menu_rgb=-999,-999,-999.",
+          "script_lines": [
+            "float fXpa = GetUIFloat \"HUDMainMenu\\XPMeter\\XPPointer\\alpha\"",
+            "float fXpb = GetUIFloat \"HUDMainMenu\\XPMeter\\XPPointer\\brightness\"",
+            "float fXpv = GetUIFloat \"HUDMainMenu\\XPMeter\\XPPointer\\visible\"",
+            "float fHea = GetUIFloat \"HUDMainMenu\\crippled_limb_indicator\\Head\\alpha\"",
+            "float fHeb = GetUIFloat \"HUDMainMenu\\crippled_limb_indicator\\Head\\brightness\"",
+            "float fHev = GetUIFloat \"HUDMainMenu\\crippled_limb_indicator\\Head\\visible\"",
+            "float fDda = GetUIFloat \"HUDMainMenu\\DDTIcon\\alpha\"",
+            "float fDdb = GetUIFloat \"HUDMainMenu\\DDTIcon\\brightness\"",
+            "float fDdv = GetUIFloat \"HUDMainMenu\\DDTIcon\\visible\"",
+            "PrintToConsole \"PROBE|p_image_omitted_trait_defaults|xpp=%g,%g,%g|head=%g,%g,%g|ddt=%g,%g,%g\" fXpa fXpb fXpv fHea fHeb fHev fDda fDdb fDdv",
+            "float fV1a = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_v1\\alpha\"",
+            "float fV1b = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_v1\\brightness\"",
+            "float fV1v = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_v1\\visible\"",
+            "float fH1a = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_h1\\alpha\"",
+            "float fH1b = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_h1\\brightness\"",
+            "float fH1v = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_h1\\visible\"",
+            "float fRsa = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HotKeyWheel\\IM_CompassRose\\alpha\"",
+            "float fRsb = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HotKeyWheel\\IM_CompassRose\\brightness\"",
+            "float fRsv = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HotKeyWheel\\IM_CompassRose\\visible\"",
+            "PrintToConsole \"PROBE|p_image_omitted_trait_defaults|im_v1=%g,%g,%g|im_h1=%g,%g,%g|im_rose=%g,%g,%g\" fV1a fV1b fV1v fH1a fH1b fH1v fRsa fRsb fRsv",
+            "float fBga = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_Background\\alpha\"",
+            "float fBgb = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_Background\\brightness\"",
+            "float fBgv = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_Background\\visible\"",
+            "float fMna = GetUIFloat \"InventoryMenu\\alpha\"",
+            "float fMnb = GetUIFloat \"InventoryMenu\\brightness\"",
+            "float fMnv = GetUIFloat \"InventoryMenu\\visible\"",
+            "PrintToConsole \"PROBE|p_image_omitted_trait_defaults|im_bg=%g,%g,%g|im_menu=%g,%g,%g\" fBga fBgb fBgv fMna fMnb fMnv",
+            "float fXpr = GetUIFloat \"HUDMainMenu\\XPMeter\\XPPointer\\red\"",
+            "float fXpg = GetUIFloat \"HUDMainMenu\\XPMeter\\XPPointer\\green\"",
+            "float fXpb2 = GetUIFloat \"HUDMainMenu\\XPMeter\\XPPointer\\blue\"",
+            "float fHer = GetUIFloat \"HUDMainMenu\\crippled_limb_indicator\\Head\\red\"",
+            "float fHeg = GetUIFloat \"HUDMainMenu\\crippled_limb_indicator\\Head\\green\"",
+            "float fHeb2 = GetUIFloat \"HUDMainMenu\\crippled_limb_indicator\\Head\\blue\"",
+            "float fDdr = GetUIFloat \"HUDMainMenu\\DDTIcon\\red\"",
+            "float fDdg = GetUIFloat \"HUDMainMenu\\DDTIcon\\green\"",
+            "float fDdb2 = GetUIFloat \"HUDMainMenu\\DDTIcon\\blue\"",
+            "PrintToConsole \"PROBE|p_image_omitted_trait_defaults|xpp_rgb=%g,%g,%g|head_rgb=%g,%g,%g|ddt_rgb=%g,%g,%g\" fXpr fXpg fXpb2 fHer fHeg fHeb2 fDdr fDdg fDdb2",
+            "float fV1r = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_v1\\red\"",
+            "float fV1g = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_v1\\green\"",
+            "float fV1b2 = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_v1\\blue\"",
+            "float fH1r = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_h1\\red\"",
+            "float fH1g = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_h1\\green\"",
+            "float fH1b2 = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HeadlineRect\\IM_Headline_h1\\blue\"",
+            "float fRsr = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HotKeyWheel\\IM_CompassRose\\red\"",
+            "float fRsg = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HotKeyWheel\\IM_CompassRose\\green\"",
+            "float fRsb2 = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_MainRect\\IM_HotKeyWheel\\IM_CompassRose\\blue\"",
+            "PrintToConsole \"PROBE|p_image_omitted_trait_defaults|im_v1_rgb=%g,%g,%g|im_h1_rgb=%g,%g,%g|im_rose_rgb=%g,%g,%g\" fV1r fV1g fV1b2 fH1r fH1g fH1b2 fRsr fRsg fRsb2",
+            "float fBgr = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_Background\\red\"",
+            "float fBgg = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_Background\\green\"",
+            "float fBgb2 = GetUIFloat \"InventoryMenu\\GLOW_BRANCH\\IM_Background\\blue\"",
+            "float fMnr = GetUIFloat \"InventoryMenu\\red\"",
+            "float fMng = GetUIFloat \"InventoryMenu\\green\"",
+            "float fMnb2 = GetUIFloat \"InventoryMenu\\blue\"",
+            "PrintToConsole \"PROBE|p_image_omitted_trait_defaults|im_bg_rgb=%g,%g,%g|im_menu_rgb=%g,%g,%g\" fBgr fBgg fBgb2 fMnr fMng fMnb2"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -4,7 +4,7 @@ mod common;
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::{Game, GameData};
-use fnv_game::game::{GameConfig, RunCtx, LAMBDA_BASE};
+use fnv_game::game::{GameConfig, RunCtx, COMPILED_BASE, LAMBDA_BASE};
 use fnv_game::script_runner::Moment;
 use fnv_game::trace::EventKind;
 use fnv_script::{FunctionTable, VarDecl};
@@ -91,7 +91,7 @@ fn fixture() -> Fixture {
     Fixture { data, forms, refs }
 }
 fn game(f: &Fixture) -> Game<'_> {
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     let src = MemSource::default().with("owned.xml", "<menu name=\"HUDMainMenu\"><rect name=\"Probe\"><_calls>0</_calls></rect></menu>");
     g.ui_tree.load_menu(&src, "owned.xml").unwrap(); g.ui_tree.update(); g
 }
@@ -99,7 +99,7 @@ fn query(g: &mut Game, body: &str) -> XVal {
     g.run_query(&format!("Begin Function {{}}\n{body}\nEnd\n"), RunCtx::default()).unwrap_or_else(|e| panic!("{body}: {e}"))
 }
 fn compile(g: &mut Game, path: &str, force: bool) -> u32 {
-    let value = fnv_game::nvse::call(g, &RunCtx::default(), "compilescript", None, &[XVal::Str(path.into()), XVal::Num(if force { 1.0 } else { 0.0 })]).unwrap().unwrap();
+    let value = fnv_extender::nvse::call(g, &RunCtx::default(), "compilescript", None, &[XVal::Str(path.into()), XVal::Num(if force { 1.0 } else { 0.0 })]).unwrap().unwrap();
     match value { XVal::Ref(id) if id != 0 => id, _ => panic!("compile failed: {path}: {value:?}") }
 }
 fn run(g: &mut Game, id: u32) {
@@ -306,18 +306,20 @@ fn dynamic_evaluation_and_console_have_distinct_runtime_origins_without_plugin_g
 fn actual_source_provenance_preserves_the_unusable_error_gate_and_neighbor_frequency() {
     let f = fixture(); let mut g = game(&f);
     neighbor(&mut g);
-    // Null cannot be a function script. Registration succeeds, then the original
-    // error-key gate reports this unusable callback once across repeated events.
-    query(&mut g, "SetOnHitEventHandler 0 1 0");
+    // A CompileScript handle not given out yet is no function script. Registration
+    // succeeds (#9501), then the original error-key gate reports this unusable callback
+    // once across repeated events.
+    let later = COMPILED_BASE + 90;
+    query(&mut g, &format!("SetOnHitEventHandler {later}.0 1 0"));
     let rows = capture(|| { for _ in 0..3 { assert_eq!(fire(&mut g), 1); } });
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].get("registrar_kind"), Some(&serde_json::json!("query")));
-    assert_eq!(rows[0]["error"], "0x00000000 is not a function script");
+    assert_eq!(rows[0]["error"], format!("0x{later:08X} is not a function script"));
     assert_eq!(g.ui_tree.get_float("HUDMainMenu/Probe/_calls"), Some(3.0));
     let errors: Vec<_> = g.events.iter().filter_map(|event| match &event.kind {
         EventKind::ScriptError { unit, error } => Some((unit.as_str(), error.as_str())), _ => None,
     }).collect();
-    assert_eq!(errors, [("JIP hit handler (0x00000000)", "0x00000000 is not a function script")]);
+    assert_eq!(errors, [(&*format!("JIP hit handler (0x{later:08X})"), &*format!("0x{later:08X} is not a function script"))]);
 }
 
 #[test]

@@ -13,7 +13,9 @@
 //! (`crate::settings` there); this table only says where the page draws it.
 
 pub mod gpu;
+pub mod known_crash;
 pub mod menu;
+pub mod mod_overlap;
 
 /// Where a row is shown: its tab, the Tweaks tab's group, the category (heading) over it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -51,9 +53,16 @@ pub struct Section {
 }
 
 /// The tabs, in the order the page lists them [design: #1953; the overhaul].
-pub const TAB_ORDER: [&str; 9] = ["Gameplay", "Display", "Audio", "Controls", "Graphics", NVF_FEATURES_TAB, TWEAKS_TAB, "Debug", "Code Mods"];
+pub const TAB_ORDER: [&str; 10] = ["Gameplay", "Display", "Audio", "Controls", "Graphics", COOP_TAB, NVF_FEATURES_TAB, TWEAKS_TAB, "Debug", "Code Mods"];
+/// Code-mod developer mode's rows of `codemods.ini`, section `[CodeMods]`, written by the
+/// launcher and read by the game (#8186). Their `_` keeps them apart from mod IDs, which
+/// are `[a-z0-9-]` [design].
+pub mod codemod_dev;
+
 /// The tab whose own rows (the game's `crate::bindings`) the table names by [`CONTROL_PREFIX`].
 pub const CONTROLS_TAB: &str = "Controls";
+/// What only a co-op game uses, a tab of its own [design: owner 2026-12-23, #9746].
+pub const COOP_TAB: &str = "Co-op";
 /// The tab #1892's tweaks register under.
 pub const TWEAKS_TAB: &str = "Tweaks";
 /// NVForever's own features the owner names [design: owner 2026-11-15].
@@ -71,7 +80,7 @@ pub const fn group_section(subgroup: &'static str, heading: &'static str, keys: 
 }
 
 pub const MOBILE_TAB: &str = "Mobile";
-pub const MOBILE_TAB_ORDER: [&str; 10] = ["Gameplay", "Display", "Audio", "Controls", MOBILE_TAB, "Graphics", NVF_FEATURES_TAB, TWEAKS_TAB, "Debug", "Code Mods"];
+pub const MOBILE_TAB_ORDER: [&str; 11] = ["Gameplay", "Display", "Audio", "Controls", MOBILE_TAB, "Graphics", COOP_TAB, NVF_FEATURES_TAB, TWEAKS_TAB, "Debug", "Code Mods"];
 
 /// Additional controller rows registered by the port.
 pub const ANDROID_CONTROLLER_KEYS: [&str; 4] = [
@@ -131,7 +140,7 @@ pub const MOBILE_SECTIONS: &[Section] = &[
 /// The rows the NVF Features tab may hold: only what the owner named there [design: owner
 /// 2026-11-15]. Adding a key needs the owner's word; a bigger gameplay change is offered to
 /// the owner for this tab, never moved here unasked (docs/design/settings-page.md).
-pub const NVF_FEATURES_KEYS: [&str; 28] = [
+pub const NVF_FEATURES_KEYS: [&str; 32] = [
     "advanced-movement",
     "movement-weight",
     "movement-inertia",
@@ -140,6 +149,9 @@ pub const NVF_FEATURES_KEYS: [&str; 28] = [
     "sprint",
     "poker-tables",
     "PipBoyGlance",
+    // The glance's two sizes beside its switch [owner 2026-12-23, #9746].
+    "pipboy-glance-size-first-person",
+    "pipboy-glance-size-third-person",
     "weapon-inertia",
     "animation-smoothing",
     "camera-motion",
@@ -152,11 +164,15 @@ pub const NVF_FEATURES_KEYS: [&str; 28] = [
     "third-person-turn-sway",
     "third-person-head-bob",
     "third-person-interior-drop",
+    // [owner 2026-12-23, #9746]
+    "npc-diagonal-movement",
     "grass-fire",
     // Lighting cold campfires (#4884) [owner 2026-11-28, #4885].
     "light-campfires",
     // Seamless doors (#5771) [owner 2026-12-04; confirmed on its tab, owner 2026-12-06, #6118].
     "seamless-doors",
+    // The seamless door transition under it (#8227) [owner 2026-12-15].
+    "seamless-door-transition",
     // The Quick Loot menu and its columns [design, #2933].
     "quick-loot",
     "quick-loot-scale",
@@ -173,11 +189,14 @@ pub const NVF_FEATURES_KEYS: [&str; 28] = [
 /// groups come in the plugin's order: Gameplay, Combat, Quality of Life, HUD, Menus,
 /// Hotkeys, Cheats, Misc.
 pub const SECTIONS: &[Section] = &[
-    // #2688's sound cover with the game's own rules (a bigger gameplay change: NVF Features is the
-    // owner's call, recommended to them, not moved there).
-    // The Pip-Boy glance's two size rows right after Use Pip-Boy, the glance's own switch being the NVF
-    // Features tab's (#6621).
-    section("Gameplay", Some("Game"), &["difficulty", "difficulty-player-damage", "difficulty-npc-damage", "difficulty-kill-xp", "hardcore", "reload-slows", "UsePipBoy", "pipboy-glance-size-first-person", "pipboy-glance-size-third-person", "sound-cover", "npc-weapon-mods", "sneak-bounding-box", "child-world-door-handoff"]),
+    // Where a row goes [design: owner 2026-12-23, #9746]: one a player changes for looks,
+    // comfort or speed is on the tab of what it changes; one that only makes the game look
+    // broken when off is on Debug.
+    section("Gameplay", Some("Game"), &["difficulty", "difficulty-player-damage", "difficulty-npc-damage", "difficulty-kill-xp", "hardcore"]),
+    // How the world's rules work beside the original's: #2688's sound cover (a bigger gameplay
+    // change: NVF Features is the owner's call, recommended to them, not moved there). Lie
+    // down in beds: #7423.
+    section("Gameplay", Some("Rules"), &["reload-slows", "sound-cover", "npc-weapon-mods", "localized-dt-dr", "sneak-bounding-box", "bed-lie-down"]),
     // "V.A.T.S." as the data spells it (MESG `HelpVATS`).
     section("Gameplay", Some("V.A.T.S."), &["vats-style", "vats-slowdown", "kill-camera"]),
     // The detached camera's 360-degree movement rows right after its switch: the list, the
@@ -187,22 +206,15 @@ pub const SECTIONS: &[Section] = &[
     // 2026-12-08, #6536].
     // The vanity camera on a key after the holstered camera spot, its three sliders right
     // after it [owner 2026-12-07, #6536].
-    section("Gameplay", Some("Camera"), &["detached-camera", "detached-camera-sneak", "detached-camera-weapon-out", "detached-camera-idles", "detached-camera-lean", "detached-camera-turn", "detached-camera-face-turn", "holstered-camera", "holstered-camera-x", "holstered-camera-z", "aim-shoulder-camera", "aim-shoulder-camera-x", "aim-shoulder-camera-z", "aim-shoulder-camera-distance", "vanity-camera-key", "vanity-camera-swing-x", "vanity-camera-swing-y", "vanity-camera-distance", "true-iron-sights", "aim-down-sights", "first-person-body", "weapon-lower", "gore-shake", "field-of-view", "viewmodel-field-of-view"]),
-    section("Gameplay", Some("Dialogue"), &["dialogue-zoom", "dialogue-free-camera", "dialogue-look", "dialogue-recentre", "menu-pause", "dialogue-goodbye-hint", "lip-sync", "dialogue-subtitles", "general-subtitles"]),
+    section("Gameplay", Some("Camera"), &["detached-camera", "detached-camera-sneak", "detached-camera-weapon-out", "detached-camera-idles", "detached-camera-lean", "detached-camera-turn", "detached-camera-face-turn", "holstered-camera", "holstered-camera-x", "holstered-camera-z", "aim-shoulder-camera", "aim-shoulder-camera-x", "aim-shoulder-camera-z", "aim-shoulder-camera-distance", "vanity-camera-key", "vanity-camera-swing-x", "vanity-camera-swing-y", "vanity-camera-distance", "true-iron-sights", "first-person-body", "weapon-lower", "gore-shake"]),
+    section("Gameplay", Some("Dialogue"), &["dialogue-zoom", "dialogue-free-camera", "dialogue-look", "dialogue-recentre", "menu-pause"]),
     section("Gameplay", Some("Saving"), &["autosave-travel", "autosave-fast-travel", "autosave-wait", "autosave-sleep", "autosave-scripts"]),
-    section("Gameplay", Some("Combat"), &["localized-dt-dr"]),
-    section("Gameplay", Some("Menus"), &["quantity-select-short-keys"]),
     section("Gameplay", Some("Bug Reports"), &["send-reports", "reports-delete"]),
-    // Co-op: its switch, its networking (docs/design/coop-networking.md §10), then what only
-    // a co-op game uses: the name tags (their switch first, its two distances right after),
-    // the voice rows, then who can skip scenes (#6009: the host's choice applies to its
-    // session) (the host's other lobby choices are rows of the Lobby menu, not here).
-    section("Gameplay", Some("Co-op"), &["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume", "coop-skip-scenes"]),
-    section("Display", Some("Screen"), &["monitor", "gpu", "resolution", "hdr-output", "borderless", "split-layout"]),
+    section("Display", Some("Screen"), &["monitor", "gpu", "resolution", "hdr-output", "borderless", "split-layout", "field-of-view", "viewmodel-field-of-view"]),
     section("Display", Some("Frame Rate"), &["display-sync", "frame-cap", "physics-rate", "adaptive-quality"]),
     section("Display", Some("Upscaling and Anti-Aliasing"), &["upscaler", "upscaler-quality", "dlss-model", "fsr-library", "anti-aliasing", "sharpen", "pipboy-native-res"]),
-    section("Display", Some("Frame Generation and Latency"), &["frame-generation", "frame-generation-frames", "latency-reduction", "deferred-present"]),
-    section("Display", Some("Interface"), &["language", "menu-font", "box-background", "subtitle-position", SETTINGS_VIEW_KEY, "sneak-gauges", "caravan-tips", "location-load-screens", "ui-scale", "menu-scale"]),
+    section("Display", Some("Frame Generation and Latency"), &["frame-generation", "frame-generation-frames", "latency-reduction"]),
+    section("Display", Some("Interface"), &["language", "menu-font", "box-background", "dialogue-subtitles", "general-subtitles", "subtitle-position", "dialogue-goodbye-hint", "UsePipBoy", "quantity-select-short-keys", SETTINGS_VIEW_KEY, "restart-prompt", "sneak-gauges", "caravan-tips", "location-load-screens", "ui-scale", "menu-scale"]),
     // The crosshair's own category (#6663): the switch first, the style right after it;
     // the look's lists, Own opacity with its Opacity right after it; what shows in each
     // situation; how the spread moves it; then the switches.
@@ -285,7 +297,7 @@ pub const SECTIONS: &[Section] = &[
     section(
         "Controls",
         Some("Combat"),
-        &["controls:bind:Use", "controls:bind:Block", "controls:bind:Ready Item", "controls:padbind:Holster Weapon", "controls:bind:Vats", "controls:bind:Ammo Swap", "controls:bind:Lower Weapon"],
+        &["controls:bind:Use", "controls:bind:Block", "aim-down-sights", "controls:bind:Ready Item", "controls:padbind:Holster Weapon", "controls:bind:Vats", "controls:bind:Ammo Swap", "controls:bind:Lower Weapon"],
     ),
     section(
         "Controls",
@@ -354,6 +366,7 @@ pub const SECTIONS: &[Section] = &[
             "controls:bind:Ping",
             "controls:bind:Emote",
             "controls:bind:Voice: Push to Talk",
+            "controls:bind:Chat",
             "controls:bind:Accept",
             "controls:bind:Decline",
             "controls:bind:Toggle Visual Preset",
@@ -365,20 +378,23 @@ pub const SECTIONS: &[Section] = &[
     section("Graphics", Some("Quality"), &["quality"]),
     // Shadow resolution sizes the flashlight's maps too, so it needs no Sun shadows (no NEEDS
     // line) (#2843).
-    section("Graphics", Some("Shadows"), &["sun-shadows", "shadow-filter", "shadow-resolution", "shadow-distance", "fine-shadows", "cloud-shadows", "terrain-shadows", "screen-space-shadows", "light-shadows"]),
-    section("Graphics", Some("Lighting and Effects"), &["ambient-occlusion", "volumetric-clouds", "light-shafts", "heat-haze", "desert-haze", "volumetric-light", "volumetric-light-strength", "aerial-perspective", "night-sky-detail", "physical-pbr", "subsurface-scattering", "ssgi", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-lamp-shadows", "tonemap-preset", "bloom", "grade", "glow", "eye-adaptation", "neon-glow"]),
+    section("Graphics", Some("Shadows"), &["sun-shadows", "shadow-filter", "shadow-resolution", "shadow-distance", "fine-shadows", "no-interior-sun-shadows", "cloud-shadows", "terrain-shadows", "screen-space-shadows", "light-shadows"]),
+    section("Graphics", Some("Lighting and Effects"), &["ambient-occlusion", "volumetric-clouds", "cloud-height", "light-shafts", "heat-haze", "desert-haze", "volumetric-light", "volumetric-light-strength", "aerial-perspective", "night-sky-detail", "physical-pbr", "subsurface-scattering", "ssgi", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-lamp-shadows", "tonemap-preset", "bloom", "grade", "glow", "eye-adaptation", "neon-glow"]),
     section("Graphics", Some("Water"), &["water-reflections", "water-mirror", "water-effects"]),
     section("Graphics", Some("Detail and Distance"), &["distant-lod", "full-detail", "distant-objects", "grass", "texture-size", "texture-streaming", "anisotropic", "authored-materials", "authored-reflections", "screen-space-reflections", "screen-space-reflections-reach", "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "terrain-parallax-depth", "terrain-parallax-contrast", "mesh-terrain-blend", "occlusion-culling", "smooth-terrain", "decal-limit", "object-distance", "actor-distance", "item-distance", "grass-distance", "tree-distance", "distant-lights"]),
-    // NPC diagonal movement beside the other actors' animation rows (#6536).
-    section("Graphics", Some("World and Animation"), &["head-tracking", "foot-ik", "npc-diagonal-movement", "sky-clock"]),
+    // Co-op: its switch, its networking (docs/design/coop-networking.md §10), then what only
+    // a co-op game uses: the name tags (their switch first, its two distances right after),
+    // the voice rows, then who can skip scenes (#6009: the host's choice applies to its
+    // session) (the host's other lobby choices are rows of the Lobby menu, not here).
+    section(COOP_TAB, None, &["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume", "coop-skip-scenes"]),
     // The owner's own layout of the movement work (tech/movement-inertia, 2026-11-15).
     section(NVF_FEATURES_TAB, Some("Advanced Movement"), &["advanced-movement", "movement-weight"]),
     // Sprint after Advanced Recoil (#3000).
-    section(NVF_FEATURES_TAB, Some("Gameplay"), &["movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "poker-tables", "PipBoyGlance"]),
+    section(NVF_FEATURES_TAB, Some("Gameplay"), &["movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "poker-tables", "PipBoyGlance", "pipboy-glance-size-first-person", "pipboy-glance-size-third-person"]),
     // Third-person body motion after Camera Motion: its main switch, the list, the switch,
-    // then the sliders [owner 2026-12-07, #6536].
-    section(NVF_FEATURES_TAB, Some("Visual Only"), &["weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop"]),
-    section(NVF_FEATURES_TAB, Some("World Interaction"), &["grass-fire", "light-campfires", "seamless-doors"]),
+    // then the sliders [owner 2026-12-07, #6536]. NPC diagonal movement last [owner 2026-12-23].
+    section(NVF_FEATURES_TAB, Some("Visual Only"), &["weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop", "npc-diagonal-movement"]),
+    section(NVF_FEATURES_TAB, Some("World Interaction"), &["grass-fire", "light-campfires", "seamless-doors", "seamless-door-transition"]),
     // The Quick Loot menu (docs/design/quick-loot.md) [design, #2933].
     section(NVF_FEATURES_TAB, Some("Quick Loot"), &["quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight"]),
     // The Tweaks tab (#1892), placed ahead of it: Stewie's Tweaks' groups, each in its
@@ -1134,7 +1150,9 @@ pub const SECTIONS: &[Section] = &[
             "tweak-region-borders-message-only",
         ],
     ),
-    section("Debug", None, &["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain"]),
+    // The developer rows, then those that only make the game look broken when off, and the
+    // experimental Deferred present [design: owner 2026-12-23, #9746].
+    section("Debug", None, &["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present"]),
     section("Code Mods", Some("Asset budget"), &[
         "codemod-asset-budget",
         "codemod-legacy-gltf-import",
@@ -1188,6 +1206,8 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("coop-voice-volume", "coop-voice", "Needs Voice chat."),
     ("coop-skip-scenes", "coop", "Needs Co-op."),
     ("volume-music", "music", "Needs Play Music."),
+    // Play Music off silences the radios' songs (#8455), so their own volume has nothing to set.
+    ("tweak-radio-music", "music", "Needs Play Music."),
     ("volume-voice", "voice", "Needs Dialogue Voice."),
     ("crosshair-style", "dynamic-crosshair", "Needs Dynamic Crosshair."),
     ("crosshair-size", "dynamic-crosshair", "Needs Dynamic Crosshair."),
@@ -1214,6 +1234,8 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("quick-loot-weight", "quick-loot", "Needs Quick Loot."),
     ("quick-loot-value", "quick-loot", "Needs Quick Loot."),
     ("quick-loot-value-per-weight", "quick-loot", "Needs Quick Loot."),
+    // The door transition applies only with Seamless doors on (#8227).
+    ("seamless-door-transition", "seamless-doors", "Needs Seamless doors."),
     ("aim-slowdown", "aim-assist", "Needs Aim Assist."),
     // Sprint's Hold or Toggle (#6634): the Global Toggle first, then Sprint's own switch.
     ("sprint-mode", "advanced-movement", "Needs Global Toggle."),
@@ -1222,9 +1244,15 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("shadow-filter", "sun-shadows", "Needs Sun Shadows."),
     ("shadow-distance", "sun-shadows", "Needs Sun Shadows."),
     ("fine-shadows", "sun-shadows", "Needs Sun Shadows."),
+    ("no-interior-sun-shadows", "sun-shadows", "Needs Sun Shadows."),
     ("eye-adaptation", "glow", "Needs Light Glow (HDR)."),
     ("neon-glow", "glow", "Needs Light Glow (HDR)."),
     ("volumetric-light-strength", "volumetric-light", "Needs Volumetric Light."),
+    // #4727 part B: the cloud base's height moves only the archetype clouds, drawn with
+    // Volumetric clouds on under Physical lighting (the game's page also by its own rule,
+    // nvforever settings.rs `cloud_height_status`, which follows this run's Physical lighting).
+    ("cloud-height", "volumetric-clouds", "Needs Volumetric Clouds."),
+    ("cloud-height", "physical-pbr", "Needs Physical Lighting."),
     ("grass-distance", "grass", "Needs Grass."),
     // #3322: the terrain parallax draws the authored height maps.
     ("terrain-parallax", "authored-materials", "Needs Authored Materials."),
@@ -1460,6 +1488,26 @@ pub fn shown_with(key: &str) -> Option<Rule> {
         return Some(Rule { parent: DEVICE_ROW, choices: &[CONTROLLER_DEVICE], why: "" });
     }
     SHOWN_WITH.iter().find(|(k, _, _)| *k == key).map(|(_, parent, choices)| Rule { parent, choices, why: "" })
+}
+
+/// The Global Toggle's row (NVF Features › Advanced Movement).
+pub const GLOBAL_TOGGLE_KEY: &str = "advanced-movement";
+
+/// The rows the Global Toggle switched off too until they went by their own switches alone
+/// [owner 2026-12-23, #9744].
+pub const FREED_ROWS: [&str; 2] = ["advanced-recoil", "weapon-inertia"];
+
+/// The `[Settings]` line that says the INI was saved since then ([`freed_rows_off`]): `1`,
+/// written by the game with the Global Toggle's row and by the launcher with an edit of these
+/// rows. No row has this key.
+pub const FREED_MARK: &str = "recoil-and-inertia-apart";
+
+/// Whether an INI, its `[Settings]` values given by `get`, was saved with the Global Toggle off
+/// while that switched [`FREED_ROWS`] off too: the game and the launcher then read both as off,
+/// so a player who had everything off does not find the two switched on [design, #9744]. Once
+/// [`FREED_MARK`] is there the rows' own values count.
+pub fn freed_rows_off(get: impl Fn(&str) -> Option<String>) -> bool {
+    get(FREED_MARK).is_none() && get(GLOBAL_TOGGLE_KEY).as_deref().and_then(parse_switch) == Some(false)
 }
 
 /// A switch's value as the INI may hold it: `1`/`0`, also true/false, on/off, yes/no, any case,

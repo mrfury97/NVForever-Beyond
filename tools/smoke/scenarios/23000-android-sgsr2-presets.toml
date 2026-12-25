@@ -1,0 +1,10 @@
+[[scenario]]
+name = "android-sgsr2-presets"
+source = "[design] docs/design/android-performance.md: choose Balanced and then Battery through the mobile rows"
+areas = ["android", "graphics", "ui"]
+paths = ["engine/nvforever/src/mobile_performance*.rs", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**"]
+env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_ANDROID_PERFORMANCE = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:20", NVF_PLAY_TEST_SETTINGS = "11:mobile-performance=Balanced,15:mobile-performance=Battery" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "off", "--no-voice", "--no-lodgen"]
+run_seconds = 22
+expect = ["mobile performance: Balanced; frame cap 30; requested world 50% (SGSR 2)", "SGSR 2 dispatch active: Performance, 640x360 -> 1280x720", "mobile performance: Battery; frame cap 30; requested world 33% (SGSR 2)", "SGSR 2 dispatch active: Ultra Performance, 426x240 -> 1280x720"]
+forbid = ["sgsr2-unsupported", "Shader validation error", "Validation Error"]

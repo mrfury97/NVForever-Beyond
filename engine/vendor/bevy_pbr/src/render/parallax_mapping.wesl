@@ -60,7 +60,9 @@ fn parallax_grazing_denom(view_steepness: f32) -> f32 {
 
 // Compute the full-depth UV shift (xy) and smooth-normal view steepness (z) for a mesh fragment
 // (#8229): uses the smooth-normal screen-space UV Jacobian (grad_u, grad_v from dpdx/dpdy,
-// Schuler 2013) so mixed vertex handedness (w = +/-1), unnormalized/non-orthogonal TBN, flipped
+// Schuler 2013; dp_dx/dp_dy are world-axis position changes per pixel, taken by pbr_fragment.wesl
+// of a camera-relative rebuild, not of the absolute f32 world position, whose steps serrated
+// close-up relief edges, #8261) so mixed vertex handedness (w = +/-1), unnormalized/non-orthogonal TBN, flipped
 // stored tangents, anisotropic UV stretch/skew, and uv_transform all shift accurately, with a
 // world-space depth cap and a Gram-Schmidt orthonormalized vertex-TBN fallback on degenerate
 // triangles.

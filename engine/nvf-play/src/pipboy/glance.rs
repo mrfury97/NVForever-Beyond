@@ -26,8 +26,9 @@
 //!   `player_body.rs`: the check clip, the arm's view, the weapon hidden) and the crosshair.
 //! - **When.** Only while playing: no menu open, the game not paused, a Pip-Boy worn and the
 //!   Use Pip-Boy setting on, and the NVF Features setting Pip-Boy Glance on. A script's
-//!   Pip-Boy lock, furniture holding the player, a conversation, a loading screen or the pause
-//!   menu put it down at once; the No Pip-Boy In Combat tweak bars it as it bars Tab.
+//!   Pip-Boy lock, furniture holding the player, a conversation or a loading screen put it
+//!   down at once; the pause menu opened over it (Esc) holds it up, as it was, until Continue
+//!   (`crate::pause::OverPipBoy`, #8986); the No Pip-Boy In Combat tweak bars it as it bars Tab.
 //! - **Input** [design]: the glance is an input mode. While it is up the pointer is free (the
 //!   view does not turn with the mouse; walking and the movement keys go on) and it holds the
 //!   game's other controls except those that leave the game or save
@@ -40,8 +41,9 @@
 //!   show the pages. In third person, where the screen is drawn small with no device beside it,
 //!   a row of STATS, ITEMS and DATA buttons over the screen shows a page with a left click
 //!   ([`PageButton`], #6622); it lies off the screen, so the click never reaches the page. Pointer, wheel,
-//!   drag and click are the pages' own. The glance key again, or Esc, puts it down; Tab makes
-//!   it the full Pip-Boy (the game pauses, the arm comes on up).
+//!   drag and click are the pages' own. The glance key again puts it down; Esc (Start) opens the
+//!   pause menu over it (#8986); Tab makes it the full Pip-Boy (the game pauses, the arm comes
+//!   on up).
 //! - **Putting itself down.** Fast travel from the DATA page's map goes through the page's
 //!   own close, so the travel plays as it does outside the Pip-Boy. Using an aid item, equipping
 //!   or taking off clothes and weapons, reading notes and books keep it up [design, #5023]. An
@@ -73,7 +75,7 @@ pub const GLANCE_HOLD: f32 = 0.31;
 /// The setting's key (`crate::settings`).
 pub const SETTING_KEY: &str = "PipBoyGlance";
 
-/// The keys of the glance's two size rows (Gameplay › Game, `crate::settings`, #6621): the screen
+/// The keys of the glance's two size rows (NVF Features › Gameplay, `crate::settings`, #6621): the screen
 /// held on the arm in first person, and the flat screen drawn in the lower left in third person
 /// (`super::glance_flat`).
 pub const SIZE_FIRST_KEY: &str = "pipboy-glance-size-first-person";
@@ -345,6 +347,7 @@ pub(super) fn setup(app: &mut App) {
 pub(super) struct Gate<'w> {
     state: Res<'w, State<PlayState>>,
     paused: Res<'w, crate::pause::Paused>,
+    over: Option<Res<'w, crate::pause::OverPipBoy>>,
     use_pipboy: Res<'w, UsePipBoy>,
     locks: Option<Res<'w, ControlLocks>>,
     seat: Option<Res<'w, crate::furniture::PlayerSeat>>,
@@ -378,7 +381,7 @@ fn allowed(glance: &Glance, state: PlayState, paused: bool, use_pipboy: &UsePipB
 pub(super) fn update(
     input: ControlInput,
     gate: Gate,
-    sim: Option<ResMut<SimState>>,
+    mut sim: Option<ResMut<SimState>>,
     mut script: Option<ResMut<crate::script::ScriptState>>,
     (mut active, mut fresh, mut live): (ResMut<ActiveMenu>, ResMut<FreshMenu>, ResMut<LiveMenu>),
     mut pip: ResMut<PipBoy>,
@@ -406,6 +409,11 @@ pub(super) fn update(
     if pip.live != live.0 {
         pip.live = live.0;
     }
+    // The pause menu opened over the live Pip-Boy (`crate::pause::OverPipBoy`, #8986): it
+    // waits up, as it was, until Continue goes back to it; its keys are the pause menu's.
+    if live.0 && active.0.is_some() && gate.paused.0 && gate.over.as_deref().is_some_and(|o| o.live()) {
+        return;
+    }
     let pressed = input.just_pressed(Control::PipBoyGlance);
     if live.0 && active.0.is_some() {
         if !ok {
@@ -424,7 +432,7 @@ pub(super) fn update(
             taken.take();
             // The scripts see the Pip-Boy as a menu now, as when it is opened the usual way.
             if let Some(m) = active.0.as_ref().map(|m| m.mode) {
-                crate::script::engine_menu_opened(script.as_deref_mut(), m);
+                crate::script::engine_menu_opened_in_world(script.as_deref_mut(), sim.as_deref_mut(), m);
             }
             // A glance kept in third person (`super::keeps_view`): the full Pip-Boy is on the arm in first person,
             // as from Tab, and the view goes back to third person when it is put down.
@@ -701,7 +709,7 @@ pub fn masked_keys(bindings: &crate::bindings::Bindings) -> Vec<KeyCode> {
 /// game, while it is up; its own buttons on a controller; and the keys its pages do not see.
 pub(super) fn hold_controls(pip: Res<PipBoy>, bindings: Res<crate::bindings::Bindings>, mut hold: ResMut<ControlHold>, mut keys: ResMut<crate::pad::LiveKeys>) {
     let up = pip.live && pip.open();
-    let want = ControlHold { glance_pad: up && bindings.device == crate::bindings::InputDevice::Controller, glance: up };
+    let want = ControlHold { glance_pad: up && bindings.device == crate::bindings::InputDevice::Controller, glance: up, ..*hold };
     if *hold != want {
         *hold = want;
     }
@@ -1251,7 +1259,7 @@ mod tests {
         for &(id, kind) in items {
             // 0x107: a Pip-Boy (an apparel item in the Pip-Boy's slot).
             let slots = (id == 0x107).then_some(1 << 6);
-            let data = BaseData::Item(Item { kind, value: Some(1), money: None, weight: Some(0.5), slots, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None });
+            let data = BaseData::Item(Item { kind, value: Some(1), money: None, auto_worth: None, weight: Some(0.5), slots, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None });
             forms.bases.insert(FormId(id), BaseForm { id: FormId(id), sig: *b"MISC", edid: edids.iter().find(|e| e.0 == id).map(|e| e.1.to_string()), name: Some(format!("Item {id:X}")), script: None, prompt: None, voice_filter: false, data });
         }
         // The player, whose inventory the live Pip-Boy opens.
@@ -1367,5 +1375,98 @@ mod tests {
         let mut live = LiveMenu(true);
         live.0 = false;
         assert_eq!(live, LiveMenu::default());
+    }
+
+    /// Promoting the live Pip-Boy to the full Pip-Boy with Tab dispatches `OnMenuOpen 1002`
+    /// against the live simulation world so Power Armor holo-panel scripts can restore the
+    /// Pip-Boy slot mask.
+    #[test]
+    fn promoting_glance_to_full_pipboy_runs_menu_open_in_live_world() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_esm::{
+            raw::{write_subrecords, Subrecord},
+            Plugin,
+        };
+        use fnv_game::game::RunCtx;
+        use fnv_sim::World as SimWorld;
+
+        const TEST_PIPBOY: FormId = FormId(0x0001_5038);
+        let sub = |sig: &[u8; 4], data: Vec<u8>| Subrecord { sig: *sig, data, extended: false };
+        let z = |text: &str| [text.as_bytes(), &[0]].concat();
+        let rec = |sig: &[u8; 4], id: u32, subs: &[Subrecord]| {
+            let body = write_subrecords(subs);
+            [&sig[..], &(body.len() as u32).to_le_bytes(), &[0; 4], &id.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &body].concat()
+        };
+        let top = |sig: &[u8; 4], body: &[u8]| {
+            [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), &sig[..], &0i32.to_le_bytes(), &[0; 8], body].concat()
+        };
+        let mut bmdt = Vec::with_capacity(8);
+        bmdt.extend(super::super::PIPBOY_SLOT.to_le_bytes());
+        bmdt.extend([0u8; 4]);
+        let plugin_bytes = [
+            rec(b"TES4", 0, &[sub(b"HEDR", [1.34f32.to_le_bytes(), 0i32.to_le_bytes(), 0x800u32.to_le_bytes()].concat())]),
+            top(b"NPC_", &rec(b"NPC_", FormId::PLAYER_BASE.0, &[sub(b"EDID", z("Player"))])),
+            top(
+                b"ARMO",
+                &rec(
+                    b"ARMO",
+                    TEST_PIPBOY.0,
+                    &[sub(b"EDID", z("PipBoy")), sub(b"FULL", z("Pip-Boy 3000")), sub(b"BMDT", bmdt)],
+                ),
+            ),
+        ]
+        .concat();
+        let plugins = [Plugin::parse(&plugin_bytes, "PipBoyGlancePromoteTest.esm".into()).unwrap()];
+        let mut script = crate::script::ScriptState::over_plugins(&plugins);
+        let forms = script.rt.as_ref().unwrap().game.world.forms;
+        let refs: &'static fnv_sim::RefTable = Box::leak(Box::default());
+        let mut sim_world = SimWorld::new(forms, refs, Default::default());
+        sim_world.add_item(FormId::PLAYER_REF, TEST_PIPBOY, 1).unwrap();
+        sim_world.equip_scripted(FormId::PLAYER_REF, TEST_PIPBOY).unwrap();
+        sim_world.mutate_item_override(TEST_PIPBOY, |o| o.slots = Some(0));
+        let mut sim = SimState { forms, refs, world: sim_world };
+        {
+            let rt = script.rt.as_mut().unwrap();
+            let setup = r#"Begin Function {}
+SetOnMenuOpenEventHandler (Begin Function {int iMenu}
+    if Player.GetEquipped PipBoy
+        SetEquipmentSlotsMask 64 PipBoy
+    endif
+End) 1 1002
+End"#;
+            crate::script::with_world(rt, &mut sim, |rt| {
+                rt.game.run_query(setup, RunCtx::default()).unwrap();
+            });
+        }
+        let model = MenuModel::open_inventory(&mut sim.world).unwrap();
+
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Tab);
+        let mut app = App::new();
+        app.insert_resource(keys)
+            .init_resource::<ButtonInput<MouseButton>>()
+            .insert_resource(Bindings::game_defaults())
+            .insert_resource(State::new(PlayState::Playing))
+            .insert_resource(NextState::<PlayState>::default())
+            .insert_resource(crate::pause::Paused(false))
+            .init_resource::<UsePipBoy>()
+            .insert_resource(sim)
+            .insert_resource(script)
+            .insert_resource(ActiveMenu(Some(model)))
+            .insert_resource(FreshMenu(false))
+            .insert_resource(LiveMenu(true))
+            .insert_resource(PipBoy { live: true, phase: Phase::Up, clip_time: GLANCE_HOLD, ..default() })
+            .insert_resource(PlayerControl::default())
+            .insert_resource(Glance { on: true, ..default() })
+            .init_resource::<super::super::KeysTaken>();
+        app.world_mut().run_system_once(update).unwrap();
+
+        assert!(!app.world().resource::<LiveMenu>().0);
+        assert!(!app.world().resource::<PipBoy>().live);
+        assert_eq!(
+            app.world().resource::<SimState>().world.effective_slots(TEST_PIPBOY),
+            Some(super::super::PIPBOY_SLOT),
+            "Tab promotion from Glance must run OnMenuOpen 1002 with the live simulation world"
+        );
     }
 }

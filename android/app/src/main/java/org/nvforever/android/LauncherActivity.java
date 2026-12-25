@@ -21,6 +21,8 @@ public final class LauncherActivity extends Activity {
     private File pendingInstallApk;
     private static final int PICK_GAME = 1;
     private static final int REQUEST_UNKNOWN_SOURCES = 2;
+    private static final int PICK_MOD_ARCHIVE = 3;
+    private static final int PICK_MOD_FOLDER = 4;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -51,6 +53,18 @@ public final class LauncherActivity extends Activity {
         if (busy || runningGame()) return;
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), PICK_GAME);
+    }
+    void pickModArchive() {
+        if (busy || runningGame()) return;
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), PICK_MOD_ARCHIVE);
+    }
+    void pickModFolder() {
+        if (busy || runningGame()) return;
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), PICK_MOD_FOLDER);
     }
     boolean runningGame() {
         android.app.ActivityManager manager = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
@@ -114,6 +128,16 @@ public final class LauncherActivity extends Activity {
             }
             return;
         }
+        if (request == PICK_MOD_ARCHIVE) {
+            if (result != RESULT_OK || data == null || data.getData() == null) return;
+            importModFromArchiveUri(data.getData());
+            return;
+        }
+        if (request == PICK_MOD_FOLDER) {
+            if (result != RESULT_OK || data == null || data.getData() == null) return;
+            importModFromTreeUri(data.getData());
+            return;
+        }
         if (request != PICK_GAME || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri tree = data.getData();
         if (busy || runningGame()) { launcher.message("Close the game before importing another install."); return; }
@@ -163,6 +187,77 @@ public final class LauncherActivity extends Activity {
             } catch (Exception e) { runOnUiThread(() -> working(false, "Import failed: " + e.getMessage() + ". The previous import is still selected.")); }
             finally { if (!selected && imported != null) removeImport(imported); }
         }, "nvf-import").start();
+    }
+    private void importModFromArchiveUri(Uri uri) {
+        if (busy || runningGame()) { launcher.message("Close the game before importing a mod."); return; }
+        working(true, "Importing mod archive…");
+        new Thread(() -> {
+            File staging = new File(getCacheDir(), "mod-import-" + java.util.UUID.randomUUID());
+            try {
+                if (!staging.mkdirs()) throw new IOException("Cannot create staging directory");
+                String displayName = InstallConfig.sanitizePickedName(queryOpenableName(uri), "mod.zip");
+                InstallConfig.checkName(displayName);
+                File stagedFile = new File(staging, displayName);
+                copyDocumentUri(uri, stagedFile);
+                org.json.JSONObject imported = launcher.importMod(stagedFile.getAbsolutePath(), null);
+                String modName = imported.optString("name", displayName);
+                int pluginCount = imported.optJSONArray("plugins") != null ? imported.optJSONArray("plugins").length() : 0;
+                String note = pluginCount > 0
+                    ? "Imported mod \"" + modName + "\" (" + pluginCount + " plugin" + (pluginCount == 1 ? "" : "s") + ")."
+                    : "Imported mod \"" + modName + "\".";
+                runOnUiThread(() -> working(false, note));
+            } catch (Exception e) {
+                runOnUiThread(() -> working(false, "Mod import failed: " + e.getMessage()));
+            } finally {
+                try { if (staging.exists()) deleteOwnedTree(staging); } catch (IOException ignored) {}
+            }
+        }, "nvf-mod-import").start();
+    }
+    private void importModFromTreeUri(Uri tree) {
+        if (busy || runningGame()) { launcher.message("Close the game before importing a mod."); return; }
+        working(true, "Importing mod folder…");
+        new Thread(() -> {
+            File staging = new File(getCacheDir(), "mod-import-" + java.util.UUID.randomUUID());
+            try {
+                if (!staging.mkdirs()) throw new IOException("Cannot create staging directory");
+                String rootId = DocumentsContract.getTreeDocumentId(tree);
+                String folderName = InstallConfig.sanitizePickedName(queryTreeDocumentName(tree, rootId), "Mod");
+                InstallConfig.checkName(folderName);
+                File stagedDir = new File(staging, folderName);
+                copyDirectory(tree, rootId, stagedDir, new HashSet<>(), 0);
+                org.json.JSONObject imported = launcher.importMod(stagedDir.getAbsolutePath(), folderName);
+                String modName = imported.optString("name", folderName);
+                int pluginCount = imported.optJSONArray("plugins") != null ? imported.optJSONArray("plugins").length() : 0;
+                String note = pluginCount > 0
+                    ? "Imported mod \"" + modName + "\" (" + pluginCount + " plugin" + (pluginCount == 1 ? "" : "s") + ")."
+                    : "Imported mod \"" + modName + "\".";
+                runOnUiThread(() -> working(false, note));
+            } catch (Exception e) {
+                runOnUiThread(() -> working(false, "Mod import failed: " + e.getMessage()));
+            } finally {
+                try { if (staging.exists()) deleteOwnedTree(staging); } catch (IOException ignored) {}
+            }
+        }, "nvf-mod-import").start();
+    }
+    private String queryOpenableName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getString(0);
+        } catch (RuntimeException ignored) {}
+        return null;
+    }
+    private String queryTreeDocumentName(Uri tree, String documentId) {
+        Uri docUri = DocumentsContract.buildDocumentUriUsingTree(tree, documentId);
+        try (Cursor c = getContentResolver().query(docUri, new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getString(0);
+        } catch (RuntimeException ignored) {}
+        return null;
+    }
+    private void copyDocumentUri(Uri uri, File target) throws IOException {
+        try (InputStream in = getContentResolver().openInputStream(uri); FileOutputStream out = new FileOutputStream(target)) {
+            if (in == null) throw new IOException("Cannot open " + target.getName());
+            byte[] buffer = new byte[1024 * 1024]; int n;
+            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+        }
     }
     private void removeImport(File root) {
         try {

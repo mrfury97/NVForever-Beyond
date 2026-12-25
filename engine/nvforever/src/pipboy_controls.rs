@@ -13,10 +13,13 @@
 //! is posed and before transforms propagate. No rotation accumulates, and a rebuilt rig's new
 //! shapes take a bind of their own.
 //!
-//! Only the shapes this was measured on turn: rigid, and of the size they are in the game's
-//! male and female arm ([`KNOWN`]). A replacement model can share the names with other
-//! pivots, axes or skinning, so any other shape is left as it is, said once for each control
-//! (`pipboy: <control> left still: ...`). Only the arms rig's shapes are tagged
+//! A shape turns when it is rigid and either of the size it is in the game's male and female
+//! arm ([`KNOWN`]) or, in a replacement model, made about the same pivot and turning axis,
+//! judged from its vertices whatever its size ([`misplaced`], #9502). A replacement can share
+//! the names with other pivots, axes or skinning; such a shape would turn wrongly and is left
+//! as it is, said once for each control with the model's file (`pipboy: <control> left
+//! still: ...`). That the original turns a replacement's controls is [hypothesis] (observer
+//! check 9502-replacer-pipboy-controls). Only the arms rig's shapes are tagged
 //! (`player_body.rs`): the third-person model's controls stay still, and NPCs' arms are not
 //! touched.
 //!
@@ -30,7 +33,7 @@
 //! list's first row. This is NVForever's synchronization policy, not a new measurement of
 //! the original device's mechanical step size.
 
-use crate::pipboy_arm::{PartMesh, PipBoyPart};
+use crate::pipboy_arm::{PartMesh, PartModel, PipBoyPart};
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
@@ -123,15 +126,123 @@ const KNOWN: [(PipBoyPart, [f32; 3], [f32; 3]); 4] = [
 ];
 const KNOWN_WITHIN: f32 = 0.02;
 
-/// Why a tagged shape does not turn; `None` for one this was measured on.
-fn unsupported(part: PipBoyPart, mesh: &Mesh, skinned: bool) -> Option<&'static str> {
-    if skinned {
-        return Some("skinned");
+/// How far a replacement's shape may stand off its pivot, as a part of its reach from it. All
+/// the limits of [`misplaced`] are [design]: wide enough for a remesh, and what they let
+/// through is off by less than shows at the control's size.
+const OFF_PIVOT: f32 = 0.15;
+/// A needle's pointer may begin this part of its reach out from the pivot: at its hub's edge.
+const POINTER_GAP: f32 = 0.25;
+/// A needle's depth along its axis, at most this many times its width: a flat pointer
+/// standing on its edge belongs to a dial that faces another way.
+const NEEDLE_DEPTH: f32 = 1.5;
+/// The tab knob's base: the vertices this part of the knob's reach up from its lowest. A knob
+/// leaned more than a few degrees off the axis has only one side of its base in that.
+const KNOB_BASE: f32 = 0.15;
+/// The base reaches at least this part of the knob's reach out, or it tells no axis.
+const KNOB_BASE_LEAST: f32 = 0.2;
+/// The shortest reach of a wheel about its axle, or a needle's hub about its own, as a part of
+/// its longest: a hexagon has 0.87, a square 0.71, and a wheel seen from its side next to
+/// nothing.
+const ROUND: f32 = 0.8;
+
+const OFF_ITS_PIVOT: &str = "off its pivot";
+const OTHER_AXIS: &str = "turned about another axis than the game's";
+
+/// How far `points` reach from the origin in eight directions round the plane of `u` and `v`,
+/// each direction four places before its opposite.
+fn reaches(points: impl Iterator<Item = Vec3>, u: Vec3, v: Vec3) -> [f32; 8] {
+    let round: [Vec3; 8] = std::array::from_fn(|i| {
+        let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+        u * cos + v * sin
+    });
+    points.fold([f32::NEG_INFINITY; 8], |far, p| std::array::from_fn(|i| far[i].max(p.dot(round[i]))))
+}
+
+/// The origin is in the middle of [`reaches`]: opposite ones are the same within
+/// [`OFF_PIVOT`] of the longest.
+fn centred(reach: [f32; 8]) -> bool {
+    let longest = reach.into_iter().fold(0.0, f32::max);
+    (0..4).all(|i| (reach[i] - reach[i + 4]).abs() <= 2.0 * OFF_PIVOT * longest)
+}
+
+/// The shape is round about the axis [`reaches`] was taken across.
+fn round(reach: [f32; 8]) -> bool {
+    let (least, most) = reach.into_iter().fold((f32::INFINITY, 0.0f32), |(l, m), r| (l.min(r), m.max(r)));
+    most > 0.0 && least >= ROUND * most
+}
+
+/// Why a control's shape would turn wrongly by the game's own model's pivot (the shape's
+/// origin) and axis, from its vertices alone; `None` when it is made about them. Its size does
+/// not matter, nor its place along the axis, which a turn does not change.
+///
+/// - The needle's shapes lie across Z: a pointer from the origin along +X (where the bind
+///   pose points, [`NEEDLE_BIND_RADS`]), or a hub round about it.
+/// - The tab knob's base is flat across [`KNOB_SHAFT`] and centred on it.
+/// - The wheel is round about X.
+fn misplaced(part: PipBoyPart, points: &[Vec3]) -> Option<&'static str> {
+    if points.is_empty() || points.iter().any(|p| !p.is_finite()) {
+        return Some("without usable vertices");
     }
-    let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return Some("no positions") };
-    let (lo, hi) = points.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(Vec3::from_array(*p)), hi.max(Vec3::from_array(*p))));
-    let known = KNOWN.iter().any(|(k, a, b)| *k == part && (lo - Vec3::from_array(*a)).abs().max_element() <= KNOWN_WITHIN && (hi - Vec3::from_array(*b)).abs().max_element() <= KNOWN_WITHIN);
-    (!known).then_some("not of the game's own model")
+    let bounds = || points.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    match part {
+        PipBoyPart::Needle => {
+            let (lo, hi) = bounds();
+            let reach = lo.truncate().abs().max(hi.truncate().abs()).max_element();
+            let off = 2.0 * OFF_PIVOT * reach;
+            if reach <= 0.0 || (hi.y + lo.y).abs() > off || -lo.x > hi.x + off || lo.x > POINTER_GAP * reach {
+                Some(OFF_ITS_PIVOT)
+            } else if hi.z - lo.z > NEEDLE_DEPTH * (hi.y - lo.y) || (hi.x + lo.x <= off && !round(reaches(points.iter().copied(), Vec3::X, Vec3::Y))) {
+                Some(OTHER_AXIS)
+            } else {
+                None
+            }
+        }
+        PipBoyPart::TabKnob => {
+            let shaft = Vec3::from_array(KNOB_SHAFT).normalize();
+            let (u, v) = shaft.any_orthonormal_pair();
+            let reach = points.iter().map(|p| p.reject_from_normalized(shaft).length()).fold(0.0, f32::max);
+            let foot = points.iter().map(|p| p.dot(shaft)).fold(f32::INFINITY, f32::min);
+            let base = reaches(points.iter().copied().filter(|p| p.dot(shaft) <= foot + KNOB_BASE * reach), u, v);
+            let wide = base.into_iter().fold(0.0, f32::max) >= KNOB_BASE_LEAST * reach;
+            (reach <= 0.0 || !wide || !centred(base)).then_some("off its pivot or turned about another axis than the game's")
+        }
+        PipBoyPart::ScrollKnob => {
+            let reach = reaches(points.iter().copied(), Vec3::Y, Vec3::Z);
+            if !centred(reach) {
+                Some(OFF_ITS_PIVOT)
+            } else if !round(reach) {
+                Some(OTHER_AXIS)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// How a control's shape was taken to turn, for the log.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fit {
+    /// Of the size in the game's own arm, with what [`misplaced`] says of it: `None`, unless
+    /// its limits are wrong.
+    Stock(Option<&'static str>),
+    /// A replacement's, by its vertices.
+    Replacement,
+}
+
+/// How a tagged shape turns, or why it does not.
+fn fit(part: PipBoyPart, mesh: &Mesh, skinned: bool) -> Result<Fit, &'static str> {
+    if skinned {
+        return Err("skinned");
+    }
+    let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return Err("without positions") };
+    let points: Vec<Vec3> = points.iter().copied().map(Vec3::from_array).collect();
+    let why = misplaced(part, &points);
+    let (lo, hi) = points.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    if KNOWN.iter().any(|(k, a, b)| *k == part && (lo - Vec3::from_array(*a)).abs().max_element() <= KNOWN_WITHIN && (hi - Vec3::from_array(*b)).abs().max_element() <= KNOWN_WITHIN) {
+        return Ok(Fit::Stock(why));
+    }
+    why.map_or(Ok(Fit::Replacement), Err)
 }
 
 /// Where the needle turns to for `rads`, degrees about its local Z from its bind pose.
@@ -257,14 +368,14 @@ impl ControlAngles {
     }
 
     /// Say once for each control that a shape of it is left still.
-    fn say_skip(&mut self, part: PipBoyPart, why: &str) {
+    fn say_skip(&mut self, part: PipBoyPart, why: &str, model: &str) {
         let (i, name) = match part {
             PipBoyPart::Needle => (0, "needle"),
             PipBoyPart::TabKnob => (1, "tab knob"),
             _ => (2, "scroll wheel"),
         };
         if !self.skips_said[i] {
-            warn!("pipboy: {name} left still: its shape is {why}");
+            warn!("pipboy: {name} left still: its shape is {why} (model {model})");
             self.skips_said[i] = true;
         }
     }
@@ -285,7 +396,7 @@ impl ControlAngles {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct ControlBind(Option<Transform>);
 
-type ControlShapes<'w, 's> = Query<'w, 's, (Entity, &'static PipBoyPart, &'static mut Transform, &'static PartMesh, Option<&'static SkinnedMesh>, Option<&'static ControlBind>)>;
+type ControlShapes<'w, 's> = Query<'w, 's, (Entity, &'static PipBoyPart, &'static mut Transform, &'static PartMesh, Option<&'static PartModel>, Option<&'static SkinnedMesh>, Option<&'static ControlBind>)>;
 
 /// `bind × rotation`, in the shape's own frame, through its origin.
 fn posed(bind: &Transform, rotation: Quat) -> Transform {
@@ -295,18 +406,19 @@ fn posed(bind: &Transform, rotation: Quat) -> Transform {
 /// Move the controls on and pose every control of the rig from its own bind.
 fn pose_controls(commands: &mut Commands, r: Readings, dt: f32, angles: &mut ControlAngles, shapes: &mut ControlShapes) {
     angles.advance(r, dt);
-    for (e, part, mut t, mesh, skin, bind) in shapes {
+    for (e, part, mut t, mesh, model, skin, bind) in shapes {
         let Some(rotation) = angles.of(*part) else { continue };
         let bind = match bind {
             Some(b) => b.0,
             None => {
                 // First seen: what it has now is the rig's. A rebuilt rig comes this way.
-                let why = unsupported(*part, &mesh.0, skin.is_some());
-                if let Some(why) = why {
-                    angles.say_skip(*part, why);
+                let fit = fit(*part, &mesh.0, skin.is_some());
+                let model = model.map_or("not known", |m| &*m.0);
+                if let Err(why) = fit {
+                    angles.say_skip(*part, why, model);
                 }
-                let bind = why.is_none().then_some(*t);
-                if bind.is_some() {
+                let bind = fit.is_ok().then_some(*t);
+                if let Ok(fit) = fit {
                     let (x, y, z) = t.rotation.to_euler(EulerRot::XYZ);
                     let bounds = match mesh.0.attribute(Mesh::ATTRIBUTE_POSITION) {
                         Some(VertexAttributeValues::Float32x3(p)) => {
@@ -315,7 +427,7 @@ fn pose_controls(commands: &mut Commands, r: Readings, dt: f32, angles: &mut Con
                         }
                         _ => "no positions".to_string(),
                     };
-                    info!("pipboy: {part:?} bound at {:?}, rotation XYZ ({:.1}, {:.1}, {:.1}) deg, scale {:?}; mesh {bounds}", t.translation, x.to_degrees(), y.to_degrees(), z.to_degrees(), t.scale);
+                    info!("pipboy: {part:?} bound at {:?}, rotation XYZ ({:.1}, {:.1}, {:.1}) deg, scale {:?}; mesh {bounds}; {fit:?}, model {model}", t.translation, x.to_degrees(), y.to_degrees(), z.to_degrees(), t.scale);
                 }
                 commands.entity(e).insert(ControlBind(bind));
                 bind
@@ -455,6 +567,46 @@ mod tests {
         let mut m = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default());
         m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![lo, hi]);
         std::sync::Arc::new(m)
+    }
+
+    fn mesh(points: &[Vec3]) -> std::sync::Arc<Mesh> {
+        let mut m = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default());
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, points.iter().map(|p| p.to_array()).collect::<Vec<_>>());
+        std::sync::Arc::new(m)
+    }
+
+    /// `n` points round a circle of `radius` across `axis`, `along` it from the origin.
+    fn ring(axis: Vec3, radius: f32, along: f32, n: usize) -> Vec<Vec3> {
+        let (u, v) = axis.any_orthonormal_pair();
+        (0..n).map(|i| (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| axis * along + (u * c + v * s) * radius).collect()
+    }
+
+    /// Made-up shapes like the game's: a flat pointer, a hub, a knob on its shaft with a
+    /// round flat base and two fins, a wheel of `n` ridges.
+    fn pointer(length: f32, width: f32) -> Vec<Vec3> {
+        vec![Vec3::new(-0.05 * length, -width, 0.02), Vec3::new(-0.05 * length, width, 0.02), Vec3::new(length, 0.0, 0.02)]
+    }
+
+    fn hub(radius: f32, n: usize) -> Vec<Vec3> {
+        [ring(Vec3::Z, radius, 0.0, n), ring(Vec3::Z, radius * 0.8, radius, n)].concat()
+    }
+
+    fn knob_on(shaft: Vec3, radius: f32, n: usize) -> Vec<Vec3> {
+        let (u, _) = shaft.any_orthonormal_pair();
+        let fins = [-1.0, 1.0].map(|s| shaft * radius * 1.2 + u * s * radius * 1.1);
+        [ring(shaft, radius, 0.0, n), ring(shaft, radius * 0.6, radius * 1.3, n), fins.to_vec()].concat()
+    }
+
+    fn knob(radius: f32, n: usize) -> Vec<Vec3> {
+        knob_on(Vec3::from_array(KNOB_SHAFT).normalize(), radius, n)
+    }
+
+    fn wheel_about(axis: Vec3, radius: f32, n: usize) -> Vec<Vec3> {
+        [-0.12, 0.12].iter().flat_map(|x| [ring(axis, radius, x * radius, n), ring(axis, radius * 0.93, x * radius, n + 1)].concat()).collect()
+    }
+
+    fn moved(points: &[Vec3], by: Vec3) -> Vec<Vec3> {
+        points.iter().map(|p| *p + by).collect()
     }
 
     /// The measured shape of a control.
@@ -601,24 +753,91 @@ mod tests {
     }
 
     #[test]
-    fn only_the_measured_rigid_shapes_turn() {
+    fn the_measured_shapes_turn_and_a_skinned_one_does_not() {
         // Both of the needle's shapes, the knob and the wheel are known, in either arm.
         for (part, lo, hi) in KNOWN {
-            assert_eq!(unsupported(part, &box_mesh(lo, hi), false), None, "{part:?}");
+            assert!(matches!(fit(part, &box_mesh(lo, hi), false), Ok(Fit::Stock(_))), "{part:?}");
+            assert_eq!(fit(part, &box_mesh(lo, hi), true), Err("skinned"), "{part:?}");
         }
-        assert_eq!(unsupported(PipBoyPart::ScrollKnob, &box_mesh([-0.144, -1.202, -1.195], [0.159, 1.202, 1.195]), false), None, "the female arm's");
-        assert_eq!(unsupported(PipBoyPart::TabKnob, &box_mesh([-0.418, -0.492, -0.19], [0.411, 0.404, 0.606]), true), Some("skinned"));
+        assert!(matches!(fit(PipBoyPart::ScrollKnob, &box_mesh([-0.144, -1.202, -1.195], [0.159, 1.202, 1.195]), false), Ok(Fit::Stock(_))), "the female arm's");
+        // A pointer is judged by its bounds alone, so the game's own passes as a replacement would.
+        let (part, lo, hi) = KNOWN[0];
+        assert_eq!(fit(part, &box_mesh(lo, hi), false), Ok(Fit::Stock(None)));
         // The right size for another control is not enough.
-        assert!(unsupported(PipBoyPart::Needle, &box_mesh([-0.418, -0.492, -0.19], [0.411, 0.404, 0.606]), false).is_some());
+        assert!(fit(PipBoyPart::Needle, &box_mesh([-0.418, -0.492, -0.19], [0.411, 0.404, 0.606]), false).is_err());
+    }
+
+    #[test]
+    fn a_replacement_made_about_the_same_pivot_and_axis_turns_whatever_its_mesh() {
+        use PipBoyPart::{Needle, ScrollKnob, TabKnob};
+        let shaft = Vec3::from_array(KNOB_SHAFT).normalize();
+        for (what, part, points) in [
+            ("a pointer like the game's", Needle, pointer(0.39, 0.028)),
+            ("a longer, wider one", Needle, pointer(0.6, 0.06)),
+            ("one that begins at the hub's edge", Needle, vec![Vec3::new(0.06, -0.03, 0.02), Vec3::new(0.06, 0.03, 0.02), Vec3::new(0.39, 0.0, 0.03)]),
+            ("a hub like the game's", Needle, hub(0.05, 12)),
+            ("hub and pointer in one", Needle, [hub(0.07, 32), pointer(0.45, 0.03)].concat()),
+            ("a knob like the game's", TabKnob, knob(0.41, 16)),
+            ("a rounder, bigger one", TabKnob, knob(0.55, 64)),
+            ("one with a single fin", TabKnob, [knob(0.41, 16), vec![shaft * 0.5 + shaft.any_orthonormal_vector() * 0.6]].concat()),
+            ("a wheel like the game's", ScrollKnob, wheel_about(Vec3::X, 1.2, 26)),
+            ("a smooth, smaller one", ScrollKnob, wheel_about(Vec3::X, 1.0, 96)),
+            ("one further along its axle", ScrollKnob, moved(&wheel_about(Vec3::X, 1.2, 40), Vec3::X * 0.5)),
+        ] {
+            assert_eq!(misplaced(part, &points), None, "{what}");
+            assert!(fit(part, &mesh(&points), false).is_ok(), "{what}");
+            assert_eq!(fit(part, &mesh(&points), true), Err("skinned"), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_shape_off_its_pivot_or_on_another_axis_stays_still() {
+        use PipBoyPart::{Needle, ScrollKnob, TabKnob};
+        let shaft = Vec3::from_array(KNOB_SHAFT).normalize();
+        let side = shaft.any_orthonormal_vector();
+        let turned = |points: Vec<Vec3>, q: Quat| points.into_iter().map(|p| q * p).collect::<Vec<_>>();
+        let quarter = std::f32::consts::FRAC_PI_2;
+        for (what, part, points) in [
+            // Vertices in the arm's space, the shape's origin at the arm's.
+            ("a pointer elsewhere", Needle, moved(&pointer(0.39, 0.028), Vec3::new(6.5, 3.2, 3.7))),
+            ("a pointer beside its pivot", Needle, moved(&pointer(0.39, 0.028), Vec3::Y * 0.2)),
+            ("a pointer pivoted at its tip", Needle, moved(&pointer(0.39, 0.028), Vec3::X * -0.39)),
+            ("a pointer to 1000 in its bind pose", Needle, turned(pointer(0.39, 0.028), Quat::from_rotation_z(quarter))),
+            ("a pointer on its edge", Needle, turned(pointer(0.39, 0.028), Quat::from_rotation_x(quarter))),
+            ("a pointer out of the dial", Needle, turned(pointer(0.39, 0.028), Quat::from_rotation_y(-quarter))),
+            ("the wheel's shape for a hub", Needle, wheel_about(Vec3::X, 0.05, 26)),
+            ("the knob's shape for a hub", Needle, knob(0.41, 16)),
+            ("a knob elsewhere", TabKnob, moved(&knob(0.41, 16), Vec3::new(6.5, 3.2, 3.7))),
+            ("a knob beside its shaft", TabKnob, moved(&knob(0.41, 16), side * 0.2)),
+            ("a knob on the shape's Z", TabKnob, knob_on(Vec3::Z, 0.41, 16)),
+            ("a wheel elsewhere", ScrollKnob, moved(&wheel_about(Vec3::X, 1.2, 26), Vec3::new(6.5, 3.2, 3.7))),
+            ("a wheel beside its axle", ScrollKnob, moved(&wheel_about(Vec3::X, 1.2, 26), Vec3::Y * 0.4)),
+            ("a wheel about Y", ScrollKnob, wheel_about(Vec3::Y, 1.2, 26)),
+            ("a wheel about Z", ScrollKnob, wheel_about(Vec3::Z, 1.2, 26)),
+            ("no vertices", ScrollKnob, Vec::new()),
+            ("one that is no number", TabKnob, [knob(0.41, 16), vec![Vec3::NAN]].concat()),
+            ("all at the pivot, a needle", Needle, vec![Vec3::ZERO; 3]),
+            ("all at the pivot, a knob", TabKnob, vec![Vec3::ZERO; 3]),
+            ("all at the pivot, a wheel", ScrollKnob, vec![Vec3::ZERO; 3]),
+        ] {
+            assert!(fit(part, &mesh(&points), false).is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_rig_turns_a_replacements_shapes_and_leaves_the_others() {
         let mut app = app();
-        let replaced = app.world_mut().spawn((PipBoyPart::Needle, bind(), PartMesh(box_mesh([-2.0; 3], [2.0; 3])))).id();
+        let model = || PartModel("meshes\\pipboy3000\\pipboyarm.nif from Some Pip-Boy".into());
+        let remeshed = app.world_mut().spawn((PipBoyPart::Needle, bind(), PartMesh(mesh(&pointer(0.6, 0.06))), model())).id();
+        let off = app.world_mut().spawn((PipBoyPart::Needle, bind(), PartMesh(mesh(&moved(&pointer(0.6, 0.06), Vec3::Y * 5.0))), model())).id();
         let skinned = app.world_mut().spawn((PipBoyPart::TabKnob, bind(), known(PipBoyPart::TabKnob), SkinnedMesh { inverse_bindposes: Handle::default(), joints: Vec::new() })).id();
-        let also = app.world_mut().spawn((PipBoyPart::Needle, bind(), PartMesh(box_mesh([-3.0; 3], [3.0; 3])))).id();
+        let also = app.world_mut().spawn((PipBoyPart::Needle, bind(), PartMesh(box_mesh([3.0; 3], [4.0; 3])))).id();
         app.world_mut().resource_mut::<Now>().0 = Readings { rads: Some(1000.0), tab: Some(0), row: Some(0) };
         for _ in 0..3 {
             app.update();
         }
-        for e in [replaced, skinned, also] {
+        assert!((tip(&app, remeshed, Vec3::X) - bind().transform_point(Vec3::Y)).length() < 1e-4, "at 1000 rads");
+        for e in [off, skinned, also] {
             assert_eq!(*app.world().get::<Transform>(e).unwrap(), bind(), "left as it is");
             assert!(app.world().get::<ControlBind>(e).unwrap().0.is_none());
         }

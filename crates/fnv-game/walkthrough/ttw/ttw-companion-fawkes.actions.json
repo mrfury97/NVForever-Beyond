@@ -1,0 +1,44 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "Headless TTW Fawkes Companion Hire (FollowersHireFawkes): recruit Fawkes outside Raven Rock after MQ08/MQ09",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "MQ08", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "quest", "quest": "MQ09", "running": true, "completed": false, "stage": 20, "done": [1, 20]},
+    {"kind": "ref", "ref": "MQ08FawkesRef", "vars": {"rescued": 1}},
+    {"kind": "actor_value", "of": "player", "av": "Karma", "value": 300}
+  ],
+  "actions": [
+    {"op": "note", "text": "Given: Capital Wasteland past MQ08 with Fawkes rescued and Karma 300. Clean-room chain covering Fallout3.esm FollowersHireFawkes (0x0A0943EE)."},
+    {"op": "call", "line": "MQ08FawkesRef.Enable"},
+    {"op": "call", "line": "MQ08FawkesRef.MoveTo FawkesMoveToMarker"},
+    {"op": "move_player", "to": "MQ08FawkesRef"},
+    {"op": "talk", "actor": "MQ08FawkesRef", "label": "fawkes greeting"},
+    {"op": "choose", "topic": "RRFawkesGreeting1A", "label": "fawkes 1A"},
+    {"op": "choose", "topic": "RRFawkesGreeting2A", "label": "fawkes 2A"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "get_quest", "quest": "Followers", "fields": ["var.FawkesHired"], "label": "final: Fawkes hired"}
+  ]
+}

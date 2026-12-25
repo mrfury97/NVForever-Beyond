@@ -51,14 +51,14 @@ are omitted on iOS: the pinned sysinfo version calls macOS-only libc symbols.
 [design] This packaging does not add virtual movement controls or a new mobile input
 scheme.
 
-[design: `engine/nvforever/src/ios_input.rs`, `ios_input.m`] Physical keyboard presses
+[design: `engine/nvforever/src/apple/ios_input.rs`, `ios_input.m`] Physical keyboard presses
 and releases, mouse buttons, raw relative mouse motion, menu pointer positions and
 scrolling feed Bevy's existing input messages and the game's existing bindings.
 Disconnecting a device or leaving the app releases held controls. UIKit/winit still
 supplies layout-aware text entry; the native bridge does not duplicate typed text.
 UIKit's pointer lock replaces winit's unsupported cursor grab on iPad.
 
-[design: `engine/nvforever/src/window_mode.rs`, `ios_input.rs`] iPad uses its native
+[design: `engine/nvforever/src/window_mode.rs`, `apple/ios_input.rs`] iPad uses its native
 full-screen drawable, not the desktop `--size` or stored desktop display mode, and
 hides the iOS status bar. The ordinary Frame rate counter setting can be enabled in
 the app's `Library/Application Support/NVForever/NVForever.ini` with

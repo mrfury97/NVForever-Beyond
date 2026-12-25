@@ -352,3 +352,31 @@ fn set_sight_fov_overrides_aim_zoom_and_get_sight_fov() {
         assert!((scope.sight_fov - 25.0).abs() < 1e-4, "expected restored sight_fov 25.0, got {}", scope.sight_fov);
     }
 }
+
+#[test]
+fn set_fov_ratio_scales_the_aiming_field_of_view() {
+    // "WeaponFOV + ((Current - 75) * (Ratio))" [documented: SetFOVRatio; #9194]:
+    // a 55° sight with a field of view of 90 and a ratio of 0.5 gives 55 + 15 * 0.5 = 62.5°.
+    let mut app = fixture();
+    equip(&mut app, SCOPED);
+    check(&mut app, SCOPED, true);
+    query(&mut app, "SetSightFOV 55.0 ScopedGun");
+    let sight = |app: &mut App| {
+        let world = app.world_mut();
+        world.resource_mut::<Time<Real>>().advance_by(Duration::from_secs_f32(ZOOM_SECONDS));
+        world.run_system_once(zoom).unwrap();
+        let game = &world.resource::<ScriptState>().rt.as_ref().unwrap().game;
+        let (_, fov) = world.resource::<Combat>().sight_fov_with(Some(game)).unwrap();
+        (fov, world.resource::<Scope>().sight_fov)
+    };
+
+    // No ratio set: the sight's own field of view, unchanged.
+    let (fov, scope) = sight(&mut app);
+    assert!((fov - 55.0).abs() < 1e-4, "no ratio: expected 55, got {fov}");
+    assert!((scope - 55.0).abs() < 1e-4, "no ratio: expected Scope 55, got {scope}");
+
+    query(&mut app, "SetFOVRatio 90 0.5");
+    let (fov, scope) = sight(&mut app);
+    assert!((fov - 62.5).abs() < 1e-4, "ratio 0.5 at FOV 90: expected 62.5, got {fov}");
+    assert!((scope - 62.5).abs() < 1e-4, "ratio 0.5 at FOV 90: expected Scope 62.5, got {scope}");
+}

@@ -1,0 +1,19 @@
+[[scenario]]
+name = "hv-paladins-dressed"
+source = "issue #8724 (player report R-9PYHEK3G: Hidden Valley's Paladins walk the bunker in their underwear, armed; docs/spec-notes/trigger-occupancy.md): two Paladins of HiddenValley01 are put at their sleep marker during their sleep package (15:00 to 23:00), where the dormitory's trigger 0x000E297E takes their power armour 0x000EE68D off (HVPaladinLockersScript OnTriggerEnter, UnequipItem with the NoEquip flag); the player goes down to HiddenValley02, the clock is set to 23:30 (their package becomes the sandbox, away from the dormitory) and the player comes back. They are kept as inside the trigger while its cell is not loaded, so on the return it lets them out with its OnTriggerLeave, which dresses them; before, the pairs were dropped at the unload and both stayed undressed for good. #9127 (observer batch o46a: in the original a Paladin whose package ended while the cell was away was dressed still standing in the box): the second Paladin is moved back to the sleep marker while the player is downstairs, so it is in the box on the return; it still gets its Leave (dressed) and is then entered again; until #9127 it got neither and stayed undressed"
+areas = ["scripts", "actors", "ai"]
+paths = ["engine/nvf-play/src/script_trigger.rs", "crates/fnv-game/src/rewear.rs", "crates/fnv-game/src/functions/items.rs", "crates/fnv-sim/src/world.rs", "engine/nvforever/src/outfits.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "8:000E2975.moveto 000E298B;9:000E2979.moveto 000E298B;14:000E2975.inv;15:000E2979.inv;16:coc HiddenValley02;22:set gamehour to 23.5;25:000E2979.moveto 000E298B;28:coc HiddenValley01;40:000E2975.inv;41:000E2979.inv;42:close;58:000E2975.inv;59:000E2979.inv;60:close" }
+args = ["--cell", "HiddenValley01", "--play", "--hour", "17", "--no-voice"]
+run_seconds = 66
+expect = [
+  { re = 'script: \S+ entered trigger 0x000E297E', min = 2, label = "both Paladins enter the dormitory's trigger" },
+  { re = 'console:\s+1 x 0x000EE68D ArmorPowerBrotherhoodOfSteelT51B "[^"]*" condition', count = 2, label = "in the dormitory on the sleep package both carry the power armour unworn (the script took it off), and never after" },
+  { re = 'script: \S+ kept inside trigger 0x000E297E while its cell is not loaded', min = 2, label = "they stay inside the trigger when its cell unloads" },
+  { re = 'script: 0x000E2975 left trigger 0x000E297E', after = 'console: Travelling to HiddenValley01', label = "back on the floor the trigger lets the first one out" },
+  { re = 'script: 0x000E2979 left trigger 0x000E297E', after = 'console: Travelling to HiddenValley01', label = "and the second" },
+  { re = 'script: 0x000E2979 left trigger 0x000E297E: its cell is loaded again', after = 'console: Travelling to HiddenValley01', label = "the second, moved back into the box while away, is let out all the same when the cell loads (#9127)" },
+  { re = 'script: 0x000E2979 entered trigger 0x000E297E', after = 'script: 0x000E2979 left trigger 0x000E297E: its cell is loaded again', label = "and, still in the box, entered again after its Leave (#9127)" },
+  { re = 'console:\s+1 x 0x000EE68D ArmorPowerBrotherhoodOfSteelT51B "[^"]*" \(equipped\)', after = 'console: Travelling to HiddenValley01', count = 4, label = "both wear the power armour again, 12 s and 30 s after the return" },
+  { re = 'outfit: actor 000E297[59]: armour nothing taken off, 0x000EE68D put on', after = 'console: Travelling to HiddenValley01', min = 1, label = "and are drawn in it" },
+]

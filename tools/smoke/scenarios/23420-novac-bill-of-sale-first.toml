@@ -1,0 +1,18 @@
+[[scenario]]
+name = "novac-bill-of-sale-first"
+source = "#9780 (player report: with the bill of sale in hand, no option to lead the culprit in front of the dinosaur): the report's order in the game, Boone walking to his nest himself. The conditions, by day too: mq-boone-bill-of-sale-first"
+note = "Novac at 22:00, base game only, god mode. The bill of sale (NOTE 0x000B83CC) comes from the console at 2 s. Jeannie May is asked at 6 s, before Boone's request: the topic is not among her choices, so the aid says goodbye. Boone starts in his room and reaches his nest by himself (about 42 s, #5175), whose trigger sets bInNest; he is spoken to at 80 s and asks for help (INFO 0x000964F7). Jeannie May then goes outside when asked (INFO 0x0008E1D1)"
+areas = ["quests", "dialogue", "ai"]
+paths = ["crates/fnv-game/src/dialogue.rs", "engine/nvf-play/src/dialogue.rs", "crates/fnv-game/walkthrough/boone-bill-of-sale-first.actions.json"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "2:player.additem 000B83CC 1;2.5:close", NVF_PLAY_TEST_TALK_DELAY = "0.5", NVF_PLAY_TEST_TALK = "6:JeannieMayCrawfordREF=SnipersRevengeComeOutside;80:CraigBooneREF=CraigBooneSniperNest|CraigBooneDoesntAffectMe|CraigBooneWantSomethingFromMe|CraigBooneWantMeToDo|CraigBooneTrackDownWife|CraigBooneWhatIfIFindThisPerson|CraigBooneSeeWhatICanDo;88:JeannieMayCrawfordREF=SnipersRevengeComeOutside" }
+args = ["--play", "--plugins", "FalloutNV.esm", "--world", "WastelandNV", "--pos=26560,-33488,7200", "--hour", "22", "--no-voice", "--no-messages"]
+run_seconds = 180
+order = [[
+  { text = "notes: VFreeformNovacBillOfSale 0x000B83CC filed with the player's notes", label = "the bill of sale is found first" },
+  { re = 'choice \d+ made: .*\[GOODBYE\], JeannieMayCrawfordREF answers', label = "before Boone's request she is not offered the way outside" },
+  { re = 'CraigBooneREF says .*0x000964F7', label = "Boone, in his nest, asks for help" },
+  { re = 'JeannieMayCrawfordREF says .*0x0008E1D1', label = "then she can be asked outside, and goes" },
+]]
+expect = [
+  { re = 'choice \d+ made: .*\[SnipersRevengeComeOutside\], JeannieMayCrawfordREF', count = 1, label = "the topic is offered once: after his request" },
+]

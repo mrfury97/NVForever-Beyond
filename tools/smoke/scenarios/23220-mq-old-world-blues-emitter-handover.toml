@@ -1,0 +1,20 @@
+[[scenario]]
+name = "mq-old-world-blues-emitter-handover"
+kind = "tool"
+source = "issue #8178 (player report R-7Z7TEHEQ): the Think Tank never handed over the Sonic Emitter, so X-8's Advanced test could not be started. The only line of OldWorldBlues.esm that gives the emitter is the last of a 15-line chain (INFO 0101540B) behind a scene whose opening line 010153F9 (Say Once) the Think Tank's ten closing topics share ahead of their plain line 01013559; 010153F9 is also the follow-up of a line of another topic, and a chosen topic passed every follow-up line over while another line could be said, so every closing choice said 01013559; now only a topic's own lines that carry on a chain inside it are passed over (dialogue.md 3.4). The headless walkthrough crates/fnv-game/walkthrough/old-world-blues-emitter-handover.actions.json walks the first talk with no stand-in after the Think Tank is reached"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/old-world-blues-emitter-handover.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/data.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "OldWorldBlues.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/old-world-blues-emitter-handover.actions.json"]]
+expect = [
+  { json = "observations.?label=Klein: closing choice, the emitter scene.info", equals = "0x010153F9", label = "the closing choice says the Say Once scene line, not the plain line" },
+  { json = "observations.?label=Klein: the hand-over chain.info", equals = "0x010153FD", label = "the scene's first choice starts the hand-over chain" },
+  { json = "observations.?label=Sonic Emitter handed over.count", equals = 1, label = "the chain's last line gives the player the Sonic Emitter" },
+  { json = "observations.?label=small energy cells handed over.count", equals = 150, label = "and 150 small energy cells" },
+  { json = "observations.?label=Sonic Emitter Upgrade 10.stage", equals = 10, label = "asking about the force fields sets Sonic Emitter Upgrade 10" },
+  { json = "observations.?label=Klein: closing choice, the plain line.info", equals = "0x01013559", label = "once the scene is spent a closing choice says the plain line" },
+  { json = "observations.?label=Klein talks again after the scene.state", equals = "choosing", label = "Dr. Klein can be talked to again" },
+  { json = "observations.?label=final: one Sonic Emitter.count", equals = 1, label = "no second emitter is handed over" },
+  { json = "steps.*.error", count = 0, label = "no step fails" },
+  { json = "given_errors.*", count = 0, label = "no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the data behind each step is in docs/handoff/observer-checks/8178-think-tank-emitter.md"

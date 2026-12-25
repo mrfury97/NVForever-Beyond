@@ -28,8 +28,16 @@ name: ci
 #   failure reached main that way (#3059). Clippy only, no build and no tests: it checks
 #   every Windows item at a fraction of a build's time. A second, `windows-play-tests`,
 #   builds nvf-play's library tests and runs only the ones that reach Windows-only code
-#   (#7904). The rest of the tests on Windows and all of macOS are still covered by the
+#   (#7904), on main and not on pull requests (#9646, at the job). The rest of the tests on Windows and all of macOS are still covered by the
 #   local checks in CLAUDE.md before each push.
+# - a draft pull request runs `changes` and `tools` only (#9641): the Rust jobs (about 165
+#   job-minutes a run) start when it is marked ready (`ready_for_review` below) and on every
+#   push after that. Contributors open a draft at the first commit, and each push to one
+#   built everything while runs waited hours for a runner (a green run's median was 248
+#   minutes on 2026-12-22, of which the jobs take about 45). `ci` passes on a draft with
+#   those jobs skipped; GitHub does not merge a draft, and marking it ready reports a new
+#   `ci` for the same commit. Actions tab > ci > Run workflow on the branch runs everything
+#   for a draft.
 on:
   push:
     branches: [main]
@@ -37,6 +45,12 @@ on:
     # patterns override earlier ones).
     paths: ["**", "!docs/**", "!**/*.md", "tools/**/*.md", "crates/fnv-codemod/assets/SCRIPT-HOST-NOTICES.md"]
   pull_request:
+    # The default three, and the moment a draft is marked ready (#9641, header).
+    types: [opened, synchronize, reopened, ready_for_review]
+  # A merge queue's run, on the batch it is about to merge (#9647): nothing sends this
+  # event until the repository has a queue, which needs an organisation as its owner.
+  # Such a run builds everything, `windows-play-tests` included.
+  merge_group:
   workflow_dispatch:
 
 # Pull requests from forks get a read-only token; keep pushes the same.
@@ -59,6 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.changes.outputs.code }}
+      build: ${{ steps.changes.outputs.build }}
       wasm: ${{ steps.changes.outputs.wasm }}
     steps:
       - uses: actions/checkout@v7
@@ -70,6 +85,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = pull_request ]; then
@@ -84,22 +100,35 @@ jobs:
           else
             wasm=true
           fi
+          # A draft builds nothing (#9641, header): `build` is `code` for any other run.
+          draft=false
+          if [ "$EVENT_NAME" = pull_request ] && [ "$DRAFT" = true ]; then
+            echo "Draft pull request: the Rust jobs run when it is marked ready."
+            draft=true
+            wasm=false
+          fi
           echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
           if [ "$EVENT_NAME" != pull_request ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "code=true" >> "$GITHUB_OUTPUT"; echo "build=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
           # Code: anything but docs/ and *.md, and any *.md under tools/ (a tool's input).
           if grep -qvE '^docs/|\.md$' <<< "$changed" || grep -qE '^tools/.*\.md$' <<< "$changed"; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
+            code=true
           else
             echo "Docs-only pull request: skipping the build (the Python self-tests still run)."
-            echo "code=false" >> "$GITHUB_OUTPUT"
+            code=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" = true ] && [ "$draft" = false ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
           fi
 
   core:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -109,6 +138,10 @@ jobs:
           targets: wasm32-wasip2
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # Only main saves (#8815): a pull request's cache is readable by no other pull request
+          # and evicts main's from the repo's 10 GB; pull requests restore main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Core tests
         run: cargo test --workspace --release --locked
       # The Rust SDK template end to end (#7222 nit 5): build the checked-in
@@ -146,7 +179,7 @@ jobs:
 
   engine:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -168,6 +201,9 @@ jobs:
           # The Bevy side (viewer and game) is its own workspace
           # (docs/adr/0002-engine-workspace-and-world-rendering.md).
           workspaces: engine -> target
+          # Only main saves (#8815): a pull request's cache is readable by no other pull request
+          # and evicts main's from the repo's 10 GB; pull requests restore main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux system libraries for Bevy
         run: bash .github/scripts/linux-libs.sh
       # On 2026-12-02, 9 of about 125 runs of this job lost their hosted runner at 57-65
@@ -203,6 +239,11 @@ jobs:
         working-directory: engine
         shell: nice -n 10 bash -e {0}
         timeout-minutes: 55
+      # The vendored gilrs crate's unit tests (#8773): a patched dependency, not a workspace
+      # member, so the step above leaves it out. It reuses that build; seconds.
+      - name: Vendored gilrs tests
+        run: cargo test --release --locked -p gilrs --lib
+        working-directory: engine
       # Cargo's timing report (which unit compiled when, on how many cores): the build is
       # most of this step, so a slow run can be traced to the crate that grew (#6725).
       - name: Build timings
@@ -223,7 +264,7 @@ jobs:
   # cache is this job's own, as its build differs (no integration tests, no other crate's).
   engine-game-tests:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -237,6 +278,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: engine -> target
+          # Only main saves (#8815): a pull request's cache is readable by no other pull request
+          # and evicts main's from the repo's 10 GB; pull requests restore main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux system libraries for Bevy
         run: bash .github/scripts/linux-libs.sh
       # At the engine job's priority and limit, for the same reasons (its comments above).
@@ -264,7 +308,7 @@ jobs:
   # command names features.
   engine-play-tests:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -278,6 +322,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: engine -> target
+          # Only main saves (#8815): a pull request's cache is readable by no other pull request
+          # and evicts main's from the repo's 10 GB; pull requests restore main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux system libraries for Bevy
         run: bash .github/scripts/linux-libs.sh
       # At the engine job's priority and limit, for the same reasons (its comments above).
@@ -304,7 +351,7 @@ jobs:
   # checks, so its target dir is small and it needs no freed disk.
   engine-clippy:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -315,6 +362,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: engine -> target
+          # Only main saves (#8815): a pull request's cache is readable by no other pull request
+          # and evicts main's from the repo's 10 GB; pull requests restore main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux system libraries for Bevy
         run: bash .github/scripts/linux-libs.sh
       - name: Engine clippy
@@ -327,7 +377,7 @@ jobs:
   # toolchain.
   windows-clippy:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.build == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -340,6 +390,9 @@ jobs:
           workspaces: |
             . -> target
             engine -> target
+          # Only main saves (#8815): a pull request's cache is readable by no other pull request
+          # and evicts main's from the repo's 10 GB; pull requests restore main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Core clippy (Windows)
         run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
       - name: Engine clippy (Windows)
@@ -355,9 +408,14 @@ jobs:
   # command as engine-play-tests with test names after `--`, so the build is the one
   # cost (it is most of the Linux job too); the rest of the suite is platform-neutral
   # and runs on Linux.
+  # Not on pull requests (#9646): the build is 38 of the job's 39 minutes, a quarter of a
+  # run's job-minutes and its critical path, for about a dozen test groups. It runs on a
+  # push to main, on a run by hand and on a merge queue's run (`merge_group`), so a
+  # failure turns main's `ci` red and main-red.yml names the merges; `windows-clippy`
+  # still compiles every Windows item on every pull request.
   windows-play-tests:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.build == 'true' && github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -367,6 +425,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: engine -> target
+          # Only main saves (#8815): a pull request's cache is readable by no other pull request
+          # and evicts main's from the repo's 10 GB; pull requests restore main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Play library tests (Windows-only paths)
         run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import codemods::m3b_tests::codemod_ui_xml stewie_profile_controls
         working-directory: engine
@@ -378,6 +439,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The merge's first parent is the base: the smoke self-tests count the source files
+          # the pull request adds from it (NVF_SMOKE_BASE below, #7978).
+          fetch-depth: 2
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
@@ -407,6 +472,10 @@ jobs:
       - name: Capture-tool self-tests
         run: python -m unittest discover -s tools/capture/tests -v
       - name: Smoke-runner self-tests
+        env:
+          # A pull request: its new source files need a scenario (test_fallback). A push has
+          # no base here (one commit, no origin/main), so that one test is skipped and says so.
+          NVF_SMOKE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: python -m unittest discover -s tools/smoke/tests -v
       - name: Stress-tool self-tests
         run: python -m unittest discover -s tools/stress/tests -v
@@ -464,7 +533,7 @@ jobs:
           retention-days: 14
 
   # The one required status check: passes when every mandatory job above passed or was skipped
-  # (a docs-only pull request skips core, engine and the Windows lint), fails when any failed or was
+  # (a docs-only pull request and a draft skip core, engine and the Windows jobs), fails when any failed or was
   # cancelled. The optional codemod-wasm byte check is deliberately not included.
   ci:
     needs: [changes, core, engine, engine-game-tests, engine-play-tests, engine-clippy, windows-clippy, windows-play-tests, tools]

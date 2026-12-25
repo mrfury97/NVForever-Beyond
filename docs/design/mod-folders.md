@@ -98,8 +98,9 @@ mod rows and in the folders it passes as `--mod-layer` [design: `not_a_mod_folde
   and files beside the game program: `crates/fnv-game/src/mod_files.rs`);
 - an MO2 separator's folder, `<name>_separator`: a line of the list, not a mod.
 
-A line in `mod-order.txt` naming one of them is left out of the list, and the launcher's log
-(`logs/mods.log`) says so. The plugin scan's own list (`skip_plugin_dir`) and the file
+A line in `mod-order.txt` naming one of them is left out of the list, and, when a folder of
+that name is in the mods folder (matched ignoring case), the launcher's log
+(`logs/mods.log`) says so once. The plugin scan's own list (`skip_plugin_dir`) and the file
 system's are not changed by this, nor is `mod_folder_layers`, the engine's own list when
 it starts without `--mod-layer` (a change to what the engine reads, left for later). A mod
 cannot be renamed to one of these names.
@@ -156,7 +157,7 @@ into the profile; a save is only ever written to NVForever's own folder.
   Files are matched without case and read as lossy UTF-8 (the game's INIs are in the system
   code page). No file, or a profile with neither, means no INI text.
 - **What the text is used for.** The extender's INI functions read it: `GetNumericINISetting`,
-  `GetStringIniSetting` and the setters (`fnv_game::nvse_settings`) see the profile's values
+  `GetStringIniSetting` and the setters (`fnv_extender::nvse_settings`) see the profile's values
   under `--mo2`, where before they had none. The engine's own settings are *not* taken from
   it: its controls, LOD and graphics defaults stay its own (`bindings.rs`, `lod.rs`), and
   `NVForever.ini` keeps its place — merging MO2's INIs into NVForever's own settings is a

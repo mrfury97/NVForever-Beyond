@@ -60,6 +60,13 @@ home's `NVForever.ini`). Settings, saves, logs and crash reports go to
 Run `nvf-viewer` through its launcher (or pass `--esm-schema` and `--nif-schema`): its
 built-in schema defaults point at the build machine's checkout.
 
+## Options that are off by default
+
+Some of NVForever's own features are off until you turn them on. **Seamless doors** (no loading screen through doors) is one of them: turn it
+on in Settings → NVF Features → World Interaction → Seamless Doors. Fast travel, loading a
+save and co-op sessions keep their loading screens either way. The other rows of the NVF
+Features tab are listed in `docs/settings-reference.md` in the repository.
+
 ## Reports
 
 The first start asks once whether NVForever may send a report after each session (the

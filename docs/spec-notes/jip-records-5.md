@@ -1,7 +1,7 @@
 # JIP LN NVSE, batch 5 (2026-10-31, #1006)
 
 Body-part data, land textures, texture sets' decal data and flags, and worldspaces' water,
-in `crates/fnv-game/src/nvse_jip5.rs`. Sources: the GECK wiki export [documented: the page
+in `crates/fnv-extender/src/nvse_jip5.rs`. Sources: the GECK wiki export [documented: the page
 named]; the probe set `jip5` (`tools/capture/jip_probes.py`, run in the original from the
 owner's save; lab `L5.ext.jip5`) [observed]: 99 of 100 rows match. Setters change the
 record for the session, read by the getters. SetBodyPartFlag, SetBodyPartTraitNumeric,

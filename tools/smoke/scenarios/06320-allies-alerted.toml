@@ -8,7 +8,14 @@ env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIP
 args = ["--cell", "Goodsprings", "--pos=-43200,72000,7000", "--play", "--hour", "12", "--no-voice"]
 run_seconds = 120
 expect = [
-  { re = 'combat group: (LvlNCR|NCRTrooper).* alarms (LvlNCR|NCRTrooper).* about ', min = 2, label = "NCR troopers alarm their comrades" },
+  { re = 'combat group: (LvlNCR|NCRTrooper).* alarms NCRTrooperSentryCM 0x\S+ about ', label = "an NCR trooper alarms a sentry, whose package observes combat" },
+  { re = 'alert: \S*NCRTrooper\S* [0-9A-F]{8} Normal → Alert: saw an ally fight ', min = 3, label = "at least three of the six troopers come in through a comrade" },
   { re = 'combat group: (FiendCookCookRef|LvlFiend).* alarms LvlFiend.* about ', label = "a Fiend alarms the camp" },
 ]
-forbid = [{ re = 'combat group: (LvlNCR|NCRTrooper)\S* 0x\S+ alarms (FiendCookCookRef|LvlFiend)', label = "an NCR trooper alarms a Fiend" }]
+# LvlNCRTrooperGun and LvlNCRTrooper are on DefaultFollowLinkedClose, which skips Fallout
+# behaviour without Observe Combat: since 2026-11-10 (#1977) they take no alarm and join
+# once they see a comrade fight, so of the six only the two sentries can be alarmed (#8204).
+forbid = [
+  { re = 'combat group: (LvlNCR|NCRTrooper).* alarms LvlNCRTrooper(Gun)? 0x', label = "one whose package does not observe combat is alarmed" },
+  { re = 'combat group: (LvlNCR|NCRTrooper)\S* 0x\S+ alarms (FiendCookCookRef|LvlFiend)', label = "an NCR trooper alarms a Fiend" },
+]

@@ -41,7 +41,7 @@ fn fixture() -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(
+    fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, SimConfig::default()),
         GameConfig {
@@ -88,7 +88,7 @@ fn get_pipboy_mode_tracks_pipboy_pages_overlays_other_menus_and_restore() {
     let snap: GameSnapshot =
         serde_json::from_slice(&serde_json::to_vec(&g.snapshot()).unwrap()).unwrap();
     let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let mut restored = Game::restore(&f.data, world, g.cfg, &snap).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, g.cfg, &snap).unwrap();
     assert_eq!(mode(&mut restored), 3.0);
 
     // Closing the Pip-Boy returns to 0 (Closed).

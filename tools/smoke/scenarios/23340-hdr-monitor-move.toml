@@ -1,0 +1,18 @@
+[[scenario]]
+name = "hdr-monitor-move"
+source = "#9326, docs/design/hdr-output.md Another screen: with HDR on, the window's surface stops offering Rgba16Float mid-run, as when the window moves to a screen with no HDR (the test aid NVF_PLAY_TEST_SDR_SURFACE=12:1,20:0), and offers it again later: the surface goes back to its SDR format, then to scRGB, and the game keeps running with no rendering error"
+note = "Opt-in: runs only with NVF_SMOKE_HDR set (any value) on a machine whose screen has HDR on, since the surface must offer fp16 scRGB at the start; elsewhere the unit tests in engine/nvforever/src/hdr.rs cover the choice of format. Written without a run of the game (no game data in that session): the first run checks the times"
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/hdr.rs", "engine/vendor/bevy_render/src/view/window/**"]
+requires = ["NVF_SMOKE_HDR"]
+env = { NVF_HDR = "1", NVF_PLAY_TEST_SDR_SURFACE = "12:1,20:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 30
+expect = [
+  "hdr: window surface Rgba16Float (scRGB)",
+  "hdr: this surface offers no Rgba16Float; staying SDR",
+  { re = 'hdr: window surface now \w+ in colour space Auto \(SDR\)', label = "the surface goes back to its SDR format" },
+  { re = 'hdr: HDR asked for, but (this screen|an X11 window) offers no HDR', label = "the corner text says the screen offers no HDR" },
+  { re = 'hdr: window surface now Rgba16Float in colour space ExtendedSrgbLinear \(scRGB\)', label = "HDR comes back" },
+]
+forbid = ["Caught rendering error", "Couldn't get swap chain texture after configuring", "GPU validation error"]

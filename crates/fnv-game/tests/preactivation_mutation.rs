@@ -99,7 +99,7 @@ fn count(g: &mut Game, key: &str) -> f64 {
     n
 }
 fn setup<'a>(f: &'a Fixture, base: &str, clear: bool) -> (Game<'a>, FormId) {
-    let mut g = Game::new(
+    let mut g = fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, Default::default()),
         GameConfig {

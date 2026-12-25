@@ -155,9 +155,12 @@ fn sync(
 ) {
     let fx = &mut *fx;
     let fires = &mut gf.fires;
-    // The weather's wind: game (x, y) is Bevy (x, -z) (`crate::tree::wind_vector`).
+    // The weather's wind: game (x, y) is Bevy (x, -z). The game's weather fade
+    // (`crate::tree::game_wind_vector`), not the drawn one: the wind steers the spread, and so what
+    // burns and who is hurt, which no graphics setting may change [design, #5492: a graphics
+    // setting does not change what scripts see, the maintainer's decision of 15 Dec 2026].
     if let Some(sky) = sky.as_deref() {
-        let w = crate::tree::wind_vector(sky);
+        let w = crate::tree::game_wind_vector(sky);
         fires.wind = [w.x * w.w, -w.z * w.w];
     }
     // Cells no longer loaded (nor being spawned): forgotten, so they grow back.

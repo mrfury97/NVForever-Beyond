@@ -455,7 +455,9 @@ impl Gen<'_> {
         let u = self.table.unnumbered.get(&name.to_ascii_lowercase())?;
         // `Call udf [up to 15 arguments]` [documented: Call; User Defined Function]; the
         // catalogue's rows for it come from example pages.
-        let named = u.params.iter().filter(|p| !p.name.is_empty()).count();
+        // Every parameter counts, named or not: the catalogue leaves a name out where the
+        // page shows none (SetNoGunWobble's `0/1`), and that argument was dropped (#9158).
+        let count = u.params.len();
         let params = if u.name.eq_ignore_ascii_case("call") {
             Some(16)
         // A format string takes up to 20 values [documented: String Formatting]; the
@@ -481,7 +483,7 @@ impl Gen<'_> {
             // two filters and a `"priority"::n` pair, five arguments, with compiled bytes
             // holding all five, #2275].
             let repeats: usize = u.params.iter().filter_map(|p| p.wiki_type.as_deref().and_then(up_to).or_else(|| up_to(&p.name))).map(|n| n.saturating_sub(1)).sum();
-            Some(named + repeats)
+            Some(count + repeats)
         };
         Some(XFn { func: FuncId::Name(u.name.clone()), params, opcode: None, aware: u.aware })
     }

@@ -1,7 +1,7 @@
 # JohnnyGuitar NVSE, batch 4 (2026-11-01, #1007)
 
 Idle markers' animations and traits, regions' weather lists, race flags and faction
-members, in `crates/fnv-game/src/nvse_jg4.rs`. Sources: the GECK wiki export
+members, in `crates/fnv-extender/src/nvse_jg4.rs`. Sources: the GECK wiki export
 [documented: the page named]; the record layouts from `schemas/fnv` (xEdit
 wbDefinitionsFNV.pas). Probed in the game as set jg4 (`tools/capture/jip_probes.py`, lab
 scenario `L5.ext.jg4`; JohnnyGuitar with xNVSE 6.4.9, 2026-11-08); "jg4 row" below names

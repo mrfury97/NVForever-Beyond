@@ -1,5 +1,6 @@
 //! Keyboard ownership for the tiled Items page (native-menu-search.md).
 
+use fnv_extender::traits::*;
 use super::{
     ActiveMenu, HotkeyHold, InventoryTiles, Mode, Page, PipBoy, PipItemMod, PipRepair, ScriptState,
     TileMenus,

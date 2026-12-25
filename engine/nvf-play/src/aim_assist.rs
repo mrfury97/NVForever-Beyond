@@ -435,7 +435,7 @@ fn assist(
                 .filter(|c| {
                     let (r, g) = (FormId(c.form_id), &mut rt.game);
                     let fighting = g.awareness.get(r).and_then(|x| x.combat_target()).is_some_and(|(t, _)| t == FormId::PLAYER_REF);
-                    !g.is_dead(r) && (fighting || g.would_attack(r, FormId::PLAYER_REF))
+                    !g.is_dead(r) && (fighting || g.would_attack_player_in_view(r))
                 })
                 .copied()
                 .collect()

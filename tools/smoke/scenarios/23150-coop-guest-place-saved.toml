@@ -1,0 +1,19 @@
+[[scenario]]
+name = "coop-guest-place-saved"
+source = "[design, #5942] docs/design/coop-shared-progress.md section 5.1: with a guest's shared progression on, the host's save keeps where the guest's character was (a worldspace or an interior cell, the feet, the heading) by its character ID, and the same character joining a session started from that save spawns there instead of beside the host. The place is the one the host sees on the guest's own connection; the guest sends none"
+note = "Hosts a lobby in Doc Mitchell's house with the matchmaking service in the game (NVF_COOP_SIGNAL=local). The test guest (no window) joins as a character that shares quest progress and stands 800 units from the host: the host has no place for it and says so, then follows it. The host saves and loads that save; the load restarts the run with the lobby, the same character joins again and the host answers with the place it saved (the guest's log line shows it), instead of putting it beside the host"
+areas = ["coop", "save"]
+paths = ["engine/nvforever/src/coop/places.rs", "engine/nvforever/src/coop/rejoin.rs", "engine/nvforever/src/coop/progress.rs", "engine/nvforever/src/coop/test_service.rs", "engine/nvf-coop/src/progress.rs", "crates/fnv-game/src/coop_joint.rs"]
+env = { NVFOREVER_HOME = "coop-place-home", NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27998", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_GUEST = "PlaceGuest", NVF_COOP_TEST_GUEST_CHARACTER = "00000000C0FFEE01", NVF_COOP_PUBLIC = "1", NVF_COOP_TITLE = "Place lobby", NVF_COOP_PASSWORD = "smoke", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit,19:admit,22:admit,25:admit,28:admit", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "40:save coop-place" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+run_seconds = 70
+expect = [
+  { re = 'co-op test guest: PlaceGuest welcomed as player 2', label = "the guest joins as player 2" },
+  { re = 'co-op: place: player 2 \(character 00000000c0ffee01\) is new to this save: beside the host', label = "the host has no place for a character new to its save" },
+  { re = 'save: wrote .*coop-place\.nvfsave', label = "the host's save is written with the guest's place in it" },
+]
+forbid = [
+  { text = "panicked", label = "no panic" },
+  { text = "co-op test guest: PlaceGuest failed to join", label = "the guest is not refused" },
+  { re = 'was saved where this load order has no such place', label = "the saved place exists in the load order" },
+]

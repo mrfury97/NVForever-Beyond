@@ -192,7 +192,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig::default())
+    fnv_extender::new_game(&f.data, world, GameConfig::default())
 }
 
 fn destroyed(g: &Game, r: u32) -> bool {
@@ -320,7 +320,7 @@ fn a_restored_new_save_runs_no_template_on_load_again() {
     let s = g.snapshot();
     assert!(s.template_onloads_run);
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    let mut back = Game::restore(&f.data, world, GameConfig::default(), &s).unwrap();
+    let mut back = fnv_extender::restore(&f.data, world, GameConfig::default(), &s).unwrap();
     assert!(back.restored_onload.is_empty());
     back.frames(1);
     assert!(!back.is_dead(FormId(SPAWN_REF)), "no second OnLoad");
@@ -336,13 +336,13 @@ fn a_queue_saved_before_its_frame_runs_after_the_next_load() {
     g.extra.remove(&FormId(SPAWN_REF));
     let s = older_save(&g);
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    let back = Game::restore(&f.data, world, GameConfig::default(), &s).unwrap();
+    let back = fnv_extender::restore(&f.data, world, GameConfig::default(), &s).unwrap();
     assert!(back.restored_onload.contains(&FormId(SPAWN_REF)));
     // Saved again at once, by this build.
     let s = back.snapshot();
     assert!(s.template_onloads_run);
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    let mut again = Game::restore(&f.data, world, GameConfig::default(), &s).unwrap();
+    let mut again = fnv_extender::restore(&f.data, world, GameConfig::default(), &s).unwrap();
     assert!(again.restored_onload.contains(&FormId(SPAWN_REF)));
     again.frames(1);
     assert!(again.is_dead(FormId(SPAWN_REF)), "its OnLoad killed it");
@@ -361,7 +361,7 @@ fn a_restored_live_placeholder_is_killed_at_the_first_frame() {
     assert!(!g.is_dead(FormId(SPAWN_REF)));
     let s = older_save(&g);
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    let mut back = Game::restore(&f.data, world, GameConfig::default(), &s).unwrap();
+    let mut back = fnv_extender::restore(&f.data, world, GameConfig::default(), &s).unwrap();
     assert!(!back.is_dead(FormId(SPAWN_REF)), "nothing runs inside the restore");
     back.frames(1);
     assert!(back.is_dead(FormId(SPAWN_REF)), "its OnLoad killed it");
@@ -397,7 +397,7 @@ fn a_restored_live_placeholder_away_from_its_cell_is_killed() {
     g.set_actor_place(FormId(SPAWN_REF), Some(FormId(CELL_B)), [500.0, 0.0, 0.0], 0.0).unwrap();
     let s = older_save(&g);
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    let mut back = Game::restore(&f.data, world, GameConfig::default(), &s).unwrap();
+    let mut back = fnv_extender::restore(&f.data, world, GameConfig::default(), &s).unwrap();
     assert_eq!(back.cell_of(FormId(SPAWN_REF)), Some(FormId(CELL_B)));
     back.frames(1);
     assert!(back.is_dead(FormId(SPAWN_REF)), "its OnLoad killed it where it stood");
@@ -414,7 +414,7 @@ fn a_restored_placeholder_killed_before_its_turn_runs_no_on_load() {
     g.extra.remove(&FormId(SPAWN_REF));
     let s = older_save(&g);
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    let mut back = Game::restore(&f.data, world, GameConfig::default(), &s).unwrap();
+    let mut back = fnv_extender::restore(&f.data, world, GameConfig::default(), &s).unwrap();
     assert!(back.restored_onload.contains(&FormId(SPAWN_REF)));
     assert!(back.kill(FormId(SPAWN_REF), None));
     back.frames(1);

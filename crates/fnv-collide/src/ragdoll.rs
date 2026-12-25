@@ -81,11 +81,22 @@ pub enum JointKind {
     /// bhkHingeConstraint). `perp` is the direction in the hinge's plane the angle is
     /// measured from.
     Hinge { axis_a: [f32; 3], perp_a: [f32; 3], axis_b: [f32; 3], perp_b: [f32; 3], limits: Option<[f32; 2]> },
+    /// A prismatic (slider) joint along `sliding`, with `rotation` orthogonal to it
+    /// defining the locked orientation frame (bhkPrismaticConstraint). `min_distance` and
+    /// `max_distance` are in game units (stored Havok units in a [`TemplateConstraint`]).
+    Prismatic {
+        sliding_a: [f32; 3],
+        rotation_a: [f32; 3],
+        sliding_b: [f32; 3],
+        rotation_b: [f32; 3],
+        min_distance: f32,
+        max_distance: f32,
+    },
     /// A free ball joint (bhkBallAndSocketConstraint).
     Ball,
     /// The pivots stay `length` apart (bhkStiffSpringConstraint).
     Spring { length: f32 },
-    /// A constraint type that is read but not converted (prismatic); held as a ball joint.
+    /// A constraint type that is read but not converted; held as a ball joint.
     Other { constraint_type: i64 },
 }
 
@@ -149,8 +160,16 @@ pub fn unit(v: [f32; 3]) -> Option<[f32; 3]> {
 /// and `max_friction`.
 fn read_info(ty: i64, c: &Struct) -> Option<(JointKind, [f32; 3], [f32; 3], f32)> {
     let pivots = (v3(c, "pivot_a")?, v3(c, "pivot_b")?);
-    let friction = c.float("max_friction").unwrap_or(0.0);
+    let friction = c.float("max_friction").or_else(|| c.float("friction")).unwrap_or(0.0);
     let ax = |n: &str| v3(c, n).and_then(unit);
+    let perp = |s: [f32; 3], rot: &str, plane: &str| {
+        v3(c, rot)
+            .and_then(|v| {
+                let d = dot(v, s);
+                unit([v[0] - d * s[0], v[1] - d * s[1], v[2] - d * s[2]])
+            })
+            .or_else(|| v3(c, plane).and_then(|p| unit(cross(p, s))))
+    };
     let kind = match ty {
         0 => JointKind::Ball,
         1 | 2 => JointKind::Hinge {
@@ -160,6 +179,18 @@ fn read_info(ty: i64, c: &Struct) -> Option<(JointKind, [f32; 3], [f32; 3], f32)
             perp_b: ax("perp_axis_in_b1")?,
             limits: (ty == 2).then_some(()).and_then(|()| Some([c.float("min_angle")?, c.float("max_angle")?])),
         },
+        6 => {
+            let sliding_a = ax("sliding_a")?;
+            let sliding_b = ax("sliding_b")?;
+            JointKind::Prismatic {
+                sliding_a,
+                rotation_a: perp(sliding_a, "rotation_a", "plane_a")?,
+                sliding_b,
+                rotation_b: perp(sliding_b, "rotation_b", "plane_b")?,
+                min_distance: c.float("min_distance")?,
+                max_distance: c.float("max_distance")?,
+            }
+        }
         7 => JointKind::Ragdoll {
             twist_a: ax("twist_a")?,
             plane_a: ax("plane_a")?,
@@ -254,6 +285,17 @@ pub fn ragdoll(file: &NifFile, dec: &Decoded) -> Ragdoll {
             };
             let kind = match kind {
                 JointKind::Spring { length } => JointKind::Spring { length: length * scales[a] },
+                JointKind::Prismatic { sliding_a, rotation_a, sliding_b, rotation_b, min_distance, max_distance } => JointKind::Prismatic {
+                    sliding_a,
+                    rotation_a,
+                    sliding_b,
+                    rotation_b,
+                    // Body b's unit: the limits are offsets along b's sliding axis, the
+                    // frame the joint measures them in (fnv-phys `joint`) [hypothesis: the
+                    // unit of a body pair of unequal scales is not documented].
+                    min_distance: min_distance * scales[b],
+                    max_distance: max_distance * scales[b],
+                },
                 k => k,
             };
             out.joints.push(RagdollJoint {
@@ -423,6 +465,15 @@ impl Ragdoll {
                 let (ua, ub) = (self.bodies[i].unit, self.bodies[b].unit);
                 let kind = match c.kind {
                     JointKind::Spring { length } => JointKind::Spring { length: length * ua },
+                    JointKind::Prismatic { sliding_a, rotation_a, sliding_b, rotation_b, min_distance, max_distance } => JointKind::Prismatic {
+                        sliding_a,
+                        rotation_a,
+                        sliding_b,
+                        rotation_b,
+                        // Body b's unit, as in `ragdoll` [hypothesis].
+                        min_distance: min_distance * ub,
+                        max_distance: max_distance * ub,
+                    },
                     k => k,
                 };
                 let joint = |block| RagdollJoint {
@@ -600,5 +651,285 @@ mod tests {
         let mut lopsided = rows;
         lopsided[1] = 1.5;
         assert_eq!(stored_inertia(&lopsided, 7.0), None);
+    }
+
+    fn st(fields: Vec<(&str, Value)>) -> Struct {
+        Struct { fields: fields.into_iter().map(|(n, v)| (n.into(), v)).collect() }
+    }
+
+    fn v4(v: [f32; 3]) -> Value {
+        Value::Floats(vec![v[0], v[1], v[2], 0.0])
+    }
+
+    fn prismatic_struct(
+        a: ([f32; 3], [f32; 3], [f32; 3], [f32; 3]),
+        b: ([f32; 3], [f32; 3], [f32; 3], [f32; 3]),
+        limits: [f32; 2],
+        friction: f32,
+    ) -> Struct {
+        st(vec![
+            ("sliding_a", v4(a.0)),
+            ("rotation_a", v4(a.1)),
+            ("plane_a", v4(a.2)),
+            ("pivot_a", v4(a.3)),
+            ("sliding_b", v4(b.0)),
+            ("rotation_b", v4(b.1)),
+            ("plane_b", v4(b.2)),
+            ("pivot_b", v4(b.3)),
+            ("min_distance", Value::Float(limits[0])),
+            ("max_distance", Value::Float(limits[1])),
+            ("friction", Value::Float(friction)),
+        ])
+    }
+
+    #[test]
+    fn prismatic_read_info_decodes_axes_limits_and_friction() {
+        const Z: [f32; 3] = [0.0, 0.0, 1.0];
+        let c = prismatic_struct(
+            ([2.0, 0.0, 0.0], [1.0, 3.0, 0.0], Z, [0.5, -0.25, 0.0]),
+            (Z, X, Y, [0.0, 1.0, -0.5]),
+            [-0.4, 1.2],
+            18.5,
+        );
+        let (kind, pa, pb, friction) = read_info(6, &c).unwrap();
+        assert_eq!(pa, [0.5, -0.25, 0.0]);
+        assert_eq!(pb, [0.0, 1.0, -0.5]);
+        assert_eq!(friction, 18.5);
+        match kind {
+            JointKind::Prismatic { sliding_a, rotation_a, sliding_b, rotation_b, min_distance, max_distance } => {
+                assert_eq!(sliding_a, X);
+                assert!((rotation_a[0]).abs() < 1e-6 && (rotation_a[1] - 1.0).abs() < 1e-6 && (rotation_a[2]).abs() < 1e-6, "{rotation_a:?}");
+                assert_eq!(sliding_b, Z);
+                assert_eq!(rotation_b, X);
+                assert_eq!((min_distance, max_distance), (-0.4, 1.2));
+            }
+            other => panic!("expected Prismatic, got {other:?}"),
+        }
+        // `angles` and `within` leave prismatic joints at default / true.
+        let j = joint(kind);
+        assert_eq!(j.angles(&rot(0, 0.5), &Iso::IDENTITY), JointAngles::default());
+        assert!(j.within(&JointAngles::default(), 0.0));
+    }
+
+    #[test]
+    fn prismatic_read_info_falls_back_to_plane_cross_sliding_and_rejects_degenerate() {
+        const Z: [f32; 3] = [0.0, 0.0, 1.0];
+        // Zero rotation_a and collinear rotation_b both fall back to unit(plane × sliding),
+        // preserving right-handed (sliding, rotation, plane).
+        let c = prismatic_struct(
+            (X, [0.0, 0.0, 0.0], Z, [0.0; 3]),
+            (Z, [0.0, 0.0, -4.0], Y, [0.0; 3]),
+            [0.0, 0.0],
+            0.0,
+        );
+        let (kind, _, _, _) = read_info(6, &c).unwrap();
+        match kind {
+            JointKind::Prismatic { sliding_a, rotation_a, sliding_b, rotation_b, min_distance, max_distance } => {
+                assert_eq!((sliding_a, rotation_a), (X, Y));
+                assert_eq!((sliding_b, rotation_b), (Z, X));
+                assert_eq!((min_distance, max_distance), (0.0, 0.0));
+            }
+            other => panic!("expected Prismatic, got {other:?}"),
+        }
+        // Degenerate sliding axis fails cleanly.
+        let bad_sliding = prismatic_struct(([0.0; 3], Y, Z, [0.0; 3]), (Z, X, Y, [0.0; 3]), [0.0, 1.0], 0.0);
+        assert!(read_info(6, &bad_sliding).is_none());
+        let nan_sliding = prismatic_struct(([f32::NAN, 0.0, 0.0], Y, Z, [0.0; 3]), (Z, X, Y, [0.0; 3]), [0.0, 1.0], 0.0);
+        assert!(read_info(6, &nan_sliding).is_none());
+        // Degenerate rotation + plane (both zero or collinear with sliding) fails cleanly.
+        let bad_rot_plane = prismatic_struct((X, [0.0; 3], [2.0, 0.0, 0.0], [0.0; 3]), (Z, X, Y, [0.0; 3]), [0.0, 1.0], 0.0);
+        assert!(read_info(6, &bad_rot_plane).is_none());
+        let both_zero = prismatic_struct((X, Y, Z, [0.0; 3]), (Z, [0.0; 3], [0.0; 3], [0.0; 3]), [0.0, 1.0], 0.0);
+        assert!(read_info(6, &both_zero).is_none());
+    }
+
+    #[test]
+    fn prismatic_scales_limits_from_havok_to_game_units_in_ragdoll_and_template() {
+        use crate::shape::{CollisionObject, Motion, Shape};
+        use fnv_nif::file::RawBlock;
+        use fnv_nif::header::{Footer, Header, V20_2_0_7};
+
+        const Z: [f32; 3] = [0.0, 0.0, 1.0];
+        let id_mat = Value::Floats(Iso::IDENTITY.rotation.to_vec());
+        let node = |name: &str, scale: f32, co: i32, children: Vec<i32>| {
+            (
+                "NiNode",
+                st(vec![
+                    ("name", Value::Str { index: None, text: Some(name.into()) }),
+                    ("translation", Value::Floats(vec![0.0, 0.0, 0.0])),
+                    ("rotation", id_mat.clone()),
+                    ("scale", Value::Float(scale)),
+                    ("collision_object", Value::Ref(co)),
+                    ("children", Value::RefList(children)),
+                ]),
+            )
+        };
+        let co = |body: i32| ("bhkCollisionObject", st(vec![("body", Value::Ref(body))]));
+        let rb = |shape: i32, constraints: Vec<i32>| {
+            (
+                "bhkRigidBody",
+                st(vec![
+                    ("shape", Value::Ref(shape)),
+                    ("constraints", Value::RefList(constraints)),
+                    ("rigid_body_info", Value::Struct(st(vec![("mass", Value::Float(4.0))]))),
+                ]),
+            )
+        };
+        let sphere = ("bhkSphereShape", st(vec![("radius", Value::Float(1.0))]));
+        let con_block = |a: i32, b: i32, info: Struct| {
+            (
+                "bhkPrismaticConstraint",
+                st(vec![
+                    ("constraint_info", Value::Struct(st(vec![("entity_a", Value::Ref(a)), ("entity_b", Value::Ref(b))]))),
+                    ("constraint", Value::Struct(info)),
+                ]),
+            )
+        };
+        // Block 0: root (child 1 = body_a scaled 2.0, child 2 = body_b scaled 1.0)
+        // Block 3,4: co_a, rb_a (body index 0, scale = 7 * 2 = 14)
+        // Block 5,6: co_b, rb_b (body index 1, scale = 7 * 1 = 7)
+        // Block 7: sphere
+        // Block 8: non-zero prismatic; Block 9: 0..=0 prismatic
+        let list = vec![
+            node("Root", 1.0, -1, vec![1, 2]),
+            node("Upper", 2.0, 3, vec![]),
+            node("Base", 1.0, 5, vec![]),
+            co(4),
+            rb(7, vec![8, 9]),
+            co(6),
+            rb(7, vec![]),
+            sphere,
+            con_block(4, 6, prismatic_struct((Z, X, Y, [0.5, 0.0, 0.0]), (Z, X, Y, [0.0, 1.0, 0.0]), [-0.5, 1.25], 14.0)),
+            con_block(4, 6, prismatic_struct((Z, X, Y, [0.0; 3]), (Z, X, Y, [0.0; 3]), [0.0, 0.0], 0.0)),
+        ];
+        let raw: Vec<RawBlock> = list.iter().map(|(t, _)| RawBlock { type_name: (*t).to_string(), range: 0..0 }).collect();
+        let lineage: Vec<Vec<String>> = list
+            .iter()
+            .map(|(t, _)| if *t == "NiNode" { vec!["NiNode".into(), "NiAVObject".into()] } else { vec![(*t).into()] })
+            .collect();
+        let dec = Decoded { blocks: list.into_iter().map(|(_, s)| Ok(s)).collect(), lineage };
+        let file = NifFile {
+            header: Header {
+                header_string: Vec::new(),
+                version: V20_2_0_7,
+                endian: 1,
+                user_version: 11,
+                num_blocks: raw.len() as u32,
+                bs: None,
+                block_types: Vec::new(),
+                block_type_index: Vec::new(),
+                block_sizes: None,
+                max_string_length: None,
+                strings: None,
+                groups: Vec::new(),
+            },
+            blocks: raw,
+            footer: Footer { roots: vec![0] },
+            trailing: 0,
+            header_len: 0,
+            size_table_ignored: false,
+        };
+        let r = ragdoll(&file, &dec);
+        assert!(r.problems.is_empty(), "{:?}", r.problems);
+        assert_eq!(r.joints.len(), 2);
+        let j0 = &r.joints[0];
+        assert_eq!((j0.pivot_a, j0.pivot_b, j0.max_friction), ([7.0, 0.0, 0.0], [0.0, 7.0, 0.0], 14.0));
+        assert_eq!(
+            j0.kind,
+            JointKind::Prismatic {
+                sliding_a: Z,
+                rotation_a: X,
+                sliding_b: Z,
+                rotation_b: X,
+                min_distance: -3.5,
+                max_distance: 8.75,
+            }
+        );
+        assert_eq!(
+            r.joints[1].kind,
+            JointKind::Prismatic {
+                sliding_a: Z,
+                rotation_a: X,
+                sliding_b: Z,
+                rotation_b: X,
+                min_distance: 0.0,
+                max_distance: 0.0,
+            }
+        );
+
+        // Template application also scales min_distance and max_distance by body b's `unit`,
+        // leaving 0..=0 at 0..=0.
+        let mk_body = |name: &str, unit: f32| RagdollBody {
+            object: CollisionObject {
+                node: Some(name.into()),
+                node_block: 0,
+                node_transform: Iso::IDENTITY,
+                body_transform: Iso::IDENTITY,
+                motion: Motion::Keyframed,
+                layer: 8,
+                mass: 5.0,
+                friction: 0.3,
+                restitution: 0.0,
+                shape: Shape::Sphere { radius: 1.0 }.into(),
+                shell: 0.0,
+                material: None,
+                wind: false,
+            },
+            linear_damping: 0.1,
+            angular_damping: 0.05,
+            stored: Iso::IDENTITY,
+            unit,
+            inertia: None,
+        };
+        let mut target = Ragdoll {
+            bodies: vec![mk_body("PartA", 10.5), mk_body("PartB", 7.0)],
+            joints: vec![
+                RagdollJoint { block: 1, a: 0, b: 1, pivot_a: [0.0; 3], pivot_b: [0.0; 3], kind: JointKind::Ball, max_friction: 0.0, strength: None },
+                RagdollJoint { block: 2, a: 0, b: 1, pivot_a: [0.0; 3], pivot_b: [0.0; 3], kind: JointKind::Ball, max_friction: 0.0, strength: None },
+            ],
+            problems: Vec::new(),
+        };
+        let tmpl = RagdollTemplate {
+            bones: vec![TemplateBone {
+                name: "PartA".into(),
+                mass: 5.0,
+                restitution: 0.0,
+                friction: 0.3,
+                radius: 1.0,
+                material: None,
+                constraints: vec![
+                    TemplateConstraint {
+                        kind: JointKind::Prismatic { sliding_a: Z, rotation_a: X, sliding_b: Z, rotation_b: X, min_distance: -0.4, max_distance: 0.6 },
+                        pivot_a: [0.2, 0.0, 0.0],
+                        pivot_b: [0.0, 0.5, 0.0],
+                        max_friction: 9.0,
+                        strength: None,
+                        attached_to: None,
+                    },
+                    TemplateConstraint {
+                        kind: JointKind::Prismatic { sliding_a: Z, rotation_a: X, sliding_b: Z, rotation_b: X, min_distance: 0.0, max_distance: 0.0 },
+                        pivot_a: [0.0; 3],
+                        pivot_b: [0.0; 3],
+                        max_friction: 0.0,
+                        strength: None,
+                        attached_to: None,
+                    },
+                ],
+            }],
+            problems: Vec::new(),
+        };
+        let applied = target.apply_template(&tmpl);
+        assert_eq!((applied.bones, applied.joints_replaced, applied.joints_added), (1, 2, 0));
+        match target.joints[0].kind {
+            JointKind::Prismatic { min_distance, max_distance, .. } => {
+                assert!((min_distance - (-2.8)).abs() < 1e-5 && (max_distance - 4.2).abs() < 1e-5, "{min_distance}, {max_distance}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(target.joints[0].max_friction, 9.0);
+        match target.joints[1].kind {
+            JointKind::Prismatic { min_distance, max_distance, .. } => assert_eq!((min_distance, max_distance), (0.0, 0.0)),
+            other => panic!("{other:?}"),
+        }
     }
 }

@@ -462,6 +462,9 @@ struct GuestSide {
 struct InvSession {
     actor: FormId,
     last: BTreeMap<FormId, i32>,
+    /// The player's own items as the host knows them: as they were when the list came,
+    /// moved by each set sent. A move is only what the player's side mirrors (#8805).
+    mine: BTreeMap<FormId, i32>,
     /// The container menu was seen open.
     seen_open: bool,
     /// When the list came, and when moves were last sent.
@@ -519,6 +522,51 @@ fn sent_moves(last: &mut BTreeMap<FormId, i32>, moves: &[(u32, u16, bool)]) {
         *e += if take { -i32::from(n) } else { i32::from(n) };
         if *e == 0 {
             last.remove(&FormId(item));
+        }
+    }
+}
+
+/// The companion's picture as far as the player's own items account for it: `last` (what
+/// the host holds) with each item's change since then kept only as far as the player's
+/// count of that item moved the other way. A take counts as far as the player gained the
+/// item, a give as far as the player lost it. Any other change to the picture (the
+/// companion's worn items leaving it as the menu opened, #8805) is no move of the player's,
+/// so it is never sent and the picture goes back to the host's list.
+fn paired_picture(
+    last: &BTreeMap<FormId, i32>,
+    cur: &BTreeMap<FormId, i32>,
+    mine: &BTreeMap<FormId, i32>,
+    mine_now: &BTreeMap<FormId, i32>,
+) -> BTreeMap<FormId, i32> {
+    let get = |m: &BTreeMap<FormId, i32>, i: &FormId| m.get(i).copied().unwrap_or(0);
+    let mut out = last.clone();
+    for i in last.keys().chain(cur.keys()).collect::<BTreeSet<_>>() {
+        let d = get(cur, i) - get(last, i);
+        let p = get(mine_now, i) - get(mine, i);
+        // The companion's change and the player's must go opposite ways.
+        let kept = if d < 0 && p > 0 {
+            -(p.min(-d))
+        } else if d > 0 && p < 0 {
+            d.min(-p)
+        } else {
+            0
+        };
+        if kept != 0 {
+            *out.entry(*i).or_insert(0) += kept;
+        }
+    }
+    out.retain(|_, n| *n > 0);
+    out
+}
+
+/// The player's own items as the host knows them after a set went to it: a take gave the
+/// player the item, a give took it.
+fn sent_mine(mine: &mut BTreeMap<FormId, i32>, moves: &[(u32, u16, bool)]) {
+    for &(item, n, take) in moves {
+        let e = mine.entry(FormId(item)).or_insert(0);
+        *e += if take { i32::from(n) } else { -i32::from(n) };
+        if *e == 0 {
+            mine.remove(&FormId(item));
         }
     }
 }
@@ -1077,9 +1125,11 @@ fn guest(
                     };
                     with_world(rt, sim, |rt| rt.game.coop_inventory_show(actor, &shown, open));
                     if open {
+                        let mine = companion_items(&rt.game, FormId::PLAYER_REF);
                         st.inv = Some(InvSession {
                             actor,
                             last,
+                            mine,
                             seen_open: false,
                             at: now,
                             sent: now,
@@ -1094,6 +1144,12 @@ fn guest(
             // Moves the host did not do: the player's side goes back.
             Msg::InvRefused { actor, moves } => {
                 let took = moves.iter().any(|m| m.2);
+                if let Some(s) = st.inv.as_mut().filter(|s| s.actor.0 == actor) {
+                    // The player's side goes back, so the host's knowledge of it does too.
+                    let undone: Vec<(u32, u16, bool)> =
+                        moves.iter().map(|&(i, n, t)| (i, n, !t)).collect();
+                    sent_mine(&mut s.mine, &undone);
+                }
                 with_world(rt, sim, |rt| {
                     for (item, count, take) in moves {
                         let (item, n) = (FormId(item), i32::from(count));
@@ -1132,7 +1188,21 @@ fn guest(
         let mut done = false;
         if now - s.sent >= gap {
             let cur = companion_items(&rt.game, s.actor);
-            let (moves, more) = next_moves(&s.last, &cur);
+            let mine_now = companion_items(&rt.game, FormId::PLAYER_REF);
+            let paired = paired_picture(&s.last, &cur, &s.mine, &mine_now);
+            if paired != cur {
+                // A change the player's side does not mirror: back to what the host holds.
+                info!(
+                    "co-op companions: {}'s inventory changed without a move of the player's: shown as the host holds it",
+                    rt.game.data.name(s.actor)
+                );
+                let actor = s.actor;
+                with_world(rt, sim, |rt| {
+                    let list: Vec<(FormId, i32)> = paired.iter().map(|(i, n)| (*i, *n)).collect();
+                    rt.game.coop_inventory_show(actor, &list, false);
+                });
+            }
+            let (moves, more) = next_moves(&s.last, &paired);
             if !moves.is_empty() {
                 tables.send(
                     0,
@@ -1144,6 +1214,7 @@ fn guest(
                     .encode(),
                 );
                 sent_moves(&mut s.last, &moves);
+                sent_mine(&mut s.mine, &moves);
                 s.awaiting += 1;
             }
             s.backlog = more;
@@ -1207,6 +1278,39 @@ mod tests {
         // A list from the host that changed under it (the companion used an item) stands.
         let shown = with_unsent(&[(FormId(1), 4), (FormId(2), 3)], &last, &cur);
         assert_eq!(shown, vec![(FormId(1), 2), (FormId(2), 3), (FormId(9), 4)]);
+    }
+
+    #[test]
+    fn a_companion_item_leaving_the_picture_without_the_player_gaining_it_is_no_move() {
+        // The host's list: a worn weapon (1) and armour (2), and 6 of item 3.
+        let last = inv(&[(1, 1), (2, 1), (3, 6)]);
+        let mine = inv(&[(9, 4)]);
+        // The worn items leave the picture as the menu opens; the player gained nothing.
+        let cur = inv(&[(3, 6)]);
+        let paired = paired_picture(&last, &cur, &mine, &mine);
+        assert_eq!(paired, last, "the picture goes back to the host's list");
+        let (moves, more) = next_moves(&last, &paired);
+        assert!(moves.is_empty() && !more, "nothing is sent");
+    }
+
+    #[test]
+    fn a_take_or_a_give_the_player_mirrors_is_sent_as_far_as_it_is_mirrored() {
+        let last = inv(&[(3, 6)]);
+        let mine = inv(&[(9, 4)]);
+        // Taken: companion -6, player +6.
+        let paired = paired_picture(&last, &inv(&[]), &mine, &inv(&[(3, 6), (9, 4)]));
+        assert_eq!(next_moves(&last, &paired).0, vec![(3, 6, true)]);
+        // Given: companion +4 of item 9, player -4.
+        let paired = paired_picture(&last, &inv(&[(3, 6), (9, 4)]), &mine, &inv(&[]));
+        assert_eq!(next_moves(&last, &paired).0, vec![(9, 4, false)]);
+        // Companion -6 but the player gained only 2: a take of 2.
+        let paired = paired_picture(&last, &inv(&[]), &mine, &inv(&[(3, 2), (9, 4)]));
+        assert_eq!(paired, inv(&[(3, 4)]));
+        assert_eq!(next_moves(&last, &paired).0, vec![(3, 2, true)]);
+        // After a set went out, the player's side as the host knows it moves with it.
+        let mut known = mine.clone();
+        sent_mine(&mut known, &[(3, 2, true)]);
+        assert_eq!(known, inv(&[(3, 2), (9, 4)]));
     }
 
     #[test]

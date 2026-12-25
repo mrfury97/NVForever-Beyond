@@ -72,7 +72,7 @@ fn fixture() -> Fixture {
 /// A co-op host with two guests.
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.new_game();
     g.player_entered(Some(FormId(CELL)));
     g.coop_actors.insert(GUEST_A, "A".into());
@@ -186,6 +186,49 @@ fn a_host_kill_after_a_guests_damage_still_earns() {
     assert_eq!(g.take_coop_kill_credits()[0].xp, share_of(full));
 }
 
+/// The reported miss: a guest fights a target with the host, the fight outlasts the share
+/// window (the guest keeps its distance, the target is kited), and the kill comes after.
+/// The guest hit the target when the fight began, so it is in the fight until it ends.
+#[test]
+fn a_kill_after_the_window_shares_with_a_player_who_began_the_fight() {
+    let f = fixture();
+    let (full, _) = host_alone(&f);
+    let mut g = game(&f);
+    g.hit(TARGET_REF, 1.0, by(GUEST_B));
+    g.time += 0.5;
+    g.start_combat(TARGET_REF, FormId::PLAYER_REF);
+    assert!(g.awareness.get(TARGET_REF).is_some_and(|a| a.state.in_combat()), "the fixture's target fights the host");
+    g.time += SHARE_WINDOW * 6.0;
+    assert!(g.in_combat_with(GUEST_B, TARGET_REF), "still the same fight");
+    assert!(!g.in_combat_with(GUEST_A, TARGET_REF), "A never joined it");
+    let out = g.hit(TARGET_REF, 10_000.0, by(FormId::PLAYER_REF));
+    assert_eq!(out.xp, full);
+    let credits = g.take_coop_kill_credits();
+    assert_eq!(credits.len(), 1, "{credits:?}");
+    assert!(credits[0].player == GUEST_B && !credits[0].killer);
+    assert_eq!(credits[0].xp, share_of(full));
+}
+
+/// The same fight, the guest killing it: the host's share and the guest's whole XP both
+/// come, however long the fight lasted.
+#[test]
+fn a_guest_kill_after_a_long_fight_pays_the_guest_all_and_the_host_half() {
+    let f = fixture();
+    let (full, _) = host_alone(&f);
+    let mut g = game(&f);
+    g.hit(TARGET_REF, 1.0, by(FormId::PLAYER_REF));
+    g.time += 0.5;
+    g.start_combat(TARGET_REF, FormId::PLAYER_REF);
+    g.time += SHARE_WINDOW * 6.0;
+    let out = g.hit(TARGET_REF, 10_000.0, by(GUEST_A));
+    assert!(out.died);
+    assert_eq!(out.xp, share_of(full));
+    let credits = g.take_coop_kill_credits();
+    assert_eq!(credits.len(), 1);
+    assert!(credits[0].player == GUEST_A && credits[0].killer);
+    assert_eq!(credits[0].xp, full);
+}
+
 /// Many kills over a long session, across cell changes and a save and load: as host and
 /// as guest, every kill gives its killer all of its XP and each other player in combat
 /// its share (the player report: kill XP stopped after a while, discovery XP still came).
@@ -210,7 +253,7 @@ fn every_kill_over_a_long_session_pays_its_killer_and_the_others() {
             // A save and a load: the stand-ins are made again by the engine.
             let snap = host.snapshot();
             let world = World::new(&f.forms, &f.refs, SimConfig::default());
-            host = Game::restore(&f.data, world, GameConfig::default(), &snap).unwrap();
+            host = fnv_extender::restore(&f.data, world, GameConfig::default(), &snap).unwrap();
             host.coop_actors.insert(GUEST_A, "A".into());
             host.coop_actors.insert(GUEST_B, "B".into());
         }

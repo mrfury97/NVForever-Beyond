@@ -1,0 +1,20 @@
+# #8915: found by the first AI observer campaign run in both games (#8759). The original
+# puts the player at (2884, -3479, 769) after the same SetPos [observed 2026-12-18].
+[[scenario]]
+name = "script-short-player-move"
+source = "issue #8915: a script's move of the player to a spot a step away in the same place (within 32 units across, 64 up or down) puts the player there without a loading screen; it used to be taken for the spot the player stands on and dropped (engine/nvf-play/src/script.rs near_move)"
+note = "The player starts 12.8 units outside VFSVanGraffIntroTriggerREF (where coc FreesideSilverRush and the campaign's SetPos x leave them) and the console moves them in with player.SetPos y -3479: the trigger's OnTriggerEnter (SCPT 0x0012424A) starts the Silver Rush intro."
+areas = ["scripts", "physics"]
+paths = ["engine/nvf-play/src/script.rs"]
+env = { NVFOREVER_HOME = "script-short-player-move-home", NVF_PLAY_TEST_CONSOLE = "8:player.SetPos y -3479;9:close" }
+args = ["--cell", "FreesideSilverRush", "--pos=2884,-3491.8,780", "--heading", "45", "--play", "--no-voice", "--no-messages", "--npc-packages", "all"]
+run_seconds = 25
+expect = [
+  { re = 'script: the player is moved a step to \[2884\.0, -3479\.0, 76\d', label = "the short move puts the player there" },
+  { text = "script: player entered trigger VFSVanGraffIntroTriggerREF", count = 1, label = "the player is inside the intro trigger after it" },
+  { re = 'script: OnTriggerEnter of FalloutNV\.esm\|SCPT 0x0012424A ran', label = "the intro's trigger script runs" },
+]
+forbid = [
+  { text = "the player is moved to where they stand", label = "the move is not dropped" },
+]
+order = [["script: the player is moved a step to", "script: player entered trigger VFSVanGraffIntroTriggerREF"]]

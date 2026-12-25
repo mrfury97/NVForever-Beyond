@@ -1,0 +1,14 @@
+[[scenario]]
+name = "silver-rush-thug-startcombat-allies-join"
+source = "issue #9901 [observed: capture p55q, 2026-12-24, 2 runs, the player standing still]: a Silver Rush thug given StartCombat on a player who did nothing notices the player within 0.3 s, the first of the others joins at 0.4 s, all within about 1 s, and VMS29a goes to stage 200. The allies of an actor a script set on the player join once it has itself detected the player (Game::unprovoked_scripted_fight); the intro's customer, whose script gives him a package that ends his fight before that, draws nobody (silver-rush-intro-customer-flees)"
+note = "VFSVanGraffThug01REF 0x001183AC, ordered 8 s in, before the intro's own StartCombat (about 50 s in); god mode. Written without game data: the first run shows whether a thug sees him in time"
+areas = ["combat", "quests", "ai"]
+paths = ["crates/fnv-game/src/provocation.rs", "crates/fnv-game/src/combat_group.rs", "crates/fnv-game/src/awareness.rs", "engine/nvforever/src/provoked.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "8:001183AC.startcombat player;8.3:close" }
+args = ["--cell", "FreesideSilverRush", "--pos=2884,-3479,780", "--heading", "45", "--play", "--no-voice", "--no-messages", "--npc-packages", "all"]
+run_seconds = 25
+order = [[
+  { re = '(?i)console: StartCombat on ', label = "the order is given" },
+  { re = 'provocation: \S+ \S+ helps VFSVanGraffThug01|combat group: VFSVanGraffThug01.* alarms .* about the player', label = "an ally joins once he has detected the player" },
+  { re = 'script: VMS29a stage 200 set', label = "Jean-Baptiste's OnStartCombat fails Birds of a Feather, as in the original" },
+]]

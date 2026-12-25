@@ -54,7 +54,7 @@
     {"op": "wait_talk"},
     {"op": "wait_quest", "quest": "VMQ02", "field": "done.5", "value": true, "max_frames": 1200, "label": "milestone: VMQ02 5 (chip handed back, bunker task)"},
     {"op": "get_item_count", "of": "player", "item": "VPlatinumChip", "label": "player chip for the bunker"},
-    {"op": "note", "text": "The walks through the Fort are stand-ins, so the weather station guard's own disarming is not played: his 'Here you go.' (INFO 0x00156FAB) starts quest 0x00164762, whose script (SCPT 0x00164763) sets VFreeformTheFort.bEquipmentConfiscated 1 [observed]. Without it the weather station's door out (0x00125215, SCPT 0x00156FAF) has FortWeatherStationGuardRef talk to the player at every use and never lets them out (pilot rerun, step 62). Set as that line leaves it (as house.actions.json does)."},
+    {"op": "note", "text": "The walks through the Fort are stand-ins, so the weather station guard's own disarming is not played: his line handing the weapons back (INFO 0x00156FAB) starts quest 0x00164762, whose script (SCPT 0x00164763) sets VFreeformTheFort.bEquipmentConfiscated 1 [observed]. Without it the weather station's door out (0x00125215, SCPT 0x00156FAF) has FortWeatherStationGuardRef talk to the player at every use and never lets them out (pilot rerun, step 62). Set as that line leaves it (as house.actions.json does)."},
     {"op": "set_quest_var", "quest": "VFreeformTheFort", "var": "bEquipmentConfiscated", "value": 1},
     {"op": "note", "text": "Mr. House's monitor at the bunker's vault door: the player turns him down; his last line (INFO 0x0014B658) unlocks SecuritronVaultDoorRef 0x0012AF42 and opens it, the way to the power regulators."},
     {"op": "say_info", "info": "0x0014B658", "speaker": "SVMrHouseRef"},

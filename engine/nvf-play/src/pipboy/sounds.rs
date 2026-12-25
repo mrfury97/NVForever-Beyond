@@ -20,6 +20,10 @@
 //!   it is up; how often the original plays one is not captured];
 //! - the Pip-Boy light (`crate::flashlight`) switched: `UIPipBoyLightOn` / `UIPipBoyLightOff`.
 //!
+//! The list scroll and the tab hover are hover sounds: they share the menus' gap
+//! ([`crate::ui_sounds::HoverSoundGap`], at most one every
+//! [`crate::ui_sounds::HOVER_SOUND_GAP`] of real time; the rest are dropped) [design, #8383].
+//!
 //! Each is logged ("pipboy sound: …").
 
 use super::data::DataState;
@@ -100,6 +104,11 @@ pub fn scrolled(before: Option<Picked>, now: Option<Picked>) -> bool {
     matches!((before, now), (Some((pa, ta, ra)), Some((pb, tb, rb))) if pa == pb && ta == tb && ra != rb)
 }
 
+/// The sounds held to the menus' hover gap: the list scroll and the tab hover.
+pub fn is_hover(name: &str) -> bool {
+    matches!(name, "UIPipBoyScroll" | "UIMenuFocus")
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn play(
     pip: Res<PipBoy>,
@@ -110,6 +119,7 @@ pub fn play(
     sfx: Option<Res<Sfx>>,
     mut hovered: MessageReader<TabHovered>,
     mut out: MessageWriter<PlaySound>,
+    mut gap: Option<ResMut<crate::ui_sounds::HoverSoundGap>>,
     mut w: Local<Watch>,
 ) {
     let mut want: Vec<&'static str> = Vec::new();
@@ -157,6 +167,11 @@ pub fn play(
     let Some(sfx) = sfx else { return };
     let sounds = w.sounds.get_or_insert_with(|| sfx.forms.sounds.iter().filter_map(|(&id, s)| s.edid.clone().map(|e| (e, id))).collect());
     for name in want {
+        // Hover sounds within the menus' gap of the last one are dropped (#8383).
+        if is_hover(name) && gap.as_deref_mut().is_some_and(|g| !g.allow(time.elapsed())) {
+            debug!("pipboy sound: {name} dropped (within the hover gap)");
+            continue;
+        }
         match sounds.get(name) {
             Some(&sound) => {
                 if name == "UIMenuFocus" {
@@ -201,6 +216,14 @@ mod tests {
         assert!(!scrolled(s(Page::Stats, 2, 0), s(Page::Data, 2, 4)));
         assert!(!scrolled(None, s(Page::Stats, 2, 4)));
         assert!(!scrolled(s(Page::Stats, 2, 4), None));
+    }
+
+    #[test]
+    fn the_list_scroll_and_tab_hover_keep_the_hover_gap() {
+        assert!(is_hover("UIPipBoyScroll") && is_hover("UIMenuFocus"));
+        for other in ["UIPipBoyMode", "UIPipBoyTab", "UIPipBoyStatic", "UIPipBoyLightOn", "UIPipBoyLightOff"] {
+            assert!(!is_hover(other), "{other}");
+        }
     }
 
     #[test]

@@ -64,8 +64,23 @@ Depends on `fnv-esm` and `fnv-world` only.
    doors plus a door cost (256 units). This is the "can it get there?" answer
    (`door_route`, `can_reach`): from Doc Mitchell's house to the Strip it finds
    house → Mojave → two sewer interiors → Mojave → Freeside North → Freeside → Strip in
-   11 ms. Then A* per leg; a leg that cannot be walked takes its door out of the route and
-   the route is planned again (up to 16 times). Plain A* over every space at once flooded
+   11 ms. Then A* per leg; a leg that cannot be walked takes a door out of the route and
+   the route is planned again (up to 16 times): the areas join the two sides of a door
+   that opens in place, so a route can come in on the wrong side of a locked one. For the
+   leg to the goal it is the door the route came in by, with every other door into that
+   area from which the goal cannot be walked to (a backwards search from the goal over up
+   to 16,384 triangles; larger ground: at most four such routes). For a leg to a door it
+   is that door, and with no route left the doors those legs came in by. Before, a goal's
+   leg not found ended the search [design, #9338: Mister Crowley
+   of Tale of Two Wastelands never went for Fort Constantine, whose nearer door leads to
+   the wrong side of a door he has no key for, observed 2026-12-24 with `fnvtool nav
+   path`]. This is not the original's behaviour: there he sets off from the museum and
+   travels cell by cell, but from outside the fort he uses no door and stops, and put on
+   the wrong side of that door he stands there and does not go round, for the
+   minutes watched [observed: captures p54A to p54F, 2026-12-24, MS14 at
+   stage 0, and at 100 for the runs outside and inside the fort]. That
+   he gets there with his keys is the owner's choice (2026-12-24). A leg searched is kept
+   for the routes planned after it. Plain A* over every space at once flooded
    the whole Mojave (575k triangles) before giving up, because no distance estimate
    exists between spaces; the door route avoids that.
 4. **Locked doors** are closed unless the actor holds the key (`keys`) or may open locks
@@ -85,6 +100,14 @@ Depends on `fnv-esm` and `fnv-world` only.
    The raycast follows one surface: it reaches the later corner only on a triangle whose
    height there is within `LEVEL_GAP` (40 units) of the corner's, so a line never joins
    a floor to a catwalk stacked over it (spec-notes/navmesh.md §4b).
+   A line over ground that costs the actor more than land (water, places to avoid) is
+   taken only when it costs no more than the corners it drops [design, #9838:
+   `BentCost`]; before, a way found round a pond at 50 times the cost of land was cut
+   straight through it. Preferred ground holds no line: it is cheap, not dear, and lines
+   leave it as before. Where the funnel itself lies longer in the water than the search's
+   way did, the search's way (the middles of the portals) is straightened instead, so no
+   way costs more than its corridor. An actor to whom water costs nothing more keeps its
+   straight lines.
 
 7. **Door stops** (§6.1): each door that opens in place whose bounds the leg's polyline
    enters gets a stop. The polyline is made to cross the door square through the middle
@@ -137,16 +160,62 @@ AI without Allow Falls can use authored downward links within the load order's
 path smoothing run with safe drops disabled. Only an unreachable result enables a
 retry with bounded full A* and harmless drops, including when an area/door route exists
 but its triangle search cannot reach the goal. Search-limit errors are retained.
-The navigation default remains opt-in, and unrestricted ledges and
-climbs retain their existing policy. [hypothesis, #2532] Per-link height is a provisional
+The navigation default remains opt-in; unrestricted ledges and
+climbs are routed as described under #9493 below. [hypothesis, #2532] Per-link height is a provisional
 safety estimate, not a measurement of the original (observer check 214).
 
-[design, #5547: `NavGraph::drop_links`, `route_between_with`] The retry above no
+[design, #5547: `reach::Drops`, `route_between_with`] The retry above no
 longer runs one A* over every space (heuristic 0 outside the goal's, so an unreachable
 goal walked the start's worldspace and every interior its load doors lead to, up to
 400,000 triangles). It plans the door route again, with the drops the actor may take
 as one-way links between walkable areas of a space; each leg's A* stays in one space.
 A goal no chain of doors and drops reaches is unreachable with nothing searched.
+
+[design, #8592: `reach::Drops`] **Only the ledges of the areas a search meets.** Each such
+search first asked of every ledge in the load order whether the actor may take it, about
+19 ms however short the way; ghouls alarmed in one frame each paid it (163 ms for eight)
+[observed 2026-12-17, #8592]. The ledges are now indexed by the area they leave and the
+one they land in, built when the areas are labelled, and a search asks only about those it
+comes to. The door search with drops also leaves out the doors that lead away from the
+goal once it has checked 1,024, as the one without drops did (#5400). The ways found are
+the same (`tests/drops.rs`).
+
+[design, #9493: `reach::Drops`, `search_leg`] **Doors first for every actor, and a leg that
+runs out of budget.** An actor allowed over ledges (Allow Falls) was still planned with
+one A* over every space; it goes by the door route now too, the ledges it may use (drops,
+and climbs within its reach) joining areas as the safe drops do. A leg that runs into
+`max_expanded` (400,000 triangles) no longer ends the whole path, doors and all: it is
+searched once more with the straight-line distance counting ten times (`GREED`). The
+areas already say that a way is there; the first search runs out proving which way is
+cheapest, and where the way crosses water at 50 times the cost of land (no Allow Swimming)
+that takes in the whole land on the near side. The way found may be longer than the
+cheapest. Cost: nothing for a leg found within the budget; otherwise one more search, at
+most the budget again. Synthetic worldspace of 416,000 triangles with a river 800 units
+wide across the way: 37 ms with the budget at 100,000 triangles, 115,072 searched, against
+94 ms and 234,475 for the cheapest way; both ways 49,000 units (`budget_timings`).
+Dad's escort from Vault 112 to Rivet City (Tale of Two Wastelands, PACK 0x0A0CA77B to
+0x0A07C8DE): the doors 0x0A0185E8 and 0x0A053671 lead out, and the way crosses no water;
+the plain search finds it after 368,369 triangles, 8 % under the budget
+[observed: fnvtool nav path, 2026-12-24]. His package is not one planned over ledges
+[observed: fnvtool esm decode, 2026-12-24], so the doors came first for him before too, and
+only the second search can help him. [hypothesis] In the game his search weighs more
+(radiation to avoid, obstacles standing) and so went over the budget; not yet seen there.
+
+[design, #9535: `fnv_nav::detour`] **A long way round is explained, not refused.** A walk of
+a package within one space, more than 4 times as long as the straight line and 8,192 units
+longer, is followed by a log line "goes a long way round": one more search, with everything open (obstacles, closed
+doors, navmeshes switched off, triangles the actor keeps off or pays more for), finds the
+direct way and names what it crosses, or says that the navmesh has no short way. It is
+asked once per actor and place, looks at 50,000 triangles at most, and changes no walk.
+`fnvtool nav path` gives the same as `direct`; `--obstacle <ref>` stands an obstacle up
+that the data place disabled. Whether such a walk should be refused is an open question
+(docs/owner-review.md). The reported walk, `MQ11LDPrimeREF` in Tale of Two Wastelands: the
+vertibird 0x0A07FC3B cuts the direct way. With it standing the way is 41,335 units, or
+109,324 with water at 50 times land, against some 14,150 without it; the car wrecks
+0x0A089C6B, 0x0A07D475 and 0x0A07D473 are no obstacles
+[observed: fnvtool nav path, 2026-12-24]. [hypothesis] The rest of the reported 208,525
+units comes from his other limits or from other obstacles standing then. None of the notes here say what the original does with an actor
+whose way is cut (docs/design/actor-behaviour.md, "No way there").
 
 [design, #5547: `PathParams::fallback`, `fnv_ai::Ai::set_nav_body`, engine
 `nav_bodies.rs`] Ways are planned for an actor's own body where the engine measured
@@ -238,6 +307,18 @@ behavior remains observer check 214.
   one skip cost 7.4 s per 160 units otherwise (Boone just past his room's door, smoke
   follower-boone, 2026-10-17: 16.7 s to reach the player, against 9.5 s with the walker
   fallback before the skip).
+- **Round an open leaf** (nvforever `residents/leaf_round.rs`) [design, #9287]. The navmesh
+  does not know where a door's leaf stands once open. A resident that finds itself stuck
+  (the stuck rule's first detour, a second in) with an open door's leaf within 64 units of
+  the straight way to its path 240, 160 or 80 units further on first looks for a walk round
+  it: over the leaf's corners (from its collision, `PhysWorld::ref_keyframed_boxes`) and the
+  middle of the opening, the shortest whose every stretch its body can walk
+  (`PhysWorld::character_way`), 800 units at most. The leaf of a door it has just opened is
+  looked at straight away, and gone round if it came to rest across the way. The walk is kept
+  beside the path, so a Follow package's new path every half second does not end it. No
+  walk, or one that gets stuck itself, and the detours and the skip above go on as before.
+  Log: `actor … walks round the open leaf of …`. How the original's actors get round a leaf
+  is not known: observer check 9287-npc-round-an-open-gate.
 - `Walker` moves an actor along the path on the navmesh surface (height from the
   triangle under it), turning at up to 180°/s (`WALK_TURN_RATE`; 720°/s before
   2026-10-11) and slowing while its heading is off the way (`turn_slowdown`; actors.md

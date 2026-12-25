@@ -24,6 +24,13 @@ def main(mode: str) -> int:
         del recs[3]                              # missing record
         recs.append({"formid": "0x00000099", "type": "MISC", "edid": "Extra", "flags": 0})  # extra
         out = {"plugin": "Synthetic.esm", "records": recs}
+    elif mode == "inventory_traded":
+        # Against inventory_buggy: the changed field and the missing record are right
+        # again, and another record is wrong. Fewer failures, one of them new.
+        recs = [dict(r) for r in RECORDS]
+        recs[0]["edid"] = "Varmit"               # newly changed field
+        recs.append({"formid": "0x00000099", "type": "MISC", "edid": "Extra", "flags": 0})  # extra, as before
+        out = {"plugin": "Synthetic.esm", "records": recs}
     elif mode == "mesh_within_tol":
         out = {"blocks": {"NiNode": 3, "NiTriShape": 2}, "vertices": 120, "bounds": [0.0, 1.0000004, 2.5]}
     elif mode == "mesh_out_of_tol":

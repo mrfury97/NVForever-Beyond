@@ -1,0 +1,14 @@
+[enabled]
+type = "bool"
+default = false
+description = "Start a surface weather field trip at your outdoor position. Toggle off and on to relocate or replay."
+
+[flash_flood]
+type = "bool"
+default = false
+description = "Allow flash flooding near the starting point during the field trip."
+
+[debug_samples]
+type = "bool"
+default = true
+description = "While active, log local surface samples every 120 ticks."

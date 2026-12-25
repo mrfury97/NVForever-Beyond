@@ -50,8 +50,9 @@ them.
     script 0x000CB07F). Its begin, update and finish blocks each
     `RestoreActorValue` the six limb conditions (25–30) by 100.
   - AVIF `AVIgnoreCrippledLimbs` (0x5F6) "Ignore Negative Effects".
-- **The owner's notes** [documented: Fallout wiki crippling text, owner chat
-  2026-10-18], in summary:
+- **The owner's notes** (owner chat, 2026-10-18), in summary. They came from a fan wiki,
+  which is not a source (LEGAL.md, #9672), so each is a [hypothesis] unless the data above
+  says it too; observer check 9672-crippled-limbs-beyond-the-help asks the original:
   - Head: Perception −4 and lower accuracy.
   - Torso: the target flinches from hits much more often. For the player this throws
     off aim and interrupts attacks.
@@ -92,7 +93,7 @@ them.
     [hypothesis]. Test: `crippled_limbs_data` (needs the game data).
 - **Lower accuracy** (built): a crippled head adds `spread_crippled_head` 0.2 spread
   units to the actor spread, the size of one crippled arm with a pistol, for the player
-  and NPCs (`fnv_combat::spread::crippled_spread`) [documented: owner notes; design: the
+  and NPCs (`fnv_combat::spread::crippled_spread`) [hypothesis: that it lowers it, owner notes; design: the
   number].
 - **Concussion** (built 2026-10-21, magic-archetypes.md §2): the help text names a
   "concussion effect". The masters' concussion spell is `PlayerConcussed`, which the
@@ -110,8 +111,8 @@ them.
 - **The player's flinch** (built, `nvf_play::combat::player_flinch`): the same rule for
   the player. On a staggering hit the view is thrown off by up to 4° sideways and 2° up
   or down (`flinch_kick_deg`), a melee swing under way is broken off, and for 0.6 s
-  (`flinch_time`) no attack starts [documented: owner notes "throws off aim and
-  interrupts attacks"; design: the numbers]. It also happens in god mode, which only
+  (`flinch_time`) no attack starts [hypothesis: owner notes; design: the
+  numbers]. It also happens in god mode, which only
   stops damage.
 - **Melee damage** (built, `fnv_combat::damage::arm_condition`, for every attacker): the
   formula's crippled-arm term (combat-rules.md §1) gets the arm condition by the
@@ -128,12 +129,12 @@ them.
   NPCs (combat-rules.md §3).
 - **VATS mode** (built): a VATS mode shot leaves along its mark without spread, except
   the crippled limbs' part of the actor spread (arms and head), so crippled arms make
-  VATS shots miss [documented: owner notes "lower accuracy in VATS"; design: VATS mode
+  VATS shots miss [hypothesis: owner notes; design: VATS mode
   is NVForever's own, vats-mode.md].
 - **The weapon sways** (built, `nvf_play::combat::arm_sway`): while the player aims down
   the sights or scope with a crippled arm, the view sways in a slow figure of eight
   (1.5° at its widest with one arm, 3° with both, a 2.5 s period). The shots follow it,
-  and a scope's zoom makes it look larger [documented: owner notes; design: the
+  and a scope's zoom makes it look larger [hypothesis: owner notes; design: the
   numbers]. NPCs have the spread instead.
 - **Disarmed** (built, `nvf_play::combat::disarm`): an actor other than the player drops
   the weapon in its hand when a hit cripples either arm. The weapon falls in front of it
@@ -168,8 +169,8 @@ them.
   perform leaping or charging attacks"; hypothesis: the forward power attack is the
   leap]. The rolls are made as before, so other fights' random sequences do not shift.
 - **No directional power attacks** (built): with both legs crippled, the player's power
-  attack is the standing one whatever the movement keys say [documented: owner notes,
-  "disable the special melee moves done outside VATS"].
+  attack is the standing one whatever the movement keys say [hypothesis: owner
+  notes].
 - **Charging** (not built): people's "charge across open ground" (combat-ai.md §14.4)
   is a way of closing in, not an attack. Nothing changes it.
 
@@ -265,7 +266,9 @@ them.
 
 - **Sleep** (built, `fnv_game::needs`): outside Hardcore, the first hour slept heals
   every crippled limb of the player [observed: HelpHealingLimbs; hypothesis: the first
-  hour]. In Hardcore sleep does not heal limbs. The owner's notes say an owned bed
+  hour]. It takes away the damage of every limb, the hurt but not crippled ones too
+  [hypothesis: the help names only crippled limbs; observer check
+  9002-sleep-mends-hurt-limbs]. In Hardcore sleep does not heal limbs. The owner's notes say an owned bed
   heals in Hardcore, but the game's help text says only Doctor's Bags and doctors do.
   NVForever follows the help text. Listed for the owner.
 - **A doctor** (already there, from the data): the doctors' limb service casts

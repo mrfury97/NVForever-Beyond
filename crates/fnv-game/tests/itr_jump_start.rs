@@ -1,3 +1,4 @@
+use fnv_extender::traits::*;
 use crate::common::{record, sub, tes4, top, z};
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::{Game, GameData};
@@ -16,7 +17,7 @@ fn with_game(test: impl FnOnce(Game<'_>)) {
     let forms = FormStore::build(&load, &schema);
     let refs = RefTable::build(&load, &schema);
     let data = GameData::build(&load, &schema, FunctionTable::load(&functions).unwrap(), &catalog, &refs);
-    test(Game::new(&data, World::new(&forms, &refs, Default::default()), Default::default()));
+    test(fnv_extender::new_game(&data, World::new(&forms, &refs, Default::default()), Default::default()));
 }
 
 const HANDLER: &str = r#"SetEventHandler "ITR:OnJumpStart" (Begin Function {ref actor}
@@ -41,7 +42,7 @@ fn itr_jump_start_dispatches_actor_and_does_not_replay_on_restore() {
 
         let snapshot = game.snapshot();
         let world = World::restore(game.world.forms, game.world.placed, &snapshot.sim).unwrap();
-        let mut restored = Game::restore(game.data, world, game.cfg, &snapshot).unwrap();
+        let mut restored = fnv_extender::restore(game.data, world, game.cfg, &snapshot).unwrap();
         restored.put_session(game.take_session());
         restored.run_source(HANDLER, Default::default()).unwrap();
         assert!(restored.console_out.is_empty());

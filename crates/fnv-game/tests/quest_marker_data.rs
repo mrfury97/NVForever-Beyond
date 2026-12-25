@@ -64,7 +64,7 @@ fn colonel_moore_is_marked_outdoors_at_the_dam_and_from_the_strip_at_its_gate() 
     let moore_cell = refs.get(refs.by_edid("VHDColonelMooreREF").expect("Moore")).and_then(|m| m.cell).expect("her cell");
     assert_eq!(Some(moore_cell), refs.cell_by_edid("HooverDamIntPowerPlant01b"));
     assert!(doors_into(refs, moore_cell).is_empty(), "no door outdoors leads straight in");
-    let door = outdoor_marker_door(&world, &graph, &[], moore_cell, false).expect("a door outdoors on the way to her");
+    let door = outdoor_marker_door(&world, &Default::default(), &graph, &[], moore_cell, false).expect("a door outdoors on the way to her");
     let d = refs.get(door).unwrap();
     let mojave = world_of_cell(refs, "FreesideExtEastGate");
     assert_eq!(d.cell.map(|c| Place::of_cell(refs, c)), Some(mojave), "the door stands in the Mojave");
@@ -73,8 +73,8 @@ fn colonel_moore_is_marked_outdoors_at_the_dam_and_from_the_strip_at_its_gate() 
     let there = Place::Interior(moore_cell);
     let strip = world_of_cell(refs, "StripFSGate");
     let gate = refs.by_edid("FreesideGateToStripREF").and_then(|g| refs.get(g)).and_then(|g| g.teleport).map(|t| t.door);
-    assert_eq!(graph.first_door(&world, strip, there, false), gate, "from the Strip: its gate to Freeside");
-    let path = graph.path(&world, strip, there, false).expect("a way from the Strip");
+    assert_eq!(graph.first_door(&world, &Default::default(), strip, there, false), gate, "from the Strip: its gate to Freeside");
+    let path = graph.path(&world, &Default::default(), strip, there, false).expect("a way from the Strip");
     assert!(path.contains(&door), "the way from the Strip goes in at the World Map's door: {path:?}");
 }
 
@@ -98,10 +98,11 @@ fn shared_door_ways_match_a_search_per_target_on_the_master() {
     }
     let moore_cell = refs.cell_by_edid("HooverDamIntPowerPlant01b").expect("Moore's cell");
     let starts = [world_of_cell(refs, "StripFSGate"), world_of_cell(refs, "FreesideExtEastGate"), Place::Interior(moore_cell)];
+    let none = Default::default();
     for from in starts {
         let mut ways = DoorWays::new(&graph, from);
         for &(to, ignores_locks) in &targets {
-            assert_eq!(ways.path(&world, to, ignores_locks), graph.path(&world, from, to, ignores_locks), "{from:?} -> {to:?}");
+            assert_eq!(ways.path(&world, &none, to, ignores_locks), graph.path(&world, &none, from, to, ignores_locks), "{from:?} -> {to:?}");
         }
     }
 }
@@ -124,7 +125,7 @@ fn quest_targets_indoors_get_a_door_outdoors() {
                 continue;
             }
             let straight = doors_into(refs, cell);
-            match outdoor_marker_door(&world, &graph, &straight, cell, t.ignores_locks) {
+            match outdoor_marker_door(&world, &Default::default(), &graph, &straight, cell, t.ignores_locks) {
                 Some(_) if !straight.is_empty() => direct += 1,
                 Some(_) => deep += 1,
                 None => none.push(cell),
@@ -136,6 +137,6 @@ fn quest_targets_indoors_get_a_door_outdoors() {
     eprintln!("quest targets indoors: {direct} with a door straight in, {deep} only through other interiors, {} cells with none: {none:?}", none.len());
     assert!(deep > 0, "Moore and the like");
     for c in none {
-        assert!(graph.outdoor_door(&world, Place::Interior(c), true).is_none());
+        assert!(graph.outdoor_door(&world, &Default::default(), Place::Interior(c), true).is_none());
     }
 }

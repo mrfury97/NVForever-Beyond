@@ -71,7 +71,7 @@ pub struct LevelUp {
     /// The part under the pointer (drawn lit).
     pub hover: Option<Part>,
     /// ShowPerkMenu's or ShowSkillMenu's title in place of the level's
-    /// (`fnv_game::nvse_showoff5::LevelUpOpen`).
+    /// (`fnv_extender::nvse_showoff5::LevelUpOpen`).
     pub title: Option<String>,
     /// ShowPerkMenu: the perks page alone, without Back.
     pub perks_only: bool,
@@ -223,7 +223,7 @@ impl LevelUp {
     /// The row named `name` on the page shown (not case sensitive).
     pub fn find(&self, g: &Game, name: &str) -> Option<usize> {
         match (&self.page, &self.perks) {
-            (Page::Perks, Some(p)) => p.perks.iter().position(|id| g.data.perks.get(id).is_some_and(|d| d.name.eq_ignore_ascii_case(name))),
+            (Page::Perks, Some(p)) => p.perks.iter().position(|id| g.data.perk(*id).is_some_and(|d| d.name.eq_ignore_ascii_case(name))),
             _ => self.skills.skills.iter().position(|&s| chargen::skill_name(g, s).eq_ignore_ascii_case(name)),
         }
     }
@@ -237,7 +237,7 @@ impl LevelUp {
                     .iter()
                     .enumerate()
                     .map(|(i, id)| RowView {
-                        text: rules::perk_row(&g.data.perks.get(id).map(|d| d.name.clone()).unwrap_or_else(|| id.to_string()), g.player.perks.get(id).copied().unwrap_or(0)),
+                        text: rules::perk_row(&g.data.perk(*id).map(|d| d.name.clone()).unwrap_or_else(|| id.to_string()), g.player.perks.get(id).copied().unwrap_or(0)),
                         value: None,
                         minus: false,
                         plus: false,
@@ -246,7 +246,7 @@ impl LevelUp {
                     })
                     .collect();
                 let id = p.perks.get(self.selected).copied();
-                let d = id.and_then(|id| g.data.perks.get(&id));
+                let d = id.and_then(|id| g.data.perk(id));
                 let info = match (id, d) {
                     // The player's tweak names the perk's plugins [design: docs/design/tweaks.md].
                     (Some(id), Some(d)) if g.tweaks.perk_plugin_names => format!("{}\n\n({})", rules::perk_info(&chargen::requirement_line(g, id), d.ranks.max(1), &d.description), g.data.form_plugins(id).join(", ")),

@@ -4,6 +4,7 @@
 //! path, not tested here. The frame: `crate::dialogue::input` (Enter chooses the selected
 //! challenge, which fails), the hand-off `crate::dialogue::draw`, then this module's
 //! [`draw`], in one update.
+use fnv_extender::traits::*;
 use super::*;
 use crate::script::ScriptState;
 use crate::sim::SimState;
@@ -165,4 +166,49 @@ fn a_failed_challenge_that_keeps_its_row_stays_framed() {
     assert_eq!(offered, vec![FormId(PLAIN.0), FormId(AGAIN.0)], "a repeatable challenge keeps its row");
     assert!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.dialogue.as_ref().unwrap().choices[1].darkened);
     assert_eq!((selected, framed), (1, vec![1]), "the failed challenge stays selected and framed");
+}
+
+/// #9197: a script's own entry (ITR's AddDialogueTopicEntry, added while the list is built
+/// in ITR:OnDialogueMenuBuild) is a row of the menu after the list's choices; chosen, it
+/// fires ITR:OnDialogueTopicSelected with the speaker and its id, and the list stays.
+#[test]
+fn a_script_entry_added_while_the_list_is_built_is_a_row_that_fires_its_event() {
+    let mut app = app(&[PLAIN]);
+    {
+        let mut script = app.world_mut().resource_mut::<ScriptState>();
+        let g = &mut script.rt.as_mut().unwrap().game;
+        g.run_source(
+            r#"SetEventHandler "ITR:OnDialogueMenuBuild" (begin function {ref rSpeaker}
+AddDialogueTopicEntry "Ask about the bounty." 77
+end)
+SetEventHandler "ITR:OnDialogueTopicSelected" (begin function {ref rSpeaker, int iID}
+PrintC "%i|%g" rSpeaker iID
+end)"#,
+            Default::default(),
+        )
+        .unwrap();
+        // A list built as the conversation builds it (`Game::build_choices`), which runs
+        // ITR:OnDialogueMenuBuild. The fixture's topics belong to no quest, so that list
+        // offers none of them: the conversation keeps the choice it offers.
+        let def = g.data.infos.get(&FormId(PLAIN.1)).unwrap().clone();
+        let _ = g.build_choices(FormId(ACTOR), FormId(PLAIN.0), &def);
+        assert_eq!(g.itr_topic_entries(), [("Ask about the bounty.".to_string(), 77)], "the handler added its entry while the list was built");
+    }
+    frame(&mut app, None);
+    let own = app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.dialogue.as_ref().unwrap().choices.len();
+    assert!(own > 0, "the list built offers the conversation's own choices");
+    let rows: Vec<String> = app.world().resource::<DialogueMenu>().view.as_ref().unwrap().choices.iter().map(|c| c.label.clone()).collect();
+    assert_eq!(rows.len(), own + 1, "the entry is a row after the choices: {rows:?}");
+    assert_eq!(rows[own], "Ask about the bounty.");
+    for _ in 0..own {
+        frame(&mut app, Some(KeyCode::ArrowDown));
+    }
+    let (offered, selected, framed) = drawn(&mut app);
+    assert_eq!((selected, framed), (own, vec![own]), "Down reaches the entry's row and frames it");
+    frame(&mut app, Some(KeyCode::Enter));
+    let game = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+    assert_eq!(game.console_out, [format!("{ACTOR:08X}|77")], "ITR:OnDialogueTopicSelected with the speaker and the id");
+    let (after, selected, framed) = drawn(&mut app);
+    assert_eq!(after, offered, "the conversation's choices stay");
+    assert_eq!((selected, framed), (own, vec![own]), "the entry's row stays selected and framed");
 }

@@ -227,8 +227,17 @@ def parse_scenario(d: dict, base: Path | None = None) -> Scenario:
     if s.kind == GAME:
         if s.run_seconds <= 0:
             raise ScenarioError(f"{name}: a game scenario needs run_seconds")
-        if any(a.startswith("--run-seconds") or a == "--data" for a in s.args):
+        if any(a.startswith("--run-seconds") for a in s.args):
             raise ScenarioError(f"{name}: give run_seconds as its own key and leave --data to the runner")
+        # A data folder of its own (TTW's, #5841): only `--data {env:NAME}` with NAME in
+        # `requires`, so it is skipped where the folder is not set; the runner then passes
+        # it in place of the run's.
+        for i, a in enumerate(s.args):
+            if a == "--data" or a.startswith("--data="):
+                value = s.args[i + 1] if a == "--data" and i + 1 < len(s.args) else a.removeprefix("--data=")
+                var = value[5:-1] if value.startswith("{env:") and value.endswith("}") else None
+                if a != "--data" or not var or var not in s.requires:
+                    raise ScenarioError(f"{name}: leave --data to the runner, or name a folder of your own as --data {{env:NAME}} with NAME in requires")
         if "--play" in s.args and not s.messages and NO_MESSAGES not in s.args:
             s.args.append(NO_MESSAGES)
         if s.messages and NO_MESSAGES in s.args:

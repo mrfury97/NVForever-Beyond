@@ -28,6 +28,9 @@ use std::time::{Duration, Instant};
 const LINE: Duration = Duration::from_secs(5);
 /// Frames before points refused (the budget, a device error) are tried again.
 const RETRY_FRAMES: u32 = 60;
+/// Frames before refused points are tried again where the last points' buffers were let go in the
+/// same frame (#8341) [hypothesis: the queue is past them within a few frames].
+const DRAIN_FRAMES: u32 = 3;
 /// [design] Seconds between two lines of the same refusal.
 const SAY_AGAIN: Duration = Duration::from_secs(10);
 /// Delay a refused light before trying it or a newer one again.
@@ -285,6 +288,12 @@ impl WindowGpu {
         (self.light, self.light_retry) = (None, None);
     }
 
+    /// The points taken on let go, and a reading of theirs with them (its counts and its readback's
+    /// bytes are theirs, not the next scene's, #8341).
+    fn let_go_current(&mut self) {
+        (self.current, self.reading) = (None, None);
+    }
+
 }
 
 /// A refusal's line, at most every [`SAY_AGAIN`] (`said`: when the last was).
@@ -319,23 +328,23 @@ fn run(mut gpu: ResMut<WindowGpu>, link: Res<Link>, aids: Res<Aids>, state: Opti
     };
     // A new scene is being built: solving pauses, the texture keeps its values.
     if g.current.as_ref().is_some_and(|c| c.scene.gen < retire_below) {
-        g.current = None;
+        g.let_go_current();
     }
     if g.light.as_ref().is_some_and(|l| l.lamps.gen < retire_below) {
         (g.light, g.light_retry) = (None, None);
     }
     let held = state.as_deref().and_then(RtgiGpu::bound).filter(|h| h.of().0 == place);
     let bound = held.map(|h| (h.of(), h.live()));
-    // The points handed on: newer ones in the link replace any refused ones.
-    let shared = link.lock().install.as_ref().map(|i| decide((i.place, i.revision, i.scene.gen), place, retire_below, bound, kernel.is_some()));
+    // The points handed on: newer ones in the link replace any refused ones. One lock for the
+    // decision and the take (#8341): the main world may hand on a newer install between two.
+    let (shared, taken) = take_shared(&mut link.lock().install, |i| decide((i.place, i.revision, i.scene.gen), place, retire_below, bound, kernel.is_some()));
     let install = match shared {
         Some(Decide::Take) => {
             g.retry = None;
-            link.lock().install.take()
+            taken
         }
         Some(Decide::Drop) => {
-            let gone = link.lock().install.take();
-            drop(gone);
+            drop(taken);
             None
         }
         Some(Decide::Wait) => None,
@@ -363,7 +372,7 @@ fn run(mut gpu: ResMut<WindowGpu>, link: Res<Link>, aids: Res<Aids>, state: Opti
     let Some(c) = g.current.as_mut() else { return };
     if held.map(|h| h.raw().id()) != Some(c.texture) {
         // Unbound, or another texture bound than the one the points were laid out for.
-        g.current = None;
+        g.let_go_current();
         return;
     }
     // Combine the newest sky with a packed fixture revision for this scene. A refusal never
@@ -477,20 +486,11 @@ fn take_on(g: &mut WindowGpu, i: Install, held: &crate::rtgi_volume::Held, kerne
     let start = Instant::now();
     let dims = aids.shape.points;
     let raw = held.raw();
-    if let Some(w) = g.written.as_ref().filter(|w| w.place == i.place && w.raw.id() != raw.id() && w.raw.size() == raw.size()) {
-        if let Some(o) = overlap(w.low, i.low, dims) {
-            let encoder = ctx.command_encoder();
-            for (from, to, size) in slab_copies(&o, dims, nvf_rtgi::SLABS as u32) {
-                encoder.copy_texture_to_texture(at(&w.raw, from), at(raw, to), wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: size[2] });
-            }
-        }
-    }
-    // The schedule: the states of the places kept; all stale after another scene.
-    let same_place = g.written.as_ref().is_some_and(|w| w.place == i.place);
-    g.schedule = Some(rebuild_schedule(g.schedule.take(), same_place, i.scene.gen, &mut g.schedule_gen, i.low, dims));
-    g.written = Some(Written { place: i.place, low: i.low, raw: raw.clone() });
-    // The last points' buffers let go before these are admitted.
-    g.current = None;
+    // The last points' buffers let go before these are admitted (their reading with them: its
+    // counts are the last scene's, #8341). Their bytes leave the budget once the queue is past
+    // them, so a refusal now may only be those: tried again after a few frames, not a full wait.
+    let draining = g.current.is_some();
+    g.let_go_current();
     let config = Config { points: aids.points, emission_gain: aids.emission_gain, window: true, ..Config::default() };
     let groups = device.limits().max_compute_workgroups_per_dimension;
     let mut installed = g.light.as_ref().filter(|l| l.lamps.gen == i.scene.gen).cloned().unwrap_or_else(|| WindowLight { lamps: i.scene.light.clone(), sky: sky.cloned() });
@@ -507,8 +507,9 @@ fn take_on(g: &mut WindowGpu, i: Install, held: &crate::rtgi_volume::Held, kerne
     let (buffers, upload) = match admitted {
         Ok(both) => both,
         Err(why) => {
-            say(&mut g.said, format!("rtgi window: {:08X} visit {}: the points' buffers refused ({why}); tried again in {RETRY_FRAMES} frames", i.place.cell, i.place.travels));
-            g.retry = Some((i, RETRY_FRAMES));
+            let frames = retry_frames(draining);
+            say(&mut g.said, format!("rtgi window: {:08X} visit {}: the points' buffers refused ({why}); tried again in {frames} frames", i.place.cell, i.place.travels));
+            g.retry = Some((i, frames));
             return;
         }
     };
@@ -521,6 +522,10 @@ fn take_on(g: &mut WindowGpu, i: Install, held: &crate::rtgi_volume::Held, kerne
     match built {
         Ok(live) => {
             queue.on_submitted_work_done(move || drop(upload));
+            // Only now, with the points admitted and built, the last texture's overlap copied (in
+            // this frame's encoder, before any batch writes it) and the schedule and what was
+            // written moved on: a refusal leaves them for the retry (#8341).
+            carry_over(g, &i, raw, dims, ctx);
             debug!(
                 "rtgi window: {:08X} visit {}, revision {}: {} points from {:?} taken on in batches of {}, {} bytes of buffers, in {:.2} ms",
                 i.place.cell,
@@ -541,6 +546,42 @@ fn take_on(g: &mut WindowGpu, i: Install, held: &crate::rtgi_volume::Held, kerne
             g.retry = Some((i, RETRY_FRAMES));
         }
     }
+}
+
+/// The last texture's overlap copied into the one bound for `i` (in this frame's encoder, before
+/// any batch writes it), the schedule carried over (the states of the places kept; all stale after
+/// another scene) and what is written moved on to `raw`.
+fn carry_over(g: &mut WindowGpu, i: &Install, raw: &Texture, dims: [u32; 3], ctx: &mut RenderContext) {
+    if let Some(w) = g.written.as_ref().filter(|w| w.place == i.place && w.raw.id() != raw.id() && w.raw.size() == raw.size()) {
+        if let Some(o) = overlap(w.low, i.low, dims) {
+            let encoder = ctx.command_encoder();
+            for (from, to, size) in slab_copies(&o, dims, nvf_rtgi::SLABS as u32) {
+                encoder.copy_texture_to_texture(at(&w.raw, from), at(raw, to), wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: size[2] });
+            }
+        }
+    }
+    let same_place = g.written.as_ref().is_some_and(|w| w.place == i.place);
+    g.schedule = Some(rebuild_schedule(g.schedule.take(), same_place, i.scene.gen, &mut g.schedule_gen, i.low, dims));
+    g.written = Some(Written { place: i.place, low: i.low, raw: raw.clone() });
+}
+
+/// Frames before refused points are tried again: a few where the last points' buffers were let go
+/// in the same frame (their bytes leave the budget once the queue is past them, so the refusal may
+/// be theirs alone), [`RETRY_FRAMES`] otherwise (#8341).
+pub(super) fn retry_frames(draining: bool) -> u32 {
+    if draining { DRAIN_FRAMES } else { RETRY_FRAMES }
+}
+
+/// One lock's work on the install handed on (#8341): `decide` asked of it and, where it says take
+/// or drop, the install taken out under the same lock, so that the main world cannot hand on a
+/// newer one between the decision and the take.
+pub(super) fn take_shared<T>(install: &mut Option<T>, decide: impl FnOnce(&T) -> Decide) -> (Option<Decide>, Option<T>) {
+    let d = install.as_ref().map(decide);
+    let taken = match d {
+        Some(Decide::Take | Decide::Drop) => install.take(),
+        _ => None,
+    };
+    (d, taken)
 }
 
 /// Rebuilds the window schedule when a fresh `Live` is taken on, keeping point states for the same

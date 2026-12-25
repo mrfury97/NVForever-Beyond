@@ -1,0 +1,33 @@
+[[scenario]]
+name = "settings-note-budget-languages"
+source = "#9471: every shipped language's settings notes within the budget (200 characters) and two lines at the page's 16:9 width in the pause menu's fonts, as `settings-note-budget` checks the English ones; the page is shown in each language in turn (the pause menu's check runs again after each change of language, `crate::pause::letters_changed`), then in English again, so the INI keeps English; picked by id (the INI value), as the runner writes its command file in the system code page"
+note = "ko: its first check after the change can run before its font is in, so a 0 there is not proof. Translations are written to the English text's meaning, not its length: pt-br ran to three lines in 165 notes in 0.10.x (the log audit of #9471)."
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/language.rs", "lang/"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:30", NVF_PLAY_TEST_SETTINGS = "11:page,12:language=de,14:language=es,16:language=fr,18:language=it,20:language=ko,22:language=pt-br,24:language=ru,26:language=zh,28:language=en" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 33
+order = [[
+  "language: de",
+  { re = 'settings: \d+ notes checked, 0 over the budget \(200 characters, two lines; language de\)', label = "de: every note two lines at the page's 16:9 width", known_failing = "#9471: 202 de notes run to three lines at the page's width (2026-12-22); the translations are shortened to 200 characters in #9548, the two-line pass is still to do" },
+  "language: es",
+  { re = 'settings: \d+ notes checked, 0 over the budget \(200 characters, two lines; language es\)', label = "es: every note two lines at the page's 16:9 width", known_failing = "#9471: 264 es notes run to three lines at the page's width (2026-12-22); the translations are shortened to 200 characters in #9548, the two-line pass is still to do" },
+  "language: fr",
+  { re = 'settings: \d+ notes checked, 0 over the budget \(200 characters, two lines; language fr\)', label = "fr: every note two lines at the page's 16:9 width", known_failing = "#9471: 198 fr notes run to three lines at the page's width (2026-12-22); the translations are shortened to 200 characters in #9548, the two-line pass is still to do" },
+  "language: it",
+  { re = 'settings: \d+ notes checked, 0 over the budget \(200 characters, two lines; language it\)', label = "it: every note two lines at the page's 16:9 width", known_failing = "#9471: 165 it notes run to three lines at the page's width (2026-12-22); the translations are shortened to 200 characters in #9548, the two-line pass is still to do" },
+  "language: ko",
+  { re = 'settings: \d+ notes checked, 0 over the budget \(200 characters, two lines; language ko\)', label = "ko: every note two lines at the page's 16:9 width", known_failing = "#9471: 4 ko notes run to three lines at the page's width (2026-12-22); the translations are shortened to 200 characters in #9548, the two-line pass is still to do" },
+  "language: pt-br",
+  { re = 'settings: \d+ notes checked, 0 over the budget \(200 characters, two lines; language pt-br\)', label = "pt-br: every note two lines at the page's 16:9 width", known_failing = "#9471: 164 pt-br notes run to three lines at the page's width (2026-12-22); the translations are shortened to 200 characters in #9548, the two-line pass is still to do" },
+  "language: ru",
+  { re = 'settings: \d+ notes checked, 0 over the budget \(200 characters, two lines; language ru\)', label = "ru: every note two lines at the page's 16:9 width", known_failing = "#9471: 3 ru notes run to three lines at the page's width (2026-12-22); the translations are shortened to 200 characters in #9548, the two-line pass is still to do" },
+  "language: zh",
+  { re = 'settings: \d+ notes checked, 0 over the budget \(200 characters, two lines; language zh\)', label = "zh: every note two lines at the page's 16:9 width" },
+  "language: en",
+  { re = 'settings: \d+ notes checked, 0 over the budget \(200 characters, two lines; language en\)', label = "en: every note two lines at the page's 16:9 width" },
+]]
+forbid = [
+  { re = 'settings: note of `\S+` over the budget', label = "no note over the budget in any language", known_failing = "#9471: hundreds of translated notes still run to three lines (de 202, es 264, fr 198, it 165, pt-br 164, ko 4, ru 3 on 2026-12-22); English alone: settings-note-budget" },
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+]

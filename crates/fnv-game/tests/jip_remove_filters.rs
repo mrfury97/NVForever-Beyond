@@ -41,7 +41,7 @@ fn hits(g: &mut Game<'_>, key: u32) -> f32 {
 #[test]
 fn a_removal_with_no_key_removes_the_handler_for_every_key() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, frame_seconds: 0.02, ..Default::default() });
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, frame_seconds: 0.02, ..Default::default() });
     run(&mut g, "SetOnKeyDownEventHandler OwnedKeyHandler 1 42");
     run(&mut g, "SetOnKeyDownEventHandler OwnedKeyHandler 1 17");
     assert_eq!((hits(&mut g, 42), hits(&mut g, 17)), (1.0, 2.0), "set for both keys");

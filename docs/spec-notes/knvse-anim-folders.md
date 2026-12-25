@@ -1,7 +1,7 @@
 # kNVSE's AnimGroupOverride folders (#1461)
 
 kNVSE replaces actors' and weapons' animations with files a mod puts in a folder, with no
-plugin and no script. NVForever reads the folders in `crates/fnv-game/src/nvse_anim_folders.rs`
+plugin and no script. NVForever reads the folders in `crates/fnv-extender/src/nvse_anim_folders.rs`
 and plays what they give through the override layer of the kNVSE functions
 (docs/design/knvse-anim.md §2).
 
@@ -90,12 +90,15 @@ A file is a list of entries, or one entry; 59 files are empty. An entry's keys:
   virtual Data is one root), read in name order without regard to case. An entry is kept
   when its plugin is loaded and its folder has animation files; its `form` IDs become the
   plugin's load-order IDs. A file that is empty is skipped; one that is not JSON, an entry
-  without a folder, one naming a plugin but no form [hypothesis: a slip; only entries
-  with neither are for every actor], and one whose folder is missing or empty are logged
-  and skipped
-  (the broken-files rule). The start-up line `AnimGroupOverride: N entries from M files`
+  without a folder, and one whose folder is missing or empty are logged and skipped
+  (the broken-files rule). An entry naming a plugin and no form is for that plugin's
+  forms (below, #8613). The start-up line `AnimGroupOverride: N entries from M files`
   says what was read. Only loose files are read [hypothesis: mods ship them loose; none
-  was seen in an archive].
+  was seen in an archive]. The read runs on a thread of its own from when the scripts are
+  ready and the Data folder's roots are set, under the loading screen
+  (`Game::prefetch_anim_folders`); the first use takes it, or reads the folders itself
+  when the roots changed since [design: read at the first use, the first play frame's
+  RefreshAnimData, it took 0.61-0.74 s of that frame with a 250-plugin list, #9440].
 - **Folders by plugin and form (§1.1, #7670):** after the JSON files are parsed, each
   folder directly under `AnimGroupOverride` named as a loaded plugin (`.esm`, `.esp`,
   `.esl`, any case) is listed, and each folder in it whose name is one to eight hex
@@ -107,8 +110,18 @@ A file is a list of entries, or one entry; 59 files are empty. An entry's keys:
 - **The forms an entry can name:** the actor's reference, its base, its race now
   (`Game::actor_race`: a script's change and the character creator's choice included)
   and its equipped weapon [documented: kNVSE README, "a weapon, an actor, a race";
-  hypothesis: the race now, not the record's]. "A mod's forms" (an entry naming a
-  plugin with no form) is still left out, below.
+  hypothesis: the race now, not the record's].
+- **A mod's forms (#8613):** an entry naming a plugin and no form holds for an actor
+  when its reference, base, race now or equipped weapon comes from that plugin (the form
+  ID's load-order index), and its condition holds [documented: kNVSE README, "replace an anim group's animation
+  for a weapon, an actor, a race, a mod's forms or every actor" (the README says no more
+  of how a set names the scope; its documentation site was not reachable from the
+  session, 2026-12-19); observed: NVAO Melee's `Rock_Fists.json` has the entry
+  `{"mod": "FalloutNV.esm", "folder": "Rock_Fists", "condition": "!(GetEquippedObject 5)"}`
+  for bare-handed actors, which no weapon form can name (the owner's lists, the 0.10.0 log
+  audit); hypothesis: which of the actor's forms count]. For `FalloutNV.esm` that is
+  every vanilla actor (and every actor of a vanilla race); it is not an entry for every
+  actor, which names no plugin. Observer check 8613-knvse-plugin-wide-entry.
 - **A set's files:** every `.kf` under its `_male` (third person) and `_1stPerson` (first
   person) folders at any depth, plus direct `.kf` files placed in the set's folder or in
   named non-view subfolders when no `_male`/`_1stPerson` prefix is present (applied to
@@ -155,6 +168,11 @@ A file is a list of entries, or one entry; 59 files are empty. An entry's keys:
   1-arg `ref.HasKeyword "keyword"`; no DLL or source consulted] and one-argument
   `this.HasKeyWord "..."` strictly inside kNVSE JSON condition evaluation (`AnimFolders::evaluating_condition`; regular scripts still require the 2-arg form) [design: kNVSE JSON condition compatibility extension]; a
   condition that fails to compile or run counts as false and is logged once).
+  - Each drawn actor has a frame of its own among the 15 (`refresh_slot`): the player the
+    first, the others by their reference's form ID. An actor's refreshes stay 15 frames
+    apart; only the frame they fall on differs between actors, and with it the order in
+    which different actors' conditions run [design: all on one frame, the conditions of a
+    crowd took 7 to 8 ms of it, measured on the Strip with 209 animation pack files].
   - Prior recorded [decision: the original checks a condition when the animation starts,
     or continually with `pollCondition` (hypothesis); a quarter second covers both closely
     enough, so `pollCondition` is read but changes nothing.]
@@ -184,10 +202,14 @@ A file is a list of entries, or one entry; 59 files are empty. An entry's keys:
 
 ## 4. Not built (follow-ups)
 
-- "A mod's forms" [documented: kNVSE README]: what an entry naming a plugin and no form,
-  or a plugin folder with `_male`/`_1stperson` directly in it, is for (every form of the
-  plugin? actors whose base, race or weapon comes from it?) is not written anywhere
-  reachable; such entries are still logged and left out.
+- "A mod's forms" (§3, #8613) is built on a hypothesis: which of an actor's forms
+  count (reference, base, race, weapon) is not written anywhere reachable; observer check
+  8613-knvse-plugin-wide-entry.
+- A plugin's folder with `_male` or `_1stperson` directly in it
+  (`AnimGroupOverride\FalloutNV.esm\_male\…`, no form folder between) is not read:
+  whether kNVSE takes it as a set for the plugin's forms is not written anywhere
+  reachable, and for `FalloutNV.esm` it would reach every vanilla actor with no condition
+  (owner decision 2026-12-19, #8613; observer check 8613-knvse-plugin-wide-entry, step 5).
 - Worn armour as an entry's form: no source reachable says kNVSE matches it, so it is
   not matched.
 
@@ -207,7 +229,9 @@ A file is a list of entries, or one entry; 59 files are empty. An entry's keys:
 ### Candidate lookup
 
 [design] Periodic full refresh and immediate refresh share a lazy index keyed by
-reference, base and equipped weapon, with a separate global list. Candidates are
+reference, base and equipped weapon, a second keyed by the plugin (load-order index)
+those forms come from for the entries of a mod's forms (#8613), and a separate global
+list. Candidates are
 deduplicated and visited in authored order. Conditions and weighted picks keep
 their existing evaluation rules. Mutating the entry list or copying new form
 memberships invalidates the index. New and restored games build from their own

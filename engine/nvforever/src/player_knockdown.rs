@@ -95,6 +95,23 @@ impl PlayerKnockdown {
     pub fn active(&self) -> bool {
         self.down.is_some()
     }
+
+    /// A co-op revive: the camera follows the body from outside while it lies and gets up
+    /// ([`follow`]), whatever the player's own view. The controls held while the player is
+    /// down (`ScriptState::locks`) keep that view in first person, so `player_body.rs`
+    /// asks this too: the body is seen from outside, never the first-person arms at its
+    /// eye (#7449, the owner's playtest 2026-12-11: "ghost arms" in third person while
+    /// revived).
+    pub fn camera_outside(&self) -> bool {
+        self.down.as_ref().is_some_and(|d| d.chase.is_some())
+    }
+
+    /// Whether the camera shows the player from outside this frame: the player's own view
+    /// (`PlayerControl::third_person_view`) or a revive's following camera
+    /// ([`Self::camera_outside`]).
+    pub fn third_person_view(&self, control: &PlayerControl) -> bool {
+        control.third_person_view() || self.camera_outside()
+    }
 }
 
 struct Down {
@@ -502,6 +519,31 @@ mod tests {
         assert!(!shown_in_full(Some((0, Some(3), 1.0)), idle));
         assert!(!shown_in_full(None, idle));
         assert!(!shown_in_full(Some((0x3BD9, None, 1.0)), None));
+    }
+
+    fn down(chase: Option<(Vec2, Option<Transform>)>, phase: Phase) -> PlayerKnockdown {
+        let revive = chase.is_some();
+        PlayerKnockdown { down: Some(Down { was_first: true, outside: false, body: None, phase, real: 0.0, held: None, chase, face_up: None, revive }), ..default() }
+    }
+
+    /// Revived from first person: the held controls keep the player's own view in first
+    /// person (`ControlLocks::ALL` sets `Pov::First` every frame), yet the camera follows
+    /// the body from outside while it lies and gets up, so the body is drawn as from
+    /// outside and the first-person arms are not (#7449).
+    #[test]
+    fn a_revive_is_seen_from_outside_while_the_view_is_held_in_first_person() {
+        let held = PlayerControl { pov: Pov::First, ..default() };
+        assert!(!held.third_person_view(), "the locks' first person");
+        let chase = Some((Vec2::NEG_Y, None));
+        let lying = down(chase, Phase::Lying);
+        assert!(lying.camera_outside() && lying.third_person_view(&held));
+        let rising = down(chase, Phase::Rising { idle: None, lay: None, aligned: false, frames: 0, since: 0.0, seen: false });
+        assert!(rising.camera_outside() && rising.third_person_view(&held), "getting up");
+        // Not knocked down, or a knockdown that is not a revive: the player's own view.
+        assert!(!PlayerKnockdown::default().third_person_view(&held));
+        assert!(!down(None, Phase::Lying).third_person_view(&held));
+        let third = PlayerControl { pov: Pov::Third, ..default() };
+        assert!(PlayerKnockdown::default().third_person_view(&third));
     }
 
     #[test]

@@ -52,36 +52,55 @@ impl SequenceMorph {
     }
 }
 
-/// [design, #2685] One rig shape's private mesh and last written positions. The
-/// source stays shared until the first sample, then only this entity's copy changes.
+/// [design, #2685] One rig shape's private mesh and the morph weights it was last
+/// written for. The source stays shared until the first sample, then only this entity's
+/// copy changes.
 #[derive(Component)]
 pub struct PlayingMorph {
     root: Entity,
     morph: Arc<SequenceMorph>,
     own: bool,
-    last: Vec<[f32; 3]>,
+    /// The sequence and weights of the last write: the private copy holds their pose
+    /// (nothing else writes it), so equal weights mean nothing to write.
+    last: Option<(usize, Vec<f32>)>,
     logged: HashSet<String>,
+    /// Private meshes written, summed over frames (the tests count them).
+    pub writes: u64,
 }
 
 impl PlayingMorph {
     pub fn new(root: Entity, morph: Arc<SequenceMorph>) -> Self {
-        Self { root, morph, own: false, last: Vec::new(), logged: HashSet::new() }
+        Self { root, morph, own: false, last: None, logged: HashSet::new(), writes: 0 }
     }
 }
 
 /// [design, #2685] Sample after the rig advances: held and restored CLAMP endpoints
 /// use the same sequence_time as alpha/UV. Independent references never share writes.
+/// [design, #5231] A shape hidden in the hierarchy this frame (`InheritedVisibility`) is
+/// not written, and a shape whose weights equal those of its last write is not touched
+/// (no `AssetEvent::Modified`, so no re-upload); weights are compared before any
+/// positions are computed. A hidden shape's copy keeps the pose of its last write, so
+/// the first frame it is shown again writes it only if the weights moved meanwhile.
+/// Scheduled like [`play_vertex_morphs`]: `PostUpdate`, after visibility propagation and
+/// before the asset events.
 pub fn play_sequence_morphs(
     players: Query<&Playing>,
-    mut shapes: Query<(&mut Mesh3d, &mut PlayingMorph)>,
+    mut shapes: Query<(&mut Mesh3d, &mut PlayingMorph, Option<&InheritedVisibility>)>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut weights: Local<Vec<f32>>,
 ) {
-    for (mut handle, mut state) in &mut shapes {
+    for (mut handle, mut state, visible) in &mut shapes {
+        if visible.is_some_and(|v| !v.get()) {
+            continue;
+        }
         let Ok(p) = players.get(state.root) else { continue };
-        let Some((_, morph)) = state.morph.sequences.iter().find(|(name, _)| name.eq_ignore_ascii_case(&p.name)) else { continue };
-        let mut positions = Vec::new();
-        morph.positions_at(p.sequence_time(), &mut positions);
-        if state.own && positions == state.last {
+        let Some(index) = state.morph.sequences.iter().position(|(name, _)| name.eq_ignore_ascii_case(&p.name)) else { continue };
+        let morph = state.morph.clone();
+        let (_, g) = &morph.sequences[index];
+        let t = p.sequence_time();
+        weights.clear();
+        weights.extend((0..g.morphs.len()).map(|i| g.weight_at(i, t)));
+        if state.own && state.last.as_ref().is_some_and(|(i, w)| *i == index && *w == *weights) {
             continue;
         }
         if !state.own {
@@ -89,12 +108,16 @@ pub fn play_sequence_morphs(
             handle.0 = meshes.add(copy);
             state.own = true;
         }
+        let mut positions = Vec::new();
+        g.positions_at(t, &mut positions);
         let Some(mut mesh) = meshes.get_mut(&handle.0) else { continue };
         if positions.len() != mesh.count_vertices() {
             continue;
         }
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, VertexAttributeValues::Float32x3(positions.clone()));
-        state.last = positions;
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, VertexAttributeValues::Float32x3(positions));
+        let state = &mut *state;
+        state.last = Some((index, weights.clone()));
+        state.writes += 1;
         if state.logged.insert(p.name.clone()) {
             info!("vertex morphs: {} {} plays {} on rig clock", p.source, state.morph.shape, p.name);
         }
@@ -255,8 +278,9 @@ mod tests {
     use super::*;
     use fnv_nif::anim::{Channel, Key, KeyKind, Keys};
 
-    #[test]
-    fn forward_morph_uses_rig_clock_and_holds_restored_end_per_instance() {
+    /// [design, #2685] A one-node rig whose shape morphs on `Forward` (CLAMP, 3..7 s at
+    /// frequency 2: one vertex from [1, 0, 0] to [1, 4, 0]), its mesh added to `app`.
+    fn fog_rig(app: &mut App) -> (crate::model::Rig, crate::anim_play::Clip, Handle<Mesh>) {
         use crate::anim_play::Clip;
         use crate::model::{Rig, RigNode, RigShape};
         use fnv_nif::anim::{MorphTarget, Track, TrackData};
@@ -281,8 +305,6 @@ mod tests {
         assert!(SequenceMorph::bind(&g, std::slice::from_ref(&seq), "Other").is_none());
         let morph = Arc::new(SequenceMorph::bind(&g, std::slice::from_ref(&seq), "OwnedFog").unwrap());
         let clip = Clip::from_sequence(&seq);
-        let mut app = App::new();
-        app.init_resource::<Assets<Mesh>>().add_systems(Update, play_sequence_morphs);
         let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::all());
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[1.0, 0.0, 0.0]]);
         let source = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
@@ -292,10 +314,42 @@ mod tests {
                 look: ("OwnedFog".into(), [0.0; 3], 1.0, 1.0), refraction: 0.0, animated: false, morph: Some(morph), block: 0 }],
             idle: None, door: None, groups: vec![clip.clone()], effect: None,
         };
+        (rig, clip, source)
+    }
+
+    /// Mesh assets modified (`AssetEvent::Modified`: each one an extraction and upload).
+    #[derive(Resource, Default)]
+    struct Touched(u32);
+
+    fn count_touched(mut events: MessageReader<AssetEvent<Mesh>>, mut touched: ResMut<Touched>) {
+        touched.0 += events.read().filter(|e| matches!(e, AssetEvent::Modified { .. })).count() as u32;
+    }
+
+    /// An app with the asset events running, counting mesh modifications in `Last`.
+    fn counting_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_resource::<Touched>()
+            .add_systems(Last, count_touched);
+        app
+    }
+
+    fn touched(app: &App) -> u32 {
+        app.world().resource::<Touched>().0
+    }
+
+    #[test]
+    fn forward_morph_uses_rig_clock_and_holds_restored_end_per_instance() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().add_systems(Update, play_sequence_morphs);
+        let (rig, clip, source) = fog_rig(&mut app);
         let parent = app.world_mut().spawn_empty().id();
         let mut spawn = || {
             let (root, _, _) = rig.spawn_nodes(&mut app.world_mut().commands(), parent, Transform::IDENTITY, "owned.nif", 0.0);
             app.world_mut().flush();
+            // No visibility propagation here: shown by hand (#5231 skips hidden shapes).
+            app.world_mut().entity_mut(root).insert(InheritedVisibility::VISIBLE);
             root
         };
         let a = spawn();
@@ -331,6 +385,120 @@ mod tests {
         assert_eq!(position(&app, a), [1.0, 4.0, 0.0]);
         let meshes = app.world().resource::<Assets<Mesh>>();
         assert!(matches!(meshes.get(&source).unwrap().attribute(Mesh::ATTRIBUTE_POSITION), Some(VertexAttributeValues::Float32x3(v)) if v[0] == [1.0, 0.0, 0.0]));
+    }
+
+    /// [design, #5231] A rig shape's mesh is modified only in frames where the shape is
+    /// shown and its weights moved since its last write; a hidden or despawned shape (its
+    /// cell unloaded) touches no mesh asset, counted as `AssetEvent::Modified`.
+    #[test]
+    fn rig_morph_touches_its_mesh_only_when_shown_and_moved() {
+        use crate::anim_play::Playing;
+        let mut app = counting_app();
+        app.add_systems(Update, play_sequence_morphs);
+        let (rig, clip, source) = fog_rig(&mut app);
+        let parent = app.world_mut().spawn_empty().id();
+        let (shape, _, _) = rig.spawn_nodes(&mut app.world_mut().commands(), parent, Transform::IDENTITY, "owned.nif", 0.0);
+        app.world_mut().flush();
+        let mut playing = Playing::new("owned.nif", &clip, |_| None);
+        playing.time = 5.0;
+        app.world_mut().entity_mut(shape).insert((playing, InheritedVisibility::VISIBLE));
+        let y = |app: &App| {
+            let handle = &app.world().get::<Mesh3d>(shape).unwrap().0;
+            match app.world().resource::<Assets<Mesh>>().get(handle).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap() {
+                VertexAttributeValues::Float32x3(v) => v[0][1],
+                _ => panic!("positions must be Float32x3"),
+            }
+        };
+        let writes = |app: &App| app.world().get::<PlayingMorph>(shape).unwrap().writes;
+        let set_time = |app: &mut App, t: f32| app.world_mut().get_mut::<Playing>(shape).unwrap().time = t;
+        // Shown: its private copy is written once.
+        app.update();
+        assert_eq!((y(&app), writes(&app), touched(&app)), (2.0, 1, 1));
+        // The same weights frame after frame: nothing touched.
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!((writes(&app), touched(&app)), (1, 1));
+        // Hidden while the clock moves: nothing touched, the old pose kept.
+        app.world_mut().entity_mut(shape).insert(InheritedVisibility::HIDDEN);
+        for t in [5.5, 6.0, 6.0] {
+            set_time(&mut app, t);
+            app.update();
+        }
+        assert_eq!((y(&app), writes(&app), touched(&app)), (2.0, 1, 1));
+        // Shown again: written once for the current time, then left alone.
+        app.world_mut().entity_mut(shape).insert(InheritedVisibility::VISIBLE);
+        app.update();
+        app.update();
+        assert_eq!((y(&app), writes(&app), touched(&app)), (3.0, 2, 2));
+        // Shown again with the weights of its last write: nothing to write.
+        app.world_mut().entity_mut(shape).insert(InheritedVisibility::HIDDEN);
+        app.update();
+        app.world_mut().entity_mut(shape).insert(InheritedVisibility::VISIBLE);
+        app.update();
+        assert_eq!((writes(&app), touched(&app)), (2, 2));
+        // Despawned (its cell unloaded): nothing touched, the shared source never was.
+        app.world_mut().entity_mut(parent).despawn();
+        app.world_mut().despawn(shape);
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(touched(&app), 2);
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        assert!(matches!(meshes.get(&source).unwrap().attribute(Mesh::ATTRIBUTE_POSITION), Some(VertexAttributeValues::Float32x3(v)) if v[0] == [1.0, 0.0, 0.0]));
+    }
+
+    /// [design, #5231] The free-morph mesh of a model still cached is touched
+    /// (`AssetEvent::Modified`) only in frames where a visible entity draws it and its
+    /// weights moved: not while hidden, not after its users despawn with their cell.
+    #[test]
+    fn free_morph_touches_its_mesh_only_when_drawn_and_moved() {
+        use std::time::Duration;
+        let ramp = Keys { kind: KeyKind::Linear, keys: vec![Key { time: 0.0, value: [0.0], forward: [0.0], backward: [0.0], tbc: [0.0; 3] }, Key { time: 2.0, value: [1.0], forward: [0.0], backward: [0.0], tbc: [0.0; 3] }] };
+        let morph = Arc::new(ShapeMorph {
+            label: "flag.nif Flag:0".into(),
+            base: vec![[0.0, 0.0, 0.0]],
+            offsets: vec![(vec![[0.0, 4.0, 0.0]], Some(ValueTrack::Float(Channel::Keys(ramp))))],
+            cycle: OwnCycle { start: 0.0, stop: 2.0, frequency: 1.0, phase: 0.0, cycle_type: 0 },
+        });
+        let mut app = counting_app();
+        app.init_resource::<Time>().init_resource::<crate::ModelCache>()
+            .add_observer(mark_morph_user).add_systems(Update, play_vertex_morphs);
+        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::all());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0]]);
+        let flag = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
+        app.world_mut().resource_mut::<crate::ModelCache>().morphs.add(flag.id(), morph);
+        let step = |app: &mut App, secs: f32| {
+            app.world_mut().resource_mut::<Time>().advance_to(Duration::from_secs_f32(secs));
+            app.update();
+        };
+        // Cached, nothing draws it, the clock running: never touched.
+        for i in 1..=5 {
+            step(&mut app, 0.1 * i as f32);
+        }
+        assert_eq!(touched(&app), 0);
+        let user = app.world_mut().spawn((Mesh3d(flag.clone()), InheritedVisibility::VISIBLE)).id();
+        app.world_mut().flush();
+        // Drawn: one touch a frame while the weights move, none while they hold.
+        step(&mut app, 0.6);
+        step(&mut app, 0.7);
+        assert_eq!(touched(&app), 2);
+        step(&mut app, 0.7);
+        step(&mut app, 0.7);
+        assert_eq!(touched(&app), 2);
+        // Hidden: none.
+        app.world_mut().entity_mut(user).insert(InheritedVisibility::HIDDEN);
+        step(&mut app, 0.8);
+        step(&mut app, 0.9);
+        assert_eq!(touched(&app), 2);
+        // Its user despawned with its cell, the model kept in the cache: none, frame after frame.
+        app.world_mut().despawn(user);
+        for i in 1..=10 {
+            step(&mut app, 1.0 + 0.1 * i as f32);
+        }
+        assert_eq!(touched(&app), 2);
+        assert_eq!(app.world().resource::<crate::ModelCache>().morphs.len(), 1);
+        assert_eq!(app.world().resource::<crate::ModelCache>().morphs.writes, 2);
     }
 
     /// [design, #5231] A registered mesh is written only while a visible entity draws it,

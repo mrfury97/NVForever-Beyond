@@ -30,6 +30,8 @@ const CREA_TRAITS_CHILD: u32 = 0x80B;
 const CREA_STATS_CHILD: u32 = 0x80C;
 const CREA_MUTANT_LVLC: u32 = 0x80D;
 const CREA_GRANDCHILD: u32 = 0x80E;
+const CREA_SCREEN: u32 = 0x80F;
+const CREA_LISTED_BASE: u32 = 0x810;
 
 const NPC_REF: FormId = FormId(0x300);
 const CREA_REF: FormId = FormId(0x301);
@@ -42,6 +44,8 @@ const TRAITS_CHILD_REF: FormId = FormId(0x307);
 const STATS_CHILD_REF: FormId = FormId(0x308);
 const MUTANT_LEVELED_REF: FormId = FormId(0x309);
 const CREA_GRANDCHILD_REF: FormId = FormId(0x30A);
+const SCREEN_REF: FormId = FormId(0x30B);
+const LISTED_BASE_REF: FormId = FormId(0x30C);
 
 /// ACBS "Flies" (bit 5) and "Immobile" (bit 23) as authored in the record.
 const FLIES: u32 = 1 << 5;
@@ -150,6 +154,10 @@ fn plugin_bytes() -> Vec<u8> {
         crea_typed(CREA_TRAITS_CHILD, "TestCreaTraitsChild", 0, Some((CREA_MUTANT, TMPL_TRAITS))),
         crea_typed(CREA_STATS_CHILD, "TestCreaStatsChild", 0, Some((CREA_MUTANT, TMPL_STATS | TMPL_BASE | TMPL_MODEL))),
         crea(CREA_GRANDCHILD, "TestCreaGrandchild", 0, 5, Some((CREA_CHILD, TMPL_BASE))),
+        // Immobile itself, base data from the walking TestCreaBase; and none of its own,
+        // base data from the list that picks the Immobile flyer.
+        crea(CREA_SCREEN, "TestCreaScreen", IMMOBILE, 5, Some((CREA_BASE, TMPL_BASE))),
+        crea(CREA_LISTED_BASE, "TestCreaListedBase", 0, 5, Some((CREA_FLYER_LVLC, TMPL_BASE))),
     ]
     .concat();
     let lvlo = [1i16.to_le_bytes().to_vec(), vec![0; 2], CREA_LEVELED_MEMBER.to_le_bytes().to_vec(), 1i16.to_le_bytes().to_vec(), vec![0; 2]].concat();
@@ -171,6 +179,8 @@ fn plugin_bytes() -> Vec<u8> {
         placed(b"ACRE", STATS_CHILD_REF, CREA_STATS_CHILD, 900.0),
         placed(b"ACRE", MUTANT_LEVELED_REF, CREA_MUTANT_LVLC, 1000.0),
         placed(b"ACRE", CREA_GRANDCHILD_REF, CREA_GRANDCHILD, 1100.0),
+        placed(b"ACRE", SCREEN_REF, CREA_SCREEN, 1200.0),
+        placed(b"ACRE", LISTED_BASE_REF, CREA_LISTED_BASE, 1300.0),
     ]
     .concat();
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestFlagsCell"))]);
@@ -207,7 +217,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.new_game();
     g.player_entered(Some(FormId(CELL)));
     g
@@ -495,20 +505,37 @@ fn a_flying_creature_does_not_set_off_a_mine() {
     }
 }
 
-/// Flies comes through a template with "Use Model/Animation", Immobile through one with
-/// "Use Base Data" (as `is_fixture` reads it), each not through the other (#7069).
+/// Flies comes through a template with "Use Model/Animation" (#7069), Immobile through no
+/// actor template (#9900).
 #[test]
-fn a_templated_creature_takes_flies_with_its_model_and_immobile_with_its_base_data() {
+fn a_templated_creature_takes_flies_with_its_model_and_immobile_from_no_actor_template() {
     let f = fixture();
     let mut g = game(&f);
     assert!(g.flies(MODEL_CHILD_REF), "Use Model/Animation supplies Flies");
     assert!(!g.is_immobile(MODEL_CHILD_REF), "Use Model/Animation does not supply Immobile");
-    assert!(g.is_immobile(BASE_CHILD_REF), "Use Base Data supplies Immobile");
+    assert!(!g.is_immobile(BASE_CHILD_REF), "nor does Use Base Data from a creature");
     assert!(!g.flies(BASE_CHILD_REF), "Use Base Data does not supply Flies");
     // A session override on the template reaches the child too.
     q(&mut g, "SetActorBaseFlagsLow 0 TestCreaFlyer");
     assert!(!g.flies(MODEL_CHILD_REF));
     assert!(!g.flies(FLYER_LEVELED_REF));
+}
+
+/// #9900: Yes Man's screen. A creature flagged Immobile itself is so, and a fixture, though
+/// the creature that supplies its base data walks; one whose base data comes from a
+/// leveled list is as the list's pick is.
+#[test]
+fn a_creatures_own_immobile_flag_holds_over_its_base_data_template() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert!(g.is_immobile(SCREEN_REF), "flagged itself, its template not");
+    assert!(g.is_fixture(SCREEN_REF), "calm and unarmed: it takes no part in a fight");
+    assert!(g.is_immobile(LISTED_BASE_REF), "the pick of the list that supplies its base data");
+    // Set on a template in play, it does not reach the child either.
+    q(&mut g, "SetActorBaseFlagsHigh 128 TestCreaTemplate");
+    assert!(!g.is_immobile(CREA_CHILD_REF));
+    q(&mut g, "SetActorBaseFlagsHigh 0 TestCreaScreen");
+    assert!(!g.is_immobile(SCREEN_REF) && !g.is_fixture(SCREEN_REF), "its own flag cleared in play");
 }
 
 /// Not Pushable, No Rotating To Head-track and the creatures' No Head / No Arm flags come

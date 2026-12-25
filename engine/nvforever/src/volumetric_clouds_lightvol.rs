@@ -481,9 +481,16 @@ pub fn lv_sweep_evaluations(g: &LvGrid, ld_y: f32) -> u64 {
 /// the default time scale): the back sweeps restart from a new
 /// snapshot (the fronts stay while they are within [`LV_DROP_DEG`]).
 pub const LV_RESTART_DEG: f32 = 0.5;
-/// A front made for a light more than this from today's (degrees) is no longer read (a clock jump,
-/// the sun handing over to the moon).
+/// A front made for a light more than this from today's (degrees) is no longer read when the light
+/// stepped this frame ([`LV_RESTART_DEG`]: a clock jump, the sun handing over to the moon).
 pub const LV_DROP_DEG: f32 = 3.0;
+/// A front the light drifted away from by more than this (degrees), with no step, is no longer
+/// read. The sun's own drift past [`LV_DROP_DEG`] means the sweeps, counted in frames, could not
+/// keep up (8 near and 32 far frames against 3 degrees, 24 s at TimeScale 30: under about 1.7 fps):
+/// dropping the sets then put the legacy light (eight taps a sample) on a frame rate already that
+/// low, and they were dropped again and again as "the light jumped". A front a few degrees stale
+/// is kept until its replacement is whole [design, #5492: played on the stretched weather fade].
+pub const LV_DRIFT_DROP_DEG: f32 = 12.0;
 /// A weather or tuning input of the density that changed by more than this share (of its value
 /// or of one, whichever is larger) in one frame: a jump (a forced weather, a tuning file); a fade
 /// moves them by far less a frame (a one-second fade about 0.017 of a 0..1 input).
@@ -669,6 +676,8 @@ impl LvSchedule {
         let cfg = self.cfg;
         let field = DVec2::new(f64::from(cam.x), f64::from(cam.z)) + lv_drift_units(u);
         let light = u.light_dir.truncate();
+        // The light stepped this frame (a jump, not the sun's drift).
+        let stepped = self.last.is_some_and(|last| lv_angle(last.light_dir.truncate(), light) > LV_RESTART_DEG);
         let mut event = None;
         let had_front = |s: &LvSchedule| s.levels.iter().any(|l| l.front.is_some());
         // A plan that never reached the GPU: nothing written can be trusted.
@@ -696,7 +705,8 @@ impl LvSchedule {
             let moved = |b: &LvBake| (lv_node_pos(field, b.lo, &b.grid) - b.cam).abs().max_element();
             let fits = |b: &LvBake| b.grid.layers == g.layers && b.grid.across == g.across && moved(b) <= LV_GUARD;
             if let Some(b) = level.front {
-                let turned = lv_angle(b.light, light) > LV_DROP_DEG;
+                let off = lv_angle(b.light, light);
+                let turned = off > LV_DROP_DEG && (stepped || off > LV_DRIFT_DROP_DEG);
                 if turned || !fits(&b) {
                     event = Some(if turned { "the light jumped" } else { "the window jumped" });
                     level.front = None;
@@ -1488,7 +1498,7 @@ pub(crate) mod gpu {
             if let Some(f) = desc.fragment.as_mut() {
                 f.shader_defs.push(LV_DEF.into());
             }
-            cx.cache.queue_render_pipeline(desc)
+            cx.cache.queue_render_pipeline(crate::medium::with_sky_depth_cull(desc))
         });
         if nvf_assets::authored::physical_pbr() {
             let aerial_layout = crate::physical_aerial::cloud_aerial_layout();
@@ -1499,7 +1509,7 @@ pub(crate) mod gpu {
                 if let Some(f) = desc.fragment.as_mut() {
                     f.shader_defs.push(LV_DEF.into());
                 }
-                cx.cache.queue_render_pipeline(crate::medium::with_aerial_trace(desc, &aerial_layout))
+                cx.cache.queue_render_pipeline(crate::medium::with_sky_depth_cull(crate::medium::with_aerial_trace(desc, &aerial_layout)))
             });
         }
         let taps = lv_near_taps(clouds, cfg.taps);

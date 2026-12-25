@@ -70,7 +70,7 @@ fn holding(g: &mut Game<'_>, weapon: FormId) {
 #[test]
 fn an_unarmed_use_puts_a_held_grenade_away_and_gives_it_back_when_the_package_ends() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     holding(&mut g, GRENADE);
     // No use: nothing to arm for.
     assert!(!g.arm_for_weapon_use(NPC_REF, None));
@@ -90,7 +90,7 @@ fn an_unarmed_use_puts_a_held_grenade_away_and_gives_it_back_when_the_package_en
 #[test]
 fn a_melee_use_takes_up_the_carried_weapon_and_a_new_use_gives_the_old_one_back() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     g.world.add_item(NPC_REF, MACHETE, 1).unwrap();
     holding(&mut g, PISTOL);
     g.give_weapon_use(NPC_REF, package_use(WeaponType::Melee));
@@ -109,7 +109,7 @@ fn a_melee_use_takes_up_the_carried_weapon_and_a_new_use_gives_the_old_one_back(
 #[test]
 fn the_weapon_set_aside_is_not_forced_back_over_one_taken_up_since() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     g.world.add_item(NPC_REF, PISTOL, 1).unwrap();
     holding(&mut g, GRENADE);
     g.give_weapon_use(NPC_REF, package_use(WeaponType::Unarmed));

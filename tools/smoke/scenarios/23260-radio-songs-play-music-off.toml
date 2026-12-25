@@ -1,0 +1,22 @@
+[[scenario]]
+name = "radio-songs-play-music-off"
+source = "#8455 (a player's report: licensed radio songs played with Play Music off; docs/spec-notes/radio.md §6): the saloon's jukebox plays a Mojave Music Radio song; the settings page's Play Music switch goes off 11 s in, in the middle of the song, and the song is silent from then on without being started again (it goes on unheard)"
+areas = ["radio", "audio", "settings"]
+paths = ["crates/fnv-world/src/radio.rs", "crates/fnv-game/src/radio.rs", "engine/nvf-play/src/radio.rs", "engine/nvf-play/src/music.rs", "engine/nvf-play/src/audio_out.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00107D73", NVF_PLAY_TEST_PAUSE = "10:12", NVF_PLAY_TEST_SETTINGS = "11:music" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages"]
+run_seconds = 40
+expect = [
+  "settings: music off",
+  { re = '00107D73 tuned to vCountryRadio playing sound\\songs\\radionv\\.*_mono\.ogg \(response \d+, gain (?P<n>[\d.]+)\)', range = [0.05, 10], label = "the jukebox's song starts at a level heard (Play Music on)" },
+  { re = "radio: Play Music off: the stations' songs are silent and go on unheard, their talk is heard \\([1-9]\\d* playing now\\)", count = 1, label = "Play Music off reaches the radios while a song plays" },
+  { re = '00107D73 tuned to vCountryRadio playing', count = 1, label = "the song is not started again: it goes on unheard" },
+  { re = 'audio categories: .*radio (?P<n>[\d.]+) s heard', range = [7, 13], label = "the song is heard for about the 10 s before the switch, not the whole run (#8455)" },
+  { re = 'audio categories after volumes: .*radio (?P<n>[\d.]+) s audible', range = [7, 13], label = "and audible as long" },
+  "radio: Play Music off at exit; 0 songs begun unheard with it off",
+]
+order = [[
+  { re = '00107D73 tuned to vCountryRadio playing sound\\songs\\radionv\\', label = "the song starts" },
+  "settings: music off",
+  "radio: Play Music off: the stations' songs are silent",
+]]

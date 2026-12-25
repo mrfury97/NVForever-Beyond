@@ -2,8 +2,8 @@
 //!
 //! `crates/fnv-game/data/extender_registry.tsv` lists every extender name and alias of
 //! the function catalogue (`schemas/script/functions.json`, family `extender`) that
-//! reaches a handler, with its owner (`fnv_game::nvse::extender_registry`). This test
-//! probes each catalogue name on an empty game (`fnv_game::nvse::probe_handler`), retrying
+//! reaches a handler, with its owner (`fnv_extender::nvse::extender_registry`). This test
+//! probes each catalogue name on an empty game (`fnv_extender::nvse::probe_handler`), retrying
 //! unresolved setters with arguments. It fails when:
 //! - a listed name reaches no handler any more, or another owner (an implementation was
 //!   dropped or moved: edit the list in the same change, so review sees it);
@@ -20,8 +20,8 @@
 //! ```
 
 use fnv_esm::{LoadOrder, Schema};
-use fnv_game::game::{Game, GameConfig};
-use fnv_game::nvse::{self, OWNER_CALL, OWNER_SCRIPT};
+use fnv_game::game::GameConfig;
+use fnv_extender::nvse::{self, OWNER_CALL, OWNER_SCRIPT};
 use fnv_game::GameData;
 use fnv_script::FunctionTable;
 use fnv_script::vm::XVal;
@@ -58,7 +58,7 @@ fn catalogue_names(catalogue: &serde_json::Value) -> BTreeSet<String> {
 const HEADER: &str = "\
 # The registry of implemented extender functions (#7895): every extender name and alias of
 # schemas/script/functions.json that reaches a handler, lower case, a tab, and its owner:
-# the dispatcher of fnv_game::nvse::NVSE_DISPATCHERS that answers it (named by module),
+# the dispatcher of fnv_extender::nvse::NVSE_DISPATCHERS that answers it (named by module),
 # `call` (nvse::call's own arms) or `script` (the script VM, Game::ext_call's handlers or
 # the compiler's flow statements). nvse::call reads it to go straight to a dispatcher.
 # The test crates/fnv-game/tests/extender_registry.rs checks it against the code: a name
@@ -78,7 +78,7 @@ fn extender_registry_matches_what_the_code_answers() {
     let forms = FormStore::build(&lo, &schema);
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &catalogue, &refs);
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
 
     // Probe every catalogue name; a handler that panics took the name (quietly here).
     let names = catalogue_names(&catalogue);

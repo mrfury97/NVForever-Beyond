@@ -29,6 +29,10 @@ lamps to flicker, then at once wait 12 hours. Report:
   a minute of play;
 - the same with a sleep in a bed instead of a wait, if one is at hand outdoors.
 
-If the original also keeps them on, the behaviour is the script's own and stays (note it in
-wait-menu.md). If its beams go off, its wait ran the quest's GameMode block during the waited
-hours (or once after it), and ours should do the same for quests.
+Since #5766's fix NVForever runs each running quest's GameMode block once per waited hour,
+GetSecondsPassed being the hour's seconds of play (wait-menu.md §7,
+`Game::run_quests_for_waited_hour`) [hypothesis]: the show finishes in the first hours of the
+night and the beams go off by day. If the original's beams go off too, that stays (and the
+check can tell whether it ran the quest hour by hour or once after the wait: `LightShowEnd`).
+If the original keeps them on, the behaviour is the script's own: take the per-hour quest run
+out again and note it in wait-menu.md.

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "transportalponder-third-person-texture"
+source = "#9133 (player report R-C8U2JABJ): the Old World Blues Transportalponder (NVDLC03WeapTeleporter) drew plain white in third person. Its model names nvdlc03handteleporter.dds, which ships in no archive; OldWorldBlues - Main.bsa holds only 1stpersonnvdlc03handteleporter.dds and its maps. A missing texture now falls back to its 1stperson twin (texture.rs missing_texture_twin; docs/spec-notes/first-person-textures.md §5)"
+note = "in Goodsprings at noon: the player is given and equips the Transportalponder at 2-3 s, goes to third person at 3.5 s and draws it at 4 s. Not yet run (written in a container without game data)"
+areas = ["rendering", "weapons"]
+paths = ["engine/nvf-assets/src/texture.rs"]
+data_files = ["OldWorldBlues.esm"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "2:call:player:AddItem:NVDLC03WeapTeleporter:1,3:call:player:EquipItem:NVDLC03WeapTeleporter", NVF_PLAY_TEST_CONTROL = "3.5:view,4:weapon", NVF_PLAY_TEST_SHOTS = "7:third_transportalponder.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 10
+expect = [
+  { re = '(?i)player weapon model \(Third person\): meshes.nvdlc03.weapons.1handpistol.nvdlc03handteleporter\.nif', label = "the third-person rig draws the Transportalponder" },
+  { re = '(?i)not loaded: \S*[\\/]nvdlc03handteleporter', count = 0, label = "no plain Transportalponder texture fails to load: the 1stperson twins stand in" },
+]
+manual = "third_transportalponder.png: the device in the player's hand shows its painted detail, not a plain white or grey shape"

@@ -26,7 +26,7 @@ fn anim_script_line_executes_auxvars_and_caches_compilation() {
     let refs = RefTable::build(&lo, &schema);
     let raw = serde_json::from_slice(&std::fs::read(&catalogue).unwrap()).unwrap();
     let data = GameData::build(&lo, &schema, FunctionTable::load(&catalogue).unwrap(), &raw, &refs);
-    let mut g = Game::new(&data, World::new(&forms, &refs, Default::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, Default::default()), GameConfig::default());
 
     let q = |g: &mut Game<'_>, expr: &str| {
         g.run_query(&format!("Begin Function {{}}\nSetFunctionValue ({expr})\nEnd"), Default::default()).unwrap()

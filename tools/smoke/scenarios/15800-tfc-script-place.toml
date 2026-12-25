@@ -3,7 +3,7 @@ name = "tfc-script-place"
 source = "[observed: sup3 cam.setpos, cam.setangle.wide] SUP batch 3 (#1008, ext-sup3.md §1): with the free camera on, a script's SetTFCPos and SetTFCAngle move it (nvf_play::free_cam takes Game::ui.camera.tfc) and read back as set, 400 not wrapped; [design] the camera starts where tfc leaves it"
 areas = ["camera", "scripts", "console"]
 paths = [
-  "crates/fnv-game/src/nvse_sup3.rs", "crates/fnv-game/src/functions/camera.rs",
+  "crates/fnv-extender/src/nvse_sup3.rs", "crates/fnv-game/src/functions/camera.rs",
   "engine/nvf-play/src/free_cam.rs",
 ]
 env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "10:tfc;10.5:close;12:SetTFCAngle Z 400;12.2:SetTFCPos X -68000;12.5:close;14:PrintC \"nvf tfc %g %g\", (GetTFCPos X), (GetTFCAngle Z);14.5:close;16:tfc;16.5:close" }

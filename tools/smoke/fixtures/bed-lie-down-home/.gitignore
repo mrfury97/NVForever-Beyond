@@ -1,0 +1,6 @@
+# NVForever's home for the sleep-goodsprings-24h smoke scenario: only the made-up
+# NVForever.ini (Lie down in beds on, #7423) is the fixture; a run writes its logs and
+# cache beside it, none of it kept.
+/*
+!/.gitignore
+!/NVForever.ini

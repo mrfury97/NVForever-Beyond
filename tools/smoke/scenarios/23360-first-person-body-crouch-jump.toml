@@ -1,0 +1,13 @@
+[[scenario]]
+name = "first-person-body-crouch-jump"
+source = "issue #9768 (a crouched forward jump put the player's own body in front of the camera: the arms rig kept the crouch and the body in first person stood up with its jump clip; engine/nvforever/src/player_body.rs `keep_crouch`, docs/design/player-body.md section 1.4a.2)"
+note = "crouched jumps ahead in reinforced leather armour, looking 30 degrees down, with the pistol out and then put away; stills 0.7 and 0.8 s into the first and 0.6 s into the third, where the body filled the lower middle of the view before the fix (its eyes 40 units over the view's)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvf-play/src/inertia.rs"]
+env = { NVF_PLAY_TEST_EQUIP = "001264FE,000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_LOOK = "1:270:-30", NVF_PLAY_TEST_CONTROL = "3:weapon,5:sneak,8:jump,10.4:jump,12.5:weapon,15:jump,17.4:jump", NVF_PLAY_TEST_MOVE = "7:1:0,19:0:0", NVF_PLAY_TEST_SHOTS = "8.7:crouch_jump_body_drawn.png,8.8:crouch_jump_body_drawn_b.png,15.6:crouch_jump_body_holstered.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--first-person-body", "--size", "1280x720"]
+run_seconds = 20
+expect = [
+  { text = "player view: crouched (eased crouch)", label = "the player is crouched" },
+  { re = "through the crouched jumps the body's eyes stood at most (-?\\d+\\.\\d) units over the view's", range = [-15, 15], label = "the body stays down with the view through the crouched jumps (9.6 units with the fix, 39 to 41 without)" },
+]

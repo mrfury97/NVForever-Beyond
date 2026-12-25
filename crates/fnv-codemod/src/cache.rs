@@ -14,6 +14,8 @@ const WASMTIME_VERSION: &str = "51.0.1";
 const CACHE_FORMAT: &[u8] = b"nvforever-codemod-cache-v4";
 const TAG_BYTES: usize = 32;
 pub const MAX_CACHE_BYTES: usize = 128 * 1024 * 1024;
+/// The name of the persistent cache key in its own folder ([`CacheTrust::persistent`]).
+pub const KEY_FILE: &str = "codemod-cache.key";
 type CacheMac = Hmac<Sha256>;
 
 /// Opt-in native cache with a private authentication key.
@@ -35,6 +37,54 @@ impl<'a> CacheTrust<'a> {
             root,
             key: *KEY.get_or_init(|| key),
         })
+    }
+
+    /// Reuse compiled code across starts with a key kept outside the cache.
+    ///
+    /// The key is the file [`KEY_FILE`] in `key_dir`, made from the system RNG on
+    /// first use. `key_dir` must lie outside `root`: anything able to write the
+    /// cache must not be handed the key along with it. The key file is opened
+    /// without following links and must be one regular file with one link and
+    /// exactly 32 bytes; anything else is an error and the caller runs without
+    /// a cache (it never falls back to a key the cache side could supply).
+    pub fn persistent(root: &'a Path, key_dir: &Path) -> Result<Self> {
+        // `is_within` compares canonical forms; the key folder itself is then walked
+        // as given, without following links.
+        let key_dir = std::path::absolute(key_dir)?;
+        ensure!(
+            !fnv_install::is_within(&key_dir, &std::path::absolute(root)?),
+            "the code-mod cache key folder must lie outside the cache folder"
+        );
+        let (Some(parent), Some(leaf)) = (key_dir.parent(), key_dir.file_name()) else {
+            anyhow::bail!("the code-mod cache key folder needs a parent folder");
+        };
+        std::fs::create_dir_all(parent).context("make the code-mod cache key's parent folder")?;
+        let mut directory =
+            AnchoredDir::open(parent).context("open the code-mod cache key's parent folder")?;
+        directory.descend(leaf, true)?;
+        let name = OsStr::new(KEY_FILE);
+        let read = |directory: &AnchoredDir| -> Result<[u8; 32]> {
+            let (file, metadata) = directory.open_file(name, true)?;
+            let bytes = read_bounded_handle(file, metadata, 32)?;
+            bytes.try_into().map_err(|b: Vec<u8>| {
+                anyhow::anyhow!("code-mod cache key is {} bytes, not 32", b.len())
+            })
+        };
+        match read(&directory) {
+            Ok(key) => return Ok(Self { root, key }),
+            Err(e)
+                if e.downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+            Err(e) => return Err(e.context("read the code-mod cache key")),
+        }
+        let mut key = [0; 32];
+        getrandom::fill(&mut key).map_err(anyhow::Error::msg)?;
+        directory
+            .publish(name, |file| file.write_all(&key))
+            .context("write the code-mod cache key")?;
+        // Two starts may make a key at once; the one left on disk is the one to use.
+        let key = read(&directory).context("read the new code-mod cache key")?;
+        Ok(Self { root, key })
     }
 
     /// Use a key maintained by a trusted host to enable hits across processes.

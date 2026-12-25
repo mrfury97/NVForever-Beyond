@@ -1,6 +1,6 @@
 # JIP LN `GetPointRayCastPos` direction angles, miss output, range, and collision flags
 
-Plain-language notes for `GetPointRayCastPos` in `crates/fnv-game/src/nvse_jip3.rs`.
+Plain-language notes for `GetPointRayCastPos` in `crates/fnv-extender/src/nvse_jip3.rs`.
 No JIP LN DLL or implementation source was consulted.
 
 ## 1. Signature and documented behavior

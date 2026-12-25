@@ -14,7 +14,7 @@ Writes into DIR (default: tools/capture/nvf_capture/target/package, which git ig
     nexus-description.bbcode       text for the mod page
     SHA256SUMS.txt
 
-<N> is PLUGIN_VERSION in src/lib.rs. The DLL is built here, in its own target directory,
+<N> is PLUGIN_VERSION in src/runner.rs. The DLL is built here, in its own target directory,
 with the paths of this machine (home folder, checkout) replaced in the binary, and is
 checked before it is packed: 32-bit, exports the two functions xNVSE calls, needs no
 C runtime DLL, and holds no path of this machine.
@@ -66,10 +66,10 @@ def run(cmd: list[str], cwd: Path) -> str:
     return r.stdout
 
 
-def plugin_version(lib_rs: str) -> int:
-    m = re.search(r"^pub const PLUGIN_VERSION: u32 = (\d+);", lib_rs, re.MULTILINE)
+def plugin_version(runner_rs: str) -> int:
+    m = re.search(r"^pub const PLUGIN_VERSION: u32 = (\d+);", runner_rs, re.MULTILINE)
     if not m:
-        raise PackageError("PLUGIN_VERSION not found in src/lib.rs")
+        raise PackageError("PLUGIN_VERSION not found in src/runner.rs")
     return int(m.group(1))
 
 
@@ -265,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="build although the plugin's files have uncommitted changes (the archives are then named -dirty: not for release)")
     args = ap.parse_args(argv)
     try:
-        version = plugin_version((PLUGIN / "src" / "lib.rs").read_text(encoding="utf-8"))
+        version = plugin_version((PLUGIN / "src" / "runner.rs").read_text(encoding="utf-8"))
         commit = run(["git", "rev-parse", "HEAD"], REPO).strip()
         when = int(run(["git", "show", "-s", "--format=%ct", "HEAD"], REPO).strip())
         dirty = run(["git", "status", "--porcelain", "--", *SOURCE_PATHS], REPO).strip()

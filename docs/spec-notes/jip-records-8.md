@@ -2,7 +2,7 @@
 
 Actor base data, actor effects, ingestibles and base effects, weapon fields and mods,
 idles, body-part names and limb models, cells and water, in
-`crates/fnv-game/src/nvse_jip8.rs`. Sources: the GECK wiki export, each function's page
+`crates/fnv-extender/src/nvse_jip8.rs`. Sources: the GECK wiki export, each function's page
 [documented: the page named]; the fields: xEdit's record definitions as the schema keeps
 them (`schemas/fnv`); the probe set `jip8` (`tools/capture/jip_probes.py`, run in the
 original from the nvfairport save with JIP LN 57.30; lab `L5.ext.jip8`) [observed]: 263
@@ -32,7 +32,7 @@ page's nothing (0, none) [documented: each page's `ref.F` and `F … baseForm` f
 | GetNumActorEffects, GetNthActorEffect `[index] [base]` | SPLO, the record's last first; past the end none [observed: the Super Mutant's two in reverse record order]. The original compiles GetNthActorEffect only straight into a variable (`let r := …`) |
 | Add/RemoveBaseEffectListEffect `effect [base]` | the list, an actor effect (SPEL) only; added at the front, once [documented: "the specified Actor Effect"; observed: after two adds the list is one longer and the old first is second]; edits sync immediately with xNVSE `GetBaseSpellListSpells` [observed: 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730), 10 official base masters, read-only `PrintToConsole` probe `w6d12_04_base_spell_list_sync_xnvse_vs_jip_splo` (`tools/capture/nvse/catalogs/wave6d12_magic_effects_explosions_proj.json`): `init(xN=3,x0=0007D4F3,lN=0,jN=3,j0=0007D4F3,negSt=10,oob=00000000)|add(jN=4,j0=00031D7D,xN=4,xHas=1)|dup=4,bad=2:4|rem(jN=3,xN=3)`; no DLL or source consulted] |
 | SetBodyPartData `creature bpd` | CREA PNAM [documented]; GetBodyPartData reads it |
-| SetCRESkeletonModel `creature path`, SetNPCSkeletonModel `npc [path]` | MODL; an NPC's path left out, sNPCModelMale or sNPCModelFemale by its ACBS Female bit [documented]; GetSkeletonModel reads it |
+| SetCRESkeletonModel `creature path`, SetNPCSkeletonModel `npc [path]` | MODL; an NPC's path left out, sNPCModelMale or sNPCModelFemale by its ACBS Female bit [documented]; GetSkeletonModel reads it; a creature drawn after the call is drawn on it (actors.md §10.7) |
 | Get/SetExcludedCombatActions `[mask]` | the calling actor's mask of the 27 combat actions, bits past 26 dropped; 0 until set; not saved [documented: "reset upon loading a game"; observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room staging copy (read-only probe; zero writes to game install or Saves), `w6d2_31_actor_leveling_effects_and_factions` (`tools/capture/nvse/catalogs/wave6d2_jip_lutana_observed.json`): `PROBE\|w6d2_31_actor_leveling_effects_and_factions\|lv=0.75,oob=0\|splo=1,2,2,2,1,e0=1\|facN=3\|ex=0->1.34218e+08`; zero DLL, PDB, or third-party source consulted] |
 
 The actor records keep INAM, TPLT and SPLO for these (`ACTOR_SUBS`, data.rs).

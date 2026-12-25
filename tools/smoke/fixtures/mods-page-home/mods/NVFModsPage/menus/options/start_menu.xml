@@ -1,0 +1,14 @@
+<!-- [design] The start menu in the shape docs/spec-notes/menu-xml.md 10.1 describes (the
+     column, left off, and its row template), written for the smoke scenarios. It lies over
+     the archived file and over a loose one in Data, so a mod installed there adds nothing. -->
+<menu name="StartMenu">
+    <class>&StartMenu;</class>
+    <rect name="NOGLOW_BRANCH">
+        <rect name="main_container">
+            <_enabled>&false;</_enabled>
+            <template name="lb_item_template">
+                <hotrect name="lb_item_hotrect"> <target>0</target> <string></string> </hotrect>
+            </template>
+        </rect>
+    </rect>
+</menu>

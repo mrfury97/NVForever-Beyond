@@ -481,7 +481,9 @@ pub struct SpawnedWeapon {
 pub struct OnBack;
 
 /// Spawn the weapon model's shapes under the actor's `Weapon` node (rigid, in the node's
-/// own frame [hypothesis, actors.md §9.2]). A shape under a node whose `UPB` string
+/// own frame [hypothesis, actors.md §9.2]). The model root's own transform is left out, as
+/// a placed reference's is: Elijah's Tesla cannon, turned 90 degrees at its root, points
+/// forward only so (#9461; actors.md §9.2 "The held model's own root"). A shape under a node whose `UPB` string
 /// (`bones`, by node name) names a bone of the skeleton hangs from that bone instead,
 /// with its place in the whole model (the flamer's tank and the minigun's backpack say
 /// `Bip01 Spine2`), as the player body does [hypothesis: that is the string's meaning;
@@ -503,7 +505,7 @@ pub fn spawn_model(
     for s in part.shapes.iter().filter(|s| !s.cap) {
         let names = || s.ancestors.iter().filter_map(|(n, _)| n.as_deref()).chain(s.name.as_deref());
         let bone = names().find_map(|n| nvf_assets::actor::upb_bone(bones, n, &skel.by_name));
-        let tr = Transform::from_matrix(Mat4::from(part.root * s.transform));
+        let tr = Transform::from_matrix(Mat4::from(s.transform));
         let e = commands.spawn((Mesh3d(s.mesh.clone()), MeshMaterial3d(s.material.clone()), tr)).id();
         if let Some((_, names)) = &s.skin {
             nvf_assets::actor::skin_in_place(commands, e, names.len());
@@ -522,7 +524,7 @@ pub fn spawn_model(
         }
         out.visibility.add_shape(e, names());
         if let Some(drawn) = bone.is_none().then(|| drawn_place(held, s)).flatten() {
-            out.posed.push((e, tr, Transform::from_matrix(Mat4::from(part.root * drawn))));
+            out.posed.push((e, tr, Transform::from_matrix(Mat4::from(drawn))));
         }
         out.all.push(e);
     }

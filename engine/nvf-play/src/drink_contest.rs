@@ -258,7 +258,7 @@ impl Fit {
 /// `r`'s [`Fit`] from the game: an actor with no actor record counts as no person.
 pub fn fit_of(g: &fnv_game::Game, r: FormId) -> Fit {
     Fit {
-        creature: fnv_game::nvse_nx::is_creature(g, r) != Some(false),
+        creature: fnv_extender::nvse_nx::is_creature(g, r) != Some(false),
         child: g.actor_race(r).is_some_and(|race| g.data.child_races.contains(&race)),
         dead: g.is_dead(r),
         out_cold: g.is_out_cold(r),
@@ -322,7 +322,8 @@ impl Plugin for DrinkContestPlugin {
             .add_message::<DrinkStart>()
             .add_message::<DrinkEvent>()
             .add_message::<DrinkEnded>()
-            .add_systems(Update, (test_aid, open).chain().after(PlaySet::Activation).before(PlaySet::Ui))
+            // Before the scripts, as the minigames' `open` (#7899).
+            .add_systems(Update, (test_aid, open).chain().after(PlaySet::Activation).before(PlaySet::Scripts))
             .add_systems(
                 Update,
                 (steer, step, show_events, draw, close)

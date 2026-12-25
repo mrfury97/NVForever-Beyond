@@ -1,0 +1,20 @@
+[[scenario]]
+name = "combat-door-pursuit"
+source = "issue #5580 (docs/spec-notes/combat-door-pursuit.md; npc-behaviour-compare.md §17.1): a fighter pursuing the player through a load door follows after a delay and fights on inside, as the original's LvlFiendGun came into the Prospector Saloon 1.7 s after the player [observed: capture combat_load_door, 2026-12-03]"
+note = "seamless-door-shots' start without the Seamless doors row: the player 370 units in front of the Prospector Saloon's outside door 0x0010636F, god mode. A LvlFiendGun (0x000F1C7B, the first created reference, 0xFF000000) placed at the player at 3 s, put 300 units away at 5 s and set on the player at 6 s; the face aid puts the player in front of the door at 8.7 s and E is pressed at 9 s (a loading screen into GSProspectorSaloonInterior). Not run yet (written on a machine without game data)"
+areas = ["combat", "ai", "activation"]
+paths = ["crates/fnv-game/src/door_pursuit.rs", "crates/fnv-ai/src/alert.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:LvlFiendGun:1,5:moveto:0xFF000000:player:0:300:0,6:combat:0xFF000000:player", NVF_PLAY_TEST_FACE = "8.7:0010636F", NVF_PLAY_TEST_ACTIVATE = "9" }
+args = ["--play", "--pos=-67766,3250,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { re = 'door pursuit: 0xFF000000, \d+ units from 0x0010636F, follows the player through it', label = "the fighter is noted at the player's crossing" },
+  { re = 'door pursuit: 0xFF000000 follows the player through 0x0010636F to', label = "the fighter comes through the door after the player" },
+]
+order = [[
+  { re = 'door pursuit: 0xFF000000 follows the player through 0x0010636F', label = "the fighter comes through" },
+  { re = 'npc combat: .*FF000000', label = "then fights the player inside" },
+]]
+forbid = [
+  { re = 'door pursuit: 0xFF000000 does not follow', label = "the pursuit called off" },
+]

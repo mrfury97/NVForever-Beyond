@@ -701,7 +701,7 @@ pub mod draw {
         mut kit: Local<crate::interface::Kept<Kit>>,
     ) {
         let width = windows.single().map_or(1280.0, |w| 960.0 * w.width() / w.height().max(1.0));
-        let key = bindings.as_deref().map_or_else(|| "B".to_string(), |b| b.prompt(crate::bindings::Control::Emote).trim_start_matches('[').trim_end_matches(']').to_string());
+        let key = bindings.as_deref().map_or_else(|| "B".to_string(), |b| b.prompt(crate::bindings::Control::Emote).trim_start_matches('[').trim_end_matches([']', ')']).to_string());
         let now = wheel.wheel.as_ref().map(|w| Shown {
             picked: w.picked,
             names: slots.slots.iter().map(|s| s.map(|e| (fnv_util::words::tr_str(CATALOG[e].name).to_string(), book.available(e)))).collect(),

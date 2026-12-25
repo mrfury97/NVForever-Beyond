@@ -848,7 +848,7 @@ fn update(
     mut models: ModelCtx,
     setting: Option<Res<KillCamSetting>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
-    tweaks: Option<Res<crate::tweaks::TweakSettings>>,
+    (tweaks, place): (Option<Res<crate::tweaks::TweakSettings>>, crate::script::ScriptPlace),
 ) {
     let setting = setting.map_or_else(KillCamSetting::default, |s| *s);
     // The player's tweak: a right click ends the camera [design: docs/design/tweaks.md;
@@ -1094,7 +1094,7 @@ fn update(
             } else {
                 let first_attack = ask.mark == 0 && ask.stage == CamStage::Shoot;
                 let names: Vec<String> = shots.iter().map(|s| rt.game.data.name(*s)).collect();
-                let first_def = shots.first().and_then(|s| fnv_game::nvse_jg5::camera_shot(&rt.game, *s));
+                let first_def = shots.first().and_then(|s| fnv_extender::nvse_jg5::camera_shot(&rt.game, *s));
                 let first_fp = first_def.is_some_and(|d| d.has(FIRST_PERSON_CAMERA));
                 let first_has_model = !first_fp
                     && first_def
@@ -1250,7 +1250,7 @@ fn update(
         }
         let next = show.shots.get(show.next).copied().filter(|_| stop.is_none() && !(shows_fly && show.next > 0 && !proj_in_flight));
         // A shot a script changed (SetCameraShot…, `nvse_jg5`) plays as changed.
-        let next = next.and_then(|s| fnv_game::nvse_jg5::camera_shot(&rt.game, s).map(|d| (Some(s), d.clone()))).or_else(|| show.fallback.take().filter(|_| stop.is_none()).map(|d| (None, d)));
+        let next = next.and_then(|s| fnv_extender::nvse_jg5::camera_shot(&rt.game, s).map(|d| (Some(s), d.clone()))).or_else(|| show.fallback.take().filter(|_| stop.is_none()).map(|d| (None, d)));
         match next {
             Some((s, def)) => {
                 show.next += 1;
@@ -1375,7 +1375,7 @@ fn update(
         None => cam.linger.is_some_and(Linger::is_cinematic),
     };
     if let Some(sim) = sim.as_deref_mut() {
-        tell_itr_killcam(rt, sim, itr_before, itr_playing_target(cam));
+        tell_itr_killcam(rt, sim, place.reach(&mut phys), itr_before, itr_playing_target(cam));
     }
 }
 
@@ -1410,13 +1410,19 @@ fn itr_playing_target(cam: &KillCam) -> Option<FormId> {
     cam.show.as_ref().filter(|show| show.kind == Kind::Kill && show.playing.is_some()).map(|show| show.target)
 }
 
-fn tell_itr_killcam(rt: &mut crate::script::Runtime, sim: &mut crate::sim::SimState, before: Option<FormId>, after: Option<FormId>) {
+fn tell_itr_killcam(
+    rt: &mut crate::script::Runtime,
+    sim: &mut crate::sim::SimState,
+    reach: Option<crate::script::WorldReach<'_>>,
+    before: Option<FormId>,
+    after: Option<FormId>,
+) {
     let Some((key, event)) = camera_paths::itr_killcam_event(before, after) else { return };
     if !rt.game.handled(key) {
         return;
     }
     let args = after.map_or_else(Vec::new, |target| vec![fnv_script::vm::XVal::Ref(target.0)]);
-    crate::script::with_world(rt, sim, |rt| rt.game.dispatch_event(event, args, None));
+    crate::script::with_script_world(rt, sim, reach, |rt| rt.game.dispatch_event(event, args, None));
 }
 
 #[cfg(test)]
@@ -1610,7 +1616,10 @@ pub fn hold_input(mut cam: ResMut<KillCam>, mut intent: ResMut<MoveIntent>, mut 
     } else {
         (i.forward, i.right, i.jump) = (0.0, 0.0, false);
     }
-    (c.trigger, c.aiming, c.reload, c.ammo_swap, c.ready_held) = (false, false, false, false, None);
+    // The trigger is held back, not let go: a Use still held when the camera ends fires
+    // (#9034).
+    c.suspend_trigger();
+    (c.aiming, c.reload, c.ammo_swap, c.ready_held) = (false, false, false, None);
     if (i, c) != (*intent, *control) {
         show.held += 1;
     }
@@ -1666,6 +1675,7 @@ pub struct KillCamPlugin;
 
 impl Plugin for KillCamPlugin {
     fn build(&self, app: &mut App) {
+        crate::player::MoveStep::KillCamHold.configure(app);
         app.init_resource::<KillCam>()
             .init_resource::<KillCamSetting>()
             .add_systems(
@@ -1674,9 +1684,13 @@ impl Plugin for KillCamPlugin {
                     .in_set(crate::PlaySet::Activation)
                     .after(crate::vats_mode::VatsUpdate)
                     .after(crate::dismember::resolve)
+                    // After every kill of the frame: combat's, a fall's, a blast's (#7899).
+                    .after(crate::combat::CombatSteps)
+                    .after(crate::falls::hurt)
+                    .after(crate::pickpocket::blasts)
                     .run_if(resource_exists::<PhysState>),
             )
-            .add_systems(Update, hold_input.after(crate::control::enforce_locks).after(crate::PlaySet::Input).before(crate::vats_mode::VatsReadKeys).before(crate::PlaySet::Physics))
+            .add_systems(Update, hold_input.in_set(crate::player::MoveStep::KillCamHold).after(crate::control::enforce_locks).before(crate::vats_mode::VatsReadKeys))
             .add_systems(
                 PostUpdate,
                 place
@@ -1799,6 +1813,30 @@ mod tests {
         }
         assert_eq!(KillCamSetting::by_name(" every KILL "), Some(KillCamSetting::EveryKill));
         assert_eq!(KillCamSetting::by_name("On"), None);
+    }
+
+    /// #9034: a Use held through a kill camera fires when the camera ends, without a new
+    /// press; while it plays, nothing fires.
+    #[test]
+    fn a_trigger_held_through_a_kill_camera_fires_when_it_ends() {
+        use crate::{bindings::{Bindings, Control, InputDevice}, pad::device::tests::{control_button, playing_app}};
+        for device in [InputDevice::KeyboardMouse, InputDevice::Controller] {
+            let (mut app, pad) = playing_app(device);
+            app.world_mut().resource_mut::<Bindings>().automatic_input_switching = false;
+            app.init_resource::<KillCam>().init_resource::<MoveIntent>().add_systems(Update, hold_input.after(crate::control::read_controls));
+            app.world_mut().resource_mut::<PlayerControl>().weapon_out = true;
+            control_button(&mut app, pad, device, Control::Use, true);
+            app.update();
+            assert!(app.world().resource::<PlayerControl>().trigger, "{device:?}: held, it fires");
+            app.world_mut().resource_mut::<KillCam>().show = Some(Show { kind: Kind::Kill, target: FormId(0x1234), shots: Vec::new(), next: 0, playing: None, real: 0.0, held: 0, angle: None, fallback: None, seen: None, focus: 0.0, moved: TargetMoved::default(), first_attack: false, last_placed: None, projectile: None, last_projectile: None });
+            for _ in 0..3 {
+                app.update();
+                assert!(!app.world().resource::<PlayerControl>().trigger, "{device:?}: the camera holds it");
+            }
+            app.world_mut().resource_mut::<KillCam>().show = None;
+            app.update();
+            assert!(app.world().resource::<PlayerControl>().trigger, "{device:?}: still held, it fires again");
+        }
     }
 
     #[test]
@@ -2053,6 +2091,7 @@ mod tests {
                         dir: [1.0, 0.0, 0.0],
                         scripted: Some(Fate::Sever),
                         roll: None,
+                        dressing: false,
                     });
                 })
                 .in_set(crate::PlaySet::Activation)

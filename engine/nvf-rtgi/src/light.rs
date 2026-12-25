@@ -174,7 +174,9 @@ impl Lamp {
 
 impl LightState {
     fn finite(&self) -> bool {
-        self.ambient.finite() && self.directionals.iter().all(|d| d.display.finite() && d.to_source.finite()) && self.lamps.iter().all(Lamp::finite)
+        self.ambient.finite()
+            && self.directionals.iter().all(|d| d.display.finite() && d.to_source.finite() && (0.999..1.001).contains(&d.to_source.length()))
+            && self.lamps.iter().all(Lamp::finite)
     }
 }
 
@@ -538,6 +540,13 @@ pub mod tests {
         assert!(!LightState { ambient: V3([f32::INFINITY; 3]), ..LightState::default() }.finite());
         assert!(state(lamp(V3([FURTHEST; 3]), FURTHEST)).finite());
         assert!(!state(lamp(V3([FURTHEST * 1.1; 3]), 9.0)).finite() && !state(lamp(UP, FURTHEST * 1.1)).finite());
+        let with_sun = |to_source: V3| LightState { directionals: vec![Directional { display: V3([0.5; 3]), to_source }], ..LightState::default() };
+        assert!(with_sun(UP).finite() && with_sun(V3::new(0.6, 0.8, 0.0)).finite());
+        for bad in [V3::ZERO, V3::new(1e-30, 0.0, 0.0), V3::new(0.5, 0.0, 0.0), V3::new(2.0, 0.0, 0.0), V3::new(1e20, 0.0, 0.0), V3::new(f32::INFINITY, 0.0, 0.0), V3::new(f32::NAN, 1.0, 0.0)] {
+            let s = with_sun(bad);
+            assert!(!s.finite(), "{bad:?}");
+            assert_eq!(Lights::new(&s, &|| false).err(), Some(Failed::Unavailable(Reason::Input("light"))), "{bad:?}");
+        }
     }
 
     #[test]

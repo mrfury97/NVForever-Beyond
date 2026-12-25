@@ -635,7 +635,7 @@ What holds for a texture swap and overlapping fades (#3105):
 surroundings, blurred by their roughness, and the `_orm`'s metallic channel acts. NVForever's
 own rendering: the original draws no ambient reflection. Legacy materials, terrain, trees,
 grass and water get no direct contribution from the cube (the gate below keeps it from their
-shaders) [documented: `engine/nvforever/src/lights/reflection_gate.rs`]; that is parity of
+shaders) [documented: `engine/vendor/bevy_pbr/src/render/pbr_functions.wesl`, its `NVF_LIGHTS_DISPLAY` reflection gate]; that is parity of
 the cube's direct contribution, not a pixel comparison with the build before the feature,
 which has not been made (water's own screen trace, for one, shows the authored pixels it
 reflects as they are now drawn). The setting Reflections on authored
@@ -652,7 +652,7 @@ it acts only with Authored materials on, and changes no picture without a pack.
   cube) to every lit shader of that view. NVForever patches bevy_pbr's `pbr_functions` at run
   time so both environment blocks compile only for a fragment that opts in with the shader
   def `NVF_PBR_REFLECT`, which only the NIF surface's main pass sets while the setting is on
-  (`engine/nvforever/src/lights/reflection_gate.rs`, `engine/nvf-assets/src/nif_material.rs`).
+  (`engine/vendor/bevy_pbr/src/render/pbr_functions.wesl` under `NVF_LIGHTS_DISPLAY`, `engine/nvf-assets/src/nif_material.rs`).
   Inside it the reflection is weighted by the authored mark, the ORM's occlusion (red) and,
   under the mesh terrain blend, the mesh's share (1 - w); every other NIF material weighs 0
   and reads no cube (`nif_material.wesl`). If the patch cannot be made, no cube is ever
@@ -670,8 +670,8 @@ it acts only with Authored materials on, and changes no picture without a pack.
   alone read the cube's reflection; every other surface (terrain and NIF materials that are
   not authored, whose weight is 0 as above) takes the sky's linear diffuse cube along its
   reflection as a blurred stand-in for the sky's specular light, never the cube's (the
-  physical light loop's pairing, `engine/nvforever/src/lights/reflection_gate.rs`
-  `PHYSICAL_PAIR_EDITS`). Without a pack the sky's light, diffuse and specular, reaches every
+  physical light loop's pairing, `@if(NVF_LIGHTS_PAIRING)` in
+  `engine/vendor/bevy_pbr/src/render/pbr_functions.wesl`). Without a pack the sky's light, diffuse and specular, reaches every
   surface (`docs/design/graphics-enhanced.md` §3.25, #5131, #5367).
 - **Metallic.** [design] With the setting on, authored materials are built with metallic 1, so the
   ORM's blue acts, but the NIF fragment holds it at 0 in any view without a cube of its own
@@ -776,7 +776,7 @@ it acts only with Authored materials on, and changes no picture without a pack.
   layer for that run only, so the mount has authored sets; no mods folder is written
   [documented: `pbr_field/reflect.rs` `seed_mount_pack`, `fnv_vfs::Vfs::add_loose_root`]): with the setting on, the world camera's cube is
   filled from Goodsprings' sky and attached; off, none is made. Log lines only.
-- **Composition.** `engine/nvf-shader-tests/tests/reflection_gate.rs` composes the patched
+- **Composition.** `engine/nvf-shader-tests/tests/reflection_gate.rs` composes the hooked
   `pbr_functions` for the NIF fragment with and without the opt-in and for Bevy's own
   fragment, terrain, grass and tree leaves in a view with a cube: only the opted-in NIF
   fragment reads the cube, and only it compiles the metal base colour's lift.
@@ -802,7 +802,7 @@ code does today. Nothing here changes a picture, and nothing is [observed] yet.
   and specular halves (the sky's, the synthetic cube's, none); the light's intensity,
   `light_unit()` and the visual preset's raw scale on the sky's light ("raw sky preset
   scale", up to 4: the preset's own number, before the view's bound; what is applied is the
-  intensity over `light_unit()`, never above 1, `physical_ibl.rs` `view_ibl_intensity`);
+  intensity over `light_unit()`, never above 1, `environment_light.rs` `view_ibl_intensity`);
   then each source's value
   toward up, the horizon (Bevy's +X, as the reflection sky's first-fill line takes it) and
   down, as RGB and Rec. 709 luminance, in one unit: the diffuse map's, irradiance / pi (the
@@ -818,7 +818,8 @@ code does today. Nothing here changes a picture, and nothing is [observed] yet.
   - the ratio of the synthetic cube to each sky source by luminance, per direction;
   - the scene capture (`scene_cube.rs`): it is captured, filtered and blended on the GPU
     only, and the aid makes no read-back, so the line says it is not available (or that the
-    run has none: under Physical lighting it is never installed, `scene_cube.rs` `run_mode`).
+    run has none: the scene cube is not installed, `scene_cube.rs` `run_mode`; since #6467
+    slice 3a it is installed under Physical lighting too, with the row's Scene).
   Every value is read on the CPU; no texture comes back from the GPU.
 - **What the scenarios pin.** [design] `physical-authored-reflections-sky` (Goodsprings,
   12:00) and `physical-authored-reflections-room` (Doc Mitchell's house) run Physical
@@ -833,6 +834,18 @@ code does today. Nothing here changes a picture, and nothing is [observed] yet.
   scenario with it, in its pull request. `physical-authored-env-light-log` (a build with the
   aids, `NVF_SMOKE_DEV_AIDS`) checks the aid's start line and one full line with the sky's
   diffuse beside the synthetic specular.
+- **Slice 1 (one owner).** [design] Since #6467's slice 1 one system writes every view's
+  environment light, `engine/nvforever/src/environment_light.rs`
+  (docs/design/graphics-enhanced.md §3.29); physical_ibl.rs publishes the sky's cubes instead
+  of attaching them and nvf_assets `reflection_cube.rs` no longer attaches a cube. The lines
+  the scenarios above expect keep their words; no picture changes. The paired line
+  `reflection cube: attached to ... paired with physical diffuse IBL` is now logged at every
+  pairing of a view that already had a light, still not expected by the scenarios.
+- **Slice 3a (the scene capture under Physical lighting).** [design] The scenarios above run
+  Sky and room, so their forbidden capture lines stay. `physical-scene-reflections-capture`
+  (Goodsprings, 12:00) and `physical-scene-reflections-room` (Doc Mitchell's house) run the
+  row's Scene under Physical lighting and expect the capture bound beside the sky's diffuse
+  light (below, "The captured scene").
 
 ### The captured scene (Reflections on authored materials: Scene, #6035)
 
@@ -853,26 +866,35 @@ matters; the 256-unit move a constant, a quality step only if a measurement on a
 integrated GPU shows the capture's cost matters; projecting the cube onto the room indoors
 and anything screen-space later issues. In a build with the developer aids
 `NVF_PLAY_DEBUG_SCENE_CUBE` overrides the row (`always` captures back to back, to measure
-the cost; `0` or `off` turns it off; any other value on), but not Physical lighting
+the cost; `0` or `off` turns it off; any other value on), in either lighting
 [documented: `engine/nvforever/src/scene_cube.rs` `run_mode`]. Without Scene nothing of it
 is made: no camera, texture, render pass or changed shader [documented: `scene_cube.rs`
-`install` and `run_mode`, which add the plugin only for Scene with Authored materials on and
-Physical lighting off]. Its start line names the choice that turned it on (`scene cube:
+`install` and `run_mode`, which add the plugin only for Scene with Authored materials on, in
+either lighting since #6467 slice 3a]. Its start line names the choice that turned it on (`scene cube:
 switched on by the Scene choice of Reflections on authored materials (...)`, or with the
 developer aid `... by NVF_PLAY_DEBUG_SCENE_CUBE=<value> over the <choice> choice of ...`); a
 start that asked for it and has none says why in one line, `scene cube: off (...)`
-(`scene_cube.rs` `off_reason`: Authored materials off, or Physical lighting).
+(`scene_cube.rs` `off_reason`: Authored materials off; Physical lighting is no reason since
+#6467 slice 3a, and its line `scene cube: off (Physical lighting ...)` is gone).
 
 - **Where.** [documented: `scene_cube.rs`] Only once the synthetic cube is filled and
   attached to the world camera, so only with a mount that has an `_orm` set and the
   reflection gate installed; until the first capture is filtered the synthetic cube stays
   bound, and a change of room shows it again until the new room is captured. Under
-  Physical lighting the capture is not added at all (`run_mode`; the start line `scene
-  cube: off (Physical lighting ...)`) and Scene reflects as Sky and room does: there the world camera's environment map is the sky's diffuse image-based light
-  paired with the synthetic cube's specular (#5367, #6124; `engine/nvforever/src/physical_ibl.rs`
-  `select_specular_map`, `engine/nvf-assets/src/reflection_cube.rs` `attach_one`), which
-  would replace a bound capture's specular. Pairing the capture with the sky's light instead
-  is a later step [design].
+  Physical lighting (#6467 slice 3a) the world camera's environment map is the sky's diffuse
+  image-based light paired with the synthetic cube's specular (#5367, #6124), and a bound
+  capture takes only the specular's place, beside the sky's diffuse light; that pair needs
+  the reflection gate too, whose pairing lets only the authored fragments that opt in read
+  the view's specular [documented: `engine/nvforever/src/environment_light.rs` `table`,
+  `Avail::has`]. Under Physical lighting no face is drawn until the capture camera holds its
+  light (`drive`; one line, `scene cube: still waiting for the capture camera's environment
+  light ...`, after 600 frames) [documented: `scene_cube.rs`]. The guard is defensive: in
+  the game the sky's cubes are published in the first frame's Update, before the light is
+  written in PostUpdate, so the capture camera is lit in the frame it is made [documented:
+  `engine/nvforever/src/physical_ibl.rs` `update_physical_ibl`]; only the table would allow a
+  capture to start first, the wait for the synthetic cube comparing the specular alone.
+  Without a pack, Physical lighting with Scene installs the capture and waits, as the
+  display-value lighting does: no camera is made and no picture changes [design].
 - **What is captured.** [documented: `scene_cube.rs`] A camera of its own at the world
   camera's position draws the six faces of a 128 x 128 cube, one face a frame, into an HDR
   picture (no tone mapping, no dither, no multisampling, no post effects) that the render
@@ -881,9 +903,13 @@ start that asked for it and has none says why in one line, `scene cube: off (...
   the flat clouds' only. Left out: water (its pixel probe drives the water mirror), the
   player's body and first-person arms and weapon, impact decals, camera overlays and the
   volumetric clouds; the sun's shadow cascades (the camera opts out of them, so everything
-  in the reflection is sunlit; lamp shadows stay); and the cube itself (the capture camera
-  has none, so authored metals inside the capture draw as dielectrics, metallic held at 0,
-  and nothing feeds back). World streaming does not count the camera as another camera
+  in the reflection is sunlit; lamp shadows stay; under Physical lighting too); and the cube
+  itself: the capture camera never holds the synthetic cube or a capture, so nothing feeds
+  back. With the display-value lighting it has no environment light at all, so authored
+  metals inside the capture draw as dielectrics, metallic held at 0; under Physical lighting
+  it holds the sky's diffuse and specular cubes, so the scene it draws takes the sky's light
+  as the main view does and authored metals in it reflect the sky's specular cube
+  [documented: `environment_light.rs` `table`; design]. World streaming does not count the camera as another camera
   beside the main view (`engine/nvforever/src/world.rs` `note_other_cameras`).
 - **Blur.** [documented: `engine/vendor/bevy_pbr/src/light_probe/generate.rs`] Bevy's
   runtime filter (`GeneratedEnvironmentMapLight`) turns the capture into radiance levels,
@@ -912,10 +938,37 @@ start that asked for it and has none says why in one line, `scene cube: off (...
   frame, which showed as steps on metals while walking [observed: play, 2026-12-05: 48
   refreshes in one session, 19 for a move and 25 for a change of light, each a visible
   step].
-- **Units.** [design] The shown cube is bound with the synthetic pair's black diffuse
-  cube and the synthetic cube's intensity (`light_unit()`), so the ambient stays the game's
-  flat colour and a texel is, as above, what the main view writes before tone mapping: the
-  capture camera has Bevy's default exposure and no tone mapping. Unlike the synthetic
+- **Units.** [design] The shown cube is bound at the synthetic cube's intensity
+  (`light_unit()`), with the display-value lighting beside the synthetic pair's black
+  diffuse cube (the ambient stays the game's flat colour), under Physical lighting beside
+  the sky's diffuse cube. A texel is what the light loop computes for the surface times the
+  view's exposure: the physical path, like the display one, multiplies the summed light by
+  `view.exposure` at its end [documented: `engine/vendor/bevy_pbr/src/render/pbr_functions.wesl`,
+  the return of the lit colour], and the capture camera and the world camera both keep
+  Bevy's default `Exposure` (EV100 9.7, so `Exposure::default().exposure()` is
+  1 / (1.2 x 2^9.7), about 1.0e-3; nothing inserts another) [documented: `scene_cube.rs`,
+  `engine/nvforever/src/sky.rs` `light_unit`]. `light_unit()` is the inverse of that
+  exposure, so a bound capture read by a perfect mirror writes what the main view writes
+  for the same surface before tone mapping, in either lighting, with no gain correction:
+  the capture camera has no tone mapping, and eye adaptation and the preset's exposure act
+  after the main view's HDR target, on reflection and scene alike [design: the arithmetic,
+  term by term]. Under Physical lighting the capture camera is lit at `light_unit()` under
+  every visual preset, the unit of the world camera whose cube is paired: a design choice,
+  not a value the code holds to the world camera's (after a fall-back whose synthetic fill
+  is not yet on the GPU the world camera can hold the sky's pair at the preset's scale while
+  faces still draw at the unit). The identity holds term by term, not for the picture:
+  under Physical lighting several parts of the light sit on the world camera's view and not on the capture camera's,
+  so the same surface can come out otherwise in the reflection [hypothesis: from the code
+  (the per-view bindings of `engine/nvforever/src/physical_aerial.rs`, `ssao.rs`,
+  `rtgi_volume/gpu.rs`, `sun_visibility.rs`); no capture under Physical lighting has been
+  looked at yet]: no aerial perspective table (the capture compiles the older fog, so
+  distant terrain is fogged differently in a reflection), no ambient occlusion, no RTGI
+  volume, no sun visibility bits and no sun shadow cascades (shaded places come out sunlit).
+  The synthetic cube is in other units under Physical lighting: display values with the
+  directional light's gain divided out [documented: `engine/nvforever/src/reflection_sky.rs`
+  `directional`]. The switches between it and a capture (a room's first capture and every
+  fall-back) are instant in either lighting, so under Physical lighting each can show as a
+  step in the reflection's brightness [hypothesis on its size: not measured]. Unlike the synthetic
   cube's, the texels are not clipped: something brighter than the display clip
   (`engine/nvforever/src/lights.rs` `GAME_CLIP`) keeps its value in the cube, so a bright
   sky or lamp reflected in a dark metal can come out brighter than a clipped original
@@ -966,7 +1019,7 @@ start that asked for it and has none says why in one line, `scene cube: off (...
   [documented: `engine/vendor/bevy_pbr/src/light_probe/environment_map.wesl`]. With the
   capture installed (`run_mode`; main.rs hands that to the reflection sky) and bound on the
   world camera, the room marker the shown capture is anchored to gets no probe
-  (`scene_cube.rs` `Shown::room`, published after each `drive` by `publish_room` as
+  (`scene_cube.rs` `Shown::room`, published after each `drive` by `publish` as
   `ShownCaptureRoom`), so that room shows its capture; every other near room keeps its
   probe of its own box, the eye's own too, so a room seen through a portal still reflects
   its own room, as with Sky and room. Up to 7 such probes then (the 8 nearest rooms less the

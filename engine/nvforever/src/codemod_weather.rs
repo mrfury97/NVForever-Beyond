@@ -164,6 +164,7 @@ struct CodemodFlash {
 pub(crate) struct CodemodPrecipTag {
     offset_bevy: Vec3,
     scale: f32,
+    threshold: f32,
 }
 
 #[derive(Resource, Default)]
@@ -428,6 +429,7 @@ pub fn sync_and_fold(
     mut precip_q: Query<(&mut Transform, &mut CodemodPrecipTag)>,
     mut point_lights: Query<&mut PointLight>,
     underwater: Option<Res<crate::underwater::CameraSubmerged>>,
+    surface: Option<Res<crate::surface_weather::WeatherField>>,
 ) {
     let _timed = crate::codemod_probe::Timed::new(crate::codemod_probe::K::WxNs);
     crate::codemod_probe::add(crate::codemod_probe::K::WxPasses, 1);
@@ -545,19 +547,25 @@ pub fn sync_and_fold(
     let next_override = if state.layers.is_empty() && flash_rgb == [0.0; 3] {
         None
     } else {
-        let fog_base = sky.fog().unwrap_or((500.0, 10_000.0, 1.0));
-        let wind_bevy = crate::wind_dust::wind_velocity(&sky).unwrap_or(Vec2::ZERO);
+        // The fold starts from the weather by the game's fade, as a mod reads it (the snapshot
+        // below): its folded fog and wind are what the snapshot gives back, the same with the
+        // graphics rows on or off. A layer that patches a colour with a weight under 1 or a blend
+        // over the base so blends with the game's fade, which in a stretched fade runs up to 90 s
+        // ahead of the drawn one; the fields no layer patches follow the drawn fade [design, #5492:
+        // the pull request author's decision, 15 Dec 2026].
+        let fog_base = sky.game_fog().unwrap_or((500.0, 10_000.0, 1.0));
+        let wind_bevy = crate::wind_dust::game_wind_velocity(&sky).unwrap_or(Vec2::ZERO);
         let base = VanillaWeatherBase {
-            sky_zenith: sky.color(fnv_world::sky::ColorType::SkyUpper),
-            sky_horizon: sky.color(fnv_world::sky::ColorType::Horizon),
-            sky_lower: sky.color(fnv_world::sky::ColorType::SkyLower),
-            sun_color: sky.color(fnv_world::sky::ColorType::Sun),
+            sky_zenith: sky.game_color(fnv_world::sky::ColorType::SkyUpper),
+            sky_horizon: sky.game_color(fnv_world::sky::ColorType::Horizon),
+            sky_lower: sky.game_color(fnv_world::sky::ColorType::SkyLower),
+            sun_color: sky.game_color(fnv_world::sky::ColorType::Sun),
             sun_dir_game: sky.sun_dir_game(),
-            ambient_color: sky.color(fnv_world::sky::ColorType::Ambient),
-            directional_color: sky.color(fnv_world::sky::ColorType::Sunlight),
+            ambient_color: sky.game_color(fnv_world::sky::ColorType::Ambient),
+            directional_color: sky.game_color(fnv_world::sky::ColorType::Sunlight),
             fog_start: fog_base.0,
             fog_end: fog_base.1,
-            fog_color: sky.color(fnv_world::sky::ColorType::Fog),
+            fog_color: sky.game_color(fnv_world::sky::ColorType::Fog),
             cloud_color: sky.cloud_color_for(&sky.weather, 0),
             wind_game: [wind_bevy.x, -wind_bevy.y, 0.0],
         };
@@ -597,18 +605,35 @@ pub fn sync_and_fold(
     sky.codemod_override = next_override;
 
     // Drive bounded camera-relative precipitation particles when a mod specifies one.
+    let field = surface.as_deref().filter(|f| f.enabled());
+    // [design] A passing front keeps a fixed pool of streaks. Sample each
+    // streak at its ground position instead of reallocating the pool as
+    // density changes. Explicit precipitation overrides retain priority.
+    let front_rain = field.and_then(|f| f.nearby_rain()).filter(|_| {
+        sky.codemod_override.as_deref().and_then(|o| o.precipitation).is_none()
+            && !sky.raining()
+    });
     let active_precip = if sky.interior.is_none() {
         sky.codemod_override
             .as_deref()
             .and_then(|o| o.precipitation)
             .filter(|p| p.kind != PrecipitationKind::None && p.density > 0.0)
+            .or_else(|| front_rain.map(|density| PrecipitationSpec {
+                kind: PrecipitationKind::Rain,
+                density,
+                speed: 1.0,
+                tint: Rgb::new(0.77, 0.83, 0.93),
+            }))
     } else {
         None
     };
 
     if let Some(spec) = active_precip {
-        let want_count = ((spec.density.clamp(0.0, 2.0) * 48.0).round() as usize)
-            .clamp(8, MAX_PRECIP_PARTICLES);
+        let want_count = if front_rain.is_some() {
+            48
+        } else {
+            ((spec.density.clamp(0.0, 2.0) * 48.0).round() as usize).clamp(8, MAX_PRECIP_PARTICLES)
+        };
         if state.active_precip_kind != Some(spec.kind) || state.precip_entities.len() != want_count {
             for e in state.precip_entities.drain(..) {
                 commands.entity(e).try_despawn();
@@ -660,6 +685,7 @@ pub fn sync_and_fold(
                         NotShadowCaster,
                         CodemodPrecipTag {
                             offset_bevy: Vec3::new(bx, by, bz),
+                            threshold: (i as f32 + 0.5) / want_count as f32,
                             scale,
                         },
                     ))
@@ -676,10 +702,10 @@ pub fn sync_and_fold(
         }
         if let Ok(cam_gt) = cam.single() {
             let (_, cam_rot, cam_pos) = cam_gt.to_scale_rotation_translation();
-            let wind_game = sky
+            let wind_game = field.map(|f| [f.wind[0], f.wind[1], 0.0]).or_else(|| sky
                 .codemod_override
                 .as_deref()
-                .and_then(|o| o.wind_vector_game)
+                .and_then(|o| o.wind_vector_game))
                 .unwrap_or([40.0, 0.0, 0.0]);
             let fall = match spec.kind {
                 PrecipitationKind::Rain => -420.0 * spec.speed,
@@ -725,7 +751,12 @@ pub fn sync_and_fold(
                     continue;
                 }
                 tf.translation = world_pos;
-                tf.scale = Vec3::splat(tag.scale.clamp(0.1, 10.0));
+                let visible = field.and_then(|f| f.local(world_pos)).is_none_or(|c| {
+                    world_pos.y > c.ground_height && c.exposure > 0.0
+                        && (spec.kind != PrecipitationKind::Rain || c.rain > 0.0)
+                        && (front_rain.is_none() || c.rain >= tag.threshold)
+                });
+                tf.scale = Vec3::splat(if visible { tag.scale.clamp(0.1, 10.0) } else { 0.0 });
                 if is_streak {
                     let to_cam = Vec3::new(cam_pos.x - world_pos.x, 0.0, cam_pos.z - world_pos.z);
                     let yaw = to_cam.x.atan2(to_cam.z);
@@ -746,8 +777,10 @@ pub fn sync_and_fold(
 
     // Publish live effective weather state snapshot back to Phase2aBridge.
     if let Some(bridge) = bridge.as_deref() {
-        let fog_range = sky.fog().unwrap_or((0.0, 0.0, 0.0));
-        let wind_bevy = crate::wind_dust::wind_velocity(&sky).unwrap_or(Vec2::ZERO);
+        // The game's weather fade throughout: a mod sees the same with the graphics rows on or off
+        // [design, #5492: the pull request author's decisions, 15 Dec 2026, after the maintainer's decision on #8079].
+        let fog_range = sky.game_fog().unwrap_or((0.0, 0.0, 0.0));
+        let wind_bevy = crate::wind_dust::game_wind_velocity(&sky).unwrap_or(Vec2::ZERO);
         let eff_wind = sky
             .codemod_override
             .as_deref()

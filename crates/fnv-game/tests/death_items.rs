@@ -140,7 +140,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn count(g: &mut Game, r: u32, item: u32) -> i32 {
@@ -220,7 +220,7 @@ fn an_unread_corpse_is_owed_its_death_item_across_a_save() {
     assert_eq!(g.world.add_death_item(FormId(IN_ZONE), FormId(DROPS)).unwrap(), None);
     let s = g.snapshot();
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    let mut g2 = Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &s).unwrap();
+    let mut g2 = fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &s).unwrap();
     assert_eq!(g2.world.owed_death_items().get(&FormId(IN_ZONE)), Some(&FormId(DROPS)));
     g2.player_entered(Some(FormId(ZONE_CELL)));
     assert_eq!((count(&mut g2, IN_ZONE, HIDE), count(&mut g2, IN_ZONE, TAIL)), (1, 1));

@@ -39,7 +39,7 @@ pub mod vm;
 /// not], so a deeper one never decoded anyway.
 pub const MAX_NESTING: usize = 128;
 
-pub use decode::{decode, Decoded, Issue, Report};
+pub use decode::{decode, decode_unit, Decoded, Issue, Report};
 pub use ir::{Arg, Arm, Block, Call, Expr, Marker, Op, Program, RefIndex, Stmt, Token, VarLetter, VarRef, VarSlot};
 pub use table::{FunctionTable, ParamEnc};
 pub use unit::{ScriptKind, ScriptUnit, UnitOwner, VarDecl, VarType};

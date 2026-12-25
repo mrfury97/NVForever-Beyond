@@ -286,7 +286,7 @@ impl Plugin for MainMenuPlugin {
             (
                 follow_coop.run_if(resource_exists_and_changed::<crate::lobby::CoopSwitch>),
                 open_at_start.run_if(resource_exists::<MainMenuStart>),
-                (choose.in_set(MenuChoice), slideshow, relabel, show_entries, continue_picture, theme)
+                (choose.run_if(crate::pause::no_form).in_set(MenuChoice), slideshow, relabel, show_entries, continue_picture, theme)
                     .chain()
                     .run_if(main_menu_open),
             )
@@ -706,6 +706,7 @@ type ChooseParts<'w, 's> = (
     Option<Res<'w, crate::split_screen::PlayerTwo>>,
     Option<Res<'w, crate::script::ScriptState>>,
     Res<'w, bevy::diagnostic::FrameCount>,
+    Option<Res<'w, crate::pause::FormOver>>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -725,7 +726,7 @@ fn choose(
     roots: Query<Entity, With<MenuRoot>>,
     mut last_page: Local<Option<Page>>,
     mut sounds: MessageWriter<crate::ui_sounds::UiSound>,
-    (tweaks, mut auto_done, mut lobby, mut split, mut split_load, bare, script, frame): ChooseParts,
+    (tweaks, mut auto_done, mut lobby, mut split, mut split_load, bare, script, frame, form_over): ChooseParts,
 ) {
     let keys = keys.snapshot();
     use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
@@ -738,6 +739,10 @@ fn choose(
     }
     // Player 2's black menu has no entries: the Load Game page is all of it.
     if !menu.open || bare.is_some() {
+        return;
+    }
+    // A modal form over the menus owns the keys through its close frame.
+    if form_over.as_deref().is_some_and(|f| f.0) {
         return;
     }
     // The lobby screen over it takes the keys (`crate::lobby`).

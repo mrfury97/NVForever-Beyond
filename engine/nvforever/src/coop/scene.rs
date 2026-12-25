@@ -141,16 +141,42 @@ fn held_here(bits: u8, with_host: bool) -> [bool; 7] {
     if with_host { locks_of(bits) } else { [false; 7] }
 }
 
+/// The longest a modifier may play and still be a brief effect that a guest shows while the
+/// host holds nothing [observed: the game's script-applied IMADs, scanned 2026-12-20 across
+/// FalloutNV.esm and the DLCs: the animated ones end 0.2 to 9.0 s (GetHit 0x162 0.4 s,
+/// ExplosionInFace 0x166 4 s, FadeToBlackISFX 0x269C4 4 s, Addiction01ISFX 0x58677 6 s,
+/// CGCameraFlashISFX 0xBB288 8 s, FadeToBlack9sISFX 0x173904 9 s) and the next ones are 10 s
+/// and over: the lingering states scripts put back or remove (VCG01PlayerStrainISFX
+/// 0x120E96 10 s, HeliosLightFX 0xA0E58 15 s, FadeToBlackPermanent 0x174411 16 s,
+/// PoisonLoopISFX 0x64EF2 20 s, MegatonNukeISFX 0x20A14 30 s). Nothing lies between 9 and 10 s].
+const BRIEF_SECONDS: f32 = 10.0;
+
+/// Whether a modifier is brief: it plays out and ends by itself in under [`BRIEF_SECONDS`].
+fn is_brief(animatable: bool, duration: f32) -> bool {
+    animatable && duration < BRIEF_SECONDS
+}
+
+/// The image space modifiers a host's scene sends, `(IMAD, seconds elapsed)`, at most
+/// [`net::SCENE_MODS_MAX`]. `active` is the host's screen, `script` the ones its scripts put
+/// there, `animated` whether a modifier is brief ([`is_brief`]). Outside a hold only a script's
+/// brief ones go: a lingering fade (Dead Money's FadeToBlackPermanent) would leave the guest's
+/// screen black for as long as the host's script puts it back.
+fn shared_modifiers(held: bool, active: &[(FormId, f64)], script: &std::collections::BTreeSet<FormId>, animated: impl Fn(FormId) -> bool) -> Vec<(u32, f32)> {
+    active.iter().filter(|(m, _)| held || (script.contains(m) && animated(*m))).map(|(m, t)| (m.0, *t as f32)).take(net::SCENE_MODS_MAX).collect()
+}
+
 /// A host's scene now: its scripts' locks, and its screen's modifiers while one is held.
 /// (A host holds nothing for another: `coop_host_locks` is clear.)
 pub(super) fn scene_view(g: &fnv_game::Game) -> SceneView {
     // Its scripts' locks only [design]: the host's own menus and the things it uses hold
     // the host alone. (On a host `coop_host_locks` is clear, so these are its own.)
     let locks = lock_bits(g.controls_locked());
-    // Held: every modifier on its screen; else those its scripts put there (the
-    // REPCONN launch's RepconLaunch, RepRocketLaunch and RepconSwoop flashes, with the
-    // players free), which the guests in the host's place show.
-    let mods = g.image_modifiers.iter().filter(|m| locks != 0 || g.script_image_modifiers.contains(&m.modifier)).map(|m| (m.modifier.0, m.elapsed as f32)).take(net::SCENE_MODS_MAX).collect();
+    // Held: every modifier on its screen; else those its scripts put there that end by
+    // themselves (the REPCONN launch's RepconLaunch, RepRocketLaunch and RepconSwoop
+    // flashes, with the players free), which the guests in the host's place show.
+    let active: Vec<(FormId, f64)> = g.image_modifiers.iter().map(|m| (m.modifier, m.elapsed)).collect();
+    let animated = |m: FormId| g.data.image_modifiers.get(&m).is_some_and(|d| is_brief(d.animatable, d.duration));
+    let mods = shared_modifiers(locks != 0, &active, &g.script_image_modifiers, animated);
     // Story gear is the progress side's (piece 3): none sent.
     let worn = Vec::new();
     let swaps = if locks == 0 { Vec::new() } else { scene_swaps(&g.texture_swaps) };
@@ -640,6 +666,24 @@ pub(super) fn slide_spot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_not_holding_shares_only_the_modifiers_that_end_by_themselves() {
+        use std::collections::BTreeSet;
+        let flash = FormId(0x0001_0001); // animated: ends by itself
+        let fade = FormId(0x0001_0002); // not animated: stays until removed
+        let own = FormId(0x0001_0003); // not a script's: the host's own screen
+        let active = [(flash, 0.5), (fade, 2.0), (own, 1.0)];
+        let script: BTreeSet<FormId> = [flash, fade].into();
+        let animated = |m: FormId| m == flash;
+        // A brief effect ends by itself soon; one that lingers 10 s or more, or never ends, is not.
+        assert!(is_brief(true, 0.4) && is_brief(true, 9.0));
+        assert!(!is_brief(true, 10.0) && !is_brief(true, 16.0) && !is_brief(false, 0.4));
+        // Nothing held: the animated script flash only; the permanent fade stays the host's.
+        assert_eq!(shared_modifiers(false, &active, &script, animated), vec![(flash.0, 0.5)]);
+        // Held: every modifier on the host's screen.
+        assert_eq!(shared_modifiers(true, &active, &script, animated), vec![(flash.0, 0.5), (fade.0, 2.0), (own.0, 1.0)]);
+    }
 
     #[test]
     fn a_player_on_the_hosts_feet_stands_in_its_body() {

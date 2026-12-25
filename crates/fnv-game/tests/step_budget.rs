@@ -41,7 +41,7 @@ fn fixture() -> Fixture {
 /// with a budget of 1,000 steps.
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: false, max_steps: 1000, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: false, max_steps: 1000, ..GameConfig::default() })
 }
 
 fn query(g: &mut Game, body: &str) -> Result<XVal, String> {

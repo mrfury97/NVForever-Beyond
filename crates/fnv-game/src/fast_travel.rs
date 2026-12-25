@@ -30,11 +30,42 @@ pub fn place_forbids(cell: u32, world: Option<u32>) -> bool {
     indoors != (cell & CELL_INVERT_TRAVEL != 0) || world.is_some_and(|w| w & WORLD_NO_TRAVEL != 0)
 }
 
+/// The refusals the player's fast-travel tweaks touch, each true while it refuses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tweakable {
+    /// EnableFastTravel 0 holds.
+    pub script_block: bool,
+    /// The place forbids it ([`place_forbids`]).
+    pub place: bool,
+    pub in_air: bool,
+    pub hostiles_near: bool,
+    pub encumbered: bool,
+}
+
+impl Tweakable {
+    /// The player's fast-travel tweaks [design: docs/design/tweaks.md], the one rule the
+    /// map (`nvf_play::pipboy::data::travel::tweak_checks`) and the scripts' check
+    /// (`Game::can_fast_travel`) apply: No Fast Travel refuses as a script's block does;
+    /// in the Air, Near Enemies, Encumbered and From Anywhere drop their refusal.
+    pub fn apply(&mut self, t: &crate::tweaks::Tweaks) {
+        self.script_block |= t.disable_fast_travel;
+        self.in_air &= !t.midair_fast_travel;
+        self.hostiles_near &= !t.fast_travel_enemies_nearby;
+        self.encumbered &= !t.fast_travel_overencumbered;
+        self.place &= !t.unsafe_fast_travel;
+    }
+
+    /// Whether any of them still refuses.
+    pub fn refuses(&self) -> bool {
+        self.script_block || self.place || self.in_air || self.hostiles_near || self.encumbered
+    }
+}
+
 impl Game<'_> {
     /// [`place_forbids`] for `cell` (`None`: no record there) of worldspace `world` (`None`:
     /// an interior), as the scripts left the flags (SetCellFlag, SetWorldspaceFlag).
     pub fn place_forbids_travel(&self, cell: Option<FormId>, world: Option<FormId>) -> bool {
-        let flags = |f: FormId| match crate::nvse::record_value(self, f, "DATA", "") {
+        let flags = |f: FormId| match crate::live_reads::record_value(self, f, "DATA", "") {
             Some(XVal::Num(x)) => x as u32,
             _ => 0,
         };
@@ -56,5 +87,26 @@ mod tests {
         assert!(place_forbids(CELL_INVERT_TRAVEL, Some(0)));
         assert!(place_forbids(0, Some(WORLD_NO_TRAVEL)));
         assert!(place_forbids(CELL_INVERT_TRAVEL, Some(WORLD_NO_TRAVEL)), "the worldspace's flag holds");
+    }
+
+    #[test]
+    fn each_tweak_drops_or_adds_its_refusal() {
+        let all = Tweakable { script_block: false, place: true, in_air: true, hostiles_near: true, encumbered: true };
+        let with = |f: fn(&mut crate::tweaks::Tweaks)| {
+            let mut t = crate::tweaks::Tweaks::default();
+            f(&mut t);
+            let mut c = all;
+            c.apply(&t);
+            c
+        };
+        assert_eq!(with(|_| {}), all, "no tweak changes nothing");
+        assert!(!with(|t| t.midair_fast_travel = true).in_air);
+        assert!(!with(|t| t.fast_travel_enemies_nearby = true).hostiles_near);
+        assert!(!with(|t| t.fast_travel_overencumbered = true).encumbered);
+        assert!(!with(|t| t.unsafe_fast_travel = true).place);
+        let mut open = Tweakable::default();
+        assert!(!open.refuses());
+        open.apply(&crate::tweaks::Tweaks { disable_fast_travel: true, ..Default::default() });
+        assert!(open.script_block && open.refuses(), "No Fast Travel");
     }
 }

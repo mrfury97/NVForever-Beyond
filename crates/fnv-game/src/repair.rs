@@ -37,6 +37,7 @@
 //! - How much: the GECK wiki's "Item Repair Formula" with the player's Repair skill
 //!   ([`merged_condition`]).
 
+use crate::game::Game;
 use fnv_sim::FormId;
 
 /// MenuMode of the Pip-Boy's repair menu [documented: GECK wiki GetMenuTargetRef, "1035
@@ -335,6 +336,33 @@ impl crate::game::Game<'_> {
 /// Varmint Rifle from 34 % to full].
 pub fn gain_percent(from: f32, to: f32) -> i32 {
     ((to - from) * 100.0).round().max(0.0) as i32
+}
+
+/// What a repair kind is for xNVSE's `OnRepair`: 0 a normal repair (the Pip-Boy's, the
+/// player's own), 1 a vendor's [documented: NVSE Event Handling, OnRepair].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepairKind {
+    Normal = 0,
+    Vendor = 1,
+}
+
+/// One unit of `item` in the player's inventory was repaired by `repairer` (the player,
+/// or the vendor whose menu it was): xNVSE's `OnRepair` runs with the repaired inventory
+/// item, the repairer and the kind [documented: NVSE Event Handling, OnRepair: "the
+/// repaired inventory item; then the repairer and the repair kind (0 normal, 1 vendor)";
+/// hypothesis: the item as the handler's first argument, as OnApplyIMOD's modifier is
+/// (observed), so three arguments where the page counts four; that it runs after the
+/// condition and the caps changed]. The inventory item is the extender's inventory
+/// reference to the item's kind in the player's inventory (`Game::temp_ref`, the one
+/// GetInvRefsForItem gives), not one unit of a stack of several conditions [design, #9045].
+pub fn repaired(g: &mut Game, item: FormId, repairer: FormId, kind: RepairKind) {
+    use fnv_script::vm::XVal;
+    // No inventory reference is made when nothing listens.
+    if !g.handled("onrepair") {
+        return;
+    }
+    let inv = g.temp_ref(FormId::PLAYER_REF, item);
+    g.dispatch_event("OnRepair", vec![XVal::Ref(inv.0), XVal::Ref(repairer.0), XVal::Num(kind as i32 as f64)], None);
 }
 
 #[cfg(test)]

@@ -1,0 +1,18 @@
+[[scenario]]
+name = "victor-north-warning"
+source = "issue #8456 (docs/spec-notes/victor-bodyguard.md): what ends VES01VictorGSTalkToPCPackage (PACK 0x00154153, a Dialogue package with the player, no conditions), the package Victor had when the report's player found him dead. Only his conversation ends it: the end script of the Goodbye line INFO 0x0015553F swaps it for VES01VictorGSGoHomePackage (PACK 0x00154152), a run to VES01VictorGSHomeBase in Goodsprings, whose end script stops the quest. Here the quest's other way in: the trigger on the road north of Goodsprings (REFR 0x00159816, SCPT 0x0015977F) moves Victor to VES01GSVictorPortNorthMarker and sets the quest's nVictorAttack; the quest script, the player out of combat, adds the talk package"
+note = "the player starts a little south of the trigger, in god mode, and is put into it at 4 s (walk). Victor runs up from the marker and greets within the package's activate distance with INFO 0x00154065; the talk aid answers with the Goodbye topic VES01VictorGSMyBodyguardVictorTopic011. --npc-packages names Victor (every actor still lives by its packages) so that his package changes are logged. No engine change came with it: the chain worked on main 9483c5b068, and the check holds it"
+areas = ["ai", "quests", "dialogue", "dialogue-packages"]
+paths = ["crates/fnv-game/src/functions/actor.rs", "crates/fnv-ai/src/goal.rs", "crates/fnv-ai/src/carry.rs", "docs/spec-notes/victor-bodyguard.md"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_TALK = "0:*=VES01VictorGSMyBodyguardVictorTopic011", NVF_PLAY_TEST_SCRIPT = "4:walk:0x00159816" }
+args = ["--cell", "0x000DAEA0", "--pos=-68309,19000,9800", "--play", "--npc-packages", "all,GSVictorRef", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+order = [[
+  { text = "script: player entered trigger 0x00159816", label = "the player walks into the north trigger" },
+  { re = 'script: GSVictorRef moved to Some\(0x000DAEA0\) \[', label = "its script moves Victor to VES01GSVictorPortNorthMarker" },
+  { text = "GSVictorRef: runs up to 0x00000014 to talk (VES01VictorGSTalkToPCPackage)", label = "the quest script gives him the talk package and he runs at the player" },
+  { re = 'GSVictorRef: starts a conversation with 0x00000014 from (?P<n>\d+) units \(VES01VictorGSTalkToPCPackage\), line 0x00154065', range = [200, 520], label = "he greets within the package's activate distance with the quest's GREETING" },
+  { text = "dialogue: conversation with GSVictorRef ended (goodbye", label = "the Goodbye ends the conversation" },
+  { text = "GSVictorRef: package VES01VictorGSGoHomePackage", label = "its end script swaps the talk package for VES01VictorGSGoHomePackage" },
+  { re = 'GSVictorRef: runs to \(-?\d+, -?\d+, -?\d+\) in WastelandNV', label = "he runs home (to VES01VictorGSHomeBase)" },
+]]

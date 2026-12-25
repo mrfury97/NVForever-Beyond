@@ -3,7 +3,7 @@
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::fos_convert::{convert_fos, inspect_fos, ConvertOptions};
-use fnv_game::game::{Game, GameConfig};
+use fnv_game::game::GameConfig;
 use fnv_game::GameData;
 use fnv_save::fos::{Fos, PLAYER_BASE, PLAYER_REF, TYPE_ACHR};
 use fnv_save::{PluginEntry, SaveKind};
@@ -18,8 +18,7 @@ const RACE_ID: u32 = 0x0000_0019;
 const PA_BODY_ID: u32 = 0x0000_0821;
 const PA_HELM_ID: u32 = 0x0000_0822;
 const NORMAL_ARMOR_ID: u32 = 0x0000_0823;
-// FalloutNV.esm PowerArmorTraining [documented: Fallout Wiki, New Vegas perk base ID].
-// https://fallout.fandom.com/wiki/Power_Armor_Training_(Fallout:_New_Vegas)
+// FalloutNV.esm's PowerArmorTraining [observed: `fnvtool esm decode`].
 const PAT_PERK_ID: u32 = 0x0005_8FDF;
 
 struct Fixture {
@@ -344,7 +343,7 @@ fn fos_convert_restores_power_armor_training_and_equips_worn_power_armor() {
 
     // Restore into a live Game, tick once, verify training persists and armor can re-equip.
     let world = World::restore(&f.forms, &f.refs, &converted.body.game.sim).expect("world restore");
-    let mut g = Game::restore(&f.data, world, GameConfig::default(), &converted.body.game)
+    let mut g = fnv_extender::restore(&f.data, world, GameConfig::default(), &converted.body.game)
         .expect("game restore");
     assert!(g.player.power_armor);
     assert!(g.world.power_armor_training());

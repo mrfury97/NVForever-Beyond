@@ -267,6 +267,7 @@ pub(crate) fn zoom(
     inertia: Option<Res<crate::inertia::MovementInertia>>,
     mut cams: Query<&mut Projection, With<PlayerCamera>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
+    (consumed, fx): (Option<Res<crate::codemod_p2b::ControlConsumeState>>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
     scroll: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
 ) {
     let Ok(mut proj) = cams.single_mut() else { return };
@@ -296,7 +297,7 @@ pub(crate) fn zoom(
         z.scope_zoom = 0.0;
     } else if tweaks.as_ref().is_some_and(|t| t.scope_wheel_zoom) {
         let notches = scroll.as_ref().map_or(0.0, |s| s.delta.y);
-        if notches != 0.0 && !crate::quick_loot::holds_input() {
+        if notches != 0.0 && !consumed.is_some_and(|c| c.wheel_consumed(notches)) && !crate::quick_loot::holds_input() {
             z.scope_zoom = (if z.scope_zoom > 0.0 { z.scope_zoom } else { 1.0 } * SCOPE_WHEEL_STEP.powf(-notches)).clamp(0.5, 2.0);
         }
     }
@@ -321,7 +322,7 @@ pub(crate) fn zoom(
     });
     // A 3D scope zooms the main view only a little, from the start of the aim.
     if let Some(s) = &scoped {
-        z.main = if s.lens_3d { LENS_MAIN_SHARE } else { 1.0 };
+        z.main = if s.lens_3d || fx.is_some_and(|b| b.suppress_vanilla_scope()) { LENS_MAIN_SHARE } else { 1.0 };
     } else if tweaks.as_ref().is_some_and(|t| t.no_sight_zoom) {
         // The player's tweak: iron sights do not zoom [design: docs/design/tweaks.md].
         z.main = 0.0;

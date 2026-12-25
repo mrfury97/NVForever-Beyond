@@ -14,6 +14,8 @@
 //!   the conversation goes on (issue #5713).
 //!   The player reports read it as a `softlock` anomaly (nvforever `reports/anomaly.rs`),
 //!   and it is a `softlock` line of the script trace.
+//! - The controls a load door's script took and no greeter gives back are given back
+//!   (`fnv_game::softlock::DoorWatch`, #9468): `softlock: the controls are back: …`.
 //! - Test aid `NVF_PLAY_TEST_SOFTLOCK_SECS=<seconds>`: the `controls_held` limit (30 s
 //!   otherwise), for a check that cannot wait that long.
 
@@ -21,7 +23,7 @@ use crate::pause::Paused;
 use crate::script::{is_script_menu, ScriptState};
 use crate::{PlaySet, PlayState};
 use bevy::prelude::*;
-use fnv_game::softlock::{Limits, Outside, Watchdog};
+use fnv_game::softlock::{DoorWatch, Limits, Outside, Watchdog};
 
 /// Seconds one frame may add to a hold.
 const FRAME_CAP: f64 = 0.25;
@@ -40,13 +42,14 @@ impl Plugin for SoftlockPlugin {
                 _ => warn!("test aid NVF_PLAY_TEST_SOFTLOCK_SECS: expected seconds above 0, got {v:?}"),
             }
         }
-        app.insert_resource(SoftlockWatch { dog: Watchdog::new(limits), found: 0 }).add_systems(Update, watch.in_set(PlaySet::Sync));
+        app.insert_resource(SoftlockWatch { dog: Watchdog::new(limits), doors: DoorWatch::default(), found: 0 }).add_systems(Update, watch.in_set(PlaySet::Sync));
     }
 }
 
 #[derive(Resource)]
 pub struct SoftlockWatch {
     dog: Watchdog,
+    doors: DoorWatch,
     /// Findings this session.
     pub found: u32,
 }
@@ -54,6 +57,7 @@ pub struct SoftlockWatch {
 impl SoftlockWatch {
     pub(crate) fn reset(&mut self) {
         self.dog = Watchdog::new(self.dog.limits);
+        self.doors = DoorWatch::default();
         self.found = 0;
     }
 }
@@ -77,10 +81,15 @@ fn watch(
     if paused.0 || !matches!(state, PlayState::Playing | PlayState::Dialogue) {
         return;
     }
-    let Some(rt) = script.rt.as_ref() else { return };
+    let dt = real.delta_secs_f64().min(FRAME_CAP);
+    let Some(rt) = script.rt.as_mut() else { return };
+    if let Some((doors, secs)) = watch.doors.step(&mut rt.game, dt) {
+        let names: Vec<String> = doors.iter().map(|d| rt.game.data.name(*d)).collect();
+        warn!("softlock: the controls are back: the script of {} held them for {secs:.0} s and nobody came to give them back", names.join(", "));
+    }
     let g = &rt.game;
     let outside = Outside { menu_shown: menu_shown(state, g.menu, active.is_some_and(|a| a.0.is_some())) };
-    let Some(f) = watch.dog.step(g, real.delta_secs_f64().min(FRAME_CAP), outside) else { return };
+    let Some(f) = watch.dog.step(g, dt, outside) else { return };
     watch.found += 1;
     warn!("softlock: {} for {:.0} s: {}", f.kind.name(), f.seconds, f.text);
     script.trace_note(serde_json::json!({"kind": "softlock", "what": f.kind.name(), "seconds": f.seconds.round(), "text": f.text}));

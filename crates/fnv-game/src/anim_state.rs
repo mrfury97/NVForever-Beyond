@@ -308,7 +308,7 @@ impl Game<'_> {
             }
             if let Some(action) = next_action {
                 if action == AnimAction::Equip {
-                    self.showoff_begin_unholster(actor);
+                    (crate::ext_calls::EXTENDER.showoff_begin_unholster)(self, actor);
                 } else if action == AnimAction::Unequip {
                     self.showoff.unholster_pending.remove(&actor);
                 }

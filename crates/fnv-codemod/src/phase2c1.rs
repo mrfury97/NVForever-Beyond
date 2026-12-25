@@ -435,7 +435,7 @@ pub fn validate_status_effect_spec(spec: &StatusEffectSpec) -> Result<(), String
     }
     if let Some(tick) = spec.tick_interval_secs {
         validate_finite(tick, "tick-interval-secs")?;
-        if tick < 0.05 || tick > 3600.0 {
+        if !(0.05..=3600.0).contains(&tick) {
             return Err("tick-interval-secs must be in 0.05..=3600".into());
         }
     }

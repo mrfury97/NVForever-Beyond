@@ -1,0 +1,15 @@
+[[scenario]]
+name = "coop-map-head-travel"
+source = "the other players' heads on the Pip-Boy maps and fast travel to them [design, 2026-11-30]; engine/nvf-play/src/pipboy/data.rs, data/travel.rs, coop_mates.rs"
+areas = ["coop", "pipboy", "menus"]
+paths = ["engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/travel.rs", "engine/nvf-play/src/pipboy/test_aid.rs", "engine/nvf-play/src/coop_mates.rs", "engine/nvforever/src/coop/test_service.rs"]
+note = "A hosted co-op session with a test guest standing out in the Mojave (NVF_COOP_TEST_GUEST_AT): the World Map shows its head, a click on it (aid: travel=mate) asks for confirmation, Yes takes the trip, which ends beside the guest."
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27982", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_GUEST = "SmokeGuest", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit", NVF_COOP_TEST_GUEST_AT = "000DA726:-60000:-40000:6000:90", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "26:open,27:page=data,28:tab=1,29:travel=mate,31:key=use,40:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 46
+expect = [
+  { re = 'co-op test guest: SmokeGuest welcomed as player', label = "the test guest joins" },
+  { re = 'fast travel: asks "[^"]*SmokeGuest[^"]*" \(0xFF[0-9A-Fa-f]{6}\)', label = "a click on its head asks to travel there" },
+  { re = 'fast travel: to player .*: arrive beside it at', label = "the trip is to the player, beside it" },
+  { re = 'fast travel: under way to 0xFF[0-9A-Fa-f]{6}', label = "the trip goes" },
+]

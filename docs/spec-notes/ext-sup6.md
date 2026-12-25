@@ -2,7 +2,7 @@
 
 22 SUP functions: the mouse (4), the cursor's look (3), the debug texts (6), the HUD's
 visibility flags (2), the screen, fonts, plugin headers and the machine (4), the lockpick
-menu (2) and the throw held (1). Code: `crates/fnv-game/src/nvse_sup6.rs` (the
+menu (2) and the throw held (1). Code: `crates/fnv-extender/src/nvse_sup6.rs` (the
 functions and `Game::sup`, what the engine fills and takes), the engine's side in
 `engine/nvf-play/src/sup_screen.rs` (the mouse, the window, the fonts, the lockpick
 menu, the throw; the fake moves, the pin's health, the debug texts) and

@@ -1,0 +1,19 @@
+[[scenario]]
+name = "weather-fade-volumetric-clouds-stretched"
+source = "[design, #5492: decided from stills, 13 Dec 2026; a graphics setting does not change what scripts see, the maintainer's decision of 15 Dec 2026] docs/design/graphics-enhanced.md §3.23 'The length of a weather fade with the volume drawn', engine/nvforever/src/sky.rs fade_length_hours, advance_look, advance_fade and fade_cadence: with the Volumetric clouds row on and the volume drawn by the archetype march (Physical lighting), the drawn weather fade takes 90 real seconds more than its record asks at the TimeScale in force, while the game's fade, which scripts read, keeps the record's length. At Goodsprings at noon under a pinned NVBlackMountainWeather (the weather the volume scenarios draw), SetWeather NVWastelandClear (Trans Delta 255: 0.25 game hours, 30 s at TimeScale 30) with the override flag at 40 s: the drawn fade's first step logs 1.0000 game hours, 120 s; 90 s later GetCurrentWeatherPercent reads 1.00 (the record's 30 s over), and only after that the drawn fade's end is logged"
+note = "Written 2026-12-13; changed 2026-12-15 where the intended behaviour changed (#5492, the maintainer's decision): GetCurrentWeatherPercent now reads the game's fade, so 1.00 where it read 0.05 to 0.89 of the drawn one, and the length line names the drawn fade. Not yet run in this form. Wide margins for a slow machine (about 5 fps) and the console's clock running apart from the game's: the change at 40 s leaves the volume time to be drawn first (checked in order); the reading at 130 s is 90 s into the record's 30 s fade, 1.00 even with the game clock at a third of real time; the drawn fade's end comes nominally at 160 s (1.0 game hours from 40 s), so the run lasts 240 s for a game clock at two thirds of real time. The row is not switched in play here (NVF_PLAY_TEST_SETTINGS needs the pause menu, which stops the clock): the turn is covered by the unit tests. Physical lighting runs with or without a material pack under textures\\pbr\\ (#7711's start rule undone on main)"
+areas = ["sky", "weather", "graphics"]
+paths = ["engine/nvforever/src/sky.rs", "engine/nvforever/src/volumetric_clouds.rs", "engine/nvforever/src/cloud_archetypes.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "40:SetWeather NVWastelandClear 1;40.3:close;130:GetCurrentWeatherPercent;130.3:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--graphics-only", "physical-pbr,volumetric-clouds"]
+run_seconds = 240
+order = [[
+  { text = "volumetric clouds: drawn by the archetype march", label = "the archetype march draws the clouds before the change" },
+  { re = 'weather: NVWastelandClear by a script \(fading in, held until released\)', label = "SetWeather fades to the clear weather" },
+  { re = 'weather: the drawn fade takes 1\.0000 game hours, 120\.0 s at TimeScale 30 \(the weather.s own 0\.2500, lengthened by 90 real seconds while the archetype clouds are drawn\)', label = "the drawn fade's first step: 0.25 game hours (30 s) and 90 real seconds, 120 s" },
+  { re = 'console: GetCurrentWeatherPercent >> 1\.00', label = "90 s in, the scripts' fade at the record's length is over" },
+  { re = 'weather: the stretched drawn fade to NVWastelandClear is over, NVBlackMountainWeather released', label = "the drawn fade ends after the scripts' reading" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

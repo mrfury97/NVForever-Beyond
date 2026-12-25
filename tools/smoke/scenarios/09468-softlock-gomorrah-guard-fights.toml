@@ -1,0 +1,16 @@
+[[scenario]]
+name = "softlock-gomorrah-guard-fights"
+source = "#9468 (crates/fnv-game/src/softlock.rs DoorWatch): Gomorrah's street door vGOMHotelDoor02 (0x0013BB1D) takes the player's controls (GomorrahHotelDoorScript 0x00127959) for the entrance guard's greeting (INFO 0x0012793D) to give back; a guard in a fight with the player shoots instead of greeting. The door's hold ends after 10 s of it"
+note = "the way of softlock-gomorrah-leave: in, greeted, out at 12 s, back in by the street door at 22 s; as they arrive a script starts the guard's fight with the player, which leaves his faction no enemy, so the door has taken the controls; it starts at once, before he can greet. Before the fix they were still off when the run ended"
+areas = ["ai", "quests", "scripts"]
+paths = ["crates/fnv-game/src/softlock.rs", "engine/nvf-play/src/softlock.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_TALK = "0:*=Here you go;20:*=Here you go", NVF_PLAY_TEST_GOTO = "10:1790:2440:6410", NVF_PLAY_TEST_SCRIPT = "12:activate:0x0011A987,22:activate:0x0013BB1D,22.05:call:vGOMEntranceGuardREF:StartCombat:player" }
+args = ["--play", "--cell", "Gomorrah01", "--pos=1900,1900,6410", "--heading", "0", "--no-voice", "--no-messages"]
+run_seconds = 50
+order = [[
+  { re = 'travel to Some\(1100943\)', label = "back in by the street door" },
+  { re = 'player controls: .*disabled by scripts', label = "the door takes the controls" },
+  { re = 'npc combat: vGOMEntranceGuardREF .* fights the player', label = "the guard fights instead of greeting" },
+  { re = 'softlock: the controls are back: the script of vGOMHotelDoor02', label = "the door's hold ends" },
+  { text = "player controls: all enabled", label = "the player can move" },
+]]

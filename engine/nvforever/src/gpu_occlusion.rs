@@ -117,12 +117,18 @@ fn add_to_main_camera(mut commands: Commands, cams: Query<Entity, UnculledCamera
 
 /// Every mesh on the first-person layers keeps `NoFrustumCulling` (re-added when the
 /// warm-pose code takes its own off, player_body.rs `WarmUnculled`).
-fn keep_first_person_unculled(mut commands: Commands, meshes: Query<(Entity, &RenderLayers), CulledMesh>) {
+fn keep_first_person_unculled(mut commands: Commands, meshes: Query<(Entity, &RenderLayers), CulledMesh>, counts: Option<ResMut<crate::profile::OcclusionLayerCounts>>) {
     let first_person = RenderLayers::from_layers(&[crate::sky::ARMS_LAYER, crate::sky::BODY_LAYER]);
+    let (mut matched, mut inserted) = (0, 0);
     for (e, layers) in &meshes {
+        matched += 1;
         if layers.intersects(&first_person) {
+            inserted += 1;
             commands.entity(e).try_insert(NoFrustumCulling);
         }
+    }
+    if let Some(mut c) = counts {
+        c.frame(matched, inserted);
     }
 }
 

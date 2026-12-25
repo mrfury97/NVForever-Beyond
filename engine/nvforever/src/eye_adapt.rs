@@ -20,6 +20,16 @@
 //! and an image space modifier that changes Target LUM (the poison stings' doubling, the
 //! Big MT's X-8 experiment) shifts the whole picture's exposure by that change
 //! ([`modifier_ev`]); both [hypothesis], docs/spec-notes/image-modifiers.md §11.
+//!
+//! Across a door into another worldspace the view does not chase from the old place's
+//! exposure: for [`RESETTLE_SECS`] of play after the loading screen (or the Seamless
+//! doors' black) comes down it adapts at once, as Eye Adapt Speed 0 does, and then at
+//! the destination image space's own speed ([`Resettle`]; #6178). The game's clock stands
+//! still behind the screen, so the adaptation could not settle there, and leaving
+//! Freeside by its east gate the Mojave was drawn at Freeside's exposure for seconds
+//! [observed: smoke runs pt-gate-east and pt-gate-east-off, 2026-12-06, mean level 248;
+//! hypothesis: the original's adapted luminance does not carry across its loading screen
+//! either, observer check 6178-adaptation-across-a-loading-screen].
 
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
@@ -87,6 +97,13 @@ pub const INSTANT_ADAPT_SPEED: f32 = 40.0;
 /// The slowest adaptation, EV per second [engineering choice: so a view never stays
 /// wrongly exposed for good].
 pub const SLOWEST_ADAPT_SPEED: f32 = 0.25;
+/// Seconds of play after a worldspace change's loading screen (or black) comes down in
+/// which the view adapts at once ([`INSTANT_ADAPT_SPEED`], Eye Adapt Speed 0's "the
+/// adapted lum always equals the actual lum" [documented: GECK wiki ImageSpace, HDR tab])
+/// before the destination image space's Eye Adapt Speed takes over [engineering choice:
+/// at 40 EV/s with Bevy's 1.5 EV exponential tail, 0.5 s closes a 5 EV gap (the most the
+/// view is lifted, [`MAX_LIFT`]) to under 0.01 EV; #6178].
+pub const RESETTLE_SECS: f32 = 0.5;
 /// The most a modifier's Target LUM change shifts the exposure, either way, in EV
 /// [engineering choice].
 pub const MAX_MODIFIER_EV: f32 = 4.0;
@@ -131,7 +148,10 @@ pub struct EyeAdaptPlugin;
 impl Plugin for EyeAdaptPlugin {
     fn build(&self, app: &mut App) {
         bevy::asset::embedded_asset!(app, "eye_mask.wesl");
-        app.add_plugins(AutoExposurePlugin).init_resource::<EyeCurve>().add_systems(PostUpdate, follow_target_lum);
+        app.add_plugins(AutoExposurePlugin)
+            .init_resource::<EyeCurve>()
+            .init_resource::<Resettle>()
+            .add_systems(PostUpdate, (track_worldspace, follow_target_lum).chain());
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         // Before the post-processing, where Bevy's auto exposure reads the mask.
         render_app
@@ -257,6 +277,64 @@ pub fn auto_exposure(eye: &EyeCurve) -> AutoExposure {
     }
 }
 
+/// A worldspace change's settling: the view adapts at once from the change until
+/// [`RESETTLE_SECS`] of play after the loading screen came down (#6178, module note).
+#[derive(Resource, Default, Debug)]
+pub struct Resettle {
+    /// The worldspace drawn last frame (`None` before the first).
+    world: Option<u32>,
+    /// Seconds of play still to settle in, `None` when not settling.
+    left: Option<f32>,
+}
+
+impl Resettle {
+    /// Follow the worldspace drawn (`world`), whether a loading screen or the black still
+    /// covers the view (`covered`) and the frame's seconds of play (`dt`); true while the
+    /// view adapts at once. The first worldspace seen (the start) starts no settling: the
+    /// adaptation starts from nothing there.
+    pub fn step(&mut self, world: Option<u32>, covered: bool, dt: f32) -> bool {
+        if world.is_some() && world != self.world {
+            if self.world.is_some() {
+                self.left = Some(RESETTLE_SECS);
+            }
+            self.world = world;
+        }
+        let Some(left) = self.left.as_mut() else { return false };
+        if !covered {
+            *left -= dt.max(0.0);
+        }
+        if *left <= 0.0 {
+            self.left = None;
+            return false;
+        }
+        true
+    }
+
+    /// Whether the view adapts at once now.
+    pub fn active(&self) -> bool {
+        self.left.is_some()
+    }
+}
+
+/// Keep [`Resettle`] on the worldspace drawn and the loading screen.
+fn track_worldspace(
+    world: Option<Res<crate::world::WorldData>>,
+    loading: Option<Res<nvf_play::loading::Loading>>,
+    time: Res<Time>,
+    mut resettle: ResMut<Resettle>,
+) {
+    let was = resettle.active();
+    let covered = loading.as_deref().is_some_and(nvf_play::loading::Loading::active);
+    let now = resettle.step(world.as_deref().map(|w| w.world), covered, time.delta_secs());
+    if now != was {
+        if now {
+            info!("eye adaptation: worldspace {:08X}: adapts at once until {RESETTLE_SECS} s after the loading screen", resettle.world.unwrap_or(0));
+        } else {
+            info!("eye adaptation: settled in worldspace {:08X}", resettle.world.unwrap_or(0));
+        }
+    }
+}
+
 #[derive(Default)]
 struct AdaptLogState {
     logged: bool,
@@ -277,6 +355,7 @@ fn follow_target_lum(
     screen: Option<Res<crate::imagespace::ScreenModifiers>>,
     presets: Option<Res<crate::tone_presets::TonePresets>>,
     creator: Option<Res<nvf_play::creator::CreatorMenu>>,
+    resettle: Option<Res<Resettle>>,
     mut eye: ResMut<EyeCurve>,
     mut curves: ResMut<Assets<AutoExposureCompensationCurve>>,
     mut cameras: Query<&mut AutoExposure>,
@@ -337,6 +416,9 @@ fn follow_target_lum(
         (_, Some(h)) => h.v[HDR_EYE_ADAPT_SPEED],
         (_, None) => BASE_EYE_ADAPT_SPEED,
     };
+    // A worldspace change settles at once, as Eye Adapt Speed 0 (#6178).
+    let settling = resettle.as_deref().is_some_and(Resettle::active);
+    let eye_speed = if settling { 0.0 } else { eye_speed };
     let base_speed = adapt_speed(eye_speed);
     let speed = if adapt_preset.speed == 1.0 || base_speed >= INSTANT_ADAPT_SPEED {
         base_speed
@@ -722,6 +804,107 @@ mod tests {
         app.update();
         let ae = app.world().get::<AutoExposure>(cam).unwrap();
         assert!((ae.speed_brighten - SLOWEST_ADAPT_SPEED).abs() < 1e-5, "clamped at SLOWEST_ADAPT_SPEED: {}", ae.speed_brighten);
+    }
+
+    const FREESIDE_NORTH: u32 = 0x0012_D94D;
+    const WASTELAND: u32 = 0x000D_A726;
+
+    #[test]
+    fn the_start_settles_nothing_a_worldspace_change_settles_after_the_screen() {
+        let mut r = Resettle::default();
+        // The start's worldspace: nothing to settle from.
+        assert!(!r.step(Some(FREESIDE_NORTH), true, 0.0));
+        assert!(!r.step(Some(FREESIDE_NORTH), false, 1.0 / 60.0));
+        // Before WorldData exists nothing changes.
+        assert!(!r.step(None, false, 1.0 / 60.0));
+        // The east gate: into the Mojave behind the loading screen.
+        assert!(r.step(Some(WASTELAND), true, 0.0));
+        // The game's clock stands still behind the screen, however long it is up, and even
+        // if a frame's time did reach it the screen's time does not count.
+        for _ in 0..600 {
+            assert!(r.step(Some(WASTELAND), true, 1.0 / 60.0));
+        }
+        // Down: RESETTLE_SECS of play at once, then the image space's own speed.
+        let mut played = 0.0;
+        while r.step(Some(WASTELAND), false, 1.0 / 60.0) {
+            played += 1.0 / 60.0;
+            assert!(played < RESETTLE_SECS + 0.05, "settling ends after {RESETTLE_SECS} s");
+        }
+        assert!(played >= RESETTLE_SECS - 0.05, "settled for {played} s");
+        assert!(!r.active());
+        // The same worldspace again (an interior and back, or a door within it): nothing.
+        assert!(!r.step(Some(WASTELAND), true, 0.0));
+        assert!(!r.step(Some(WASTELAND), false, 1.0 / 60.0));
+        // A second change while settling starts the time again.
+        assert!(r.step(Some(FREESIDE_NORTH), false, 0.3));
+        assert!(r.step(Some(WASTELAND), false, 0.3));
+        assert!(r.step(Some(WASTELAND), false, 0.1));
+        assert!(!r.step(Some(WASTELAND), false, 0.2));
+    }
+
+    #[test]
+    fn settling_closes_the_widest_gap_within_resettle_secs() {
+        // Freeside's view lifted the most (MAX_LIFT) and the Mojave by day needing none: under
+        // the settling speed the shader's step (`exposure_step`, Bevy's 1.5 EV tail) lands on
+        // the target within RESETTLE_SECS at 30, 60 and 144 frames a second.
+        for fps in [30.0f32, 60.0, 144.0] {
+            let dt = 1.0 / fps;
+            let mut cur = MAX_LIFT;
+            let mut t = 0.0;
+            while t < RESETTLE_SECS {
+                cur = exposure_step(cur, 0.0, INSTANT_ADAPT_SPEED, INSTANT_ADAPT_SPEED, 1.5, dt);
+                t += dt;
+            }
+            assert!(cur.abs() < 0.01, "{fps} fps: {cur} EV left after {RESETTLE_SECS} s");
+            // At the Mojave image spaces' own speed most of the gap is still open then.
+            let mut slow = MAX_LIFT;
+            let mut t = 0.0;
+            while t < RESETTLE_SECS {
+                slow = exposure_step(slow, 0.0, ADAPT_SPEED, ADAPT_SPEED, 1.5, dt);
+                t += dt;
+            }
+            assert!(slow > 3.0, "{fps} fps: base speed leaves {slow} EV");
+        }
+    }
+
+    #[test]
+    fn a_worldspace_change_adapts_at_once_then_at_the_image_spaces_speed() {
+        let mut app = App::new();
+        app.init_resource::<Assets<AutoExposureCompensationCurve>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<EyeCurve>()
+            .init_resource::<crate::sky::SkyState>()
+            .init_resource::<Resettle>()
+            .add_systems(Update, follow_target_lum);
+        let cam = {
+            let eye = app.world().resource::<EyeCurve>();
+            let ae = auto_exposure(eye);
+            app.world_mut().spawn(ae).id()
+        };
+        // Colour grade on, so the image space's Eye Adapt Speed is read.
+        app.world_mut().resource_mut::<crate::sky::SkyState>().grade = true;
+        // An image space slower than the base (a modifier's Eye Adapt Speed 0.45).
+        let mut hdr = fnv_world::imagespace::Hdr::default();
+        hdr.v[HDR_EYE_ADAPT_SPEED] = 0.45;
+        let mut mods = crate::imagespace::ScreenModifiers::default();
+        mods.set_hdr_for_test(hdr, hdr);
+        app.insert_resource(mods);
+        let speed = |app: &App| {
+            let ae = app.world().get::<AutoExposure>(cam).unwrap();
+            assert_eq!(ae.speed_brighten, ae.speed_darken);
+            ae.speed_brighten
+        };
+        app.world_mut().resource_mut::<Resettle>().step(Some(FREESIDE_NORTH), false, 0.0);
+        app.update();
+        assert!((speed(&app) - ADAPT_SPEED / 2.0).abs() < 1e-5, "the image space's speed: {}", speed(&app));
+
+        app.world_mut().resource_mut::<Resettle>().step(Some(WASTELAND), true, 0.0);
+        app.update();
+        assert_eq!(speed(&app), INSTANT_ADAPT_SPEED, "settling after the worldspace change");
+
+        app.world_mut().resource_mut::<Resettle>().step(Some(WASTELAND), false, RESETTLE_SECS);
+        app.update();
+        assert!((speed(&app) - ADAPT_SPEED / 2.0).abs() < 1e-5, "back to the image space's speed: {}", speed(&app));
     }
 
     #[test]

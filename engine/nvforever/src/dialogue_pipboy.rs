@@ -1,5 +1,6 @@
 //! A dialogue-owned view of the actual resolved Pip-Boy model.
 //! No inventory, first-person arm, raise animation or PipBoy gameplay state is changed.
+use fnv_extender::traits::*;
 use crate::actors::ActorWorld;
 use crate::pipboy_arm::{self, PipBoyPart, Posed};
 use crate::player_body::PlayerBody;

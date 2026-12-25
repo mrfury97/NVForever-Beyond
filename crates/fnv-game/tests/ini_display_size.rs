@@ -32,7 +32,7 @@ fn fixture(ini: Option<&str>) -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(&f.data, World::new(&f.forms, &f.refs, Default::default()), GameConfig { strict: true, ..Default::default() })
+    fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, Default::default()), GameConfig { strict: true, ..Default::default() })
 }
 
 fn value(g: &mut Game, expression: &str) -> Result<XVal, String> {

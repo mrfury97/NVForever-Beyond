@@ -2,7 +2,7 @@
 
 Effect shaders' traits and textures, media sets' traits, casinos' chips and winnings,
 terminals' menu items and the quest script delay, in
-`crates/fnv-game/src/nvse_jg3.rs`. Sources: the GECK wiki export [documented: the page
+`crates/fnv-extender/src/nvse_jg3.rs`. Sources: the GECK wiki export [documented: the page
 named]; the record layouts from `schemas/fnv` (xEdit wbDefinitionsFNV.pas). Probed in
 the game as set jg3 (`tools/capture/jip_probes.py`, lab scenario `L5.ext.jg3`; JohnnyGuitar
 with xNVSE 6.4.9, 2026-11-08); "jg3 row" below names that set's rows. Setters change the

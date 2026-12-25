@@ -1,7 +1,7 @@
 # The last core xNVSE functions (2026-10-30)
 
 The xNVSE and FOSE functions left after the 2026-10-26 batches, and two JIP/LU getters the
-lab asked for. Built in `crates/fnv-game/src/nvse_rest.rs`, `ui_functions.rs`,
+lab asked for. Built in `crates/fnv-extender/src/nvse_rest.rs`, `ui_functions.rs`,
 `nvse_misc.rs`, `nvse_gaps.rs` and the script VM (`fnv-script/src/vm.rs`). Sources: the
 GECK wiki export [documented: the page named], the lab's probe goldens [observed], and
 the HUD captures in hud.md §14 [observed]. Changes last for the session unless an entry states a saved lifetime.
@@ -389,7 +389,8 @@ authored `ActorDef` fields: `can_knock_down` (`No Knockdowns`, `Immobile`),
 `keeps_out_of_water` (`Walks`/`Flies`/`Swims`), `no_combat_in_water`
 (`No Combat in Water`), `flies` (`Flies`, the Model/Animation source as
 `keeps_out_of_water`), `base_is_ghost` (`Is Ghost`), `is_immobile` (`Immobile`, the
-Base Data source; read by `is_fixture` and the engine's residents, #7069),
+creature's own record or its leveled list's pick, as `base_is_ghost`; read by `is_fixture`
+and the engine's residents, #7069, #9900),
 `actor_level` (`PC Level Mult`), `max_health` (`Auto-calc stats`),
 `no_low_level_processing` (`No Low Level Processing`), `is_immune` (`Invulnerable`),
 `essential_flagged` (`Essential`, below saved `SetEssential` overrides), `respawns`

@@ -245,7 +245,7 @@ pub fn get_current_ai_procedure(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Va
         Doing::TakingBack => crate::crime::TAKE_BACK_PROCEDURE,
         Doing::ObservingCombat(_) => 9,
         Doing::Package(None) => 0,
-        Doing::Package(Some(t)) => package_procedure(t, phase, furniture.map(|u| (u.state, bed(&u))), goal_met),
+        Doing::Package(Some(t)) => package_procedure(t, phase, furniture.map(|u| (super::furniture::shown_state(&u), bed(&u))), goal_met),
     };
     Ok(Value::Num(code as f64))
 }

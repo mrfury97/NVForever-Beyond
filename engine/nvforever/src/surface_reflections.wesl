@@ -56,7 +56,9 @@ struct Ssr {
     rotation: vec4<f32>,
     // x: 1 under the self-test; y: the cube's smallest specular mip level (its levels - 1, Bevy's
     // smallest_specular_mip_level_for_view); z: 1 on a view without temporal anti-aliasing (the
-    // march's start stratified, `stratum`, and the change filtered, `filter_reflections`).
+    // march's start stratified, `stratum`, and the change filtered, `filter_reflections`); w: 1
+    // under Physical lighting (the forward shading's roughness floor is then
+    // PHYSICAL_ROUGHNESS_FLOOR, `perceptual_roughness_to_roughness`).
     flags: vec4<u32>,
 }
 
@@ -306,10 +308,28 @@ fn on_plane(q: vec3<f32>, o: vec3<f32>, n: vec3<f32>) -> bool {
 }
 
 // Bevy's conversions, as environment_map.wesl and pbr_lighting.wesl write them (vendored
-// bevy_pbr; surface_buffer/reflect.rs tests that their text there is unchanged).
+// bevy_pbr; surface_buffer/reflect.rs tests that their text there is unchanged). Under Physical
+// lighting the forward shading's floor is PHYSICAL_ROUGHNESS_FLOOR in place of Bevy's 0.089
+// (lights/display_shader.rs `ROUGHNESS_FLOOR_EDIT`; #8336), so the cube's direction and the cone
+// are those it took.
+const PHYSICAL_ROUGHNESS_FLOOR: f32 = 0.045;
+
 fn perceptual_roughness_to_roughness(perceptual_roughness: f32) -> f32 {
-    let clamped = clamp(perceptual_roughness, 0.089, 1.0);
+    let clamped = clamp(perceptual_roughness, select(0.089, PHYSICAL_ROUGHNESS_FLOOR, ssr.flags.w != 0u), 1.0);
     return clamped * clamped;
+}
+
+// The largest finite half float (IEEE 754 binary16): `changes` and the HDR target are half floats.
+const HALF_MAX: f32 = 65504.0;
+
+// `v` as a half float holds it: a part that is not finite (an infinity or a NaN in the picture or
+// the cube) is 0, the rest held within HALF_MAX (#8336). Without it, an overflowed part reached
+// `changes` as an infinity, the filter's mean made a NaN of +inf and -inf, and `finish` added it
+// to the picture. The test is on the bits (exponent all ones), which no compiler folds away as it
+// may `x != x`. Finite values within the range are returned unchanged.
+fn finite_half(v: vec3<f32>) -> vec3<f32> {
+    let finite = (bitcast<vec3<u32>>(v) & vec3(0x7f800000u)) != vec3(0x7f800000u);
+    return select(vec3(0.0), clamp(v, vec3(-HALF_MAX), vec3(HALF_MAX)), finite);
 }
 
 fn radiance_sample_direction(N: vec3<f32>, R: vec3<f32>, roughness: f32) -> vec3<f32> {
@@ -401,12 +421,15 @@ fn march(o: vec3<f32>, d: vec3<f32>, n: vec3<f32>, j: f32) -> Hit {
             // behind the near face of an edge whose underside is off the screen) is far more, and
             // is not trusted.
             let fine = (hi - lo) * THICKNESS_STEP + THICKNESS_UNITS;
-            let gap = select(1.0, max(-ph.z - near / sh, 0.0) / fine, is_world_depth(sh));
+            // The surface's depth there, divided only where it is the world's (`behind` above: a
+            // depth of 0, the sky, is never divided by, though `select` evaluates both sides).
+            let zh = near / select(1.0, sh, is_world_depth(sh));
+            let gap = select(1.0, max(-ph.z - zh, 0.0) / fine, is_world_depth(sh));
             // The share spent counts the steps before this one, so the last step's trust is
             // small, not 0 (`march_spent`).
             // The hit's depth is the surface's there (the depth prepass), not the ray's, which
             // overshoots it by up to the gap: the leak guard compares the footprint with it.
-            return Hit(uh, hi, select(-ph.z, near / sh, is_world_depth(sh)), trust(uh, d.z, f32(i) / f32(STEPS), gap));
+            return Hit(uh, hi, select(-ph.z, zh, is_world_depth(sh)), trust(uh, d.z, f32(i) / f32(STEPS), gap));
         }
         t0 = t;
         stride = next;
@@ -587,7 +610,7 @@ fn trace(position: vec2<f32>, j: f32) -> Traced {
     dir = quat_rotate(ssr.rotation, dir);
     dir.z = -dir.z;
     let level = perceptual_roughness * f32(ssr.flags.y);
-    let cube_term = textureSampleLevel(cube, cube_sampler, dir, level).rgb * ssr.params.z * view.exposure;
+    let cube_term = finite_half(textureSampleLevel(cube, cube_sampler, dir, level).rgb * ssr.params.z * view.exposure);
     out.W = nvf_surface_weight(textureLoad(surface_1, pixel, 0));
     out.amount = amount_at(perceptual_roughness, mark);
     let d_view = normalize((view.view_from_world * vec4(R, 0.0)).xyz);
@@ -605,12 +628,15 @@ fn trace(position: vec2<f32>, j: f32) -> Traced {
         return out;
     }
     // The hit's colour at the cone's level, and less trust where the cone is wider than the
-    // pyramid's top level.
+    // pyramid's top level. On a single-sample view `opaque` is cropped to `main_pass_viewport`,
+    // so `hit.uv` indexes it directly (clamped to [0, 1] by the sampler); on a multisampled view
+    // `opaque` is the full resolved target.
     let levels = hit_level(hit, perceptual_roughness_to_roughness(perceptual_roughness));
     let top = f32(textureNumLevels(opaque) - 1u);
     let cone = 1.0 - smoothstep(top, top + CONE_FADE, levels.y);
-    let texel = (view.main_pass_viewport.xy + hit.uv * view.main_pass_viewport.zw) / vec2<f32>(textureDimensions(opaque));
-    var colour = textureSampleLevel(opaque, opaque_sampler, texel, levels.x).rgb;
+    @if(!MULTISAMPLED) let texel = hit.uv;
+    @if(MULTISAMPLED) let texel = (view.main_pass_viewport.xy + hit.uv * view.main_pass_viewport.zw) / vec2<f32>(textureDimensions(opaque));
+    var colour = finite_half(textureSampleLevel(opaque, opaque_sampler, texel, levels.x).rgb);
     // The self-test: the hit is the cube's term itself (the very value taken away), so the change
     // is exactly zero whatever the march, the level, the blur or the filter found.
     if ssr.flags.x != 0u {
@@ -618,8 +644,17 @@ fn trace(position: vec2<f32>, j: f32) -> Traced {
     }
     out.trust = hit.trust * cone;
     out.level = levels.x;
-    out.delta = out.trust * (colour - cube_term);
+    // Both within HALF_MAX, their difference may not be: held again for `changes`.
+    out.delta = finite_half(out.trust * (colour - cube_term));
     return out;
+}
+
+// The picture before this pass at target `pixel` (the copy's level 0): on a single-sample view
+// the copy starts at `view.main_pass_viewport.xy`; on a multisampled view it covers the full
+// resolved target.
+fn opaque_picture(pixel: vec2<i32>) -> vec3<f32> {
+    @if(!MULTISAMPLED) return textureLoad(opaque, pixel - vec2<i32>(view.main_pass_viewport.xy), 0).rgb;
+    @if(MULTISAMPLED) return textureLoad(opaque, pixel, 0).rgb;
 }
 
 // The output for a pixel's `change`: held so it never takes the picture below zero, to the
@@ -632,11 +667,12 @@ fn finish(pixel: vec2<i32>, change: vec3<f32>, N: vec3<f32>) -> Output {
     // and roughness, a room probe read in place of the cube). The picture is the copy's level 0
     // at the pixel (on a multisampled view the samples' average). Under the self-test the change
     // is zero and so is what this returns: max(0, -picture) is 0 (or -0, which adds nothing) for
-    // a picture at or above 0.
-    let picture = textureLoad(opaque, pixel, 0).rgb;
+    // a picture at or above 0. Both are held finite first (`finite_half`): a NaN in either would
+    // otherwise pass through `max` into the picture.
+    let picture = finite_half(opaque_picture(pixel));
     var mask = 0xffffffffu;
     @if(MULTISAMPLED) mask = same_surface(pixel, N);
-    return output(max(change, -picture), mask);
+    return output(max(finite_half(change), -picture), mask);
 }
 
 // Whether the fragment at `position` lies outside the main pass's rectangle.
@@ -776,8 +812,8 @@ fn trace_view(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> 
     }
     var delta = found.delta;
     @if(FILTER) delta = filter_mean(pixel, found.delta, found.N, textureLoad(surface_0, pixel, 0).b);
-    let change = found.amount * found.W * delta;
-    let clamped = any(change < -textureLoad(opaque, pixel, 0).rgb);
+    let change = finite_half(found.amount * found.W * delta);
+    let clamped = any(change < -finite_half(opaque_picture(pixel)));
     let top = max(f32(textureNumLevels(opaque) - 1u), 1.0);
     let hit = found.trust > 0.0;
     return vec4(found.trust, select(0.0, found.level / top, hit), select(select(0.25, 0.0, hit), 1.0, clamped), 1.0);

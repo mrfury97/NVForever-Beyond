@@ -5,7 +5,7 @@ catalogue (`schemas/script/functions.json`) had no row for them and a mod's call
 to nothing ("no entry"). The owner's two mod lists, Blue Moon (MO2 `D:\Modlists\ABM`,
 profile "1 - A Blue Moon 2.0") and High and Dry (`D:\Modlists\HighDry`, profile
 "1 - Normal"), call 33 of them. This note says what each does in the original game, in
-our words, and what NVForever does. Code: `crates/fnv-game/src/nvse_unlisted.rs`; the
+our words, and what NVForever does. Code: `crates/fnv-extender/src/nvse_unlisted.rs`; the
 catalogue rows come from `PAGELESS` in `tools/capture/script_functions.py`.
 
 ## 1. Sources and how they were found
@@ -242,7 +242,7 @@ data). Previously, NVForever answered 0 and changed nothing [decision: until the
 plugin can be loaded in the original, see §6]; that placeholder decision is now superseded
 for the HUD bridge by live observation with the mod loaded below.
 
-NVForever implements a clean-room `CCC*` HUD bridge in `crates/fnv-game/src/nvse_jip_ccc.rs`
+NVForever implements a clean-room `CCC*` HUD bridge in `crates/fnv-extender/src/nvse_jip_ccc.rs`
 (JIP LN and JIP CC&C DLLs and C++ source were not consulted):
 
 - `CCCOnLoad`, `CCCSetFloat`, `CCCSetString`, and `CCCSetTrait` map all

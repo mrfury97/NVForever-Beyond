@@ -288,6 +288,7 @@ mod tests {
             suite_version: Some(super::super::path::STOCK_SUITE_VERSION),
             skipped: Vec::new(),
             scene_files: Vec::new(),
+            build: None,
             presets: vec![PresetReport::new("vanilla".into(), scenes)],
         }
     }

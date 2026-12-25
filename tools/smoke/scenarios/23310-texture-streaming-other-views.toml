@@ -1,0 +1,14 @@
+[[scenario]]
+name = "texture-streaming-other-views"
+source = "[design] #9019 (engine/nvforever/src/texture_streaming.rs): a shape's size on screen is the largest over the 3D views that draw it, not the player's camera alone, so textures only another camera draws reload sharper too. As blackjack (the table opened from the console in GSHouseInterior02, so on the view's own stage, far from the player, drawn by the Blackjack camera alone) with texture streaming on: some of the table's, the dealer's, the hands' and the chips' textures are promoted at that camera's size, and none fails [observed: 9 such promotions of 65, upstream main 2b705e2ff8 with this change, 2026-12-19]"
+areas = ["graphics", "streaming", "blackjack"]
+paths = ["engine/nvforever/src/texture_streaming.rs", "engine/nvforever/src/blackjack_view.rs"]
+env = { NVF_TEXTURE_STREAMING = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "13:ShowBlackJackMenuParams GomorrahCasinoData 1 200 0;13.2:close;16:ShowBlackJackMenuParams GomorrahCasinoData 1 200 0;16.2:close", NVF_PLAY_TEST_BLACKJACK = "1:seed:7,12:chips:140521:0,15:chips:140521:500,15.5:stack:Ah-9c-Kd-7s-8h-10c-8d-6s-3c-10d-9h-5c,19:help,20:bet:25,21:deal,25:deal,29:split,32:hit,34:stay,36:stay,40:auto,52:exit" }
+args = ["--cell", "GSHouseInterior02", "--play", "--no-voice"]
+run_seconds = 60
+expect = [
+  { re = 'texture streaming: on \(test aid NVF_TEXTURE_STREAMING=1\)', count = 1, label = "the aid turns it on" },
+  { re = "texture streaming: [1-9]\\d* of the promoted were wanted by a view other than the player's", label = "textures only the Blackjack camera draws big are promoted" },
+  { re = 'texture streaming: \d+ promoted, \d+ demoted, 0 failed', label = "the summary, and no reload fails" },
+]
+forbid = [{ text = "Caught rendering error", label = "a rendering (validation) error" }]

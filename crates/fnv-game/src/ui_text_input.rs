@@ -13,7 +13,7 @@
 //! only while `Game::text_input()` is active, so unmodded vanilla `GetPlayerName` behavior
 //! and tile counts remain unchanged.
 
-use crate::{game::menus, nvse_jip12::TextInput, Game};
+use crate::{game::menus, ext_state::nvse_jip12::TextInput, Game};
 use fnv_ui::{value::menu_class_number, Source, TileId, Ui, Value};
 
 /// VFS path of the JIP LN `ShowTextInputMenu` layout XML (relative to `Data\`).

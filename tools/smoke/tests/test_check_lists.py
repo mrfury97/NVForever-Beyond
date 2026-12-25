@@ -1,6 +1,6 @@
 """The push checks are listed in five places that must agree (#2001): CI's steps
 (.github/workflows/ci.yml), the `[[check]]` entries of tools/smoke/suite.toml (what
-`python tools/smoke run --checks` runs), and the command blocks of CLAUDE.md,
+`python tools/smoke run --checks` runs), and the command blocks of AGENTS.md (CLAUDE.md imports it),
 CONTRIBUTING.md and docs/development.md. This test reads each as a list of commands
 (cargo test, clippy and deny, and the Python suites), written the same way —
 `(cd engine && cargo test --release --locked)` for a command run in engine/ — and checks
@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "tools" / "smoke"))
 
 from smoke import scenarios  # noqa: E402
 
-DOCS = ["CLAUDE.md", "CONTRIBUTING.md", "docs/development.md"]
+DOCS = ["AGENTS.md", "CONTRIBUTING.md", "docs/development.md"]
 # A check command: cargo test / clippy / deny, or a Python suite.
 CHECK = re.compile(r"^(cargo (test|clippy|deny)\b|python -m unittest discover\b)")
 

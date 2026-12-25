@@ -390,7 +390,7 @@ impl Plugin for DialogueOrbitPlugin {
                 key: "dialogue-free-camera",
                 group: crate::pause::GROUP_MENUS,
                 label: "Free camera in conversations",
-                note: "On: in the close-up, hold the right mouse button and move the mouse (or use the right stick) to circle the speaker; the wheel, held so, zooms out. Off: the close-up stays put.",
+                note: "On: hold the right mouse button and move the mouse (or the right stick) to circle the speaker; the wheel then zooms out. Off: the view stays put.",
                 switches: "--dialogue-free-camera",
                 get: |w| w.resource::<OrbitSettings>().enabled,
                 set: |w, on| w.resource_mut::<OrbitSettings>().enabled = on,

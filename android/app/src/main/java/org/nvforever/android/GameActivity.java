@@ -229,13 +229,12 @@ public final class GameActivity extends NativeActivity {
     public String touchSafeBottom() { return Float.toString(touchBottomDp); }
     public String touchSafeInsets() { return touchInsetsSnapshot; }
     public String startupArgs() { String args = getIntent().getStringExtra("args"); return args == null ? "[]" : args; }
+    static String validateRestartArgs(String args) {
+        return HandoffCoordinator.validateRestartArgs(args);
+    }
     public String restartEngine(String args) {
-        try {
-            if (args == null || args.length() > 262144) return "Loading arguments exceed bounds";
-            org.json.JSONArray parsed = new org.json.JSONArray(args);
-            if (parsed.length() > 128) return "Too many loading arguments";
-            for (int i = 0; i < parsed.length(); i++) if (!(parsed.get(i) instanceof String)) return "Invalid loading argument";
-        } catch (org.json.JSONException invalid) { return "Invalid loading arguments"; }
+        String invalid = validateRestartArgs(args);
+        if (invalid != null) return invalid;
         if (!restartQueued.compareAndSet(false, true)) return "";
         runOnUiThread(() -> {
             if (loadingCover == null || !loadingCover.show()) { coverUnavailable(); return; }

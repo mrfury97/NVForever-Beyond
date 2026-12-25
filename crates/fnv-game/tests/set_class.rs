@@ -64,7 +64,7 @@ fn with_game(f: impl FnOnce(&mut Game)) {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut g = Game::new(&data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, world, GameConfig::default());
     f(&mut g);
 }
 

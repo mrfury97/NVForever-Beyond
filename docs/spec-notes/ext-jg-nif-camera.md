@@ -3,7 +3,7 @@
 21 JohnnyGuitar functions, a slice the coordinator gave this builder beside the
 JohnnyGuitar batches (GetNiLODLevel, SetNiLODLevel, SetCameraShake, the viewmodel clip
 distance and StopVATSCam were built already in batch 7; GetPlayerCamFOV is batch 9's, #1930). Code:
-`crates/fnv-game/src/nvse_jg_nif.rs`, the scene mirror's node info and particle edits in
+`crates/fnv-extender/src/nvse_jg_nif.rs`, the scene mirror's node info and particle edits in
 `crates/fnv-game/src/nif_blocks.rs`, the camera's state in
 `crates/fnv-game/src/functions/camera.rs`; the engine's side in
 `engine/nvforever/src/nif_mirror.rs` (bounds, particle systems, alpha and stencil

@@ -439,7 +439,11 @@ pub fn world_sound_held(paused: bool, film_keeps: Option<bool>) -> bool {
 
 /// Let the held new game run (what New Game does once the film is over and the world's
 /// pipelines are ready, [`open`]).
-fn begin_game(paused: &mut Paused, next: &mut NextState<PlayState>) {
+fn begin_game(paused: &mut Paused, next: &mut NextState<PlayState>, console: Option<&mut crate::console::Console>) {
+    // A new game: no line of the game left behind is still held or waiting (#8482).
+    if let Some(c) = console {
+        c.clear_line();
+    }
     paused.0 = false;
     next.set(PlayState::Playing);
     info!("intro: the opening begins");
@@ -453,6 +457,7 @@ fn hold_opening(intro: &mut Intro, commands: &mut Commands, now: f64) {
 }
 
 /// The opening after the intro: held until the world's pipelines are ready (module notes).
+#[allow(clippy::too_many_arguments)]
 fn open(
     mut intro: ResMut<Intro>,
     mut loading: Option<ResMut<Loading>>,
@@ -461,6 +466,7 @@ fn open(
     mut commands: Commands,
     mut paused: ResMut<Paused>,
     mut next: ResMut<NextState<PlayState>>,
+    mut console: Option<ResMut<crate::console::Console>>,
 ) {
     let Some(w) = intro.opening.as_mut() else { return };
     let now = real.elapsed_secs_f64();
@@ -511,7 +517,7 @@ fn open(
         commands.entity(b).despawn();
     }
     intro.opening = None;
-    begin_game(&mut paused, &mut next);
+    begin_game(&mut paused, &mut next, console.as_deref_mut());
 }
 
 /// The game goes on after a scripted film.

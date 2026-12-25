@@ -20,6 +20,12 @@ use std::time::Duration;
 pub const SITE_NEWS: &str = "https://nv-forever.com/news.json";
 pub const RELEASES: &str = "https://api.github.com/repos/LootJunkieAzza/NVForever/releases?per_page=10";
 pub const SITE: &str = "https://nv-forever.com";
+/// Where the main repository's releases keep their files on GitHub: under its owner, and under
+/// the organisation it is to move to (#9647). GitHub redirects [`RELEASES`] after a move, but
+/// the list it leads to names the files under the new owner [observed: spf13/hugo, now
+/// gohugoio/hugo, 2026-12-22], so a launcher from before the move has to accept both.
+pub const REPO_DOWNLOADS: [&str; 2] =
+    ["https://github.com/LootJunkieAzza/NVForever/releases/download/", "https://github.com/Forever-Engine/NVForever/releases/download/"];
 const CACHE_FILE: &str = "launcher-news.json";
 /// The longest a news image may be; a bigger one is left out.
 #[cfg(feature = "desktop")]

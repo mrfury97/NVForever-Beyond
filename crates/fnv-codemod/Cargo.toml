@@ -11,6 +11,7 @@ naga = { version = "30.0.1", default-features = false, features = ["wgsl-in", "w
 anyhow = "1"
 async-trait = "0.1"
 bytes = "1"
+fnv-ui = { path = "../fnv-ui" }
 fnv-game = { path = "../fnv-game" }
 fnv-save = { path = "../fnv-save" }
 fnv-script = { path = "../fnv-script" }
@@ -25,6 +26,7 @@ rand_chacha = { version = "0.9", features = ["serde"] }
 rand_core = "0.9"
 semver = { version = "1", features = ["serde"] }
 serde.workspace = true
+serde_json.workspace = true
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 sha2 = "0.10"
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
@@ -39,9 +41,9 @@ wasmtime-wasi.workspace = true
 test-support = []
 
 [dev-dependencies]
+fnv-extender = { path = "../fnv-extender" }
 fnv-esm = { path = "../fnv-esm" }
 proptest = "1"
 tempfile = "3"
 tracing-subscriber = "0.3"
-serde_json.workspace = true
 wat = "=1.263.0"

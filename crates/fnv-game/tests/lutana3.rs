@@ -127,7 +127,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(ROOM)));
     g
 }
@@ -294,11 +294,15 @@ fn world_and_deprecated() {
 fn cell_events_follow_the_player() {
     let f = fixture();
     let mut g = game(&f);
-    q(&mut g, "SetEventHandler \"OnCellEnter\" (Begin Function {ref rCell}\nPlayerREF.AuxVarSetRef \"*enter\" rCell\nEnd)\nSetEventHandler \"OnCellExit\" (Begin Function {ref rCell}\nPlayerREF.AuxVarSetRef \"*exit\" rCell\nEnd)");
-    // The first frame in a cell sends nothing.
+    q(&mut g, "SetEventHandler \"OnCellEnter\" (Begin Function {ref rCell}\nPlayerREF.AuxVarSetRef \"*enter\" rCell\nPlayerREF.AuxVarSetFlt \"*entered\" ((PlayerREF.AuxVarGetFlt \"*entered\") + 1)\nEnd)\nSetEventHandler \"OnCellExit\" (Begin Function {ref rCell}\nPlayerREF.AuxVarSetRef \"*exit\" rCell\nEnd)");
+    // The first frame in a cell enters it, with no cell left (#8969) [hypothesis].
     g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(ROOM));
     g.tick();
-    assert_eq!(n(&mut g, "PlayerREF.AuxVarGetRef \"*enter\""), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.AuxVarGetRef \"*enter\""), f64::from(ROOM));
+    assert_eq!(n(&mut g, "PlayerREF.AuxVarGetRef \"*exit\""), 0.0);
+    // Staying in it sends nothing again.
+    g.tick();
+    assert_eq!(n(&mut g, "PlayerREF.AuxVarGetFlt \"*entered\""), 1.0);
     g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(HALL));
     g.tick();
     assert_eq!(n(&mut g, "PlayerREF.AuxVarGetRef \"*enter\""), f64::from(HALL));
@@ -319,6 +323,53 @@ fn the_co_op_perks_are_offered_only_in_a_co_op_game() {
     g.coop_session = true;
     let sheet = fnv_game::levelup::PerkSheet::of_player(&mut g, 10);
     assert!(coop.iter().all(|p| sheet.perks.contains(p)), "both in a session");
+}
+
+/// A perk a code mod registers (`GameData::upsert_runtime_perk`, the content registry's
+/// `define-perk`, #6540) is a PERK as a plugin's is: found by FormID and Editor ID,
+/// offered at a level-up from its least level, taken with ranks, read by the perk
+/// functions. When its mod takes it away it is no perk any more, and registering it
+/// again with the same values keeps no second copy.
+#[test]
+fn a_registered_perk_is_a_perk_until_its_mod_takes_it_away() {
+    use fnv_game::levelup::PerkSheet;
+    let f = fixture();
+    let mut g = game(&f);
+    let id = FormId(0xFE7F_8000);
+    let def = fnv_game::data::PerkDef { name: "Night Shift".into(), description: "Ours.".into(), min_level: 4, ranks: 2, playable: true, conditions: Some(Vec::new()), ..Default::default() };
+    let register = || {
+        f.data.upsert_runtime_form_meta(id, *b"PERK", Some("ModNightShift".into()), Some("Night Shift".into()), None);
+        f.data.upsert_runtime_perk(id, def.clone());
+    };
+    assert!(!f.data.is_perk(id) && !f.data.perk_ids().contains(&id));
+    register();
+    assert_eq!(f.data.perk(id), Some(&def));
+    assert_eq!(f.data.by_edid("ModNightShift"), Some(id));
+    let ids = f.data.perk_ids();
+    assert_eq!(ids.iter().filter(|p| **p == id).count(), 1);
+    assert!(ids.contains(&FormId(PERK)), "the plugins' perks are still listed");
+    // The level-up list: there from the start, to take from level 4.
+    assert!(PerkSheet::of_player(&mut g, 3).perks.contains(&id));
+    assert!(!PerkSheet::of_player(&mut g, 3).can_take(id));
+    assert!(PerkSheet::of_player(&mut g, 4).can_take(id));
+    // The perk functions.
+    assert_eq!(n(&mut g, "GetPerkLevel ModNightShift"), 4.0);
+    assert_eq!(n(&mut g, "PlayerREF.HasPerk ModNightShift"), 0.0);
+    q(&mut g, "PlayerREF.AddPerk ModNightShift");
+    assert_eq!(n(&mut g, "PlayerREF.HasPerk ModNightShift"), 1.0);
+    assert_eq!(g.player.perks.get(&id), Some(&1));
+    q(&mut g, "PlayerREF.AddPerk ModNightShift");
+    assert!(!PerkSheet::of_player(&mut g, 10).perks.contains(&id), "every rank taken");
+    // The mod unloads.
+    let kept = f.data.perk(id).map(|p| p as *const _);
+    f.data.remove_runtime_form_meta(id);
+    assert!(!f.data.is_perk(id) && !f.data.perk_ids().contains(&id));
+    g.player.perks.remove(&id);
+    assert!(!PerkSheet::of_player(&mut g, 10).perks.contains(&id));
+    // The next session registers it again: the same definition, not a new one.
+    register();
+    assert_eq!(f.data.perk(id).map(|p| p as *const _), kept);
+    f.data.remove_runtime_form_meta(id);
 }
 
 /// Session `SetPerkLevel`, `SetPerkFlag` (0 trait, 1 playable, 2 hidden), and
@@ -408,7 +459,7 @@ fn perk_level_and_flag_overrides_reach_consumers_and_session() {
     q(&mut g, "SetPerkLevel TestPerk 8");
     let snap: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.checked_snapshot().unwrap()).unwrap()).unwrap();
     let fresh_world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let mut fresh = Game::restore(&f.data, fresh_world, GameConfig::default(), &snap).unwrap();
+    let mut fresh = fnv_extender::restore(&f.data, fresh_world, GameConfig::default(), &snap).unwrap();
     assert_eq!(n(&mut fresh, "GetPerkLevel TestPerk"), 1.0);
     assert_eq!(n(&mut fresh, "GetPerkFlag TestPerk 0"), 0.0);
     assert_eq!(n(&mut fresh, "IsTrait TestPerk"), 0.0);
@@ -420,7 +471,7 @@ fn perk_level_and_flag_overrides_reach_consumers_and_session() {
     let world_session = g.world.take_session();
     let mut same_world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
     same_world.put_session(world_session);
-    let mut same_run = Game::restore(&f.data, same_world, GameConfig::default(), &snap).unwrap();
+    let mut same_run = fnv_extender::restore(&f.data, same_world, GameConfig::default(), &snap).unwrap();
     same_run.put_session(session);
     assert_eq!(n(&mut same_run, "GetPerkLevel TestPerk"), 8.0);
     assert_eq!(n(&mut same_run, "GetPerkFlag TestPerk 0"), 1.0);

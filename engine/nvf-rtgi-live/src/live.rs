@@ -1010,6 +1010,8 @@ mod tests {
             "const NEAR: u32 = 7u;".into(),
             "const NONE: u32 = 0xffffffffu;".into(),
             "if texture == NONE || texture >= rows(p.textures_at, p.colors_at, 8u)".into(),
+            "if !(len > 0.99 && len < 1.01) {".into(),
+            "if !(begin <= FAR) {".into(),
             format!("const MAX_NEAR: u32 = {}u;", crate::tables::MOST_NEAR),
         ];
         for line in lines {

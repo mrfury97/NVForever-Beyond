@@ -194,6 +194,103 @@ pub fn is_bed(marker_id: u8) -> bool {
     (1..=9).contains(&marker_id)
 }
 
+/// How far into a bed the getting-in clip carries a sleeper from its marker, along the
+/// marker's heading: `bedleft_enter` moves `Bip01` 68.4 units forward (and 10.5 to the
+/// side, left out here) [observed: furniture.md §4].
+pub const BED_REACH: f32 = 68.4;
+
+/// Two bed markers whose lying spots ([`lying_spot`]) are closer than this lead to one
+/// sleeping place: a twin bed entered from either side. Farther apart, each is a place
+/// of its own: a queen bed's two halves (#9016) [design: about a body's width lying on
+/// its side; an engineering number, not a measurement].
+pub const SLEEPER_WIDTH: f32 = 40.0;
+
+/// Where a sleeper getting in by the bed marker `p` lies, in the plane: `BED_REACH`
+/// ahead of the marker [design, from the clip's travel; the loop has no root track].
+pub fn lying_spot(p: &EntryPoint) -> [f32; 2] {
+    let (s, c) = p.heading.sin_cos();
+    [p.pos[0] + s * BED_REACH, p.pos[1] + c * BED_REACH]
+}
+
+/// Whether the bed markers `a` and `b` lead to the same sleeping place: the same marker,
+/// lying spots closer than [`SLEEPER_WIDTH`], or lying spots that crossed, each carried
+/// past the other (their order from `a` to `b` the reverse of the markers'): a twin bed
+/// whose sides are nearer each other than [`BED_REACH`] leads both to its middle all the
+/// same (peer review on #9063) [design, #9016].
+pub fn one_sleeping_place(a: &EntryPoint, b: &EntryPoint) -> bool {
+    let ([ax, ay], [bx, by]) = (lying_spot(a), lying_spot(b));
+    let crossed = (bx - ax) * (b.pos[0] - a.pos[0]) + (by - ay) * (b.pos[1] - a.pos[1]) < 0.0;
+    a.index == b.index || (ax - bx).hypot(ay - by) < SLEEPER_WIDTH || crossed
+}
+
+/// Whether furniture with these markers takes one user per marker rather than one in
+/// all: every marker a seat of its own (14, 15: benches, tables of stools) or every
+/// marker a bed's, where the users still need sleeping places apart
+/// ([`one_sleeping_place`]) [design: furniture.md §5 question 3; #9016].
+pub fn one_per_marker(marker_ids: &[u8]) -> bool {
+    marker_ids.len() > 1 && (marker_ids.iter().all(|id| matches!(id, 14 | 15)) || marker_ids.iter().all(|id| is_bed(*id)))
+}
+
+/// Whether the marker `p` of furniture whose markers lead to `points` is taken while the
+/// markers `taken` (indices) are in use: the same marker, or on a bed another marker
+/// leading to the same sleeping place ([`one_sleeping_place`]) [design, #9016].
+pub fn place_taken(points: &[EntryPoint], taken: &[usize], p: &EntryPoint) -> bool {
+    let bed = points.iter().all(|q| is_bed(q.marker_id));
+    taken.iter().any(|i| *i == p.index || (bed && points.iter().find(|q| q.index == *i).is_some_and(|q| one_sleeping_place(q, p))))
+}
+
+/// How many can sleep at once on a bed whose usable markers lead to `points`: the
+/// sleeping places apart among them ([`one_sleeping_place`]), at least one [design,
+/// #9016].
+pub fn sleeping_places(points: &[EntryPoint]) -> usize {
+    let mut places: Vec<&EntryPoint> = Vec::new();
+    for p in points {
+        if !places.iter().any(|q| one_sleeping_place(q, p)) {
+            places.push(p);
+        }
+    }
+    places.len().max(1)
+}
+
+/// The marker ID of a standing work spot: a bar, a stove, a workbench, a terminal
+/// [observed: 30 bases, 526 placed references; the IDLE tree's `NonSitFurniture` group is
+/// under `GetFurnitureMarkerID == 22`, furniture.md §2-3].
+pub const WORK_SPOT_MARKER: u8 = 22;
+
+/// Whether a marker ID is a standing work spot's ([`WORK_SPOT_MARKER`]).
+pub fn is_work_spot(marker_id: u8) -> bool {
+    marker_id == WORK_SPOT_MARKER
+}
+
+/// How an actor gets onto furniture.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GetOn {
+    /// By playing this clip.
+    Clip(Pick),
+    /// By stepping onto the entry point: no clip, the actor's own standing pose, on at
+    /// once (a work spot with no clip at all).
+    Step,
+}
+
+/// How an actor gets onto furniture with marker `marker_id`, given the tree's getting-on
+/// pick `on` and its loop `stay` (furniture.md §7, Work spots, #5550):
+/// - the getting-on clip when the tree names one (a BarKeep's leaf, which has no
+///   `GetSitting` condition, names one for every phase) [observed: the tree];
+/// - a work spot with only a loop is got onto by the loop, as the BarKeep's one clip
+///   does both ways [design: The Pitt's `DLCPittSlaveDynamicIdle`, `GetSitting == 1`];
+/// - a work spot with neither is stepped onto [design: the original keeps its bartenders
+///   on their spots for hours, npc-behaviour-compare.md §15.8; how it gets them there is
+///   observer check 5550-work-spot-step-on];
+/// - anything else with no getting-on clip: `None`, refused.
+pub fn get_on_by(marker_id: u8, on: Option<Pick>, stay: Option<&Pick>) -> Option<GetOn> {
+    match (on, stay) {
+        (Some(p), _) => Some(GetOn::Clip(p)),
+        (None, _) if !is_work_spot(marker_id) => None,
+        (None, Some(stay)) => Some(GetOn::Clip(stay.clone())),
+        (None, None) => Some(GetOn::Step),
+    }
+}
+
 /// An actor using furniture, as the IDLE conditions see it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct User {
@@ -780,6 +877,75 @@ pub fn stay_phase(t: f32, len: f32, offset: f32) -> f32 {
 mod tests {
     use super::*;
 
+    /// A synthetic bed with a marker on each long side, `half` units out from its middle
+    /// on X, each facing in: left (ID 1) facing +X, right (ID 2) facing −X.
+    fn two_sided_bed(half: f32) -> Vec<Marker> {
+        vec![
+            Marker { offset: [-half, 0.0, 0.0], orientation: 1571, ref_1: 1, ref_2: 1 },
+            Marker { offset: [half, 0.0, 0.0], orientation: 4712, ref_1: 2, ref_2: 2 },
+        ]
+    }
+
+    #[test]
+    fn a_wide_two_sided_bed_sleeps_two_and_a_narrow_one_one() {
+        // A twin bed: either side's clip ends in its middle (68.6 out, 68.4 in).
+        let twin = entry_points(&two_sided_bed(68.6), [0.0; 3], 0.0, 1.0);
+        assert!(one_sleeping_place(&twin[0], &twin[1]));
+        assert_eq!(sleeping_places(&twin), 1);
+        // A queen bed (#9016, BedQueenBothSides): each side ends on its own half, ~53
+        // units apart.
+        let queen = entry_points(&two_sided_bed(95.0), [100.0, 200.0, 0.0], 1.2, 1.0);
+        let [a, b] = [lying_spot(&queen[0]), lying_spot(&queen[1])];
+        assert!(((a[0] - b[0]).hypot(a[1] - b[1]) - 53.2).abs() < 0.5, "{a:?} {b:?}");
+        assert!(!one_sleeping_place(&queen[0], &queen[1]));
+        assert!(one_sleeping_place(&queen[0], &queen[0]));
+        assert_eq!(sleeping_places(&queen), 2);
+        // The second sleeper finds the queen's other side free, the twin's not.
+        assert!(!place_taken(&queen, &[0], &queen[1]));
+        assert!(place_taken(&queen, &[0], &queen[0]));
+        assert!(place_taken(&twin, &[0], &twin[1]));
+        assert!(!place_taken(&twin, &[], &twin[1]));
+        // One side alone, or none: one place.
+        assert_eq!(sleeping_places(&queen[..1]), 1);
+        assert_eq!(sleeping_places(&[]), 1);
+    }
+
+    /// Peer review on #9063: a narrow twin bed whose sides are nearer each other than the
+    /// clip's reach (±30 here) carries each sleeper past the middle: the spots cross, 76.8
+    /// apart, and are still one place. Two markers side by side on one edge, facing the
+    /// same way, do not cross.
+    #[test]
+    fn crossed_lying_spots_are_one_sleeping_place() {
+        let narrow = entry_points(&two_sided_bed(30.0), [10.0, -20.0, 0.0], 0.7, 1.0);
+        let [a, b] = [lying_spot(&narrow[0]), lying_spot(&narrow[1])];
+        assert!(((a[0] - b[0]).hypot(a[1] - b[1]) - 76.8).abs() < 0.5, "{a:?} {b:?}");
+        assert!(one_sleeping_place(&narrow[0], &narrow[1]));
+        assert!(one_sleeping_place(&narrow[1], &narrow[0]));
+        assert_eq!(sleeping_places(&narrow), 1);
+        assert!(place_taken(&narrow, &[1], &narrow[0]));
+        let side_by_side = entry_points(
+            &[Marker { offset: [-50.0, 0.0, 0.0], orientation: 0, ref_1: 1, ref_2: 1 }, Marker { offset: [50.0, 0.0, 0.0], orientation: 0, ref_1: 2, ref_2: 2 }],
+            [0.0; 3],
+            0.0,
+            1.0,
+        );
+        assert!(!one_sleeping_place(&side_by_side[0], &side_by_side[1]));
+        assert_eq!(sleeping_places(&side_by_side), 2);
+    }
+
+    #[test]
+    fn benches_and_beds_take_a_user_per_marker_chairs_do_not() {
+        assert!(one_per_marker(&[14, 15, 14]));
+        assert!(one_per_marker(&[1, 2]));
+        assert!(one_per_marker(&[3, 4]));
+        // A chair's three sides are one seat; a lone marker is one user; a mix is one.
+        assert!(!one_per_marker(&[11, 12, 14]));
+        assert!(!one_per_marker(&[1]));
+        assert!(!one_per_marker(&[1, 14]));
+        // The cross (10) is sat on, not slept in.
+        assert!(!one_per_marker(&[10, 10]));
+    }
+
     #[test]
     fn two_actors_put_on_at_once_start_their_loops_apart() {
         // The Atomic Wrangler's barkeepers (#7148): neighbouring references.
@@ -956,6 +1122,39 @@ mod tests {
         assert_eq!(at(&stay, NO_WORLD).as_deref(), Some("plain_loop"));
     }
 
+    /// A tree shaped like the work spots' group (#5550): under `GetFurnitureMarkerID ==
+    /// 22`, `NonSitFurniture` picks by `IsCurrentFurnitureObj`; the bar's leaf has no
+    /// `GetSitting` condition, the loop-only leaf asks `GetSitting == 1`, and a third base
+    /// has no leaf. Own structure, for this test.
+    #[test]
+    fn a_work_spot_is_got_onto_by_its_clip_its_loop_or_a_step() {
+        let obj = |id: u32| Cond { param1: Some(FormId(id)), ..cond(func::IS_CURRENT_FURNITURE_OBJ, 0, 1.0) };
+        let (bar, loop_only, bench) = (FormId(0xB24DB), FormId(0x777), FormId(0x888));
+        let nodes = vec![
+            node(1, Some("barkeeping"), vec![obj(bar.0)], vec![]),
+            node(2, Some("work_loop"), vec![obj(loop_only.0), cond(func::GET_SITTING, 0, 1.0)], vec![]),
+            node(3, None, vec![cond(func::GET_FURNITURE_MARKER_ID, 0, 22.0)], vec![0, 1]),
+            node(4, None, vec![Cond { or: true, ..cond(func::GET_SITTING, 2, 0.0) }, cond(func::GET_SLEEPING, 2, 0.0)], vec![2]),
+        ];
+        let t = UseIdles { nodes, roots: vec![3] };
+        let by = |base: FormId, marker: u8| {
+            let at = |state| t.pick(&User { furniture_base: base, ..user(state, marker) });
+            get_on_by(marker, at(state::GETTING_ON), at(state::LOOP).as_ref()).map(|g| match g {
+                GetOn::Clip(p) => p.clip,
+                GetOn::Step => "step".to_string(),
+            })
+        };
+        // The bar's one leaf, both ways (the BarKeep's SpecialIdle_barkeeper03).
+        assert_eq!(by(bar, 22).as_deref(), Some("barkeeping"));
+        // Only a loop: it gets the actor on.
+        assert_eq!(by(loop_only, 22).as_deref(), Some("work_loop"));
+        // Nothing for this spot: stepped onto.
+        assert_eq!(by(bench, 22).as_deref(), Some("step"));
+        // A seat with no clip is still refused.
+        assert_eq!(by(bench, 14), None);
+        assert!(is_work_spot(WORK_SPOT_MARKER) && !is_work_spot(14) && !is_bed(WORK_SPOT_MARKER));
+    }
+
     #[test]
     fn picks_by_state_and_marker() {
         let t = tree();
@@ -1085,7 +1284,8 @@ mod tests {
         let near = |a: f32, b: f32, tol: f32| (a - b).abs() < tol;
         let same_turn = |a: f32, b: f32| {
             let d = (a - b).rem_euclid(TAU);
-            d < 0.05 || d > TAU - 0.05
+            // A NaN turn is not the same turn, as before the range form.
+            !d.is_nan() && !(0.05..=TAU - 0.05).contains(&d)
         };
         let markers = [
             Marker { offset: [-51.87, -0.50, -25.98], orientation: 1570, ref_1: 11, ref_2: 11 },

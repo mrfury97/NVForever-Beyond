@@ -1,0 +1,14 @@
+[[scenario]]
+name = "quest-marker-other-map"
+source = "[observed: pipboy.md §5.3, the original's World Map in Zion with a Mojave quest active, #9772; design: the marker at the door out] In Zion with VMS08 active and its objective 10 shown (its target Curtis in Camp McCarran, as in quest-marks-on-npcs), the hand-built World Map marks the door out of Zion (0x0100A66E, where the original's compass points) and draws the dotted way there and on: walks, and the jumps through the doors"
+note = "The player stands where mq-honest-hearts-joshua's does. The shot at 13 s shows the marker at the door out and the way: a bright line from the arrow to that door, a faint one of smaller dots from it."
+areas = ["pipboy", "quests"]
+paths = ["engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/marker.rs", "crates/fnv-game/src/quest_targets.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_CONSOLE = "5:setobjectivedisplayed VMS08 10 1;5.3:forceactivequest VMS08;5.6:close", NVF_PLAY_TEST_PIPBOY = "9:open,10:page=data,11:tab=1,15:close", NVF_PLAY_TEST_SHOTS = "13:quest_other_map.png" }
+args = ["--world", "NVDLC02ZionCanyon", "--pos=-14410,-41470,7700", "--play", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720", "--plugins", "FalloutNV.esm", "HonestHearts.esm"]
+run_seconds = 19
+expect = [
+  { re = 'pipboy data: world map draws 1 quest marker\(s\): \[0x0100A66E\]', label = "one marker, at the door out of Zion" },
+  { re = 'pipboy map: dotted line to quest target \(\d+ segments\)', min = 2, label = "the walks to the door out and on the far side" },
+  { re = 'pipboy map: dotted line to the other side of a door \(\d+ segments\)', min = 1, label = "the jump through it" },
+]

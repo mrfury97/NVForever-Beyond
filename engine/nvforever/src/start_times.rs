@@ -44,7 +44,7 @@ pub struct PreWindowTimes {
     pub archives: f64,
     /// Building the ESM load order, world index, BOS and regions (`WorldData::open`).
     pub index: f64,
-    /// Preparing the generated LOD job and LOD grid origin (`lodgen_job`, `lod::grid_origin`).
+    /// Preparing the generated LOD job and LOD grids (`lodgen_job`, `lod::lod_grids`).
     pub lod: f64,
     /// Building actor records and character-creator data (`ActorWorld::build`, `Creator::build`).
     pub actors: Option<f64>,

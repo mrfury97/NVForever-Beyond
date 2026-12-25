@@ -25,7 +25,7 @@ fn from_template(d: &ActorDef) -> bool {
 pub fn run(lo: &LoadOrder, schema: &Schema, data: &GameData, refs: &RefTable, actors: &[String], survey: bool) -> anyhow::Result<Value> {
     let forms = FormStore::build(lo, schema);
     // A game in its authored state: no quest started, no script run.
-    let g = Game::new(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
+    let g = fnv_extender::new_game(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
     let mut out = json!({
         "schema": "fnv.actor.factions/1",
         "state": "the authored game: no quest started, no script run",

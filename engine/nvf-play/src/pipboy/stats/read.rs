@@ -57,6 +57,9 @@ pub struct Ench {
     pub name: String,
     pub apparel: bool,
     pub changes: Vec<(u16, f64, bool)>,
+    /// The index of each change's effect among the record's effects (its EFID's place),
+    /// for `fnv_game::Game::effects_holding` (#8387).
+    pub effects: Vec<usize>,
 }
 
 /// The records read so far.
@@ -161,9 +164,14 @@ impl Forms {
             out.name = f.string(b"FULL").unwrap_or_default();
             out.apparel = f.get(b"ENIT").and_then(|v| v.get("type").and_then(|t| t.as_str().map(|t| t == "Apparel"))).unwrap_or(false);
             let mut base = None;
+            // The EFIDs read so far that name a form: the game's effect list holds those.
+            let mut index = 0;
             for s in &f.subs {
                 match &s.sig {
-                    b"EFID" => base = f.decode(s).as_ref().and_then(formid_of).and_then(|l| global(self.lo, pi, l)),
+                    b"EFID" => {
+                        base = f.decode(s).as_ref().and_then(formid_of).and_then(|l| global(self.lo, pi, l));
+                        index += usize::from(base.is_some());
+                    }
                     b"EFIT" => {
                         let (Some(b), Some(v)) = (base.take(), f.decode(s)) else { continue };
                         let code = v.get("actor_value").and_then(|a| a.as_str()).and_then(gf::av_by_name);
@@ -171,6 +179,7 @@ impl Forms {
                         let (modifier, detrimental) = self.effect(b);
                         if let (true, Some(code)) = (modifier, code) {
                             out.changes.push((code, magnitude, fnv_game::aid::written_minus(code, detrimental)));
+                            out.effects.push(index - 1);
                         }
                     }
                     _ => {}
@@ -378,9 +387,13 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
             // A perk no plugin has (NVForever's co-op perks, `fnv_game::coop_perks`): its
             // words and picture from the game's data.
             if t.name.is_empty() {
-                if let Some(p) = g.data.perks.get(&perk) {
+                if let Some(p) = g.data.perk(perk) {
                     t = Text { name: p.name.clone(), description: p.description.clone(), icon: p.icon.clone(), short: None };
                 }
+            }
+            // The icon a script gave it (SetTexturePath), as the items' (#9643).
+            if let Some(path) = g.icon_override(perk) {
+                t.icon = Some(path).filter(|p| !p.trim().is_empty());
             }
             // Skip unnamed helper perks (empty/whitespace FULL) so they never sort to row 0
             // and trigger a blank-row tile readiness fallback in StatsMenu [design].
@@ -393,7 +406,8 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
         s.perks = perks;
         // Reputations with any fame or infamy [hypothesis: the list shows those].
         let mut standings: Vec<Standing> = Vec::new();
-        for (&rep, &[infamy, fame]) in &g.player.reputation {
+        // A co-op guest sharing the host's faction standing shows the host's (`fnv_game::coop_standing`).
+        for (&rep, &[infamy, fame]) in g.shown_reputation() {
             if fame <= 0.0 && infamy <= 0.0 {
                 continue;
             }
@@ -429,7 +443,7 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
                 .filter_map(|x| {
                     let c = x.change?;
                     let (modifier, detrimental) = forms.effect(x.effect.0);
-                    modifier.then(|| Change { value: short(forms, c.code), amount: c.amount.abs(), detrimental: fnv_game::aid::written_minus(c.code, detrimental) })
+                    (modifier && shown_change(c.code, c.amount)).then(|| Change { value: short(forms, c.code), amount: c.amount.abs(), detrimental: fnv_game::aid::written_minus(c.code, detrimental) })
                 })
                 .collect();
             if changes.is_empty() {
@@ -470,7 +484,7 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
                     let code = forms.ench_code(e.source.0, x.index)?;
                     // The amount the game applied (potency included, `fnv_game::aid`).
                     let amount = x.change.map_or(x.magnitude as f64, |c| c.amount.abs());
-                    modifier.then(|| Change { value: short(forms, code), amount, detrimental: fnv_game::aid::written_minus(code, detrimental) })
+                    (modifier && shown_change(code, amount)).then(|| Change { value: short(forms, code), amount, detrimental: fnv_game::aid::written_minus(code, detrimental) })
                 })
                 .collect();
             // Script effects shown by name (Psycho's "Damage +25%"), after the values (#3119).
@@ -500,6 +514,21 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
 /// (INGR) none [hypothesis].
 fn listed_source(sig: Option<[u8; 4]>) -> bool {
     matches!(sig.as_ref().map(|s| &s[..]), Some(b"ALCH" | b"SPEL"))
+}
+
+/// The hidden actor values Variable01 to Variable10 (codes 62 to 71) [documented: GECK
+/// wiki Stats List; `fnv_script::table::AV_NAMES`].
+const HIDDEN_VARIABLES: std::ops::RangeInclusive<u16> = 62..=71;
+
+/// Whether the EFF list shows a value change of `amount` to actor value `code`: not one
+/// of amount 0, nor one to the hidden Variable01-10, which scripts and markers use (every
+/// addiction's AddictionEFFECT, MGEF `0x000963D7`, is a Value Modifier on Variable10 of
+/// magnitude 0 [observed: `fnvtool esm decode`, FalloutNV.esm, #9518]). The original's
+/// withdrawal line shows no Variable10 entry [hypothesis: from a player's report, #9518;
+/// not screen-checked]. An effect whose only change is left out adds nothing to its line,
+/// and a line left with nothing is not listed.
+fn shown_change(code: u16, amount: f64) -> bool {
+    amount != 0.0 && !HIDDEN_VARIABLES.contains(&code)
 }
 
 /// An item's effect text: its value changes, then the names of its effects shown by name

@@ -1,0 +1,23 @@
+# #8580: the day half of doc-windows-night-staged.
+[[scenario]]
+name = "doc-windows-day-staged"
+source = "#8580 (docs/spec-notes/world.md §8 \"External emittance\", \"A place loaded ahead\"): Doc Mitchell's house at 12:00 with the Seamless doors row on: the window panes and rays (XEMI NVInteriorRegion 0x00169BD1) and the lamps by the windows (NewVegasRegion 0x00104160) get the day sunlight (255, 227, 170) once and keep it through the staging of the Mojave; Goodsprings' lamps outside are black by day"
+note = "as doc-windows-night-staged, at noon. Nobody looked at the screen for this scenario: the log lines are the check"
+areas = ["renderer", "lights"]
+paths = ["engine/nvforever/src/emittance.rs", "engine/nvforever/src/physical_ibl.rs", "crates/fnv-world/src/lighting.rs", "engine/nvf-play/src/seamless/stage.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1" }
+args = ["--play", "--cell", "GSDocMitchellHouse", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 4
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the run goes on past the staging (day)" },
+  { re = 'emittance: source 0x00169bd1 follows NVWastelandInterior at 12:00 \(the sky.s weather: NVWastelandClear\): sunlight \(255, 227, 170\)', label = "the window panes and rays get the day value (day)" },
+  { re = 'emittance: source 0x00169bd1 follows ', count = 1, label = "the windows' value is set once: the same before and after the staging (day)" },
+  { re = 'emittance: source 0x00104160 follows NVWastelandClear at 12:00 \(the sky.s weather: NVWastelandClear\): sunlight \(255, 227, 170\)', label = "the lamps by the windows get the day sunlight (day)" },
+  { re = 'emittance: source 0x000b362f follows InvertedDaylightWeather at 12:0\d .*: sunlight \(0, 0, 1\)', label = "Goodsprings' lamps are out by day (day)" },
+  { re = 'emittance: daylight on this place.s lights 0\.00 -> 0\.79', label = "the house's daylight measure is the day's (day)" },
+  { re = 'emittance: daylight on this place.s lights ', count = 1, label = "the measure does not move when the Mojave is loaded ahead (day)" },
+]
+order = [[
+  { re = 'emittance: source 0x00169bd1 follows NVWastelandInterior at 12:00', label = "the windows are coloured" },
+  { re = 'seamless: staged .* ready in', label = "then the Mojave is loaded ahead" },
+]]

@@ -1032,7 +1032,7 @@ mod tests {
             b.step(Choice { mv: Move::FastForward, rate: 0.6 }, 0.016, info);
             if let Some(p) = b.prev {
                 let gap = wrap01(p.phase - 0.3 - (b.cur.phase - 0.2));
-                assert!(gap < 1e-4 || gap > 1.0 - 1e-4, "{gap}");
+                assert!(!gap.is_nan() && !(1e-4..=1.0 - 1e-4).contains(&gap), "{gap}");
             }
         }
         // A walk at rate 1 covers its cycle in its length.

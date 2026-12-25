@@ -1,10 +1,11 @@
 //! ShowOff NVSE `ShowOff:OnFireWeapon` and `ForceWeaponJamAnim` / `ForceJamAnim`
 //! rules-layer tests (docs/spec-notes/ext-showoff.md §4, §11) on a synthetic plugin.
 
+use fnv_extender::traits::*;
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig, RunCtx};
-use fnv_game::nvse_showoff::MAX_FORCE_JAM_REQUESTS;
+use fnv_extender::nvse_showoff::MAX_FORCE_JAM_REQUESTS;
 use fnv_game::GameData;
 use fnv_script::vm::XVal;
 use fnv_script::FunctionTable;
@@ -158,7 +159,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {

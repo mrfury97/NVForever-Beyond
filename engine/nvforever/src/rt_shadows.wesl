@@ -19,6 +19,10 @@
 // structure that follows doors and movables. An object moved since entry can therefore
 // still give bounce contact at its old pose. Alpha-cut cards are passed through.
 @if(NVF_RT_BOUNCE_CONTACT && !NVF_RT_HALF_CONTACT) fn nvf_overhead_block(origin: vec3<f32>, direction: vec3<f32>, reach: f32) -> f32 {
+    let dir2 = dot(direction, direction);
+    if !(dir2 > 1e-12 && dir2 < 1e30 && reach > 0.15 && reach < 1e6 && all(abs(origin) < vec3<f32>(1e15))) {
+        return 0.0;
+    }
     var ray: ray_query;
     rayQueryInitialize(&ray, nvf_contact_scene, RayDesc(RAY_FLAG_NONE, 0xffu, 0.15, reach, origin, normalize(direction)));
     while rayQueryProceed(&ray) {}
@@ -39,7 +43,7 @@
 @if(NVF_RT_BOUNCE_CONTACT) fn nvf_contact_strength(n: vec3<f32>) -> f32 {
     // The volume supplies the unit normal of the visible side of the triangle.
     // A degenerate triangle can also have no usable fallback normal.
-    if dot(n, n) < 1e-8 { return 0.0; }
+    if !(dot(n, n) >= 1e-8 && dot(n, n) < 1e30) { return 0.0; }
     // Hermite fade between the two limiting slopes (1 - smoothstep).
     let tilt = clamp((abs(n.y) - 0.45) / (0.90 - 0.45), 0.0, 1.0);
     let side = 1.0 - tilt * tilt * (3.0 - 2.0 * tilt);
@@ -48,7 +52,7 @@
 
 @if(NVF_RT_BOUNCE_CONTACT) fn nvf_overhead_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
     let strength = nvf_contact_strength(n);
-    if strength <= 0.0 { return 1.0; }
+    if !(strength > 0.0) { return 1.0; }
     @if(NVF_RT_HALF_CONTACT) return 1.0 - strength * nvf_half_blocked;
     @if(!NVF_RT_HALF_CONTACT) return nvf_forward_visibility(p, n, nvf_rt_slots.counts.w, strength);
 }
@@ -56,7 +60,7 @@
 // screen includes material AO. Keep that factor on the contact estimate too.
 @if(NVF_RT_CONTACT_AO) fn nvf_contact_occlusion(screen: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let strength = nvf_contact_strength(n);
-    if strength <= 0.0 || nvf_half_coverage <= 0.0 { return screen; }
+    if !(strength > 0.0 && nvf_half_coverage > 0.0) { return screen; }
     let tune = f32(nvf_rt_slots.counts.w & 255u) / 255.0;
     let weight = nvf_half_coverage * (strength / tune);
     let visibility = 1.0 - strength * nvf_half_blocked;

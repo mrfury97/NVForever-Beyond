@@ -223,5 +223,81 @@ class ScriptHostBundle(unittest.TestCase):
         self.assertIn("script host (crates/nvforever-codemod/LICENSE-APACHE)", labels)
 
 
+class ProfilerBuild(unittest.TestCase):
+    """--nvforever-features and --bundle-tracy (#8602): a Profiler archive's notices."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.pkgs = [package(Path(self.tmp.name) / "alpha", "alpha", "MIT", "MIT text of alpha")]
+
+    def test_the_default_render_is_the_same_with_no_tracy_argument(self):
+        plain, _ = tpl.render(self.pkgs, "rustc 1.0.0 (test)")
+        self.assertEqual(plain, tpl.render(self.pkgs, "rustc 1.0.0 (test)", tracy=())[0])
+        self.assertEqual(tpl.NOTICES[0], STREAMLINE)
+        self.assertTrue(plain.startswith("NVForever's programs (fnvtool, nvforever-launcher, nvforever, nvf-viewer) are built"))
+        self.assertNotIn("tracy", plain.lower())
+
+    def test_bundle_tracy_names_the_program_and_holds_every_text(self):
+        out, _ = tpl.render(self.pkgs, "rustc 1.0.0 (test)", tracy=tpl.TRACY_NOTICES)
+        self.assertTrue(out.startswith("NVForever's programs (fnvtool, nvforever-launcher, nvforever, nvf-viewer, tracy-capture) are built"))
+        self.assertIn("tracy-capture is built from C and C++ sources", out)
+        self.assertIn("NVIDIA Streamline 2.14.16", out, "the default notices stay")
+        self.assertEqual(tpl.NOTICES[0], STREAMLINE)
+        self.assertIn(STREAMLINE.source, out, "the default notices stay")
+        for n in tpl.TRACY_NOTICES:
+            self.assertIn(f"- {n.name} (", out)
+            self.assertTrue(n.file.is_file(), n.file)
+            self.assertIn(n.file.read_text(encoding="utf-8").replace("\r\n", "\n").strip(), out, n.name)
+        for name in ("Tracy Profiler 0.14.1", "Capstone", "Zstandard", "PPQSort", "nlohmann/json", "dtl", "getopt"):
+            self.assertTrue(any(name in n.name for n in tpl.TRACY_NOTICES), name)
+
+    def test_no_program_or_library_file_is_named(self):
+        out, _ = tpl.render(self.pkgs, "rustc 1.0.0 (test)", tracy=tpl.TRACY_NOTICES)
+        self.assertEqual(re.findall(r"\b[\w.-]+\.(?:dll|exe)\b", out.lower()), [])
+
+    def test_the_checked_in_licence_folder_is_small_plain_text(self):
+        files = [f for f in tpl.TRACY_LICENCES.iterdir() if f.is_file()]
+        self.assertTrue(files)
+        self.assertLess(sum(f.stat().st_size for f in files), 1_000_000)
+        for f in files:
+            f.read_text(encoding="utf-8")
+        self.assertEqual({n.file for n in tpl.TRACY_NOTICES}, set(files), "every file is listed, none is missing")
+
+    def test_features_resolve_nvforever_alone_and_the_viewer_without_them(self):
+        engine = tpl.REPO / "engine"
+        self.assertEqual(tpl.resolutions(""), [(f, (r, "")) for f, r in tpl.WORKSPACES])
+        calls = tpl.resolutions("tracy")
+        self.assertEqual(calls, [
+            (tpl.REPO, (("fnvtool", "nvf-launcher"), "")),
+            (engine, (("nvforever",), "tracy")),
+            (engine, (("nvf-viewer",), "")),
+        ])
+
+    def test_cargo_metadata_gets_the_features_for_nvforever_only(self):
+        with mock.patch.object(tpl.subprocess, "run", return_value=mock.Mock(stdout="{}")) as run:
+            tpl.metadata(tpl.REPO / "engine", "x86_64-unknown-linux-gnu")
+            tpl.metadata(tpl.REPO / "engine", "x86_64-unknown-linux-gnu", "tracy tracy-memory")
+        plain, featured = (c.args[0] for c in run.call_args_list)
+        self.assertEqual(plain, ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", "x86_64-unknown-linux-gnu"])
+        self.assertEqual(featured[-2:], ["--features=nvforever/tracy", "--features=nvforever/tracy-memory"])
+        self.assertIn("--locked", featured)
+
+    def test_main_passes_the_options_through(self):
+        meta = {"packages": [{"id": "root", "name": "nvforever", "version": "0.1.0", "license": "GPL-3.0-or-later", "source": None,
+                              "manifest_path": str(tpl.REPO / "engine" / "nvforever" / "Cargo.toml")}],
+                "workspace_members": ["root"], "resolve": {"nodes": [{"id": "root", "deps": []}]}}
+        out_file = Path(self.tmp.name) / "out.txt"
+        rustc = mock.Mock(stdout="rustc 1.0.0 (test)\n")
+        with mock.patch.object(tpl, "WORKSPACES", ((tpl.REPO / "engine", ("nvforever",)),)), \
+                mock.patch.object(tpl, "metadata", return_value=meta) as md, \
+                mock.patch.object(tpl.subprocess, "run", return_value=rustc), mock.patch("builtins.print"):
+            self.assertEqual(tpl.main(["--target", "t", "--out", str(out_file), "--nvforever-features", "tracy", "--bundle-tracy"]), 0)
+        self.assertEqual([c.args[2] for c in md.call_args_list], ["tracy", ""], "nvforever with the features, the rest without")
+        text = out_file.read_text(encoding="utf-8")
+        self.assertIn("tracy-capture) are built", text)
+        self.assertIn("BSD-3-Clause", text)
+
+
 if __name__ == "__main__":
     unittest.main()

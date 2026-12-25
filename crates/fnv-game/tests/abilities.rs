@@ -40,6 +40,10 @@ const ENCH_METAL: u32 = 0x882;
 const HAT: u32 = 0x890;
 const GLASSES: u32 = 0x891;
 const METAL: u32 = 0x892;
+/// As the masters' EnchFourEyesHat (the Ballcap with Glasses): Perception +2 with the
+/// perk, +1 without it (#8387).
+const ENCH_FOUR_EYES: u32 = 0x88A;
+const FOUR_EYES_HAT: u32 = 0x89A;
 const PERK_SPELL_1: u32 = 0x875;
 const PERK_SPELL_2: u32 = 0x876;
 const CONCUSSED: u32 = 0x877;
@@ -110,6 +114,18 @@ fn head_crippled() -> fnv_esm::raw::Subrecord {
     d.extend(14u16.to_le_bytes());
     d.extend([0, 0]);
     d.extend(25u32.to_le_bytes());
+    d.extend([0; 12]);
+    sub(b"CTDA", d)
+}
+
+/// A condition `HasPerk perk == value` on the subject (condition function 449,
+/// comparison byte 0x00).
+fn has_perk(perk: u32, value: f32) -> fnv_esm::raw::Subrecord {
+    let mut d = vec![0x00, 0, 0, 0];
+    d.extend(value.to_le_bytes());
+    d.extend(449u16.to_le_bytes());
+    d.extend([0, 0]);
+    d.extend(perk.to_le_bytes());
     d.extend([0; 12]);
     sub(b"CTDA", d)
 }
@@ -204,9 +220,16 @@ fn plugin_bytes() -> Vec<u8> {
         ench(ENCH_HAT, "EnchHat", 3, vec![effect(MOD_PER, 1, 6, vec![])]),
         ench(ENCH_GLASSES, "EnchGlasses", 3, vec![effect(MOD_PER, 2, 6, vec![luck_at_least(7.0)])]),
         ench(ENCH_METAL, "EnchMetal", 3, vec![effect(REDUCE_AGI, 1, 10, vec![])]),
+        ench(ENCH_FOUR_EYES, "EnchFourEyes", 3, vec![effect(MOD_PER, 2, 6, vec![has_perk(SHARP_EYES, 1.0)]), effect(MOD_PER, 1, 6, vec![has_perk(SHARP_EYES, 0.0)])]),
     ]
     .concat();
-    let armos = [armo(HAT, "Hat", 1 << 0, ENCH_HAT), armo(GLASSES, "Glasses", 1 << 15, ENCH_GLASSES), armo(METAL, "Metal", 1 << 2, ENCH_METAL)].concat();
+    let armos = [
+        armo(HAT, "Hat", 1 << 0, ENCH_HAT),
+        armo(GLASSES, "Glasses", 1 << 15, ENCH_GLASSES),
+        armo(METAL, "Metal", 1 << 2, ENCH_METAL),
+        armo(FOUR_EYES_HAT, "FourEyesHat", 1 << 1, ENCH_FOUR_EYES),
+    ]
+    .concat();
     let races = [
         record(b"RACE", 0, RACE_GHOUL, &[sub(b"EDID", z("Ghoul")), splo(GHOUL_RAD)]),
         record(b"RACE", 0, RACE_HUMAN, &[sub(b"EDID", z("Human"))]),
@@ -268,7 +291,7 @@ fn fixture() -> Fixture {
 /// The player in the test cell with Perception 5, Agility 5 and Luck 5.
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     for (code, v) in [(PERCEPTION, 5.0), (AGILITY, 5.0), (LUCK, 5.0)] {
         set_actor_value_current(&mut g, P, code, v).unwrap();
@@ -582,6 +605,24 @@ fn conditions_are_checked_while_worn() {
     assert_eq!(actor_value(&mut g, P, PERCEPTION).unwrap(), 5.0);
 }
 
+/// An item card's effects leave out an enchantment's effect whose conditions fail for the
+/// player now, as the EFF list does (#8387, #2495): the Four Eyes hat shows +1 without
+/// the perk and +2 with it [hypothesis: the original's card hides them].
+#[test]
+fn item_card_leaves_out_effects_whose_conditions_fail() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(g.item_effect_text(P, FormId(FOUR_EYES_HAT)), "Perception +1");
+    assert_eq!(g.effects_holding(P, FormId(ENCH_FOUR_EYES)), [false, true]);
+    // The unconditioned list still holds both.
+    assert_eq!(g.magic_changes(FormId(ENCH_FOUR_EYES)).len(), 2);
+    fnv_game::perks::gain_rank(&mut g, FormId(SHARP_EYES));
+    assert_eq!(g.item_effect_text(P, FormId(FOUR_EYES_HAT)), "Perception +2");
+    assert_eq!(g.effects_holding(P, FormId(ENCH_FOUR_EYES)), [true, false]);
+    // An effect with no conditions always shows.
+    assert_eq!(g.item_effect_text(P, FormId(HAT)), "Perception +1");
+}
+
 /// The player's race abilities follow a race chosen in the character creator.
 #[test]
 fn a_race_change_swaps_race_abilities() {
@@ -658,7 +699,7 @@ fn abilities_and_worn_effects_are_saved() {
     let text = serde_json::to_string(&s).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&text).unwrap();
     let world = World::restore(&f.forms, &f.refs, &back.sim).unwrap();
-    let mut h = Game::restore(&f.data, world, g.cfg, &back).unwrap();
+    let mut h = fnv_extender::restore(&f.data, world, g.cfg, &back).unwrap();
     let n = h.effects.len();
     h.tick();
     assert_eq!(h.effects.len(), n);

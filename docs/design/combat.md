@@ -438,8 +438,8 @@ role; their exact names come from C1.
 
   Lobbers (grenades, mines) are rapier dynamic bodies that bounce until their trigger
   fires (§5.8). Shotguns fire the ammo's projectiles per shot, each with its own
-  spread. Small-transparent objects stop a projectile unless its PROJ flag lets it
-  pass.
+  spread. Shots pass Transparent and Transparent Small objects (#2340, #9781); an
+  animated small-transparent one stops a projectile unless its PROJ flag lets it pass.
 - **Spread** is a cone around the crosshair. Its size comes from the documented New
   Vegas spread (§4.2): the actor's spread (aiming, moving, crouching, crippled arms,
   requirements, skill, perks) plus the weapon's (Min Spread, mods), times the ammo's

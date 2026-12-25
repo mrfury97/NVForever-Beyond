@@ -1,0 +1,15 @@
+[[scenario]]
+name = "first-person-pistol-sprint-step-rate"
+source = "#8380 (engine/nvforever/src/player_body.rs movement_rate; docs/design/player-body.md §1.3): sprinting with the 9mm Pistol out eases the first-person pace back to the ground-speed match (~3.45 steps a second instead of >4 from stacking the original's run pace on top of Sprint)"
+note = "NVF_SPRINT_AP_PER_SECOND=0 keeps the sprint running for the whole stretch on Goodsprings' main street (same start as 01290-first-person-pistol-step-rate)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvf-play/src/sprint.rs"]
+env = { NVF_SPRINT_AP_PER_SECOND = "0", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "3:bind:Sprint=G", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_CONTROL = "5:weapon", NVF_PLAY_TEST_MOVE = "8:1:0,20:0:0", NVF_PLAY_TEST_KEYS = "8:g:12" }
+args = ["--pos=-74900,2048,8390", "--heading", "90", "--play", "--no-voice", "--no-messages", "--hour", "12", "--sprint", "--no-movement-inertia"]
+run_seconds = 23
+expect = [
+  { text = "sprint: test aid: 1.45 x the run, 0.0 AP a second", label = "the test aid keeps AP from running out" },
+  { text = "controls: Sprint bound to G (was None)", label = "Sprint bound to G on the Controls tab" },
+  { re = 'sprint: started', label = "sprinting starts" },
+  { re = 'player first-person steps summary: walking .*, running (?P<n>[\d.]+) a second', range = [3.10, 3.70], label = "sprinting forward with the pistol steps near the ground-speed match (~3.45 a second, not >4)" },
+]

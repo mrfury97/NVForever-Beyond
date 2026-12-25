@@ -161,7 +161,7 @@ fn fixture() -> Fixture {
 /// A co-op host with one guest standing among the birds; the host's own player far off.
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.new_game();
     g.player_entered(Some(FormId(CELL)));
     g.coop_actors.insert(GUEST, "Guest".into());

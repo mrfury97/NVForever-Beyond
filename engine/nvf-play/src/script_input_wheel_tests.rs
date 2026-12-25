@@ -31,7 +31,7 @@ fn call(app: &mut App, name: &str, args: &[f64]) -> XVal {
     let mut state = app.world_mut().resource_mut::<ScriptState>();
     let game = &mut state.rt.as_mut().unwrap().game;
     let args: Vec<_> = args.iter().map(|&n| XVal::Num(n)).collect();
-    fnv_game::nvse::call(game, &RunCtx::default(), name, None, &args)
+    fnv_extender::nvse::call(game, &RunCtx::default(), name, None, &args)
         .expect("published extender input API")
         .expect("valid synthetic input arguments")
 }

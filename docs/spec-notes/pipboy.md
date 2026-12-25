@@ -169,9 +169,14 @@ root's ECS `Visibility` synchronized with `Rig::shown`.
     playtest 2026-11-05), and the sign is not resolved. The mouse wheel at the top of
     the list moved neither. Following the row means the pointer on a row turns it too [design].
   - Absolute `bind × rotation` on the shape's own transform, after the arm is posed; a rebuilt
-    rig's shapes take a bind of their own. Only rigid shapes of the size of the game's own
-    male and female arm turn: a replacement model can share the names with other pivots,
-    axes or skinning, so others are left still, said once ("pipboy: needle left still: …").
+    rig's shapes take a bind of their own. Rigid shapes of the size of the game's own male and
+    female arm turn, and so does a replacement model's rigid shape made about the same pivot
+    and axis, judged from its vertices whatever its size (#9502) [design]: the needle's
+    pointer from the origin along +X, flat across Z, or its hub round about Z; the tab knob's flat base
+    centred on the shaft; the wheel round about X. A shape that is skinned, off its pivot or on
+    another axis is left still, said once with the model's file and the archive or mod folder
+    it is from ("pipboy: needle left still: …"). That the original turns a replacement's
+    controls is [hypothesis] (observer check 9502-replacer-pipboy-controls).
     Only the arms rig: the third-person model's controls stay still and NPCs' arms are not
     touched [design]. Off the arm a control finishes travelling to the last reading, then
     holds [hypothesis]; the first reading is taken at once. Logged "pipboy: needle settled at …",
@@ -441,7 +446,11 @@ root's ECS `Visibility` synchronized with `Rig::shown`.
   defines each, and its text there is the word of that place, 2026-11-08]. The English
   masters define none of them [observed: FalloutNV.esm and the add-ons], so an English
   install shows NVForever's own words; a plugin that defines one is drawn with its
-  text (`pipboy::labels`) [design].
+  text (`pipboy::labels`) [design]. An armour's class on the item card reads
+  `sArmorWeightLight`, `sArmorWeightMedium` or `sArmorWeightHeavy` the same way
+  [documented: the names, GECK wiki "Settings"; hypothesis: that the original's card reads
+  them, and that a localized install's plugin defines them], else NVForever's own word
+  from the language files (#3399) [design].
 - **The hints' words** (#1896, #1897). The ITEMS and DATA hints and the mod menu's read
   their settings the same way: `sInventoryRepair`, `sMaintainItem`, `sInventoryMod`,
   `sExit`, `sChallengeToggle` with the pages' own words beside them ("Repair",
@@ -449,8 +458,8 @@ root's ECS `Visibility` synchronized with `Rig::shown`.
   `sShowActiveNotes`, `sShowAllNotes`, `sNextChallenge`, `sInventoryEquip`,
   `sInventoryDrop`, `sInventoryHotKey`, `sTravel`, `sMakeActiveQuest`, `sPlayAudio`,
   `sStopAudio`, `sTune` with NVForever's labels in the game strings table
-  (`fnv_ui::strings`: "Place Marker", "Show Location", "Active Notes", "All Notes", "Next
-  Challenge", "Equip", "Drop", "Hotkey", "Travel", "Set Active", "Play", "Stop", "Tune
+  (`fnv_ui::strings`: "Place Marker", "Show Location", "Show Active Quest Notes", "Show All
+  Notes", "Next Challenge", "Equip", "Drop", "Hotkey", "Travel", "Set Active", "Play", "Stop", "Tune
   In"; `labels::built_in_label`) [documented: the setting names and the menus that use
   them, as that table cites them; design: the words]. "Use" (aid, books) and "Unequip"
   (what is worn) have no setting named and stay NVForever's own words [design].
@@ -510,7 +519,15 @@ root's ECS `Visibility` synchronized with `Rig::shown`.
     file's `CI_ValueText` has a `wrapwidth`, documented, its look is not captured]) across
     the three cards on the first free row: an aid item's own effects, apparel's or a
     weapon's enchantment's (EITM), written as the STATS EFF list writes them ("HP +40",
-    "AGL -1") [observed: the owner's ITEMS screenshots, all five tabs]. WG and VAL are
+    "AGL -1") [observed: the owner's ITEMS screenshots, all five tabs]. An apparel
+    enchantment's effect whose conditions fail for the player now is left out, by the
+    check that holds a worn effect inactive (and off the EFF list, #2495): the plain
+    glasses' EnchFourEyesGlasses (Perception +2 only with `HasPerk FourEyes`) show no
+    effects without the trait, the Ballcap with Glasses' EnchFourEyesHat "PER +1" without
+    it and "PER +2" with it [hypothesis, #8387: the original's card is not read yet;
+    observer check 8387-four-eyes-glasses-card]; GetItemEffectString
+    (`Game::item_effect_text`) writes the same. A weapon's enchantment shows every effect
+    [design: its conditions are met against the target it hits, not the player]. WG and VAL are
     the stack's (the Stimpak's VAL 675 is 9 × 75; WG "--" for nothing) [observed: VAL;
     hypothesis: WG].
   - Ammo effect card lines (#2502): see the formatting and shared-card rule below
@@ -660,8 +677,9 @@ is the top left 85 × 92 of `head.dds`) [observed].
   Without the scripts' game the figures are "--".
 - **Status** (`stats_status_container`, 50, 110, 855 × 482):
   - CND, RAD, EFF down the left, 84 wide, 51 high (font 2 and 20), boxed when pointed
-    at, boxed and filled when chosen [documented]. The hardcore buttons (H2O, FOD, SLP)
-    under them are not built.
+    at, boxed and filled when chosen [documented]. This hand-built page does not draw the
+    hardcore buttons (H2O, FOD, SLP) under them; the page drawn from its file (on by
+    default) shows them in Hardcore (§5.1.3, `engine/nvf-play/src/tiles/stats_menu.rs`).
   - Hints at the top right, right-aligned at 900, a slot 51 high each: "(9) Stimpak S)",
     the limb-switch hint, "(3) Doctor's Bag E)"; on RAD "RadAway
     A)", "Rad-X X)" [documented: places, `_PCButton_*`; observed: the words; hypothesis:
@@ -677,7 +695,9 @@ is the top left 85 × 92 of `head.dds`) [observed].
     on the bar, word or picture uses a Stimpak on that limb outside Hardcore, or a Doctor's
     Bag on that limb in Hardcore); E or the Doctor's Bag hint uses one on every limb outside
     Hardcore, and in Hardcore on the limb hovered or chosen (or every limb when none is
-    aimed). An item is not used when it would not heal: a Stimpak on the body at full health,
+    aimed). An item is not used when it would not heal: a Stimpak on the body at full health
+    (even with a limb hurt, which the body's Stimpak would mend by a share: whether the
+    original refuses it then is observer check 9002-cnd-stimpak-at-full-health, #9002),
     on a limb that is whole, a Stimpak on a limb in Hardcore mode (it mends no limb there
     [observed: FalloutNV.esm help text, "In Hardcore Mode, a Doctor's Bag or an actual
     doctor is required"]), a Doctor's Bag on a limb that is whole, or on the body with no
@@ -1115,8 +1135,8 @@ tile in the file holds it), the button's alternating names, the line of an empty
 settings `sKarmicTitle…`, `sStatsGeneral`, `sPCMenuHintR` or the pad's own names; NVForever's own
 "Reputation", the "(n)" of a rank; figures, and the "--" of §5.1.1. From the model and no data file,
 as on the hand-built page: the 43 statistics' names (`misc_stats::NAMES`) [documented: GECK wiki
-GetPCMiscStat, a script function's argument], reputation titles (`reputation::TITLES`) [documented:
-GECK wiki GetReputationThreshold, and the Fallout wiki's table], the alignment's words spelled from
+GetPCMiscStat, a script function's argument], reputation titles (`reputation::TITLES`)
+[design: NVForever's own words, #2982], the alignment's words spelled from
 the globals' Editor IDs (`model::karma_alignment`) [hypothesis], "(+)" and "(-)"
 (`model::modified_mark`, §5.1.1). They stay until the maintainer settles the words or a setting is
 found for them.
@@ -1132,6 +1152,13 @@ deprivation, which the arrows of H2O, FOD and SLP read (`stats_h20_arrow`, `stat
 `menus\main\stats_menu.xml`, 2026-12-07, #6524; before, a need was written to `user1` on its own
 page and its arrow stayed at 0]; `user2` 1000, the maximum;
 `user3`, `user4`, `user9`, `user10`, `_meter_height` stay the file's.
+The file binds the figures `stats_player_rads/string` and `stats_player_h20`, `_hunger`, `_sleep`
+`/string` with a `<copy>` of `StatsMenu/user1` and `user11`..`user13` [observed: the file,
+#9273]. Those traits hold the value as it is, fraction and all, for the arrow's place; the code takes
+the copy off each figure and writes the figure itself, a whole number, half away from zero, none
+below 0.5 (`model::meter_figure`, the hand-built page's RAD figure too) [design: the copy printed
+every tick's decimals, #9273; hypothesis: how the original rounds, and whether its value traits
+hold whole numbers, observer check 9273-meter-figure-rounding].
 
 | Tile and trait | Code writes | From [design] |
 |---|---|---|
@@ -1149,7 +1176,7 @@ page and its arrow stayed at 0]; `user2` 1000, the maximum;
 | `stats_rads_mid/string`, `stats_rads_max/string` | 500 and 1000 [observed: the runs' shot] | `stats::RAD_MAX` |
 | `stats_player_h20`, `_hunger`, `_sleep` `/string`; each `_mid`, `_max` | the need's figure, the same scale [observed: the runs, RAD's numbers on all three pages] | `Snapshot::needs` |
 | `stats_effects_container` rows from `stats_effects_template` | `listindex`, `stats_effect_name/string`, `stats_effect_string/string`, `user2` true but on the last row (its divider [documented: the file]), in name order | `Snapshot::effects`; the hand-built page keeps the model's order |
-| `stats_effects_container/height` | the rows' total, for the file to centre [observed: the runs, 168 at 3 rows], up to what its area holds; more are cut, not scrolled, as on the hand-built page | the rows' heights |
+| `stats_effects_container/height` | the rows' total, for the file to centre [observed: the runs, 168 at 3 rows], up to what its area holds; more are cut, not scrolled, as on the hand-built page. A file that places row 0 below the list's top (its `y` past `_y`) has that lead added and taken from the area, so a list that crops keeps row 0 [design, #8719; observer check 8719-eff-list-in-a-ui-mod] | the rows' heights |
 | `stats_no_effects/visible` | true on EFF with no rows [observed: the runs] | words the file's |
 
 The arrow's place is the file's from the root's two values [observed: the runs: the zero-to-full span
@@ -1361,7 +1388,7 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
   So with the **keyboard and mouse** [documented, the rules above, and observed for the
   maps]: Local Map and World Map "Place Marker" alone (bright: it asks about the custom
   marker, #1954, below); Radio no hint; Quests "Show Location X)" (with a quest); Misc the notes' filter
-  ("Active Notes X)", "All Notes X)", with a note; "Next Challenge X)" while the
+  ("Show Active Quest Notes X)", "Show All Notes X)", with a note; "Next Challenge X)" while the
   challenges show) and "Challenges R)". With a **controller**: Local Map "Place Marker
   X)"; World Map "Travel A)", "Place Marker X)"; Quests "Set Active A)", "Show Location
   X)" (none without a quest); Misc "Play A)" / "Stop A)" on an audio note, the notes'
@@ -1376,6 +1403,15 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
   ("Travel Enter)", "Set Active Enter)", "Tune In Enter)", "Place Marker X)"), Misc "Notes
   R)" while the challenges showed, and the hints were whole boxes right-aligned 10 short
   of 855.
+  - **Show Location** (#9044): opens the World Map centred on the selected quest's first
+    objective target shown and not done (the selected row, not the active quest), with
+    that quest's markers drawn beside the active quest's until the Pip-Boy goes down, and
+    the highlight box on the target; a target indoors is shown at the door outdoors into
+    its interior, as the active quest's marker is; a quest with no target on this map
+    family leaves the map as it was (`pipboy data: Show Location: quest … has no target
+    on this world map`) [hypothesis: the owner's play of the original; which objective is
+    "current" with several, and whether the quest also becomes the one marked, are
+    observer check 9044-show-location]. Before 2026-12-19 it only turned to the World Map.
   - **Dim** [design]: what does nothing now: Travel with no Travel target (below), Next
     Challenge (not built; X logs `pipboy data: NextChallenge is not built`), the
     make-active hint on a quest done or with none selected. Place Marker was dim until
@@ -1394,8 +1430,9 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
     labels for them in the game strings table (`fnv_ui::strings`,
     `labels::built_in_label`): `sTravel` "Travel", `sMakeActiveQuest` "Set Active",
     `sPlayAudio` "Play", `sStopAudio` "Stop", `sTune` "Tune In", `sPlaceMarker` "Place
-    Marker", `sShowLocation` "Show Location", `sShowActiveNotes` "Active Notes",
-    `sShowAllNotes` "All Notes", `sNextChallenge` "Next Challenge". `sChallengeToggle` has
+    Marker", `sShowLocation` "Show Location", `sShowActiveNotes` "Show Active Quest Notes",
+    `sShowAllNotes` "Show All Notes" (both [observed: `o50j_menu_labels_8362`,
+    screen-strings-observed.md]), `sNextChallenge` "Next Challenge". `sChallengeToggle` has
     no label in that table and keeps NVForever's own "Challenges"
     (`labels::label`) [design]. The words on the original's screenshots that no data file
     holds are not copied (LEGAL.md).
@@ -1441,8 +1478,15 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
   first seen together by FormID from the highest [hypothesis: fits the screenshot's
   order, the add-ons' quests (01…–04…) on top, "Back in the Saddle" (0010A214) before
   "They Went That-a-Way" (000842DD), the completed "Ain't That a Kick in the Head" last].
-  "Newest" is when NVForever first saw the quest listed (looked at four times a second;
-  not saved). Done quests are drawn at half strength [hypothesis: greyed on the
+  In the original four quests started one after another by console stood last
+  started first, above every older one, and stood the same after a save and a load
+  [observed: captures `o50i_notes_quests_9600`, shot `.155.quests`, and
+  `o50d_notes_loaded_9600`, shot `.037.quests_loaded`, 2026-12-23, #9600]; a quest
+  completed meanwhile left its place among the running ones [observed: `o50i`,
+  `.181.quests_done`]. "Newest" is when NVForever first saw the quest listed (looked at four
+  times a second); the order is saved as `quests_listed` in the engine's part, and a save
+  without it lists all its quests as first seen together [design]. Done quests are drawn at
+  half strength [hypothesis: greyed on the
   screenshot]. The active quest's square is filled; a click or Enter on a running quest
   makes it active [hypothesis: the PC's form of "Make Active Quest"]; until the player
   picks one, the newest running quest is active [design]. When the page comes up the
@@ -1469,7 +1513,23 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
     the track above or below the marker a page, and the marker held follows the pointer
     [design]; a note's arrows step 20 a click [design].
   - "Show Location" shows the World Map [design: the quest's place is not centred].
-- **Misc**: the player's notes (AddNote; `NOTE` records) by name [hypothesis]; "(6 of 6)"
+- **Misc**: the player's notes (AddNote; `NOTE` records). **The original lists them by when
+  they were got, the newest first, and draws a read note grey in its place** [observed:
+  capture `o50i_notes_quests_9600`, save nvftest, 2026-12-23, #9600]: six notes added one
+  after another (NOTE 0x00164E1E, 0x00162B5B, 0x00163E50, 0x00162B5A, 0x0016665F and
+  0x00163E4F) stood in the reverse of that order above the older
+  courier's note (`.042.notes_unread`), and a seventh added later stood on top
+  (`.116.notes_late`). The pointer over a row shows the note's text and leaves the row
+  bright (`.045.hover2`); a click greys the row at once, under the pointer too, and puts
+  the filled square before it (`.051.click2`). A read note keeps its place, and its grey
+  after the Pip-Boy is closed and opened (`.091.notes_reopened`). After a save and a load
+  the order and the greyed rows are the same [observed: capture
+  `o50d_notes_loaded_9600`, `.028.notes_loaded`]. NVForever does the same: the order is
+  `PlayerState::note_order`, saved. Moving onto a note with the keys or the controller reads
+  it too, as neither has another way to pick a text note [hypothesis]; the square goes when
+  the page is left [design]. Notes got at an unknown time (a save from before #9600; an
+  imported one, as the order of the original save's list is not known; a code mod's) follow
+  the others by name [design]. "(6 of 6)"
   is part of the note's name [observed: `VMQ01CourierNote` FULL "Mojave Express Delivery
   Order (6 of 6)"]. A text note's text is `TNAM`, a NUL-ended string [observed; the schema
   does not read `TNAM` of `NOTE`]: font 1, broken at 400, in a window 17 left of the item
@@ -1607,7 +1667,8 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
     measured]. Drawn over the markers and under the highlighted one [documented:
     depths 1, 7, 11].
   - Quest markers: the targets (`QSTA`) of the active quest's objectives shown and not done,
-    where they are now; a target indoors at the door outdoors into its interior
+    where they are now; a target indoors at the door outdoors into its interior, where
+    the compass marks that door (hud.md, #9314) [design]
     [hypothesis: the screenshots' quest marker for Sunny Smiles stands by the saloon's
     door]; the picture is the HUD compass's objective marker
     `glow_hud_compass_objective_marker.dds` [hypothesis: the shape on the screenshots],
@@ -1714,6 +1775,47 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
     at each end, the file repeated along the line at its 64 × 16 shape at the line's
     height [hypothesis: the tiling; one line per target where there are several]; a
     target nearer than 4 has none (the capture's −2.1 wide line).
+  - **A target in another worldspace is on the map too, at its own coordinates** [observed:
+    capture `p50c_worldmap_other_world_9772`, save nvfgsout, 2026-12-24, #9772; places read
+    from the shots and compared with the records' positions]. The World Map takes every
+    point of the way as if it lay in the worldspace shown, and projects it with that
+    worldspace's numbers:
+    - In Zion (NVDLC02ZionCanyon) with VMQ01 active, the quest marker stands near the
+      picture's left edge, 0.92 to 0.94 of its height down. The door outdoors into the
+      target's interior (0x000E2888 in Primm), by its record's position, comes out at
+      height 0.937 by Zion's numbers. Across it comes out just off the picture, about 0.03
+      to 0.05 further left than the marker was drawn [not explained: the drawing's nudge
+      and the Pip-Boy's curved screen are not taken out]. No quest marker stands at the
+      door out of Zion (0x0100A66E), beside which the player stood; the compass does point
+      at that door.
+    - The dotted lines draw the whole way, a leg between each two doors. A walk is bright: in
+      Zion a line leaves the marker for where the Northern Passage's Mojave door
+      (0x00157AD4) would be by its record's position, far above the picture. The jump through the
+      doors is a faint line of smaller dots, from the door on one side to the door on the
+      other. In the Mojave with NVDLC02MQ01 active a bright line runs from the arrow
+      towards the Northern Passage, and the faint one from there to the coordinates of
+      Zion's door on the Mojave's picture. The slopes fit the doors' positions: 0.363
+      across for 1 down read against 0.356; the faint line, nearly upright and so read less
+      closely, 0.058 against 0.046.
+    - In the Divide the way back has several legs, with a round node at each door on the
+      picture; its quest marker was not in view.
+    - So the original's marker there shows no place the player can walk to; only the first
+      leg of the dotted line and the compass lead to the way out.
+    - **NVForever** (#9772) draws the dotted way as above, with every point outside the
+      map's family at its raw coordinates by the shown worldspace's numbers, but puts the
+      quest marker at the door out, the first door of the way that stands on the map shown
+      and the one the compass points at [design; owner-review.md; one switch,
+      `MARK_THE_DOOR_OUT` in `engine/nvf-play/src/pipboy/data.rs`]. The way is the
+      compass's (`fnv_game::quest_targets::DoorGraph`: the fewest doors, none locked unless
+      the target ignores locks). Doors inside an interior on the way count as points too, by
+      their coordinates there [hypothesis]. A target indoors ends its way at the door
+      outdoors into its building, where the original's marker was read. A door is placed as the
+      compass marks it (hud.md, #9314) [design]. While the player is
+      indoors the arrow stands outdoors, so the way starts at the first door outdoors
+      [design]. The faint line has 0.4 of a walk's strength and dots half as large [design:
+      the amounts]. No way there: no marker and no line [design]. Show Location centres on
+      the same marker when the quest has no target on this map [design]. Targets inside the
+      family, and the Local Map, are as before.
   - Not captured: whether the original keeps the marker in its saves (the capture's save
     was made before any marker existed) [hypothesis: it does]. NVForever saves it
     (`custom_map_marker` in the engine's part of a save, the worldspace or cell moved to
@@ -1923,7 +2025,7 @@ Quests where nothing is said:
 | An image note's picture | `_ItemType` 2; `MM_DataImage/filename` the note's `XNAM` | |
 | A Sound or Voice note | `_ItemType` 3; the rect's `_ItemStringInfo` the time left as the hand-built page writes it ("00:30:9 remaining"), `_AudioFileCompletion` the share played (0 to 1) | `user0` is not written: the A hint's words are the model's. |
 | No note or challenge | `MM_DataRect` `visible` 0, `_ItemType` 0 | The text and picture emptied while they do not show. |
-| The hints | X the notes' filter (Active Notes / All Notes) or Next Challenge (dim), Y Challenges, A Play or Stop with a controller | By what each does (`Slot::of`); Y's key is the hand-built page's (R, with a controller Y). |
+| The hints | X the notes' filter (Show Active Quest Notes / Show All Notes) or Next Challenge (dim), Y Challenges, A Play or Stop with a controller | By what each does (`Slot::of`); Y's key is the hand-built page's (R, with a controller Y). |
 
 **What the code writes on Radio** [design]: as on Quests where nothing is said:
 
@@ -2009,8 +2111,8 @@ The page stays drawn from its tiles under it (no frame of the hand-built page). 
 after it is answered until the left button is let go, it owns the frame's tile input
 (`MapTiles::popup_owns`, set by the tile input before it acts): the page's tiles take neither the
 pointer nor the file's key bindings, so no click goes through it and no key acts twice. The
-shell's keys are not held (`pipboy::takes_keys`): Tab and Esc close the Pip-Boy, the box going
-with it, as on the hand-built page. Its own
+shell's keys are not held (`pipboy::takes_keys`): Tab closes the Pip-Boy, the box going
+with it, as on the hand-built page, and Esc opens the pause menu over both (#8986, §6). Its own
 keys and clicks are the model's (`popup_input`, which returns before anything else on the page
 moves). A menu over the page is not used for it (`MapTiles::over_data` stops the model's input
 altogether).
@@ -2135,7 +2237,18 @@ original's code writes there]; ours move by DATA's continuous pane.
 
 ## 6. Keys and pointer [hypothesis unless marked]
 
-- Tab opens and closes; Esc closes. F1, F2, F3 show STATS, ITEMS, DATA; A/D and
+- Tab opens and closes. Esc (a controller's Start) opens the pause menu over the Pip-Boy,
+  full or live, which stays open under it, its page, tab and selected row as they were;
+  Continue (or Esc on the pause menu's main page) goes back to it, live again if it was
+  live [design: owner request, #8986; what the original does is not checked, observer
+  check `docs/handoff/observer-checks/8986-pipboy-esc-pause.md`]. In the repair list and
+  the mod menu Esc still goes back a step, and "How many?" and a box over the Pip-Boy keep
+  it. A controller's B, which presses Esc in every menu, still puts the Pip-Boy away: B is
+  the controller's back button, Start its pause [design]. While the pause menu is open the
+  game is paused whatever the menu-pause setting says, and the Pip-Boy's keys and pointer
+  take nothing (`crate::pad::PageKeys` reads none). Save, Load and Settings work from it;
+  a load or the main menu closes the Pip-Boy, as a load closes any menu
+  (`nvf_play::pause::OverPipBoy`). F1, F2, F3 show STATS, ITEMS, DATA; A/D and
   Left/Right the tabs [design]. On the controller LT/RT step the pages (round again)
   and the D-pad's left/right the tabs [design: owner 2026-11-02; controller.md §3]. ITEMS: Up/Down (W/S), Page Up/Down, the wheel, Enter or
   Space to equip, unequip or use [design]. A right click on a row drops one (a stack asks
@@ -2274,8 +2387,8 @@ warm-up. It releases only after its own main/prepass pipelines and material bind
 are ready, or releases at a three-second wall-clock cap with a warning that readiness
 is incomplete. The cap allows cold preparation while bounding failure from a shader,
 upload or lost rig; scheduling and pose restoration can add a frame. A released raise
-does not hold again during that opening. Tab/Escape dispatch Close through the normal
-key handler during the hold; cancellation skips the lowering clip. Later opens reuse
+does not hold again during that opening. Tab (and a controller's B, #8986) dispatch Close
+through the normal key handler during the hold; cancellation skips the lowering clip. Later opens reuse
 the prepared rig; a new rig/material resets readiness.
 A missing rig keeps the existing flat-image fallback.
 A screen-menu warm-up draws only its page/image camera; it neither borrows the arm nor
@@ -2314,7 +2427,7 @@ cap warning. If the cap ever releases, a partial rig can show; that's the chosen
 trade-off over a locked player.
 Its shots should show a textured arm/device without blue, a world-filled hole or blur
 on the arm; during a hold the world stays unobstructed. The disabled twin remains a
-negative control. Unit checks cover Tab/Escape dispatch during a hold, bounded failure
+negative control. Unit checks cover Tab/B dispatch during a hold, bounded failure
 release, remembered page reporting, pose cleanup, and access-sound deferral/cancellation.
 Cold New Game, save load, screen menu, no device, interruption combinations and 16:9/4:3
 still need runtime checks after this review revision.

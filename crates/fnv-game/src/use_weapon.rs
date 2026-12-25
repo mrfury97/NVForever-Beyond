@@ -31,7 +31,9 @@
 //!   between Pause Between Volleys min and max while "Auto Fire" goes straight on
 //!   [hypothesis]. Spent, the package's goal is met (its end script runs) and the actor
 //!   stays in it until it chooses again [design, as a Dialogue package that has
-//!   talked]. A package's use waits while the actor is in combat, as other package
+//!   talked]; a list package aimed at an object (a practice target), chosen again, then
+//!   begins afresh and fires another round ([`Game::use_weapon_fires_again`], #5449)
+//!   [hypothesis]. A package's use waits while the actor is in combat, as other package
 //!   doings do [design]; with the package flag Continue During Combat its other doings
 //!   go on in combat (`Game::continues_during_combat`), and so does its fire, at the
 //!   package's own target from its stand ("Actor will continue to fire and stand at the
@@ -49,7 +51,8 @@
 //!   picks ([`Game::arm_for_weapon_use`]): the fists in place of a held grenade for an
 //!   unarmed package, a carried melee weapon for a melee one; the weapon it put away is
 //!   held again when the use ends ([`Game::drop_weapon_use`], a new use, a script's
-//!   use spent) [design, #3668: the Citadel initiates of TTW, given a frag grenade by
+//!   use spent); a package's named weapon is taken up so too when the actor carries it
+//!   [design, #8274: the Misfits' practice grenades] [design, #3668: the Citadel initiates of TTW, given a frag grenade by
 //!   their script, stood holding it in their boxing ring once the grenade was no longer
 //!   thrown; the wiki's "equips it" for a Weapons: Melee package backs the melee case
 //!   only].
@@ -319,6 +322,34 @@ impl Game<'_> {
             taken: false,
             set_aside: None,
         })
+    }
+
+    /// Whether `package`, `actor`'s current Use Weapon package from its list, chosen again
+    /// once its volleys are spent, begins afresh and fires again (module notes, The
+    /// package; [`Game::set_package`]): its goal is met, it is not the actor's script
+    /// package (AddScriptPackage lets those go: `Game::select_package`), not Once Per
+    /// Day (the choice leaves that one out for the day, or keeps it done), and its target
+    /// is an object that is there (a practice target or a marker), not an actor [design:
+    /// the staged shots and scripted kills of the masters aim at actors and run end
+    /// scripts that move a scene on, which must not run again at each choice; a target
+    /// gone ends the use for good] [hypothesis, #5449: the owner saw TTW's Citadel
+    /// initiates not shoot at their targets; on `CitInitiatePracticeRifleBASE` (Number of
+    /// Bursts 3) our run logged its 3 volleys in the first seconds, after which the
+    /// package stayed done for the rest of its hours. A practice range is read as rounds
+    /// of fire the package goes back to; the original's interval between rounds is not
+    /// observed, here it is the next periodic choice (`GameConfig::package_interval`)].
+    pub fn use_weapon_fires_again(&self, actor: FormId, package: FormId) -> bool {
+        let Some(e) = self.extra.get(&actor) else { return false };
+        if e.current_package != Some(package) || !e.package_goal_met || e.script_package == Some(package) {
+            return false;
+        }
+        let Some(def) = self.package_def(&package).filter(|d| d.ty == PackageType::UseWeapon) else { return false };
+        if def.has(flags::ONCE_PER_DAY) {
+            return false;
+        }
+        let Some(target) = self.package_weapon_use(actor, package).map(|w| w.target) else { return false };
+        let actor_target = target == FormId::PLAYER_REF || crate::functions::base_of(self, target).is_some_and(|b| crate::ai::is_actor_base(self.world.forms, b));
+        !actor_target && self.present(target)
     }
 
     /// An actor's weapon use, while it has one.

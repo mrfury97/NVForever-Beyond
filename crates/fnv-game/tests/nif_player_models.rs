@@ -40,7 +40,7 @@ fn tree(root: &str, x: f32) -> Vec<SceneNode> {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g.scene.set_tree_for(P, ModelView::ThirdPerson, tree("ThirdRoot", 30.0));
     g.scene.set_tree_for(P, ModelView::FirstPerson, tree("FirstRoot", 10.0));
@@ -50,7 +50,7 @@ fn game(f: &Fixture) -> Game<'_> {
 }
 
 fn call(g: &mut Game, r: FormId, name: &str, args: &[XVal]) -> XVal {
-    fnv_game::nvse::call(g, &RunCtx::default(), name, Some(r), args).unwrap().unwrap()
+    fnv_extender::nvse::call(g, &RunCtx::default(), name, Some(r), args).unwrap().unwrap()
 }
 fn text(s: &str) -> XVal { XVal::Str(s.into()) }
 fn num(n: f64) -> XVal { XVal::Num(n) }

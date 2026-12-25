@@ -3,7 +3,7 @@ name = "dead-money-speakers-no-script-loop"
 source = "issue #6809: player reports of 0.8.1 and 0.9.1 named Dead Money's NVDLC01RadioSpeakerSCRIPT (DeadMoney.esm SCPT 0x01006E8E) in script_loop events (100 errors of one script); its GameMode block measures the player's distance and counts them into the Bomb Collar Quest's iNumRadii while the collar is on (NVDLC01Collars 1) and they stand within the speaker's radius"
 note = "Dead Money's NVDLC01Toolbox (the add-on's test cell): radio 0x01006E8B, ham radio 0x01010EE2, speakers 0x01006E9D (NVDLC01SpeakerDest, 330 units away, radius 768) and 0x01006EA0 (NVDLC01SpeakerINV); the collar global set by the console at 4 s (no collar quest set-up: the collar may go off, the run goes on); speaker 0x01006E9D's variables read at 9 s; no script error of the speakers' script in the run"
 areas = ["scripts"]
-paths = ["engine/nvforever/src/reports/anomaly.rs", "crates/fnv-game/src/game.rs"]
+paths = ["engine/nvforever/src/reports/anomaly.rs", "crates/fnv-game/src/game.rs", "engine/nvf-play/src/script_error_log.rs"]
 env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "4:set NVDLC01Collars to 1;4.3:close;9:prid 01006E9D;9.3:sv;9.6:close" }
 args = ["--cell", "NVDLC01Toolbox", "--play", "--pos=2800,2500,8120", "--hour", "12", "--no-voice", "--no-messages"]
 run_seconds = 30

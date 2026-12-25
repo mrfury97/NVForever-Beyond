@@ -26,6 +26,11 @@
 //!   `ENIT` Sound - Consume [documented: xEdit, `schemas/fnv/objects.json`]).
 //! - Played at the listener (`PlaySound { at: None }`). Message boxes (`world_sounds`) and
 //!   the quest lines (`quest_messages`) play their own.
+//! - **Hover sounds keep a gap** (#8383) [design]: a selection move's sound
+//!   ([`UiEvent::Focus`], in every menu) and the Pip-Boy's own list scroll and tab hover
+//!   (`crate::pipboy::sounds`) start at most once every [`HOVER_SOUND_GAP`] of real time,
+//!   through one [`HoverSoundGap`]. The selection itself moves at once; the sounds asked for
+//!   within the gap are dropped, not played later.
 //!
 //! A `ui sounds summary` line at the end.
 
@@ -38,6 +43,38 @@ use bevy::prelude::*;
 use fnv_esm::LoadOrder;
 use fnv_sim::FormId;
 use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
+
+/// The least real time between two hover sounds (a selection move's, [`UiEvent::Focus`]):
+/// the hacking screen's click is 66.6 ms long (#2216) and `UIMenuFocus`'s file 55 ms
+/// [observed: issue #8383, measured from a recording], and copies asked for within one
+/// output block start on the same sample and add up (#8383 [hypothesis: the block is the
+/// output device's buffer]); 70 ms is longer than both, whatever the frame rate [design].
+pub const HOVER_SOUND_GAP: Duration = Duration::from_millis(70);
+
+/// When the last hover sound started (real time, `Time<Real>`: the menus stop the game
+/// clock), shared by every menu's selection sound and the Pip-Boy's list scroll, and how
+/// many were dropped for coming within [`HOVER_SOUND_GAP`] of it [design, #8383].
+#[derive(Resource, Default, Debug)]
+pub struct HoverSoundGap {
+    last: Option<Duration>,
+    /// Hover sounds dropped for coming within the gap.
+    pub dropped: u32,
+}
+
+impl HoverSoundGap {
+    /// Whether a hover sound asked for at real time `now` may start: the first always, then
+    /// one at least [`HOVER_SOUND_GAP`] after the last that started. One that may not is
+    /// counted and dropped (never played later).
+    pub fn allow(&mut self, now: Duration) -> bool {
+        if self.last.is_some_and(|last| now.saturating_sub(last) < HOVER_SOUND_GAP) {
+            self.dropped += 1;
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+}
 
 /// A menu the engine draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -649,6 +686,8 @@ fn play(
     page: Option<Res<crate::pause::Page>>,
     sfx: Option<Res<Sfx>>,
     mut world: Option<ResMut<WorldSounds>>,
+    (real, mut gap): (Option<Res<Time<Real>>>, Option<ResMut<HoverSoundGap>>),
+    mut music: Option<ResMut<crate::music::MusicCues>>,
     mut out: MessageWriter<PlaySound>,
     mut loops: MessageWriter<crate::sfx::LoopSound>,
 ) {
@@ -674,7 +713,14 @@ fn play(
     let Some(sfx) = sfx.as_deref() else { return };
     for UiSound { menu, event } in events {
         *ui.stats.by_menu.entry(menu).or_default() += 1;
-        let choice = sound_for(menu, event);
+        let mut choice = sound_for(menu, event);
+        // One fanfare per level: the default objects' Level Up Music already played for
+        // it at the LEVEL UP notice (`crate::music`; a load order whose `DefaultSuccess`
+        // has a file, as Tale of Two Wastelands'), so the menu's `MUSSuccess` is not
+        // played again over it [design, #9075].
+        if (menu, event) == (UiMenu::LevelUp, UiEvent::Opened) && music.as_deref_mut().is_some_and(|m| std::mem::take(&mut m.level_up_heard)) {
+            choice = Choice::Silent("the level-up music played for this level");
+        }
         let sound = match choice {
             Choice::Named(e) | Choice::Loop(e, _) => ui.by_edid.get_or_insert_with(|| by_edid(sfx)).get(e).copied(),
             Choice::Item { item, up } => world.as_deref_mut().and_then(|w| w.item_sound_of(Some(sfx), item, up)),
@@ -687,6 +733,15 @@ fn play(
             }
         };
         let name = sound.map(|s| sfx.forms.sounds.get(&s).and_then(|x| x.edid.clone()).unwrap_or_else(|| s.to_string()));
+        // A selection move's sound within the hover gap of the last one is dropped (#8383).
+        if event == UiEvent::Focus && sound.is_some() {
+            if let (Some(real), Some(gap)) = (real.as_deref(), gap.as_deref_mut()) {
+                if !gap.allow(real.elapsed()) {
+                    debug!("ui sounds: {} {}: dropped (within the hover gap)", menu.name(), event.name());
+                    continue;
+                }
+            }
+        }
         let line = format!("ui sounds: {} {}: {}", menu.name(), event.name(), name.as_deref().unwrap_or("none found"));
         // The lists' moves are many; the main and pause menus' few (their smoke checks read them).
         if event == UiEvent::Focus && !matches!(menu, UiMenu::MainMenu | UiMenu::Pause) {
@@ -716,19 +771,20 @@ fn by_edid(sfx: &Sfx) -> HashMap<String, FormId> {
     sfx.forms.sounds.iter().filter_map(|(&id, s)| s.edid.clone().map(|e| (e, id))).collect()
 }
 
-fn report(mut exit: MessageReader<AppExit>, ui: Option<Res<UiSounds>>, world: Option<Res<WorldSounds>>) {
+fn report(mut exit: MessageReader<AppExit>, ui: Option<Res<UiSounds>>, world: Option<Res<WorldSounds>>, gap: Option<Res<HoverSoundGap>>) {
     let (Some(_), Some(ui)) = (exit.read().last(), ui) else { return };
     let s = &ui.stats;
     let list = |m: Vec<String>| if m.is_empty() { "none".to_string() } else { m.join(", ") };
     let played: u32 = s.played.values().sum();
     info!(
-        "ui sounds summary: {played} played ({}); events by menu: {}; {} without a sound ({}); {} sounds not found; {} items' own sounds held back for Take All",
+        "ui sounds summary: {played} played ({}); events by menu: {}; {} without a sound ({}); {} sounds not found; {} items' own sounds held back for Take All; {} hover sounds dropped within the gap",
         list(s.played.iter().map(|(k, n)| format!("{k} {n}")).collect()),
         list(s.by_menu.iter().map(|(k, n)| format!("{} {n}", k.name())).collect()),
         s.silent.values().sum::<u32>(),
         list(s.silent.iter().map(|(k, n)| format!("{k}: {n}")).collect()),
         s.missing,
-        world.map_or(0, |w| w.stats.taken_quietly)
+        world.map_or(0, |w| w.stats.taken_quietly),
+        gap.map_or(0, |g| g.dropped)
     );
 }
 
@@ -736,7 +792,7 @@ pub struct UiSoundsPlugin;
 
 impl Plugin for UiSoundsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, init).add_systems(Update, play.run_if(resource_exists::<UiSounds>).after(PlaySet::Ui).before(PlaySet::Sync)).add_systems(Last, report);
+        app.init_resource::<HoverSoundGap>().add_systems(Startup, init).add_systems(Update, play.run_if(resource_exists::<UiSounds>).after(PlaySet::Ui).before(PlaySet::Sync)).add_systems(Last, report);
     }
 }
 
@@ -884,5 +940,116 @@ mod tests {
         assert_eq!(watched(&p(true, Some(0)), &p(true, Some(2))), vec![UiSound { menu: UiMenu::Settings, event: UiEvent::Focus }]);
         assert_eq!(watched(&p(true, Some(2)), &p(true, None)), vec![UiSound { menu: UiMenu::Settings, event: UiEvent::Back }]);
         assert_eq!(watched(&p(true, Some(2)), &p(false, None)), vec![UiSound { menu: UiMenu::Pause, event: UiEvent::Back }]);
+    }
+
+    // ---- the hover gap (#8383) ----
+
+    const FOCUS: FormId = FormId(0x0001_4BFC);
+    const SCROLL: FormId = FormId(0x00F0_0002);
+    const OK: FormId = FormId(0x00F0_0003);
+
+    /// `play` alone, with the three sounds it may choose here and real time at zero.
+    fn gap_app() -> App {
+        use fnv_combat::fx::{FxForms, Sound};
+        let mut forms = FxForms::default();
+        for (id, edid) in [(FOCUS, "UIMenuFocus"), (SCROLL, "UIPipBoyScroll"), (OK, "UIMenuOK")] {
+            forms.sounds.insert(id, Sound { edid: Some(edid.into()), ..Sound::default() });
+        }
+        let mut app = App::new();
+        app.insert_resource(Sfx::new(forms))
+            .insert_resource(Time::<Real>::default())
+            .init_resource::<UiSounds>()
+            .init_resource::<ActiveMenu>()
+            .init_resource::<HoverSoundGap>()
+            .add_message::<UiSound>()
+            .add_message::<PlaySound>()
+            .add_message::<crate::sfx::LoopSound>()
+            .add_systems(Update, play);
+        app
+    }
+
+    /// One frame `dt` after the last, with `events` sent in it: the sounds it played.
+    fn frame(app: &mut App, dt: Duration, events: &[UiSound]) -> Vec<FormId> {
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(dt);
+        for &e in events {
+            app.world_mut().write_message(e);
+        }
+        app.update();
+        app.world_mut().resource_mut::<bevy::ecs::message::Messages<PlaySound>>().drain().map(|m| m.sound).collect()
+    }
+
+    fn focus(menu: UiMenu) -> UiSound {
+        UiSound { menu, event: UiEvent::Focus }
+    }
+
+    #[test]
+    fn a_burst_of_selection_moves_in_one_frame_sounds_once() {
+        for menu in [UiMenu::Settings, UiMenu::Container] {
+            let mut app = gap_app();
+            // The first move sounds in its own frame, not later.
+            assert_eq!(frame(&mut app, Duration::ZERO, &[focus(menu); 5]), vec![FOCUS], "{menu:?}");
+            assert_eq!(app.world().resource::<HoverSoundGap>().dropped, 4);
+        }
+    }
+
+    #[test]
+    fn moves_across_frames_within_the_gap_sound_once_and_the_next_after_it() {
+        let mut app = gap_app();
+        let ms = Duration::from_millis;
+        assert_eq!(frame(&mut app, ms(5), &[focus(UiMenu::Settings)]), vec![FOCUS]);
+        for _ in 0..4 {
+            assert!(frame(&mut app, ms(16), &[focus(UiMenu::Settings)]).is_empty(), "within 70 ms");
+        }
+        // 64 ms after the sound: still within; 70 ms after it: the next sounds at once.
+        assert!(frame(&mut app, ms(0), &[focus(UiMenu::Container)]).is_empty(), "another menu shares the gap");
+        assert_eq!(frame(&mut app, ms(6), &[focus(UiMenu::Settings)]), vec![FOCUS], "70 ms after the last sound");
+        // The inventory's scroll (the Pip-Boy ITEMS rows) is held to the same gap.
+        assert!(frame(&mut app, ms(10), &[focus(UiMenu::Inventory)]).is_empty());
+        assert_eq!(frame(&mut app, ms(60), &[focus(UiMenu::Inventory)]), vec![SCROLL]);
+        // A single move after a pause sounds at once.
+        assert_eq!(frame(&mut app, ms(1000), &[focus(UiMenu::Settings)]), vec![FOCUS]);
+    }
+
+    #[test]
+    fn other_sounds_are_not_held_by_the_gap() {
+        let mut app = gap_app();
+        let pick = UiSound { menu: UiMenu::Settings, event: UiEvent::Picked };
+        assert_eq!(frame(&mut app, Duration::ZERO, &[focus(UiMenu::Settings), pick, pick]), vec![FOCUS, OK, OK]);
+        assert_eq!(frame(&mut app, Duration::from_millis(10), &[pick]), vec![OK]);
+    }
+
+    #[test]
+    fn a_sweep_sounds_by_real_time_whatever_the_frame_rate() {
+        // A sweep of one second with a selection move every frame: about one sound per
+        // 70 ms at 30, 60, 144 and 500 Hz, never two closer than the gap.
+        for hz in [30u64, 60, 144, 500] {
+            let mut app = gap_app();
+            let dt = Duration::from_nanos(1_000_000_000 / hz);
+            let mut at = Vec::new();
+            for i in 0..hz {
+                if !frame(&mut app, dt, &[focus(UiMenu::Settings)]).is_empty() {
+                    at.push(dt * i as u32);
+                }
+            }
+            for w in at.windows(2) {
+                assert!(w[1] - w[0] >= HOVER_SOUND_GAP, "{hz} Hz: sounds {:?} apart", w[1] - w[0]);
+            }
+            // At least one per (gap + a frame); at most one per gap.
+            let (lo, hi) = (1000 / (70 + 1000 / hz as u32), 1000 / 70 + 1);
+            assert!((lo..=hi).contains(&(at.len() as u32)), "{hz} Hz: {} sounds in one second", at.len());
+        }
+    }
+
+    #[test]
+    fn the_gap_counts_from_the_last_sound_that_started() {
+        let mut g = HoverSoundGap::default();
+        let ms = Duration::from_millis;
+        assert!(g.allow(ms(100)));
+        assert!(!g.allow(ms(169)));
+        // A dropped one does not move the gap's start.
+        assert!(g.allow(ms(170)));
+        assert!(!g.allow(ms(171)));
+        assert_eq!(g.dropped, 2);
+        assert_eq!(HOVER_SOUND_GAP, crate::terminal::HOVER_SOUND_GAP);
     }
 }

@@ -1,0 +1,18 @@
+[[scenario]]
+name = "third-person-motion-head-turn"
+source = "issue #7805 (engine/nvforever/src/third_motion.rs head_yaw_toward, MAX_HEAD_YAW; player_body.rs turn_upper_body; docs/design/player-body.md §1.4a.5): with Third-person body motion on and Head follows the view at Always, a camera turned off the body's heading (Toggle POV circling, the Detached camera) turns the head toward where it looks, at most 60 degrees, and a camera come round to the face lets the head go back ahead; before the fix the head followed only the pitch"
+note = "third person at 3 s; Toggle POV held with the camera circled 40 degrees right at 4 s, 90 right at 6 s, 180 (looking at the face) at 8 s, 40 left at 10 s, let go at 12 s. Shots: third_motion_head_40.png at 5.5 s, third_motion_head_90.png at 7.5 s, third_motion_head_face.png at 9.5 s, third_motion_head_left.png at 11.5 s"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/third_motion.rs", "engine/nvforever/src/player_body.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_CONTROL = "3:view,4:orbit=40:0,6:orbit=90:0,8:orbit=180:0,10:orbit=-40:0,12:release", NVF_PLAY_TEST_SHOTS = "5.5:third_motion_head_40.png,7.5:third_motion_head_90.png,9.5:third_motion_head_face.png,11.5:third_motion_head_left.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--third-person-motion"]
+run_seconds = 14
+expect = [
+  { text = "third-person motion: on", label = "the main switch is on from the command line" },
+  { re = 'third-person motion: .*, head turn (?P<n>[\d.]+) deg', range = [35, 45], label = "the camera 40 degrees right turns the head about 40 degrees right" },
+  { re = 'third-person motion: .*, head turn (?P<n>-[\d.]+) deg', range = [-45, -35], label = "the camera 40 degrees left turns the head about 40 degrees left" },
+  { re = 'third-person motion summary: .*most head turn (?P<n>[\d.]+) degrees', range = [55, 60.01], label = "the camera far aside turns the head to the 60 degree limit and no further" },
+]
+forbid = [
+  { re = 'panicked', label = "nothing panics" },
+]

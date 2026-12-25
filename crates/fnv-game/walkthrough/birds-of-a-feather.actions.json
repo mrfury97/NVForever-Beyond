@@ -3,7 +3,7 @@
   "title": "Headless Birds of a Feather (VMS29a): the Van Graffs hire the player (10), a day guarding the Silver Rush door (20: the drunk, the customer, the gambler, the bomber, Pacer), the package to the Legion contact (30), Jean-Baptiste's job (40: Cass killed), the warehouse deal and the Legion trap (50), Gloria's thanks (stage 100)",
   "given": [],
   "actions": [
-    {"op": "note", "text": "Path: Gloria (Topic000, 001: stage 10); Simon (Thug09Topic000), the guard trigger, Simon again (003: 20); the customers at the door, each stood in by a talk (their packages bring them to the player): the drunk sent off (Topic003), the customer searched (001), the gambler turned away (000, 005), the bomber found out (001, 004) and killed, Simon's clean-up line, Pacer's trigger and his peaceful answer (000), Simon calls it a day (objective 25); Gloria (010, 013: 30); the Legion contact (000, 004); Gloria (000, 015: objective 36); Jean-Baptiste (GREETING: 40; 000, 005, 012); Cass killed; Jean-Baptiste (014: objective 49); Gloria (018: the warehouse), her instructions (021), her walk to the decanus, the trap and 'Kill the rest!' (50); the six veterans killed (objective 55); Gloria's greeting and her ending conversation (027, 030: 100). All travel is move_player."},
+    {"op": "note", "text": "Path: Gloria (Topic000, 001: stage 10); Simon (Thug09Topic000), the guard trigger, Simon again (003: 20); the customers at the door, each stood in by a talk (their packages bring them to the player): the drunk sent off (Topic003), the customer searched (001), the gambler turned away (000, 005), the bomber found out (001, 004) and killed, Simon's clean-up line, Pacer's trigger and his peaceful answer (000), Simon calls it a day (objective 25); Gloria (010, 013: 30); the Legion contact (000, 004); Gloria (000, 015: objective 36); Jean-Baptiste (GREETING: 40; 000, 005, 012); Cass killed; Jean-Baptiste (014: objective 49); Gloria (018: the warehouse), her instructions (021), her walk to the decanus, the trap and her order to kill the rest (50); the six veterans killed (objective 55); Gloria's greeting and her ending conversation (027, 030: 100). All travel is move_player."},
     {"op": "move_player", "to": "VFSGloriaVanGraffREF"},
     {"op": "talk", "actor": "VFSGloriaVanGraffREF", "label": "gloria"},
     {"op": "choose", "topic": "VMS29aVFSGloriaVanGraffTopic000", "label": "gloria work"},
@@ -112,7 +112,7 @@
     {"op": "wait_talk"},
     {"op": "advance_seconds", "seconds": 15},
     {"op": "get_quest", "quest": "VMS29a", "fields": ["stage", "var.FinalFightState"], "label": "fight state b"},
-    {"op": "note", "text": "Stand-in for Gloria's walk to the Legion decanus (VFSGloriaWalkToLegionOfficerPackage): its end script starts their SayTo exchange; the rest (the decanus's line, the trap, Gloria's 'Kill the rest!') runs by itself."},
+    {"op": "note", "text": "Stand-in for Gloria's walk to the Legion decanus (VFSGloriaWalkToLegionOfficerPackage): its end script starts their SayTo exchange; the rest (the decanus's line, the trap, Gloria's order to kill the rest) runs by itself."},
     {"op": "package", "actor": "VFSGloriaVanGraffREF", "package": "VFSGloriaWalkToLegionOfficerPackage", "event": "done"},
     {"op": "advance_seconds", "seconds": 30},
     {"op": "get_quest", "quest": "VMS29a", "fields": ["stage", "done.50", "var.FinalFightState"], "label": "milestone: VMS29a 50"},

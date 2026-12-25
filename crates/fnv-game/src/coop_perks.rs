@@ -207,14 +207,26 @@ pub fn from_others(others: impl IntoIterator<Item = (u8, bool)>, loyalty_dr: f64
     out
 }
 
-/// The perks the player's companions give the player [observed: FalloutNV.esm
+/// The perks the original's companions give the player [observed: FalloutNV.esm
 /// VNPCFollowersQuestSCRIPT (SCPT 0x001209D1) and P04CompanionFireQuestSCRIPT
 /// (0x0017B777) take each back from the player when its companion leaves: Boone
 /// Spotting, Arcade BetterHealing, Cass WhiskeyRose, Lily StealthGirl, Veronica
 /// ScribeAssistant, Raul RegularMaintenance and FullMaintenance, Rex SearchAndMark,
 /// ED-E EnhancedSensors; LonesomeRoad.esm NVDLC04EDEHireTriggerSCRIPT (0x0100CD49)
-/// gives NVDLC04EnhancedSensors and NVDLC04EDENoMines with its ED-E. Dead Money's,
-/// Honest Hearts' and Old World Blues' companions give the player none].
+/// gives NVDLC04EnhancedSensors and NVDLC04EDENoMines with its ED-E].
+///
+/// [`lent_perks`] finds a companion's perks in the load order's scripts, a mod's too, and
+/// these are counted besides, whatever it finds. In the base game and its four story
+/// add-ons it finds ten of these eleven, all but NVDLC04EDENoMines, and six more
+/// [observed: `tests/coop_lent_perks_data.rs` run on the game data, 2026-12-24 (#9809);
+/// the scripts read with `fnvtool script decompile`]:
+/// - Dead Money: NVDLC01SignalInterference, NVDLC01UncleanLiving and NVDLC01InMyFootsteps,
+///   given by the hire script SCPT 0x01005D0F and taken back by the dismissal script
+///   0x01005D11;
+/// - Honest Hearts: NVDLC02WayOfTheCanaanite, NVDLC02WellStackedCairns and
+///   NVDLC02QuietAsTheWaters, given by 0x01009F71 and taken back by 0x01009FE4.
+///
+/// It finds none in Old World Blues, whose scripts were not read beyond that.
 pub const COMPANION_PERKS: [&str; 11] = [
     "Spotting",
     "BetterHealing",
@@ -229,9 +241,70 @@ pub const COMPANION_PERKS: [&str; 11] = [
     "NVDLC04EDENoMines",
 ];
 
+/// The perks a companion lends the player while it follows, read from the load order's
+/// scripts [design]: a perk that a script which makes an actor the player's teammate
+/// (`SetPlayerTeammate 1`) gives the player (`player.AddPerk`), and that a script which
+/// lets one go (`SetPlayerTeammate 0`) takes back (`player.RemovePerk`). A perk given for
+/// good is taken back by no such script, and one for the teammates (the calls' second
+/// argument) is not the player's. A perk named through a `ref` variable and extended
+/// expressions are not seen.
+pub fn lent_by_scripts(data: &GameData) -> std::collections::BTreeSet<FormId> {
+    use fnv_script::ir::{Arg, Stmt};
+    use fnv_script::unit::RefSlot;
+    use std::collections::BTreeSet;
+    let opcode = |name: &str| data.table.by_name(name);
+    let (Some(teammate), Some(add), Some(remove)) = (opcode("SetPlayerTeammate"), opcode("AddPerk"), opcode("RemovePerk")) else { return BTreeSet::new() };
+    let (mut given, mut taken) = (BTreeSet::new(), BTreeSet::new());
+    for (c, counts) in data.units.iter().zip(crate::coop_uniques::units_that_count(data)) {
+        if !counts {
+            continue;
+        }
+        let form = |r| match c.unit.slot(r) {
+            Some(RefSlot::Form(f)) => Some(FormId(f)),
+            _ => None,
+        };
+        let (mut hires, mut fires) = (false, false);
+        let (mut adds, mut removes) = (Vec::new(), Vec::new());
+        c.program.walk(&mut |s| {
+            let Stmt::Call { call } = s else { return };
+            if call.opcode == teammate {
+                match call.args.first() {
+                    Some(Arg::Int(0)) => fires = true,
+                    _ => hires = true,
+                }
+            } else if (call.opcode == add || call.opcode == remove) && call.on.and_then(form) == Some(FormId::PLAYER_REF) && matches!(call.args.get(1), None | Some(Arg::Int(0))) {
+                if let Some(p) = call.args.first().and_then(|a| if let Arg::Ref(r) = a { form(*r) } else { None }) {
+                    if call.opcode == add { &mut adds } else { &mut removes }.push(p);
+                }
+            }
+        });
+        if hires {
+            given.extend(adds);
+        }
+        if fires {
+            taken.extend(removes);
+        }
+    }
+    given.intersection(&taken).copied().filter(|p| data.perks.contains_key(p)).collect()
+}
+
+/// Every perk a companion of this load order lends: [`COMPANION_PERKS`], then the others
+/// [`lent_by_scripts`] finds.
+pub fn lent_perks(data: &GameData) -> Vec<FormId> {
+    let mut out: Vec<FormId> = COMPANION_PERKS.iter().filter_map(|e| data.by_edid(e)).collect();
+    let more: Vec<FormId> = lent_by_scripts(data).into_iter().filter(|p| !out.contains(p)).collect();
+    out.extend(more);
+    out
+}
+
 /// The companion perks the player has now (every player's go to every other).
 pub fn companion_perks(g: &Game) -> Vec<FormId> {
-    COMPANION_PERKS.iter().filter_map(|e| g.data.by_edid(e)).filter(|p| has(g, *p)).collect()
+    let lent = g.coop_lent_perks_cache.get_or_init(|| {
+        let lent = lent_perks(g.data);
+        tracing::info!("co-op: {} perks a companion lends while it follows: {}", lent.len(), lent.iter().map(|p| g.data.name(*p)).collect::<Vec<_>>().join(", "));
+        lent
+    });
+    lent.iter().copied().filter(|p| has(g, *p)).collect()
 }
 
 /// What this player tells the others: the follow perks its own companions give
@@ -282,7 +355,7 @@ pub fn mirror_perk(g: &mut Game, perk: FormId) -> bool {
     }
     g.coop_story.record_perk(perk, 0);
     crate::perks::gain_rank(g, perk);
-    g.perk_event(perk, true, 0, 1);
+    (crate::ext_calls::EXTENDER.perk_event)(g, perk, true, 0, 1);
     g.sync_perk_abilities_of(FormId::PLAYER_REF);
     true
 }
@@ -291,7 +364,7 @@ pub fn mirror_perk(g: &mut Game, perk: FormId) -> bool {
 pub fn unmirror_perk(g: &mut Game, perk: FormId) {
     g.player.perk_order.retain(|&held| held != perk);
     if g.player.perks.remove(&perk).is_some() {
-        g.perk_event(perk, false, 0, 0);
+        (crate::ext_calls::EXTENDER.perk_event)(g, perk, false, 0, 0);
         g.sync_perk_abilities_of(FormId::PLAYER_REF);
     }
     if g.coop_story.perks.get(&perk) == Some(&0) {

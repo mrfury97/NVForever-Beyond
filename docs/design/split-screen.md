@@ -17,6 +17,15 @@ needs the Co-op switch (Gameplay, Co-op), and a game that never turns it on is u
   window is borderless on its half and never takes the focus. It plays the character its
   player picks on the Load Game page of its black main menu: one of four premades (Ranger,
   Bruiser, Talker, Scout), a copy of player 1's current character, or a save of its own.
+- **When player 2's game cannot start** or stops with an error, split screen ends and
+  player 1's corner says so; the reason is in player 1's log. When the reason is a write
+  refused in NVForever's home (the session folder `split`, player 2's home and saves under
+  it, its console file), the corner names the home folder (the player's own folder shown
+  as `%USERPROFILE%`) and what may refuse it: Windows Security's Controlled folder access,
+  the folder's permissions or OneDrive [hypothesis, #9225: a player's report, "Access is
+  denied. (os error 5)" opening `split\p2-console.txt` while the same home was read]. It
+  stays 8 seconds [design]. Nothing is written elsewhere instead: player 1's own saves and
+  settings are in the same home, so the folder has to be allowed either way [design].
 
 ## Player 2's saves
 
@@ -46,6 +55,14 @@ port, no firewall prompt. Player 2's join, state and every later message go thro
 host's checks (`nvf_coop::guard`, `crate::coop::checks`) like any guest's. When player 1's
 game restarts for a load it opens the lobby again with the same secret; player 2's game
 sees the new port in `p1.txt` and follows it (`Session::move_host`).
+Player 2's game says Hello with one token for every run in the lobby, a mix of the secret
+(`split::p2_token`), as a network guest keeps its key's token across runs. A pick or a load
+hands player 2 over to a new process on a new loopback port with no goodbye, and the host
+still holds the last run's slot then: with that token the new run takes the slot back. With
+a new token each run it was given the next slot, and player 2's game said it joined as player
+3 [observed: split screen with TTW, a pick from the Load page; design for the fix]. The host still
+tells the new run from the last one by its new loopback port, a game started again
+(`Event::Restarted`), and forgets the last run's trades and duels [design].
 
 The lobby ends with split screen. It sits beside the network lobbies of
 docs/design/coop-networking.md (`crate::coop::connect`, the encrypted `nvf_coop::stack::Stack`):
@@ -111,6 +128,17 @@ screen layout), player 2's the other, owned by player 1's so they move and minim
 together. A black backdrop under both covers the monitor while split screen is on. The
 taskbar is lowered by marking player 1's window full screen for it.
 
+On Linux the windows are X11 ones: Wayland lets no program place its own windows, so
+split screen's games (`--split`, `--split-p2`, a load's restart of player 1's) ask the event
+loop for X11, XWayland under a Wayland desktop (`split::window_system_at_start`, the
+`window_system` patch of the vendored bevy_winit). Add Player 2 in a game already on a
+Wayland window sends the player to the main menu's Split Screen entry, whose load restarts
+the game with split screen on; a desktop with no X11 at all cannot run it, and says so
+[design]. Whether the other game is still running is read from `/proc/<pid>/stat` (its state
+and start time [documented: proc(5)]), so player 2's game quits once player 1's is gone. The
+owning, stacking, focus hand-back and black backdrop are Windows' only for now: on Linux the
+halves are two placed borderless windows.
+
 ## What is drawn
 
 - The HUD and menus are scaled for the half (`nvf_play::interface::split_ui_factors`); the
@@ -131,3 +159,5 @@ taskbar is lowered by marking player 1's window full screen for it.
 - The XP catch-up and the premades' progress kept with the host save.
 - A cover over the windows while a load restarts: the backdrop's black shows meanwhile.
 - A memory budget for player 2's game.
+- On Linux: one X11 container window holding both halves (the black backdrop, over the
+  panels, the keyboard kept with player 1's half).

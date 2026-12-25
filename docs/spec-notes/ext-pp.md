@@ -1,7 +1,7 @@
 # The weapon-instance plugin's functions: ppNVSE (2026-11-01, #1014)
 
 ppNVSE's 42 catalogued script functions (catalogue origin `PP`) as NVForever builds them:
-on the game side (`crates/fnv-game/src/nvse_pp.rs`, reached from `nvse::call`), the
+on the game side (`crates/fnv-extender/src/nvse_pp.rs`, reached from `nvse::call`), the
 file functions in `crates/fnv-game/src/mod_files.rs`, and two functions' output
 variables in the VM (`out_params`, `crates/fnv-script/src/vm.rs`). Sources: the GECK
 wiki export [documented: the page named] and the probe set `pp` of
@@ -107,7 +107,7 @@ stays empty and vanilla behaviour is unchanged. Attachments last for the session
 | FindWeaponAmmo `weapon [ammo]` on an actor | none for a weapon without ammo [observed: ammo.bat]; the first of the weapon's ammo (NAM0, an ammo or a form list of them) the actor carries; given an ammo, the next carried one after it, going round to it last; none carried, no form [documented: the page's 9mm example]. An ammo not in the list starts from the top [hypothesis] |
 | ReplaceItemInInventory `newBase [copy] [count]` on an inventory reference | the item replaced by the new base form, keeping whether it is worn [documented: "This works on equipped items"]; `copy` keeps its condition and mods too, `count` how many (all when omitted) [hypothesis: the arguments' meaning] |
 | SetSightingNode `name`, GetCurrentSightingNode | `##SightingNode` until a node is set [observed: sight]; the node set until the player's weapon changes [documented; observed: sight.set]. While one stands, further sets do nothing: after "Bip01 Head", setting "##SightingNode" or another name left it reading "Bip01 Head" [observed: sight.set, sight.set2; hypothesis: a weapon change clears it, as the page says] |
-| SetWeaponDegradationMult `multiplier [weapon]` (or `weapon multiplier`, as the example) | the weapon base's per-shot wear [documented]. GetWeaponDegradationMult (catalogued under the setter's name, so a call with no number reads) gives it, else the record's Damage to Weapon Mult when its override flag is on, else fDamageToWeaponValue (0.2) [hypothesis: what it reads with nothing set] |
+| SetWeaponDegradationMult `multiplier [weapon]` (or `weapon multiplier`, as the example) | the weapon base's per-shot wear [documented]: the engine's weapon wear uses it in place of the record's Damage to Weapon Mult and fDamageToWeaponValue, the ammunition's Weapon Condition effects still applied (`fnv_combat::condition::weapon_wear_with`, `Game::pp_degradation_override`; #9157) [hypothesis: over the record's override and under the ammunition's effects, combat-rules.md §17]. GetWeaponDegradationMult (catalogued under the setter's name, so a call with no number reads) gives it, else the record's Damage to Weapon Mult when its override flag is on, else fDamageToWeaponValue (0.2) [hypothesis: what it reads with nothing set] |
 | GetTopicPrompt `info` | the name (FULL) of the info's topic, not the info's own prompt (RNAM) the page names: for a line of Doc Mitchell's with a 27-character prompt the game gave the 26 characters of its topic's name, and for a line with no prompt the 19 of its topic's [observed: prompt, prompt.none]; "" without a topic or a name [hypothesis] |
 | EvaluateString `"condition"` | 1 when the text holds as an `if` condition, compiled once per text as a function script [documented]; a text that does not compile is false and goes to the trace [hypothesis] At most 1,024 distinct texts are compiled in one game (a text that does not compile is remembered as such and counts); a new text past that gives 0 and goes to the trace. A compiled unit lives as long as the game (the VM runs units borrowed for the game's lifetime, and lambdas keep theirs), so the cache cannot evict [decision: PR #1291 review, memory bounded] |
 | CallLoop `delay udf args…` on a reference (the player when none) | the function called every `delay` seconds of game time; a function that sets its value sets the next delay, below 0 ends the loop; `-1` as the delay removes it [documented]. The first call after one delay; the same udf on the same reference again replaces it [hypothesis]. Not kept across a load [documented: the page's example text, "auto-removed when loading a game"] |
@@ -187,9 +187,8 @@ Wiki page is tagged `[hypothesis]` or `[design]`.
 ## 7. Follow-ups
 
 - **Engine**: the iron sights (`nvforever::iron_sights`) look for the default node, not
-  `Game::pp_sighting_node`; the weapon wear (`fnv_combat::condition::weapon_wear`) does
-  not read `Game::pp_degradation_mult`; `SlotModEntry::attached_model` is stored but not
-  yet spawned onto weapon meshes.
+  `Game::pp_sighting_node`; `SlotModEntry::attached_model` is stored but not yet spawned
+  onto weapon meshes.
 - **Catalogue**: GetWeaponDegradationMult, GetFormTraitType and GetFormTraitSize share
   another function's catalogue name (their pages carry its template name), so scripts
   calling them by their own names do not compile yet; `nvse_pp` answers the names.

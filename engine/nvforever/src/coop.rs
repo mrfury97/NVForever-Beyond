@@ -10,7 +10,8 @@
 //!
 //! **Off by default.** Nothing here opens a socket until the Co-op switch is on and a
 //! lobby is created or joined [design]. Without a link every system here returns at once,
-//! so single player is as it was.
+//! so single player is as it was; a run that never had a lobby does not even run most of
+//! them ([`coop_runs`]).
 //!
 //! **The connection** ([`connect`]): the internet transport (`nvf_coop::stack`) under the
 //! session, every packet sealed with Noise and each player known by its key. A host's
@@ -76,7 +77,7 @@
 //! its own to it when they differ, so the time of day, and what NPCs do by it, is the
 //! same in every game.
 //!
-//! **The host's world on a guest.** An NPC the host draws where the guest is, the guest
+//! **The host's world on a guest.** An NPC the host simulates where the guest is, the guest
 //! draws there too: one the host's scripts enabled is enabled in the guest's world, and
 //! one it moved is moved there ([`follow_npcs`]). An actor the host's scripts made (a
 //! dynamic reference) is made in the guest's world under the host's number, of the host's
@@ -123,7 +124,8 @@
 //! revives them with a Stimpak of their own: the downed player, healed
 //! (`Game::resurrect`), gets up from where the body lies, the camera following the body
 //! (`player_knockdown.rs`); on the others' screens its puppet plays the get-up clip from
-//! its own ragdoll's pose ([`revive`]). After [`RESPAWN_AFTER`] a downed player (the host
+//! its own ragdoll's pose ([`revive`]). After the host's lobby row "Respawn wait" (60 seconds
+//! by default, [`RESPAWN_AFTER`]; 0 is no wait) a downed player (the host
 //! too, alone in the lobby or not) can press Activate to stand up again beside another
 //! player up, else where it lies.
 //!
@@ -140,7 +142,7 @@
 //! guest's message the host refused).
 
 use crate::actors::ActorWorld;
-use crate::attack_anims::{Move, PlayAttack, Power, SwingPick};
+use crate::attack_anims::{AttackTimes, Move, PlayAttack};
 use crate::locomotion::{Dying, Locomotion};
 use crate::nav::{show_actor, Who};
 use crate::npc_combat::{Fighters, PuppetPose};
@@ -156,9 +158,9 @@ use fnv_sim::FormId;
 use nvf_assets::actor::ActorParts;
 use nvf_assets::model::ModelCtx;
 use nvf_coop::guard::FormCheck;
-use nvf_coop::net::{self, attack, flag, npc_block, npc_flag, Event, HitView, LimbView, Link, NpcState, Place, PlayerState, Session};
+use nvf_coop::net::{self, attack, flag, hit_flag, npc_block, npc_flag, Event, HitAt, HitView, LimbView, Link, NpcState, Place, PlayerState, Session};
 use nvf_coop::seam::{loopback, SharedSecret, Transport};
-use nvf_play::combat::{ActorHit, CombatStats, RelayedHit, RemoteHit};
+use nvf_play::combat::{ActorHit, CombatStats, HitMore, RelayedHit, RemoteHit};
 use nvf_play::coop_mates::{Mate, SocialMates};
 use nvf_play::loading::{Loading, TravelRequest};
 use nvf_play::lobby::{Browse, CoopSwitch, HostOptions, Hosting, Joining, LobbyRequest, LobbyState};
@@ -169,10 +171,13 @@ use nvf_play::{Location, PlayState, RefVisual, Travel};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+mod acts;
 mod browse;
 mod connect;
 mod edition;
+mod error_dialog;
 mod games;
+mod loot;
 pub(crate) mod net_settings;
 mod test_service;
 mod areas;
@@ -182,6 +187,7 @@ pub(crate) mod checks;
 mod codemod_sync;
 mod far_combat;
 pub(crate) mod leave;
+mod places;
 mod progress;
 mod rejoin;
 mod replication;
@@ -216,7 +222,8 @@ const GUN_HEIGHT: f32 = 100.0;
 /// A guest takes the host's clock when they differ by more than this (game hours: three
 /// game minutes, six real seconds at TimeScale 30) [design].
 const CLOCK_SLACK: f32 = 0.05;
-/// A downed player can respawn after this long (seconds) [design].
+/// A downed player can respawn after this long (seconds) [design]: the default of the host's lobby
+/// row `respawn-wait` (0 to 120), which a game with no lobby settings falls back to.
 const RESPAWN_AFTER: f32 = 60.0;
 /// Env var (a test aid): `1` starts a session with Friendly Fire on.
 pub const FRIENDLY_FIRE_ENV: &str = "NVF_COOP_FRIENDLY_FIRE";
@@ -228,6 +235,8 @@ const ALONE_NEAR: f32 = 8192.0;
 const KNOCK_GETUP_SECS: f32 = 6.0;
 /// A puppet holds its aim this long after an attack, aimed or not (seconds).
 const AIM_AFTER_ATTACK: f32 = 1.5;
+/// [design] Seconds to keep a player's puppet raised for a reload clip, which lasts a few seconds.
+const RELOAD_HOLD: f32 = 3.0;
 /// Env var: a guest's game a load restarts goes to its host again (`rejoin`).
 pub const REJOIN_ENV: &str = "NVF_COOP_REJOIN_HOST";
 /// Env var: a guest's game a load restarts shows the syncing screen until the host's
@@ -237,6 +246,36 @@ pub const SYNC_ENV: &str = "NVF_COOP_SYNC_SCREEN";
 /// ([`carry_join`]): a join from the main menu, or a guest's load while joined.
 pub const JOIN_ENV: &str = "NVF_COOP_JOIN";
 pub const JOIN_PASSWORD_ENV: &str = "NVF_COOP_JOIN_PASSWORD";
+/// Env var: where a guest's run that a load started finds the host the run before it was
+/// with (`nvf_coop::stack::Resume::to_text`): it goes straight back there before it asks
+/// by the lobby's code again ([`carry_join`], [`GoBack`]).
+pub const RESUME_ENV: &str = "NVF_COOP_RESUME";
+/// A guest's run that a load started asks at the host's address for this long (seconds)
+/// before it joins by the lobby's code again [design: a host that is there answers within
+/// a second; an address that no longer leads to it (a router that forgot the path) never
+/// does, and the join by code then takes its usual time].
+const GO_BACK_FOR: f32 = 5.0;
+
+/// What a guest's run that a load started does about the host it asked at its address:
+/// `found` is whether the host welcomed it, `waited` how long it has asked (seconds).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GoBack {
+    Wait,
+    /// Welcomed: with the host again, the matchmaking service not asked.
+    Back,
+    /// No answer for [`GO_BACK_FOR`]: join by the lobby's code, as a new guest does.
+    ByCode,
+}
+
+fn going_back_step(found: bool, waited: f32) -> GoBack {
+    if found {
+        GoBack::Back
+    } else if waited >= GO_BACK_FOR {
+        GoBack::ByCode
+    } else {
+        GoBack::Wait
+    }
+}
 
 /// A load restarts the game (`crate::handoff`), and a guest's link does not go across:
 /// the lobby's code and password go in the environment the new run starts with, which
@@ -246,6 +285,81 @@ fn carry_join(code: &str, password: &str) {
     std::env::set_var(JOIN_ENV, code);
     std::env::set_var(JOIN_PASSWORD_ENV, password);
     std::env::set_var(SYNC_ENV, "1");
+}
+
+/// The way straight back to the host goes to the run a load starts (None: there is none,
+/// and that run joins by the code alone).
+fn carry_resume(resume: Option<nvf_coop::stack::Resume>) {
+    match resume {
+        Some(r) => std::env::set_var(RESUME_ENV, r.to_text()),
+        None => std::env::remove_var(RESUME_ENV),
+    }
+}
+
+/// The way back a load carried to this run ([`carry_resume`]), taken out of the
+/// environment.
+fn carried_resume() -> Option<nvf_coop::stack::Resume> {
+    let text = std::env::var(RESUME_ENV).ok();
+    std::env::remove_var(RESUME_ENV);
+    nvf_coop::stack::Resume::parse(&text?)
+}
+
+/// The way back a guest's load hands to the next run (pure): the link's own, and before
+/// the host answered, the one this run was started with for the same lobby. Once welcomed
+/// without one (the path goes through another player or a relay), none.
+fn resume_to_carry(
+    own: Option<nvf_coop::stack::Resume>,
+    welcomed: bool,
+    code: &str,
+    carried: Option<&(String, nvf_coop::stack::Resume)>,
+) -> Option<nvf_coop::stack::Resume> {
+    own.or_else(|| carried.filter(|(c, _)| !welcomed && c == code).map(|(_, r)| *r))
+}
+
+/// A guest's load: the new run joins the same lobby (the link is let go without a
+/// goodbye, as a host's is, so the host keeps its place a while). This run stops looking
+/// for the host: a second link from it would take the new run's place.
+fn hand_over_join(coop: &mut Coop) {
+    let Some(code) = coop.joined_code.clone() else { return };
+    let welcomed = coop.joining == Joining::Found || coop.link.as_ref().is_some_and(|l| l.id().is_some());
+    let own = coop.control.as_ref().and_then(nvf_coop::stack::Control::resume);
+    let resume = resume_to_carry(own, welcomed, &code, coop.carried.as_ref());
+    match &resume {
+        Some(r) => info!("co-op: a load restarts the game: the new run goes straight back to the host at {} (or joins {code} again)", r.host),
+        None => info!("co-op: a load restarts the game: the new run joins {code} again"),
+    }
+    carry_join(&code, &coop.join_password);
+    carry_resume(resume);
+    if let Some(link) = coop.link.take() {
+        link.abandon();
+    }
+    coop.control = None;
+    coop.going_back = None;
+    if coop.joining == Joining::Finding {
+        coop.joining = Joining::Idle;
+        coop.finding_since = None;
+    }
+    coop.handed_off = true;
+}
+
+/// What a join from the main menu does this frame (pure).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuJoin {
+    /// No such join, or the host has not answered yet.
+    Wait,
+    /// The host welcomed this game: its save loads now.
+    Load,
+    /// The join failed or was called off: no save loads, the Join screen says why.
+    Forget,
+}
+
+/// A join from the main menu (`pending`): its save loads only once the host welcomed it.
+fn menu_join_step(pending: bool, joining: &Joining) -> MenuJoin {
+    match (pending, joining) {
+        (false, _) | (true, Joining::Finding) => MenuJoin::Wait,
+        (true, Joining::Found) => MenuJoin::Load,
+        (true, Joining::Idle | Joining::Failed(_)) => MenuJoin::Forget,
+    }
 }
 
 /// The join a load carried to this run ([`carry_join`]), taken out of the environment so
@@ -286,6 +400,10 @@ pub(crate) struct Coop {
     link: Option<Link>,
     /// Voice frames taken from other players, waiting for `voice::pump`.
     voice_heard: Vec<nvf_coop::voice::VoiceFrame>,
+    /// A lobby was opened or a join begun in this run (every place that sets [`Coop::link`]
+    /// sets this too), and it stays set after the lobby ends: the systems that clean up
+    /// after a session keep running ([`coop_runs`]).
+    session_seen: bool,
     /// Item uses taken from other players on the optional lane, waiting for `peer_uses`.
     uses_heard: Vec<nvf_coop::item_use::ItemUse>,
     /// The loopback port and secret of the lobby this game opened for split screen's player 2
@@ -296,6 +414,12 @@ pub(crate) struct Coop {
     /// The host's newest state (guests only).
     host: Option<PlayerState>,
     host_lost: bool,
+    /// A guest's: the host said its game starts again to load a save, and its new run has
+    /// not welcomed this guest back yet ([`Coop::host_event`], #5908).
+    host_restarting: bool,
+    /// A guest's: welcomed back by the host's new run after its load: taken beside the host
+    /// once more (`rejoin`), wherever the save put it.
+    trip_again: bool,
     /// When the last leash trip was asked for (seconds of `Time`).
     last_leash: Option<f32>,
     /// The host's code, once hosting.
@@ -330,6 +454,12 @@ pub(crate) struct Coop {
     /// The code this guest joined (not split screen's loopback lobby): carried to the run
     /// a load starts ([`carry_join`]).
     joined_code: Option<String>,
+    /// A guest's run that a load started is asking at its host's address ([`GoBack`]):
+    /// the lobby's code to join by when nothing answers, and the address.
+    going_back: Option<(String, std::net::SocketAddr)>,
+    /// The way back a load carried to this run, with its lobby's code: it goes on to the
+    /// next run when this one loads again before the host answered ([`resume_to_carry`]).
+    carried: Option<(String, nvf_coop::stack::Resume)>,
     browse_job: Option<browse::BrowseJob>,
     browse: Browse,
     browse_at: f32,
@@ -344,7 +474,13 @@ pub(crate) struct Coop {
     /// A failed join's reason not yet shown in the world ([`Coop::fail`],
     /// [`tell_failed_join`]).
     untold_failure: Option<String>,
+    /// Structured join failure awaiting the in-game modal popup ([`error_dialog`]).
+    pending_error_popup: Option<nvf_coop::join_error::JoinError>,
     finding_since: Option<f32>,
+    join_lan_port: Option<u16>,
+    /// A join from the main menu: the save that loads once the host welcomes this game,
+    /// and the lobby's code and password the load carries ([`menu_join_step`]).
+    load_on_welcome: Option<(std::path::PathBuf, String, String)>,
     /// The host's checks were given the load order and the world's rules.
     forms_set: bool,
     /// The host's checks on shared progress are on its link ([`host_progress_rules`]).
@@ -355,8 +491,19 @@ pub(crate) struct Coop {
     hello_drops: (u64, f32),
     /// A guest's: the host's NPCs as heard, by reference.
     npcs: HashMap<u32, NpcTrack>,
-    /// A host's: the attacks each of its NPCs began, counted (wrapping).
-    npc_attacks: HashMap<u32, u8>,
+    /// A host's: the attacks and reloads each of its NPCs began, counted.
+    npc_attacks: HashMap<u32, acts::NpcActs>,
+    /// A guest's: which of the host's NPCs swim or are in the air ([`acts`]).
+    npc_moves: HashMap<u32, acts::CopyMoves>,
+    /// A guest's: whether each of the host's NPCs it told of limps, and when it was told.
+    npc_limps: HashMap<u32, (bool, f32)>,
+    /// A guest's: hit reactions told and not played yet, with their hit location and when
+    /// they were heard (seconds of `Time`).
+    reactions: Vec<(nvf_coop::acts::Who, u8, f32)>,
+    /// A host's: what its NPCs were asked to play last frame, told this frame ([`acts`]).
+    npc_begun: Vec<PlayAttack>,
+    /// A host's: which clip in turn those began with ([`AttackTimes::begun`]), once known.
+    npc_turns: Vec<(PlayAttack, u8)>,
     /// A guest following the host's world: whether this game's actors' AI was off before.
     ai_was_off: Option<bool>,
     /// A joining guest: its own world logic is held until it is flagged a guest
@@ -380,6 +527,10 @@ pub(crate) struct Coop {
     /// (`replication`); off, players' hits on each other (and their companions') are
     /// dropped by the host.
     pub(crate) friendly_fire: bool,
+    /// The host's "Shared faction standing" row (`games::sync_lobby_settings`): its world
+    /// judges each guest through its own disguises and its guests show its reputations
+    /// (`fnv_game::coop_standing`).
+    pub(crate) shared_standing: bool,
     /// The host's "Extra co-op games" row, to send the guests (`games`, `replication`).
     pub(crate) extra_games: bool,
     /// What a guest heard the host choose for the extra games.
@@ -473,12 +624,15 @@ impl Coop {
         Coop {
             link: None,
             voice_heard: Vec::new(),
+            session_seen: false,
             uses_heard: Vec::new(),
             local: None,
             name,
             peers: BTreeMap::new(),
             host: None,
             host_lost: false,
+            host_restarting: false,
+            trip_again: false,
             last_leash: None,
             code: None,
             note: None,
@@ -495,6 +649,8 @@ impl Coop {
             host_options: HostOptions::default(),
             join_password: String::new(),
             joined_code: None,
+            going_back: None,
+            carried: None,
             browse_job: None,
             browse: Browse::Idle,
             browse_at: f32::NEG_INFINITY,
@@ -507,13 +663,21 @@ impl Coop {
             listing_sent: None,
             joining: Joining::Idle,
             untold_failure: None,
+            pending_error_popup: None,
             finding_since: None,
+            join_lan_port: None,
+            load_on_welcome: None,
             forms_set: false,
             rules_set: false,
             state_logged: BTreeMap::new(),
             hello_drops: (0, 0.0),
             npcs: HashMap::new(),
             npc_attacks: HashMap::new(),
+            npc_moves: HashMap::new(),
+            npc_limps: HashMap::new(),
+            reactions: Vec::new(),
+            npc_begun: Vec::new(),
+            npc_turns: Vec::new(),
             ai_was_off: None,
             joining_held: false,
             clock_heard: None,
@@ -523,6 +687,7 @@ impl Coop {
             told_respawn: false,
             alone_down: false,
             friendly_fire: std::env::var(FRIENDLY_FIRE_ENV).is_ok_and(|v| v == "1"),
+            shared_standing: false,
             extra_games: false,
             host_extra: None,
             lobby_rows: Vec::new(),
@@ -569,6 +734,34 @@ impl Coop {
     }
 }
 
+/// Whether the co-op systems have anything to do (pure, for the tests): a lobby is open,
+/// joined or being joined now (`linked`), one was in this run (`seen`: what a session
+/// leaves behind, puppets, the guest's world logic, hidden references, is cleaned up by
+/// the same systems after it ends), or the replication perf readout's test aid is on
+/// (`solo_perf`: it measures a game alone too). Otherwise the game is single player and
+/// has never been anything else in this run, and every system this gates would return at
+/// once.
+fn runs_coop(linked: bool, seen: bool, solo_perf: bool) -> bool {
+    linked || seen || solo_perf
+}
+
+impl Coop {
+    /// [`runs_coop`] for this game.
+    fn runs(&self) -> bool {
+        runs_coop(self.link.is_some(), self.session_seen, replication::solo_perf())
+    }
+}
+
+/// The run condition of the co-op systems that have nothing to do in single player
+/// ([`runs_coop`]): a single player game dispatches only the few left without it (the
+/// lobby screens' asks, the shared world's pause, the settings the next lobby opens with,
+/// the environment a load carried, shared progress's mailbox), so a game with co-op idle
+/// costs next to nothing a frame. Read before every gated group each frame, so a lobby
+/// opened by [`lobby`] earlier in the frame runs the systems after it in that same frame.
+fn coop_runs(coop: Res<Coop>) -> bool {
+    coop.runs()
+}
+
 impl Plugin for CoopPlugin {
     fn build(&self, app: &mut App) {
         net_settings::register(app);
@@ -583,6 +776,8 @@ impl Plugin for CoopPlugin {
         // command line it was started with says (`leave`).
         let ended = std::env::var_os(leave::NO_LOBBY_ENV).is_some();
         std::env::remove_var(leave::NO_LOBBY_ENV);
+        let join = carried_join();
+        let resume = carried_resume();
         if ended {
             info!("co-op: the lobby ended in the run before: not hosting or joining");
         } else if let Some(port) = c.host {
@@ -590,12 +785,18 @@ impl Plugin for CoopPlugin {
         } else if let Some((port, again)) = connect::handed_over() {
             info!("co-op: hosting the lobby on UDP port {port} again (a load restarted the game, or {} is set)", connect::HOST_ENV);
             coop.start_hosting(port, again);
+            coop.not_hosted_again();
         } else if let Some(join) = c.join.as_deref() {
             coop.start_joining(join);
-        } else if let Some((code, password)) = carried_join() {
-            info!("co-op: joining {code} again (a load restarted the game)");
+        } else if let Some((code, password)) = join {
             coop.join_password = password;
-            coop.start_joining(&code);
+            match resume {
+                Some(r) => coop.start_going_back(&code, &r),
+                None => {
+                    info!("co-op: joining {code} again (a load restarted the game)");
+                    coop.start_joining(&code);
+                }
+            }
         }
         // The command line's lobby turns the switch on for this run (not kept).
         let on = coop.link.is_some();
@@ -614,51 +815,95 @@ impl Plugin for CoopPlugin {
                 })
                 .after(nvf_play::lobby::load_switch),
             )
+            // The same order as one chain; what has nothing to do in single player runs only
+            // with [`coop_runs`]. The systems a single player game still runs say why.
             .add_systems(
                 Update,
                 (
-                    host_progress_rules,
-                    host_forms,
-                    replication::frame_clock,
-                    connect::poll,
+                    (host_progress_rules, host_forms, replication::frame_clock, connect::poll).chain().run_if(coop_runs),
+                    // The lobby screens' asks (a lobby opened or joined from the menus, the
+                    // Browse tab, a join from the main menu) and the page they show: always.
                     lobby,
-                    send,
-                    take_events,
-                    (social::pump, voice::pump, send_uses, matches::near, matches::mirror_extra).chain(),
-                    share_doors,
-                    social_mates,
-                    share_npcs,
-                    areas::coop_areas,
-                    replication::replicate,
-                    follow_looks,
-                    follow_npcs,
-                    (leash, rejoin::rejoin_host, syncing::syncing, games::sync_extra_games, games::sync_lobby_settings).chain(),
-                    scene::share_scene,
-                    downed,
-                    revive::bodies,
-                    replication::hud,
+                    (
+                        send,
+                        // Its `LockOpened` reader, skipped in single player, may read the
+                        // last frame's unlocks on the frame a lobby opens: a host has no
+                        // guest to tell yet, and the host checks a guest's at the lock
+                        // (`checks::unlock`), so nothing comes of them. `share_npcs`,
+                        // `share_doors` and the replication readers likewise.
+                        take_events,
+                        (social::pump, voice::pump, matches::near, matches::mirror_extra).chain(),
+                        share_doors,
+                        social_mates,
+                        areas::coop_areas,
+                        share_npcs,
+                        replication::replicate,
+                        follow_looks,
+                        follow_npcs,
+                    )
+                        .chain()
+                        .run_if(coop_runs),
+                    (
+                        leash.run_if(coop_runs),
+                        // Always: each reads its environment variable once and takes it out
+                        // of the environment, which a load's new run would inherit otherwise.
+                        rejoin::rejoin_host,
+                        syncing::syncing,
+                        games::sync_extra_games.run_if(coop_runs),
+                        // Always: the settings page's friendly fire and join approval rows
+                        // are what the next lobby opens with (`Coop::start_hosting`).
+                        games::sync_lobby_settings,
+                    )
+                        .chain(),
+                    (scene::share_scene, downed, revive::bodies, replication::hud).chain().run_if(coop_runs),
                 )
                     .chain()
                     .after(nvf_play::PlaySet::Physics),
             )
-            .add_systems(Update, hold_joining_world.before(nvf_play::PlaySet::Scripts))
+            .add_systems(Update, hold_joining_world.before(nvf_play::PlaySet::Scripts).run_if(coop_runs))
             .add_systems(Update, test_service::test_pickup.run_if(test_service::pickup_wanted))
+            // Always: this player's own menus pause the world in single player too
+            // (`nvf_play::coop_hold`).
             .add_systems(Update, hold_from_peers.before(nvf_play::PlaySet::Input))
-            .add_systems(Update, (track_place, hand_over_on_load, tell_failed_join.after(connect::poll).after(take_events)))
-            .add_systems(Update, traps::traps.after(replication::replicate))
-            .add_systems(Update, (replication::dismember_out.before(replication::replicate), replication::dismember_in.after(replication::replicate)))
-            .add_systems(Update, (replication::blasts_out.before(replication::replicate), replication::blasts_in.after(replication::replicate)))
-            .add_systems(Update, (replication::shots_out.before(replication::replicate), replication::shots_in.after(replication::replicate)))
-            .add_systems(Update, (replication::corpses_out.before(replication::replicate), replication::corpses_in.after(replication::replicate)))
-            .add_systems(Update, far_combat::far_fights.after(areas::coop_areas).before(replication::replicate))
+            .add_systems(Update, (track_place, hand_over_on_load.after(leave::guest_leaves).before(crate::handoff::leave)).run_if(coop_runs))
+            // Always: a join that failed is told on the screen it was asked from.
+            .add_systems(Update, tell_failed_join.after(connect::poll).after(take_events))
+            // Always: outside a lobby it discards this player's queued item uses, so a lobby
+            // opened later does not send the single player game's ones.
+            .add_systems(Update, send_uses.after(voice::pump).before(matches::near))
+            // Like send_uses, consume pickup notices outside a lobby too, so the first
+            // shared frame cannot claim an item picked up in single player.
+            .add_systems(Update, loot::tick.after(replication::replicate).before(follow_looks))
+            .add_systems(Update, traps::traps.after(replication::replicate).run_if(coop_runs))
+            .add_systems(Update, (replication::dismember_out.before(replication::replicate), replication::dismember_in.after(replication::replicate)).run_if(coop_runs))
+            .add_systems(Update, (acts::reactions_out.before(replication::replicate).after(share_npcs), acts::reactions_in.after(replication::replicate), acts::remote_limps.after(take_events)).run_if(coop_runs))
+            .add_systems(Update, (replication::blasts_out.before(replication::replicate), replication::blasts_in.after(replication::replicate)).run_if(coop_runs))
+            .add_systems(Update, (replication::shots_out.before(replication::replicate), replication::shots_in.after(replication::replicate)).run_if(coop_runs))
+            .add_systems(Update, (replication::impacts_out.before(replication::replicate), replication::impacts_in.after(replication::replicate)).run_if(coop_runs))
+            .add_systems(Update, (replication::corpses_out.before(replication::replicate), replication::corpses_in.after(replication::replicate)).run_if(coop_runs))
+            .add_systems(Update, far_combat::far_fights.after(areas::coop_areas).before(replication::replicate).run_if(coop_runs))
             // On the slide marker before the camera is placed, so the frame shows its view.
-            .add_systems(Update, scene::slide_spot.in_set(nvf_play::PlaySet::Physics).before(nvf_play::control::place_camera))
-            .add_systems(Update, scene::end_own_held_idle)
-            .add_systems(Update, (leave::guest_leaves.before(crate::handoff::leave), leave::tell_ended))
-            .add_systems(Last, (leave::host_ends, leave::guest_exit_hold))
+            .add_systems(Update, scene::slide_spot.in_set(nvf_play::PlaySet::Physics).before(nvf_play::control::place_camera).run_if(coop_runs))
+            .add_systems(Update, scene::end_own_held_idle.run_if(coop_runs))
+            // `tell_ended` always: the main menu's run after a lobby ended has no lobby.
+            .add_systems(Update, (leave::guest_leaves.after(take_events).before(crate::handoff::leave).run_if(coop_runs), leave::tell_ended))
+            // Skipped before a lobby, their readers may see the last frame's main menu or quit
+            // request on the frame one opens: the game is leaving then anyway.
+            .add_systems(Last, (leave::host_ends, leave::guest_exit_hold).run_if(coop_runs))
             .init_resource::<LitPuppets>()
-            .add_systems(Update, (stand_ins, second_listener, draw, one_body_each, scene::hide_players_in_scene, peer_lights, swimmers, peer_pipboys, peer_uses, peer_emotes).chain().after(nvf_play::PlaySet::Sync).before(crate::locomotion::walk_test))
-            .add_systems(Update, (progress::progress, story::share_story, codemod_sync::pump).chain().after(take_events));
+            .add_systems(
+                Update,
+                (stand_ins, second_listener, draw, one_body_each, scene::hide_players_in_scene, peer_lights, swimmers, peer_pipboys, peer_uses, peer_emotes)
+                    .chain()
+                    .after(nvf_play::PlaySet::Sync)
+                    .before(crate::locomotion::walk_test)
+                    .run_if(coop_runs),
+            )
+            // `progress` always: it empties `nvf_play::coop_progress`'s outbox and keeps its
+            // role current, in single player too. `codemod_sync::pump` always: it dispatches
+            // the code mods' local events in single player too.
+            .add_systems(Update, (progress::progress, story::share_story.run_if(coop_runs), codemod_sync::pump).chain().after(take_events));
+        error_dialog::add(app);
     }
 }
 
@@ -685,6 +930,9 @@ const NPC_DELAY: f32 = 2.0 / net::NPC_HZ as f32;
 /// A guest stops following an NPC the host has not drawn for this long (seconds); it
 /// stays where it was last drawn.
 const NPC_FORGET: f32 = 3.0;
+/// Seconds between the readings of the host's NPCs' Health for the guests ([`share_npcs`]):
+/// five a second, enough for a health bar to follow a fight without a read every frame [design].
+const HEALTH_EVERY: f32 = 0.2;
 /// Between two of the host's states of an NPC, a move longer than this (units) and
 /// faster than it runs (at most [`NPC_JUMP_SPEED`], units/s) is a script's move, put there at once, not
 /// walked [design: no actor of the game runs near 2000 units/s; a sprinting player is
@@ -717,9 +965,17 @@ const NPC_DELAY_MAX: f32 = 0.6;
 /// faster or slower (it comes nearer or into view): the drawn copy runs a little slower
 /// or faster meanwhile instead of jumping back or on [design].
 const NPC_DELAY_EASE: f32 = 1.0;
-/// The least time between two of an NPC's states on a guest, in rounds of
-/// [`net::NPC_HZ`] [design: under one round, so stamps on time do not drift later than
-/// they came; [`NPC_DELAY`] is two rounds, so a spaced state is still blended to].
+/// How far behind its newest state a guest draws an NPC in a fight (aiming, or just
+/// attacked): two rounds of the host's top pose rate (`repl::FIGHT_HZ`, 0.1 s), about as far
+/// behind as its attacks land on a guest (#6393) [design].
+const NPC_FIGHT_DELAY: f32 = 2.0 / nvf_coop::repl::FIGHT_HZ;
+/// The time (seconds) a guest takes to go over to [`NPC_FIGHT_DELAY`] or back, quicker than
+/// [`NPC_DELAY_EASE`]: a hit has to look as if it came from where the NPC is drawn [design].
+const NPC_FIGHT_EASE: f32 = 0.25;
+/// The least time between two of an NPC's states on a guest, in rounds of the host's
+/// top pose rate (`repl::FIGHT_HZ`) [design: under one round, so stamps on time do not
+/// drift later than they came, whatever rate the host sends at; [`NPC_FIGHT_DELAY`] is two
+/// rounds, so a spaced state is still blended to].
 const NPC_SPACING: f32 = 0.75;
 /// The host goes on sending an NPC it stopped drawing this long (seconds), from where its
 /// AI has it, longer than a guest's [`NPC_FORGET`] would keep it ([`share_npcs`]).
@@ -768,16 +1024,16 @@ struct NpcTrack {
     /// When its first state was heard (seconds of `Time`): a new host's first states
     /// do not take it off its furniture here ([`furniture_here`]).
     first_heard: Option<f32>,
-    /// The attack counter played up to (None until the first state).
-    played: Option<u8>,
+    /// The attacks and reloads told and played ([`acts`]).
+    acts: acts::CopyActs,
     attacked_at: Option<f32>,
     /// The block-hit count played up to (None until the first state).
     blocked: Option<u8>,
 }
 
-/// The host's NPCs whose every state heard and pose drawn a guest logs
-/// (`NVF_COOP_NPC_TRACE`: hex references, comma-separated), to see how the states of one
-/// come in (the Dead Horses put about 150 units on every 0.36 s on a guest).
+/// The NPCs traced on host and guest (`NVF_COOP_NPC_TRACE`: hex references,
+/// comma-separated). The guest logs each state heard and pose drawn. The host logs
+/// sent poses and the guest logs drift up to once a second per reference.
 fn traced(r: u32) -> bool {
     static LIST: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
     LIST.get_or_init(|| std::env::var("NVF_COOP_NPC_TRACE").map(|v| v.split(',').filter_map(|s| u32::from_str_radix(s.trim(), 16).ok()).collect()).unwrap_or_default())
@@ -795,7 +1051,28 @@ fn eased_delay(delay: f32, spacing: f32, dt: f32) -> f32 {
     delay + (target - delay) * (dt / NPC_DELAY_EASE).clamp(0.0, 1.0)
 }
 
+/// [`eased_delay`] for an NPC that may be in a fight (`fighting`): then it is drawn
+/// [`NPC_FIGHT_DELAY`] behind when its states come that fast, and goes over to it (and
+/// back) within [`NPC_FIGHT_EASE`].
+fn eased_npc_delay(delay: f32, spacing: f32, dt: f32, fighting: bool) -> f32 {
+    if !fighting {
+        return eased_delay(delay, spacing, dt);
+    }
+    let target = (spacing * NPC_DELAY_ROUNDS).clamp(NPC_FIGHT_DELAY, NPC_DELAY_MAX);
+    if delay <= 0.0 {
+        return target;
+    }
+    delay + (target - delay) * (dt / NPC_FIGHT_EASE).clamp(0.0, 1.0)
+}
+
 impl NpcTrack {
+    /// Whether it is in a fight as its newest state has it: aiming, or it attacked within
+    /// [`AIM_AFTER_ATTACK`] (a dead one is not).
+    fn fighting(&self, now: f32) -> bool {
+        let Some((_, s)) = self.samples.back() else { return false };
+        !s.has(npc_flag::DEAD) && (s.has(npc_flag::AIMING) || self.attacked_at.is_some_and(|at| now - at < AIM_AFTER_ATTACK))
+    }
+
     /// The time between its states as they came (seconds; [`NPC_DELAY`]'s round when
     /// fewer than two).
     fn spacing(&self) -> f32 {
@@ -811,7 +1088,8 @@ impl NpcTrack {
     /// was put 48-56 units on in one frame again and again [observed: buckallobill, in game, FNV 1.4.0.525].
     fn heard(&mut self, now: f32, n: NpcState) {
         self.first_heard.get_or_insert(now);
-        let at = self.samples.back().map_or(now, |&(last, _)| now.max(last + NPC_SPACING / net::NPC_HZ as f32));
+        let at = self.samples.back().map_or(now, |&(last, _)| now.max(last + NPC_SPACING / nvf_coop::repl::FIGHT_HZ));
+        self.acts.counted(n.attacks, now);
         self.samples.push_back((at, n));
         while self.samples.len() > 8 {
             self.samples.pop_front();
@@ -917,13 +1195,75 @@ impl Coop {
             .collect()
     }
 
+    /// Discard the old run's positions and action counts. Retire its body too so a
+    /// clip already playing cannot continue while we wait for the first new state.
+    fn restart_peer(&mut self, id: u8, fighters: &mut Fighters) {
+        if let Some(p) = self.peers.get_mut(&id) {
+            fighters.set_puppet(p.reference(id), None);
+            p.undraw();
+            p.samples.clear();
+            p.played_attack = None;
+            p.told = None;
+            p.attacked_at = None;
+            p.blocked = None;
+        }
+    }
+
     /// Open a lobby on `port` ([`connect::host_link`]) with the host's choices: an online
     /// code is asked for, else the router, for an address code. `again`: the online code and
     /// secret of the lobby a load restarted, taken back; the address code of one is kept.
+    /// A guest's: what the session says of its host (lost, restarting for a load, back,
+    /// gone), and the note the corner shows for it. A host that loads a save says so first
+    /// (`Link::hand_over`): the guest waits for its new run, says why, and once the new run
+    /// welcomes it back is taken beside the host again (`rejoin`), wherever the save put it;
+    /// a new run that never comes ends the lobby as a host that left does (#5908) [design:
+    /// our own words].
+    fn host_event(&mut self, e: &Event) -> Option<String> {
+        let host = self.peers.get(&0).map_or_else(|| label(0, ""), |p| label(0, &p.name));
+        match e {
+            Event::HostRestarting => {
+                info!("co-op: {host} is loading a save: waiting for the host's new run");
+                self.host_lost = true;
+                self.host_restarting = true;
+                Some(trf("{host} is loading a save: waiting for their game", &[("host", &host)]))
+            }
+            Event::HostLost => {
+                self.host_lost = true;
+                // Said once, as the restart was told (no HostLost follows one).
+                (!self.host_restarting).then(|| tr("Lost the host: reconnecting").into())
+            }
+            Event::HostBack => {
+                self.host_lost = false;
+                if std::mem::take(&mut self.host_restarting) {
+                    info!("co-op: the host's new run welcomed this guest back: beside the host again once it has settled");
+                    self.trip_again = true;
+                    // The host's place as its new run sends it, not the old run's.
+                    self.host = None;
+                    self.host_place = None;
+                    Some(trf("Reconnected to {host}: back in their game", &[("host", &host)]))
+                } else {
+                    Some(tr("Reconnected to the host").into())
+                }
+            }
+            Event::HostGone => {
+                self.host = None;
+                self.ended = true;
+                if std::mem::take(&mut self.host_restarting) {
+                    info!("co-op: the host's new run never came back after its load: the lobby ended");
+                    Some(trf("{host}'s lobby ended: their game did not come back from loading the save", &[("host", &host)]))
+                } else {
+                    Some(tr("The host's game has ended").into())
+                }
+            }
+            _ => None,
+        }
+    }
+
     fn start_hosting(&mut self, port: u16, again: Option<(String, String)>) {
         match connect::host_link(port, &self.name, &self.host_options, &self.place, self.friendly_fire, again.as_ref()) {
             Ok((link, control)) => {
                 self.link = Some(link);
+                self.session_seen = true;
                 self.port = port;
                 self.listing_sent = None;
                 let online = test_service::service().is_some();
@@ -959,6 +1299,20 @@ impl Coop {
         }
     }
 
+    /// The lobby a load handed over could not be hosted again (its port taken, say): the
+    /// host's lobby screen says so in place of the bare reason, and the lobby is forgotten,
+    /// so a later load does not try it again; its guests, waiting for this run, are told the
+    /// lobby ended once their wait is over (`host_event`) (#5908) [design: our own words].
+    fn not_hosted_again(&mut self) {
+        if self.link.is_some() {
+            return;
+        }
+        let why = self.note.take().unwrap_or_default();
+        warn!("co-op: the lobby the load handed over could not be opened again: {why}");
+        self.note = Some(trf("The lobby could not be opened again after loading the save ({why}): create a new one to play together", &[("why", &why)]).to_string());
+        connect::forget_lobby();
+    }
+
     /// Open a lobby on this PC's loopback only, for split screen's player 2: its port and
     /// secret (`secret`, or a new one, as a load's restart keeps the one it had). No router
     /// port is asked for and nothing off this PC can reach it ([`loopback::Udp`]).
@@ -976,7 +1330,10 @@ impl Coop {
         // Together: the network's side can be opened beside it later ([`Coop::open_online`]).
         let session = Session::host_on(Box::new(nvf_coop::seam::Together::new(Box::new(transport))), Box::new(nvf_coop::seam::TogetherAdmission::new(Box::new(secret))));
         let link = Link::new(session).map_err(|e| format!("no network thread: {e}"))?;
+        link.set_name(&self.name);
+        link.set_join_profile(nvf_build::describe(), &connect::plugins());
         self.link = Some(link);
+        self.session_seen = true;
         self.local = Some((port, secret.value()));
         info!("co-op: hosting for this PC only (127.0.0.1:{port}, split screen): no router port, no firewall prompt");
         Ok((port, secret.value()))
@@ -1077,15 +1434,21 @@ impl Coop {
     /// with the password typed.
     fn start_joining(&mut self, at: &str) {
         if let Some((addr, secret)) = crate::split::parse_join(at) {
+            // One token for every run of player 2's game in this lobby (`split::p2_token`).
+            let token = crate::split::p2_token(secret);
             let (Some(secret), Ok(transport)) = (SharedSecret::new(secret), loopback::Udp::guest()) else {
                 self.fail("No loopback port to join from.");
                 return;
             };
-            match Link::new(Session::join_on(Box::new(transport), Box::new(secret), &[addr], 0, &self.name, net::new_token())) {
+            match Link::new(Session::join_on(Box::new(transport), Box::new(secret), &[addr], 0, &self.name, token)) {
                 Ok(link) => {
                     info!("co-op: joining the lobby on this PC at {addr} (split screen)");
+                    link.set_join_profile(nvf_build::describe(), &connect::plugins());
+                    self.progress.places.reset_guest();
                     self.link = Some(link);
+                    self.session_seen = true;
                     self.control = None;
+                    self.join_lan_port = None;
                     self.joining = Joining::Finding;
                     self.finding_since = None;
                     self.awaiting_host = false;
@@ -1095,23 +1458,56 @@ impl Coop {
             return;
         }
         match connect::guest_link(at, &self.name, &self.join_password) {
-            Ok((link, control)) => {
+            Ok((link, control, lan_port)) => {
+                self.join_lan_port = lan_port;
                 self.joined_code = Some(at.to_string());
+                self.progress.places.reset_guest();
                 self.link = Some(link);
+                self.session_seen = true;
                 self.control = Some(control);
                 self.joining = Joining::Finding;
                 self.finding_since = None;
                 self.awaiting_host = false;
             }
-            Err(why) => self.fail(&why),
+            Err(err) => self.fail_detailed(*err),
+        }
+    }
+
+    /// A guest's run that a load started goes straight back to the host the run before it
+    /// was with (`r`), as guests do after a host's own load: no matchmaking service, so the
+    /// host is not asked about this game again. `code` is the lobby's, joined by when the
+    /// host does not answer there ([`GoBack`]).
+    fn start_going_back(&mut self, code: &str, r: &nvf_coop::stack::Resume) {
+        self.carried = Some((code.to_string(), *r));
+        match connect::guest_link_again(r, &self.name) {
+            Ok((link, control)) => {
+                self.joined_code = Some(code.to_string());
+                self.link = Some(link);
+                self.session_seen = true;
+                self.control = Some(control);
+                self.joining = Joining::Finding;
+                self.finding_since = None;
+                self.awaiting_host = false;
+                self.going_back = Some((code.to_string(), r.host));
+            }
+            Err(why) => {
+                info!("co-op: cannot go straight back to the host at {} ({why}): joining {code} again", r.host);
+                self.start_joining(code);
+            }
         }
     }
 
     /// A join that did not happen: what the join screen says (in the chosen language where it has a line), logged too.
     fn fail(&mut self, why: &str) {
-        info!("co-op: not joined: {why}");
-        let shown = fnv_util::words::tr_str(why).to_string();
+        self.fail_detailed(nvf_coop::join_error::JoinError::other(why));
+    }
+
+    fn fail_detailed(&mut self, mut err: nvf_coop::join_error::JoinError) {
+        info!("co-op: not joined: {}", err.summary);
+        let shown = fnv_util::words::tr_str(&err.summary).to_string();
+        err.summary = shown.clone();
         self.untold_failure = Some(shown.clone());
+        self.pending_error_popup = Some(err);
         self.joining = Joining::Failed(shown);
     }
 
@@ -1125,6 +1521,8 @@ impl Coop {
 
     fn stop_joining(&mut self) {
         self.joined_code = None;
+        self.going_back = None;
+        self.carried = None;
         self.link = None;
         self.control = None;
         self.awaiting_host = false;
@@ -1224,6 +1622,12 @@ impl FormCheck for HostForms {
     }
     fn explosion(&self, form: u32) -> bool {
         self.sig(form) == Some(*b"EXPL")
+    }
+    fn impact(&self, form: u32) -> bool {
+        self.sig(form) == Some(*b"IPCT")
+    }
+    fn ammo(&self, form: u32) -> bool {
+        self.sig(form) == Some(*b"AMMO")
     }
     fn actor(&self, reference: u32) -> bool {
         // By the placed reference's own signature: ACHR and ACRE, whatever the base is (an
@@ -1351,13 +1755,18 @@ fn lobby(
             LobbyRequest::Find { .. } if !switch.on => info!("co-op: the Co-op switch is off: not joining"),
             LobbyRequest::Find { .. } if coop.is_host() => info!("co-op: close your own lobby to join another"),
             // From the main menu there is no world to join in: the newest save is loaded
-            // and its run joins (#5019); with no save, there is no character to bring.
+            // and its run joins (#5019); with no save, there is no character to bring. The
+            // host answers first: the save loads only once it welcomed this game, and a join
+            // it turns away stays on the Join screen with the reason (#7278, [`menu_join_step`]).
             LobbyRequest::Find { code, password } if at_main_menu(main_menu.as_deref()) => match main_menu.as_deref().and_then(|m| m.newest()) {
                 Some(save) => {
-                    info!("co-op: joining {code} from the main menu: loading {} first", save.display());
-                    carry_join(code, password);
-                    coop.joining = Joining::Finding;
-                    loads.write(nvf_play::save::LoadRequest { path: save.to_path_buf() });
+                    info!("co-op: joining {code} from the main menu: {} loads once the host lets this game in", save.display());
+                    coop.join_password = password.clone();
+                    coop.stop_joining();
+                    coop.start_joining(code);
+                    if coop.joining == Joining::Finding {
+                        coop.load_on_welcome = Some((save.to_path_buf(), code.clone(), password.clone()));
+                    }
                 }
                 None => coop.fail("Joining needs a character: start a New Game, then join from the pause menu's Co-op."),
             },
@@ -1418,6 +1827,28 @@ fn lobby(
             coop.listing_sent = Some(now_listing);
         }
     }
+    // A guest's run that a load started, asking at its host's address: welcomed there, or
+    // on to the join by code.
+    if let Some((code, host)) = coop.going_back.clone() {
+        let since = *coop.finding_since.get_or_insert(now);
+        let found = coop.joining == Joining::Found || coop.link.as_ref().is_some_and(|l| l.id().is_some());
+        match matches!(coop.joining, Joining::Finding | Joining::Found).then(|| going_back_step(found, now - since)) {
+            Some(GoBack::Wait) => {}
+            Some(GoBack::Back) => {
+                info!("co-op: back with the host at {host} after {:.1} s: straight to its address, the matchmaking service was not asked", now - since);
+                coop.going_back = None;
+            }
+            Some(GoBack::ByCode) => {
+                info!("co-op: no answer from the host at {host} in {GO_BACK_FOR:.0} s: joining {code} again");
+                coop.going_back = None;
+                coop.link = None;
+                coop.control = None;
+                coop.start_joining(&code);
+            }
+            // The join ended some other way (left, failed).
+            None => coop.going_back = None,
+        }
+    }
     // A guest's search: answered (`take_events`), or given up.
     if coop.joining == Joining::Finding {
         let since = *coop.finding_since.get_or_insert(now);
@@ -1426,7 +1857,30 @@ fn lobby(
         } else if connect::waited_too_long(coop, since, now) {
             coop.link = None;
             coop.control = None;
-            coop.fail(tr("No answer from the host: check the code, and that their lobby is open."));
+            coop.fail_detailed(nvf_coop::join_error::JoinError::unreachable(
+                tr("No answer from the host: check the code, and that their lobby is open."),
+                coop.join_lan_port,
+            ));
+        }
+    }
+    match menu_join_step(coop.load_on_welcome.is_some(), &coop.joining) {
+        MenuJoin::Wait => {}
+        MenuJoin::Forget => coop.load_on_welcome = None,
+        MenuJoin::Load => {
+            if let Some((save, code, password)) = coop.load_on_welcome.take() {
+                info!("co-op: the host let this game in: loading {} to join with", save.display());
+                // Keep the welcomed guest until hand_over_on_load can carry its route.
+                // A join without a network code still uses its existing code-only handoff.
+                if coop.joined_code.is_none() {
+                    coop.link = None;
+                    coop.control = None;
+                    carry_join(&code, &password);
+                    carry_resume(None);
+                    coop.joining = Joining::Finding;
+                    coop.finding_since = None;
+                }
+                loads.write(nvf_play::save::LoadRequest { path: save });
+            }
         }
     }
     let hosting = hosting_of(coop);
@@ -1561,24 +2015,19 @@ fn hand_over_on_load(mut coop: ResMut<Coop>, handoff: Option<Res<crate::handoff:
     if h.leaving() && h.loading() && coop.is_host() && !coop.local_only() && !coop.handed_off {
         connect::hand_over(coop);
     } else if h.leaving() && h.loading() && coop.is_guest() && !coop.handed_off {
-        // A guest's load: the new run joins the same lobby (the link is let go without a
-        // goodbye, as a host's is, so the host keeps its place a while).
-        if let Some(code) = coop.joined_code.clone() {
-            info!("co-op: a load restarts the game: the new run joins {code} again");
-            carry_join(&code, &coop.join_password);
-            if let Some(link) = coop.link.take() {
-                link.abandon();
-            }
-            coop.control = None;
-            coop.handed_off = true;
-        }
+        hand_over_join(coop);
     } else if !h.leaving() && coop.handed_off && coop.joined_code.is_some() {
         // The new run did not take over: this one joins again.
         coop.handed_off = false;
         let _ = carried_join();
         let code = coop.joined_code.clone().unwrap_or_default();
-        info!("co-op: the new run did not take over: joining {code} again");
-        coop.start_joining(&code);
+        if let Some(resume) = carried_resume() {
+            info!("co-op: the new run did not take over: going straight back to the host");
+            coop.start_going_back(&code, &resume);
+        } else {
+            info!("co-op: the new run did not take over: joining {code} again");
+            coop.start_joining(&code);
+        }
     } else if !h.leaving() && coop.handed_off {
         coop.handed_off = false;
         info!("co-op: the new run did not take over: hosting the lobby again");
@@ -1621,6 +2070,9 @@ fn at_main_menu(m: Option<&nvf_play::main_menu::MainMenu>) -> bool {
     m.is_some_and(|m| m.open)
 }
 
+/// A guest behind a loading screen for longer than this (seconds) is held as out of touch.
+const LOADING_CAP: f32 = 120.0;
+
 /// A player in the lobby besides this one.
 #[derive(Default)]
 struct Peer {
@@ -1633,18 +2085,24 @@ struct Peer {
     /// The space the puppet was drawn in.
     drawn_in: Option<Place>,
     failed: bool,
-    /// The attack and reload counters played up to (None until the first state: those
-    /// before it are not played).
-    played: Option<(u16, u16)>,
+    /// The attack counter played up to (None until the first drawable state).
+    played_attack: Option<u16>,
+    /// Reload counter at the last drawable state in this visit.
+    seen_reload: Option<u16>,
     /// The block-hit count played up to (None until the first state).
     blocked: Option<u8>,
+    /// Its newest attack as it told it, by its state's count ([`acts`]).
+    told: Option<(u16, nvf_coop::acts::Attack)>,
+    /// Whether it limps and when it told, once it did ([`acts`]).
+    limps: Option<(bool, f32)>,
     /// When its last attack was played (seconds of `Time`).
     attacked_at: Option<f32>,
+    /// The drawn gun that started the latest reload and when it started (seconds of `Time`).
+    reload_hold: Option<(FormId, f32)>,
     /// Its look, once heard: `Some(None)` for the player record's own (no character
     /// creator look).
     look: Option<Option<Look>>,
-    /// Its character's name, once its look brought one: then its `name`, whatever
-    /// co-op name it joined with.
+    /// Overhead name from the look. Keep the join name for the lobby.
     character: Option<String>,
     /// On the host: its actor in this world ([`stand_ins`]).
     actor: Option<FormId>,
@@ -1656,6 +2114,12 @@ struct Peer {
     /// clip is not cut short by drawing the player standing).
     getup_until: f32,
     redraw: bool,
+    /// Since when (seconds of `Time`) its states have been marked as loading, without a
+    /// state that is not ([`note_loading`]).
+    loading_since: Option<f32>,
+    /// It has been behind a loading screen for longer than [`LOADING_CAP`]: held as out of
+    /// touch ([`Peer::lost`]) until a state that is not loading comes.
+    loading_capped: bool,
     /// Every body of this player in the world is taken away before it is drawn again
     /// ([`Peer::undraw`]).
     purge: bool,
@@ -1668,6 +2132,47 @@ struct Peer {
 }
 
 impl Peer {
+    /// Play at most one of each new action. With no baseline, only record the counter. `gun`
+    /// is the gun drawn now: only one can start a reload, and its pose hold ends with it.
+    fn new_actions(&mut self, attacks: u16, reloads: u16, gun: Option<FormId>, now: f32) -> (bool, bool) {
+        let attacked = self.played_attack.replace(attacks).is_some_and(|a| attacks != a);
+        let reload_changed = self.seen_reload.replace(reloads).is_some_and(|r| reloads != r);
+        if attacked {
+            self.attacked_at = Some(now);
+        }
+        self.reload_hold = self.reload_hold.filter(|&(weapon, at)| Some(weapon) == gun && now - at < RELOAD_HOLD);
+        if let Some(weapon) = gun.filter(|_| reload_changed) {
+            self.reload_hold = Some((weapon, now));
+            (attacked, true)
+        } else {
+            (attacked, false)
+        }
+    }
+
+    /// The next state's reload counter is only noted: reloads before it are not played.
+    fn reset_reload(&mut self) {
+        self.seen_reload = None;
+        self.reload_hold = None;
+    }
+
+    /// The name shown in the world, falling back to the join name until a look names it.
+    fn world_name(&self) -> &str {
+        self.character.as_deref().unwrap_or(&self.name)
+    }
+
+    /// The name messages use for player `id` once its look is known, so players who left the
+    /// Username empty are told apart by their characters' names.
+    fn shown_name(&self, id: u8) -> String {
+        label(id, self.world_name())
+    }
+
+    fn update_stand_in_name(&self, current: &mut String) {
+        let name = self.world_name();
+        if !name.is_empty() && current.as_str() != name {
+            *current = name.to_owned();
+        }
+    }
+
     /// The reference its puppet is drawn with: its actor's on the host, else
     /// [`PUPPET_REF`] + its id.
     fn reference(&self, id: u8) -> u32 {
@@ -1684,6 +2189,7 @@ impl Peer {
     /// stay behind, frozen where it was; [`draw`] takes every body of its references away
     /// first ([`Peer::purge`]).
     fn undraw(&mut self) {
+        self.reset_reload();
         self.root = None;
         self.spawned = false;
         self.drawn_in = None;
@@ -1770,6 +2276,27 @@ impl Peer {
     }
 }
 
+/// One other player as the maps, the revive and the name tags see it, in `here`.
+fn mate_of(id: u8, p: &Peer, here: Place) -> Option<Mate> {
+    let s = p.newest()?;
+    Some(Mate {
+        id,
+        name: p.shown_name(id),
+        reference: p.reference(id),
+        here: s.place == here && !s.loading(),
+        feet: s.feet,
+        yaw: s.yaw,
+        down: s.has(flag::DOWN),
+        body: p.body.filter(|_| s.has(flag::DOWN)),
+        lost: p.lost,
+        interior: matches!(s.place, Place::Interior(_)).then(|| space_of(s.place)),
+        world: if let Place::Exterior(w) = s.place { w } else { 0 },
+        loading: s.loading(),
+        combat: s.more & net::more_flag::COMBAT != 0,
+        no_travel: s.more & net::more_flag::NO_TRAVEL != 0,
+    })
+}
+
 impl Peer {
     /// Where the guest's feet are at `now` for the host's hits and collisions, apart from
     /// where its puppet is drawn (`pose`, [`DELAY`] behind): its newest state carried on by
@@ -1845,10 +2372,7 @@ fn social_mates(coop: Res<Coop>, loc: Option<Res<Location>>, mates: Option<ResMu
                 mates: coop
                     .peers
                     .iter()
-                    .filter_map(|(&id, p)| {
-                        let s = p.newest()?;
-                        Some(Mate { id, name: label(id, &p.name), reference: p.reference(id), here: s.place == here, feet: s.feet, yaw: s.yaw, down: s.has(flag::DOWN), body: p.body.filter(|_| s.has(flag::DOWN)), lost: p.lost })
-                    })
+                    .filter_map(|(&id, p)| mate_of(id, p, here))
                     .collect(),
             }
         }
@@ -1862,6 +2386,7 @@ fn social_mates(coop: Res<Coop>, loc: Option<Res<Location>>, mates: Option<ResMu
 /// What [`send`] reads of this player besides its place.
 #[derive(bevy::ecs::system::SystemParam)]
 struct Doing<'w> {
+    p2: Option<Res<'w, nvf_play::split_screen::PlayerTwo>>,
     control: Option<Res<'w, nvf_play::control::PlayerControl>>,
     anim: Option<Res<'w, nvf_play::combat::WeaponAnim>>,
     combat: Option<Res<'w, nvf_play::combat::Combat>>,
@@ -1876,6 +2401,9 @@ struct Doing<'w> {
     /// The furniture holding the player (`nvf_play::furniture`).
     seat: Option<Res<'w, nvf_play::furniture::PlayerSeat>>,
     knockdown: Option<Res<'w, crate::player_knockdown::PlayerKnockdown>>,
+    /// This player's limbs: the others' copies of it limp on a crippled leg.
+    limbs: Option<Res<'w, nvf_play::combat::PlayerLimbs>>,
+    time: Option<Res<'w, Time>>,
     /// Whether the pause menu is open, and the views that are not menus.
     paused: Option<Res<'w, nvf_play::pause::Paused>>,
     free_cam: Option<Res<'w, nvf_play::free_cam::FreeCam>>,
@@ -1884,6 +2412,8 @@ struct Doing<'w> {
     pipboy: Option<Res<'w, nvf_play::pipboy::PipBoy>>,
     /// The emote this player plays (`emote_play`).
     emote: Option<Res<'w, crate::emote_play::LocalEmote>>,
+    /// The battle music's test, for [`net::more_flag::COMBAT`].
+    cues: Option<Res<'w, nvf_play::music::MusicCues>>,
 }
 
 /// This player is in a menu, the pause menu or a conversation (not photo mode or the free
@@ -1914,15 +2444,35 @@ fn hold_from_peers(coop: Res<Coop>, state: Option<Res<State<PlayState>>>, doing:
 
 /// This player's state, for the others: where it is, what it holds and wears, what it
 /// does, and its look.
-fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>, state: Option<Res<State<PlayState>>>, main_menu: Option<Res<nvf_play::main_menu::MainMenu>>, doing: Doing, mut was_lying: Local<bool>) {
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>, state: Option<Res<State<PlayState>>>, loading: Option<Res<Loading>>, main_menu: Option<Res<nvf_play::main_menu::MainMenu>>, doing: Doing, (mut was_lying, mut was_loading, mut last, mut limp): (Local<bool>, Local<bool>, Local<Option<PlayerState>>, Local<acts::OwnLimp>)) {
+    // No link (none yet, or the session ended): no state of an earlier session is kept to send.
+    if coop.link.is_none() {
+        *last = None;
+        *was_loading = false;
+    }
     let (Some(link), Some(player), Some(loc)) = (coop.link.as_ref(), player, loc) else { return };
     // At the main menu there is no player in the world yet.
     if at_main_menu(main_menu.as_deref()) {
         return;
     }
-    // Behind a loading screen the place is the one being left: keep the last state sent.
-    if state.as_ref().is_some_and(|s| *s.get() == PlayState::Loading) {
-        return;
+    // Behind a loading screen the place is the one being left: the last state sent goes on,
+    // marked as loading, so the others' copies of this player leave that place at once
+    // (a fast travel's trip, a door's) and do not stand there while the load lasts.
+    let in_state = state.as_ref().is_some_and(|s| *s.get() == PlayState::Loading);
+    if in_state || loading.as_deref().is_some_and(|l| l.travelling() && last.is_some()) {
+        if let Some(mut s) = last.take() {
+            if !s.loading() {
+                info!("co-op: sent: this player is behind a loading screen ({})", if in_state { "state" } else { "trip" });
+            }
+            s.more |= net::more_flag::LOADING;
+            link.set_state(s);
+            *last = Some(s);
+        }
+        if in_state || last.is_some() {
+            *was_loading = !link.is_host();
+            return;
+        }
     }
     let mut s = PlayerState::at(place_of(&loc), player.feet, player.heading);
     s.pitch = player.pitch;
@@ -1967,6 +2517,17 @@ fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>
     if doing.phys.as_ref().and_then(|p| p.player.as_ref()).is_some_and(|c| c.swimming) {
         s.more |= net::more_flag::SWIMMING;
     }
+    // What stops the others travelling to this player (their map heads): a fight, a
+    // conversation, or fast travel turned off by a script.
+    if state.as_ref().is_some_and(|s| *s.get() == PlayState::Dialogue) {
+        s.more |= net::more_flag::NO_TRAVEL;
+    }
+    if doing.cues.as_deref().is_some_and(|c| c.combat) {
+        s.more |= net::more_flag::COMBAT;
+    }
+    if doing.script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.player.fast_travel.travel_disabled) {
+        s.more |= net::more_flag::NO_TRAVEL;
+    }
     if local_in_menu(&doing, state.as_deref().map(|s| *s.get())) {
         s.more |= net::more_flag::IN_MENU;
     }
@@ -1997,14 +2558,33 @@ fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>
         s.attacks = a.attacks as u16;
         s.reloads = a.reloads as u16;
         s.attack_kind = attack_kind(a.swing.as_deref());
+        // Which swing it is goes ahead of the state that counts it.
+        if let Some(stem) = a.swing.as_deref().filter(|_| s.attack_kind == attack::SWING && last.is_some_and(|l| l.attacks != s.attacks)) {
+            link.send_own_act(s.attacks, nvf_coop::acts::What::Attack(nvf_coop::acts::Attack { kind: attack::SWING, swing: acts::swing_of(stem), turn: 0 }));
+        }
+    }
+    if let Some((count, what)) = limp.due(doing.limbs.as_deref(), doing.time.as_deref().map_or(0.0, Time::elapsed_secs)) {
+        link.send_own_act(count, what);
     }
     link.set_state(s);
+    *last = Some(s);
+    if std::mem::take(&mut *was_loading) && !link.is_host() {
+        // A short trip can end in the same cell. Ask for its NPCs again too.
+        for item in nvf_coop::repl::pack_effects(&[nvf_coop::repl::Effect::Sync { serial: 0, done: false }], 1000) {
+            let _ = link.send_reliable(None, item);
+        }
+    }
     // The link sends it again only when it changes (and now and then).
     let rt = doing.script.as_deref().and_then(|s| s.rt.as_ref());
     let look = rt.and_then(|rt| rt.game.player.look.as_ref());
-    // The character's own name (the name menu's), for the others to call this player by.
-    let name = rt.and_then(|rt| rt.game.player.name.as_deref()).unwrap_or_default();
+    let character = rt.and_then(|rt| rt.game.player.name.as_deref()).unwrap_or_default();
+    let custom = nvf_coop::prefs::username_set();
+    let name = overhead_name(custom.as_deref(), character, doing.p2.is_some());
     link.set_look(encode_look(look, name));
+}
+
+fn overhead_name<'a>(custom: Option<&'a str>, character: &'a str, player_two: bool) -> &'a str {
+    if player_two { character } else { custom.unwrap_or(character) }
 }
 
 /// A look as it goes over the link: 0 for the player record's own; else 1, the race, sex,
@@ -2140,6 +2720,12 @@ fn hit_view(h: &RelayedHit) -> HitView {
         critical: h.critical,
         power: h.power,
         limb: h.limb.map(|l| LimbView { condition: l.condition, health_percent: l.health_percent, damage: l.damage, points: l.points }),
+        flags: if h.more.sneak_attack { hit_flag::SNEAK } else { 0 },
+        ammo: h.more.ammo.map_or(0, |a| a.0),
+        blast: h.more.blast.map_or(0, |b| b.0),
+        poison: h.more.poison.map_or(0, |p| p.0),
+        // Both or neither: a point alone gives no push, a way alone no place on the body.
+        at: h.more.hit_pos.zip(h.more.hit_dir.and_then(fnv_game::combat::unit_hit_dir)).map(|(point, dir)| HitAt { point, dir }),
     }
 }
 
@@ -2153,6 +2739,14 @@ fn relayed_hit(h: &HitView) -> RelayedHit {
         critical: h.critical,
         power: h.power,
         limb: h.limb.map(|l| fnv_game::combat::LimbHit { condition: l.condition, health_percent: l.health_percent, damage: l.damage, points: l.points }),
+        more: HitMore {
+            ammo: Some(h.ammo).filter(|&a| a != 0).map(FormId),
+            blast: Some(h.blast).filter(|&b| b != 0).map(FormId),
+            poison: Some(h.poison).filter(|&p| p != 0).map(FormId),
+            sneak_attack: h.flags & hit_flag::SNEAK != 0,
+            hit_pos: h.at.map(|at| at.point),
+            hit_dir: h.at.map(|at| at.dir),
+        },
     }
 }
 
@@ -2167,9 +2761,29 @@ fn clamp_limb(mut h: RelayedHit, cap: f64) -> RelayedHit {
 }
 
 /// Guest `id` as the host's checks take it: where its newest state put it.
+/// None while it is behind a loading screen (the place it was last seen in is not where it
+/// is: the checks refuse its world actions as from an absent guest).
 fn guest_at(coop: &Coop, id: u8) -> Option<checks::Guest> {
-    let s = coop.peers.get(&id)?.newest()?;
+    let s = coop.peers.get(&id)?.newest().filter(|s| !s.loading())?;
     Some(checks::Guest { space: space_of(s.place), feet: s.feet })
+}
+
+/// A state came from `p`: `loading` is its loading mark. A player marked as loading for
+/// longer than [`LOADING_CAP`] is held as out of touch; its first state without the mark
+/// brings it back (a loss the link reported is the link's to end, [`Event::Back`]).
+fn note_loading(p: &mut Peer, loading: bool, now: f32) {
+    if loading {
+        let since = *p.loading_since.get_or_insert(now);
+        if now - since > LOADING_CAP {
+            p.loading_capped = true;
+            p.lost = true;
+        }
+    } else {
+        p.loading_since = None;
+        if std::mem::take(&mut p.loading_capped) {
+            p.lost = false;
+        }
+    }
 }
 
 /// A place as the network names a space (`NpcState::space`): the cell indoors, the
@@ -2269,7 +2883,7 @@ fn take_events(
     let mut rt = script.as_deref_mut().and_then(|s| s.rt.as_mut());
     let is_host = link.is_host();
     let mut notes = Vec::new();
-    let mut refusal = None;
+    let mut refusal: Option<nvf_coop::join_error::JoinError> = None;
     for e in link.events() {
         if let Some(id) = guest_started_over(&e, is_host) {
             forget_player(&coop.social_open, id);
@@ -2289,20 +2903,23 @@ fn take_events(
             }
             Event::Refused => {
                 notes.push(tr("The host's game is full").into());
-                refusal = Some(tr("The host's game is full.").to_string());
+                refusal = Some(nvf_coop::join_error::JoinError::lobby_full());
             }
             Event::Incompatible(reason) => {
-                use nvf_coop::net::Mismatch;
-                refusal = Some(match reason {
-                    Mismatch::Core => tr("These games have no common co-op protocol.").to_string(),
-                    Mismatch::Required(id) => trf("These games disagree on required co-op feature {id}.", &[("id", &id)]),
-                });
+                let host_build = coop.link.as_ref().and_then(Link::host_build);
+                refusal = Some(nvf_coop::join_error::JoinError::incompatible(
+                    reason,
+                    host_build.as_deref(),
+                    nvf_build::describe(),
+                ));
             }
-            // (A guest's restart: `guest_started_over` forgot its sessions above.)
-            Event::Restarted { .. } => {}
+            Event::JoinRejected(err) => {
+                refusal = Some(err);
+            }
+            Event::Restarted { id } => coop.restart_peer(id, &mut fighters),
             Event::Joined { id, name } => {
                 let p = coop.peers.entry(id).or_default();
-                if !name.is_empty() && p.character.is_none() {
+                if !name.is_empty() {
                     p.name = name;
                 }
                 if is_host {
@@ -2321,6 +2938,13 @@ fn take_events(
                     }
                 }
                 let p = coop.peers.entry(id).or_default();
+                if p.newest().is_some_and(|was| was.loading()) != state.loading() {
+                    info!("co-op: {} {}", label(id, &p.name), if state.loading() { "is behind a loading screen: its copy leaves this place" } else { "is out of its loading screen" });
+                }
+                if state.loading() {
+                    p.reset_reload();
+                }
+                note_loading(p, state.loading(), now);
                 p.samples.push_back((now, state));
                 while p.samples.len() > 16 {
                     p.samples.pop_front();
@@ -2331,23 +2955,19 @@ fn take_events(
                 p.lost = true;
                 // A guest hears of the host's loss as HostLost too: say it once.
                 if id != 0 || is_host {
-                    notes.push(trf("{name} lost connection, waiting for them", &[("name", &label(id, &p.name))]));
+                    notes.push(trf("{name} lost connection, waiting for them", &[("name", &p.shown_name(id))]));
                 }
             }
             Event::Back(id) => {
                 let p = coop.peers.entry(id).or_default();
                 p.lost = false;
                 if id != 0 || is_host {
-                    notes.push(trf("{name} reconnected", &[("name", &label(id, &p.name))]));
+                    notes.push(trf("{name} reconnected", &[("name", &p.shown_name(id))]));
                 }
             }
             Event::Named { id, name } => {
                 info!("co-op: player {} is {name}", id + 1);
-                // Once its character's name came (its look), that is its name.
-                let p = coop.peers.entry(id).or_default();
-                if p.character.is_none() {
-                    p.name = name;
-                }
+                coop.peers.entry(id).or_default().name = name;
             }
             Event::Look { id, look } => {
                 let Some((look, character)) = decode_look(&look) else {
@@ -2371,13 +2991,10 @@ fn take_events(
                     }
                 }
                 let p = coop.peers.entry(id).or_default();
-                // Called by its character's name from here on (the name menu's), not the
-                // co-op name it joined with.
                 if !character.is_empty() && p.character.as_deref() != Some(character.as_str()) {
                     info!("co-op: {} is called {character}", label(id, &p.name));
-                    p.name = character.clone();
-                    p.character = Some(character);
                 }
+                p.character = (!character.is_empty()).then_some(character);
                 // The link sends the look again now and then: drawn again only when it changed.
                 if p.look.as_ref() != Some(&look) {
                     info!("co-op: {} looks {}", label(id, &p.name), look.as_ref().map_or("as the player record does".to_string(), |l| format!("race {}, {}", l.race, if l.female { "female" } else { "male" })));
@@ -2403,33 +3020,38 @@ fn take_events(
                         coop.unknock.extend(p.references(id));
                     }
                     if id != 0 {
-                        notes.push(trf("{name} left", &[("name", &label(id, &p.name))]));
+                        notes.push(trf("{name} left", &[("name", &p.shown_name(id))]));
                     }
                 }
                 coop.state_logged.remove(&id);
                 coop.checks.forget(id);
+                coop.repl.loot.stream_restarted(id);
                 coop.progress.checks.left(id);
                 if id == 0 {
                     coop.host = None;
                 }
             }
-            Event::HostLost => {
-                coop.host_lost = true;
-                notes.push(tr("Lost the host: reconnecting").into());
-            }
-            Event::HostBack => {
-                coop.host_lost = false;
-                notes.push(tr("Reconnected to the host").into());
-            }
-            Event::HostGone => {
-                coop.host = None;
-                coop.ended = true;
-                notes.push(tr("The host's game has ended").into());
+            Event::HostLost | Event::HostRestarting | Event::HostBack | Event::HostGone => {
+                if matches!(e, Event::HostRestarting) {
+                    coop.restart_peer(0, &mut fighters);
+                }
+                if let Some(n) = coop.host_event(&e) {
+                    notes.push(n);
+                }
             }
             Event::Kicked { banned } => {
                 coop.host = None;
                 coop.ended = true;
-                notes.push(connect::kicked_note(banned));
+                let note = connect::kicked_note(banned);
+                if coop.joining == Joining::Finding {
+                    let kind = if banned {
+                        nvf_coop::join_error::RejectKind::Banned
+                    } else {
+                        nvf_coop::join_error::RejectKind::Declined
+                    };
+                    refusal = Some(nvf_coop::join_error::JoinError::rejected(kind, note.clone()));
+                }
+                notes.push(note);
             }
             Event::Npcs(list) => {
                 for n in list {
@@ -2470,11 +3092,10 @@ fn take_events(
                         }
                     }
                 }
-                // Friendly Fire off: a guest's hit on the host or on another player hurts
-                // nobody.
+                // The guest's presentation does not decide what the host accepts.
                 let on_player = h.target == FormId::PLAYER_REF || coop.peers.values().any(|p| p.actor == Some(h.target));
-                if on_player && !coop.friendly_fire {
-                    info!("co-op: player {}'s hit on player {} dropped: friendly fire is off", id + 1, h.target);
+                if !coop.friendly_fire && (on_player || rt.as_deref().is_some_and(|rt| rt.game.is_coop_companion(h.target))) {
+                    info!("co-op: player {}'s hit on {} dropped: friendly fire is off", id + 1, h.target);
                     continue;
                 }
                 // The host's world: the target loaded and in reach, the damage the
@@ -2493,6 +3114,8 @@ fn take_events(
                 if let Some(sim) = sim.as_deref() {
                     let w = checks::SimWorld { sim, combat: combat.as_deref(), phys: phys.as_deref() };
                     h = clamp_limb(h, checks::limb_cap(&w, hit.weapon, hit.dealt));
+                    // Where it struck counts only near the target as this world has it.
+                    h.more.hit_pos = checks::hit_point(&w, &hit_view(&h));
                 }
                 info!("co-op: player {} ({by}) hit {} for {:.1}", id + 1, h.target, h.dealt);
                 remote_hits.write(RemoteHit { by, hit: h, from_guest: true });
@@ -2636,6 +3259,40 @@ fn take_events(
                 }
                 coop.uses_heard.push(u);
             }
+            // What the host's NPCs or another player did ([`acts`]).
+            Event::Acts { from, acts } => {
+                let mut npcs_acts = Vec::new();
+                for a in &acts {
+                    match (a.who, a.what) {
+                        (nvf_coop::acts::Who::Npc(r), nvf_coop::acts::What::Moves { swimming, in_air }) => {
+                            if traced(r) {
+                                info!("co-op trace: {r:08X} is told swimming {swimming}, in the air {in_air}");
+                            }
+                            coop.npc_moves.entry(r).or_default().told(now, swimming, in_air);
+                        }
+                        (who, nvf_coop::acts::What::Reacts { location }) => coop.reactions.push((who, location, now)),
+                        (nvf_coop::acts::Who::Npc(r), nvf_coop::acts::What::Limps { on }) => {
+                            coop.npc_limps.insert(r, (on, now));
+                        }
+                        (nvf_coop::acts::Who::Player(id), nvf_coop::acts::What::Limps { on }) => {
+                            if let Some(p) = coop.peers.get_mut(&id) {
+                                p.limps = Some((on, now));
+                            }
+                        }
+                        // In their place among its poses ([`replication`]).
+                        (nvf_coop::acts::Who::Npc(_), _) => npcs_acts.push(*a),
+                        (nvf_coop::acts::Who::Player(id), nvf_coop::acts::What::Attack(k)) => {
+                            if let Some(p) = coop.peers.get_mut(&id) {
+                                p.told = Some((a.count, k));
+                            }
+                        }
+                        (nvf_coop::acts::Who::Player(_), _) => {}
+                    }
+                }
+                if !npcs_acts.is_empty() && !is_host {
+                    coop.repl.inbox.push(Event::Acts { from, acts: npcs_acts });
+                }
+            }
             Event::Scene(v) => coop.scene.heard = Some((v, now)),
             Event::Clock(c) => {
                 // Not before this game is kept as the guest's own.
@@ -2682,9 +3339,13 @@ fn take_events(
             // For `replication::replicate`; a stream started again also sends the host's
             // progress views again from the start.
             e @ (Event::Reliable { .. } | Event::RelReset { .. } | Event::Actors { .. }) => {
-                if let Event::RelReset { id } = e {
+                if let Event::RelReset { id } = &e {
                     coop.progress.views.again();
-                    coop.codemod.rel_resets.push(id);
+                    coop.codemod.rel_resets.push(*id);
+                    // A guest's game started again in its slot: its place waits (places.rs).
+                    if is_host {
+                        coop.progress.places.started_again(*id);
+                    }
                 }
                 coop.repl.inbox.push(e)
             }
@@ -2697,9 +3358,9 @@ fn take_events(
             c.push(n.into());
         }
     }
-    if let Some(reason) = refusal {
+    if let Some(err) = refusal {
         coop.stop_joining();
-        coop.fail(&reason);
+        coop.fail_detailed(err);
     }
 }
 
@@ -2832,7 +3493,8 @@ fn draw(
         } else if p.drawn_in.is_some_and(|d| d != here || d != place) {
             p.undraw();
         }
-        let visible = place == here;
+        // A player behind a loading screen (a fast travel) is not in the place it was last seen.
+        let visible = place == here && !newest.loading();
         // Not here: no body of it here either (one spawned but not yet found as its root
         // would stay frozen where it was).
         if !visible && (p.spawned || p.root.is_some()) {
@@ -2869,6 +3531,7 @@ fn draw(
             p.drawn_in = Some(here);
         }
         let Some(e) = p.root.filter(|_| visible) else {
+            p.reset_reload();
             fighters.set_puppet(reference, None);
             continue;
         };
@@ -2972,6 +3635,15 @@ fn stand_ins(
         }
     }
     let (Some(sim), Some(rt)) = (sim.as_deref_mut(), script.as_deref_mut().and_then(|s| s.rt.as_mut())) else { return };
+    // Shared faction standing counts in a hosted world only (`fnv_game::coop_standing`).
+    let shared = host && coop.shared_standing;
+    if rt.game.coop_standing.on != shared {
+        info!("co-op: shared faction standing {}", if shared { "on: each player's own disguises count" } else { "off" });
+        rt.game.coop_standing.on = shared;
+    }
+    if !host && !rt.game.coop_standing.worn.is_empty() {
+        rt.game.coop_standing.worn.clear();
+    }
     // Made again below, for the stand-ins that are in this world this frame.
     if let Some(h) = hit_poses.as_deref_mut().filter(|h| !h.0.is_empty()) {
         h.0.clear();
@@ -2981,6 +3653,8 @@ fn stand_ins(
         if !kept.contains(&r) {
             let _ = sim.world.set_deleted(r, true);
             rt.game.coop_actors.remove(&r);
+            rt.game.coop_standing.worn.remove(&r);
+            rt.game.coop_weapons.remove(&r);
             rt.game.coop_player_perks.remove(&r);
             rt.game.coop_player_vars.retain(|(_, p), _| *p != r);
             rt.game.coop_trigger_spent.retain(|(_, p)| *p != r);
@@ -3027,7 +3701,7 @@ fn stand_ins(
             let Some((&id, _)) = coop.peers.iter().find(|(_, p)| p.actor == Some(h.target)) else { continue };
             // Friendly Fire off: a player's hit, or a player's companion's, hurts
             // no other player.
-            if !coop.friendly_fire && by.is_some_and(|b| b == FormId::PLAYER_REF || rt.game.is_coop_actor(b) || rt.game.is_teammate(b)) {
+            if !coop.friendly_fire && by.is_some_and(|b| rt.game.is_coop_player(b) || rt.game.is_coop_companion(b)) {
                 info!("co-op: a hit on player {} by {} dropped: friendly fire is off", id + 1, by.map_or(String::new(), |b| b.to_string()));
                 continue;
             }
@@ -3062,7 +3736,7 @@ fn stand_ins(
             Some(r) => r,
             None => match sim.world.place(FormId(PLAYER_BASE), cell, feet, [0.0, 0.0, yaw], 1) {
                 Ok(r) => {
-                    rt.game.coop_actors.insert(r, p.name.clone());
+                    rt.game.coop_actors.insert(r, p.world_name().to_owned());
                     info!("co-op: {} is {r} in this world", label(id, &p.name));
                     // Its look and its puppet go under the new reference.
                     if let Some(w) = actor_world.as_deref() {
@@ -3097,7 +3771,7 @@ fn stand_ins(
             s.rot = [0.0, 0.0, yaw];
             s.cell = own_cell.or(cell);
         }
-        let (live, hittable) = stand_in_presence(place == here || own_cell.is_some(), p.lost, newest.has(flag::DOWN));
+        let (live, hittable) = stand_in_presence(place == here || own_cell.is_some(), p.lost, newest.has(flag::DOWN), newest.loading());
         let was = sim.world.is_enabled(r).unwrap_or(true);
         let _ = sim.world.set_enabled(r, live);
         // Enabled again (back in touch, or back in this world): a body of it spawned while it
@@ -3113,12 +3787,22 @@ fn stand_ins(
         if let Some(h) = hit_poses.as_deref_mut().filter(|_| hittable && host) {
             h.0.insert(r.0, nvf_play::hitvol::CoopHitPose { feet: hit_feet, crouched: newest.has(flag::SNEAKING) });
         }
-        if let Some(n) = rt.game.coop_actors.get_mut(&r).filter(|n| **n != p.name && !p.name.is_empty()) {
-            n.clone_from(&p.name);
+        if let Some(name) = rt.game.coop_actors.get_mut(&r) {
+            p.update_stand_in_name(name);
         }
         let x = rt.game.extra.entry(r).or_default();
         x.ai_off = true;
         x.force_sneak = newest.has(flag::SNEAKING);
+        // What it wears, for its own disguises (`fnv_game::coop_standing`).
+        let worn: Vec<FormId> = newest.worn().iter().map(|&w| FormId(w)).collect();
+        if rt.game.coop_standing.worn.get(&r) != Some(&worn) {
+            rt.game.coop_standing.worn.insert(r, worn);
+        }
+        // What it fights with, for the alarms its enemies raise (`Game::strength_now`).
+        match newest.weapon {
+            0 => rt.game.coop_weapons.remove(&r),
+            w => rt.game.coop_weapons.insert(r, FormId(w)),
+        };
     }
 }
 
@@ -3150,13 +3834,14 @@ fn npc_blocks(fighters: &Fighters, r: u32) -> u8 {
 }
 
 /// A guest's stand-in on the host: (enabled in this world, hit where it stands). Enabled
-/// while it is in this place (or its own cell is in this world) and in touch, down or not:
+/// while it is in this place (or its own cell is in this world), in touch, and not behind
+/// a loading screen, down or not:
 /// a downed player is dead here (`downed_body`), which keeps fights and searches off it, and
 /// its body must stay drawn on every screen until it is revived or respawns (#6095: a
 /// disabled stand-in's body was hidden while down and stayed hidden after a revive). Only
 /// hits leave a downed one alone.
-fn stand_in_presence(in_world: bool, lost: bool, down: bool) -> (bool, bool) {
-    let live = in_world && !lost;
+fn stand_in_presence(in_world: bool, lost: bool, down: bool, loading: bool) -> (bool, bool) {
+    let live = in_world && !lost && !loading;
     (live, live && !down)
 }
 
@@ -3165,34 +3850,73 @@ fn stand_in_presence(in_world: bool, lost: bool, down: bool) -> (bool, bool) {
 fn share_npcs(
     mut coop: ResMut<Coop>,
     actors: Query<(&RefVisual, &Transform, Option<&Locomotion>, Option<&WeaponHold>, Has<Dying>, &InheritedVisibility, Option<&crate::furniture::OnFurniture>, Option<&crate::outfits::Dressed>, Option<&crate::creature_stance::CreatureStance>), (With<crate::limbs::ActorRig>, Without<Puppet>)>,
-    fighters: Res<Fighters>,
+    (fighters, mut times): (Res<Fighters>, Option<ResMut<AttackTimes>>),
     mut attacks: MessageReader<PlayAttack>,
     (mut told, mut sent_at): (Local<usize>, Local<HashMap<u32, [f32; 3]>>),
-    (mut sim, actor_world, time): (Option<ResMut<nvf_play::sim::SimState>>, Option<Res<ActorWorld>>, Res<Time>),
+    (mut sim, actor_world, time, combat): (Option<ResMut<nvf_play::sim::SimState>>, Option<Res<ActorWorld>>, Res<Time>, Option<Res<nvf_play::combat::Combat>>),
     (residents, streamer, world, mut script): (Option<Res<Residents>>, Res<Streamer>, Option<Res<WorldData>>, Option<ResMut<nvf_play::script::ScriptState>>),
 ) {
     let coop = &mut *coop;
     let Some(link) = coop.link.as_ref().filter(|l| l.is_host()) else {
+        if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+            rt.game.party.undrawn.clear();
+        }
         attacks.clear();
+        coop.npc_begun.clear();
+        coop.npc_turns.clear();
+        if let Some(t) = times.as_mut().filter(|t| t.begun.is_some()) {
+            t.begun = None;
+        }
         return;
     };
-    for a in attacks.read().filter(|a| matches!(a.kind, Move::Attack)) {
-        let c = coop.npc_attacks.entry(a.actor).or_default();
-        *c = c.wrapping_add(1);
+    let mut turns = std::mem::take(&mut coop.npc_turns);
+    if let Some(t) = times.as_mut() {
+        turns.append(t.begun.get_or_insert_default());
     }
+    for a in std::mem::replace(&mut coop.npc_begun, attacks.read().copied().collect()) {
+        let turn = turns.iter().position(|(b, _)| *b == a).map(|i| turns.remove(i).1);
+        if let Some(act) = coop.npc_attacks.entry(a.actor).or_default().note(&a, turn) {
+            if traced(a.actor) {
+                info!("co-op trace: {:08X} began act {}: {:?}", a.actor, act.count, act.what);
+            }
+            coop.repl.npc_acts.push(act);
+        }
+    }
+    // Those of the attacks asked for this frame, if they have started already.
+    turns.retain(|(b, _)| coop.npc_begun.contains(b));
+    coop.npc_turns = turns;
     if coop.peers.is_empty() {
+        coop.repl.npc_acts.clear();
         coop.repl.host_npcs.clear();
+        coop.repl.host_vitals.clear();
+        if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+            rt.game.party.undrawn.clear();
+        }
         return;
     }
     // The other players' actors are drawn as puppets here (the puppet only says so once
     // it is first posed, `act`): a guest's own stand-in, sent as an NPC, stood frozen where
     // it was first drawn.
     let players: HashSet<u32> = coop.peers.values().filter_map(|p| p.actor).map(|r| r.0).collect();
-    // The residents simulated round a guest away from the host and not drawn (`areas`).
-    let undrawn = match (residents.as_deref(), world.as_deref()) {
-        (Some(res), Some(world)) => res.simulated_undrawn(world, &streamer),
+    // The residents the host's AI moves, drawn or not, worked out once for all below.
+    let began = std::time::Instant::now();
+    let mut simulated = match (residents.as_deref(), world.as_deref()) {
+        (Some(res), Some(world)) => res.simulated_poses(world, &streamer, |_, _, _| true),
         _ => Vec::new(),
     };
+    coop.areas.poses_secs += began.elapsed().as_secs_f64();
+    // Those round a guest away from the host and not drawn (`areas`), as
+    // `Residents::simulated_undrawn` has them.
+    let undrawn: Vec<_> = match world.as_deref() {
+        Some(world) if !streamer.coop_areas.is_empty() => simulated.iter().filter(|u| !crate::residents::in_cells(world, &streamer, u.2, u.3)).copied().collect(),
+        _ => Vec::new(),
+    };
+    if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+        rt.game.party.undrawn = undrawn.iter().map(|&(r, _, space, feet, ..)| {
+            let (fnv_nav::Space::Interior(c) | fnv_nav::Space::World(c)) = space;
+            (FormId(r), (FormId(c), feet))
+        }).collect();
+    }
     // Hostile to the players in this game: fighting one or ready to attack one, as this
     // game's compass judges it for its own player. A guest's game runs none of the
     // host's scripts (StartCombat, SetEnemy, a faction's turn) and has no fights of its
@@ -3203,14 +3927,31 @@ fn share_npcs(
     // the combat AI's pose has none for it, so a guest drew its shots as punches with no
     // gun in its hands [observed: buckallobill, in game, FNV 1.4.0.525].
     let mut using: HashMap<u32, FormId> = HashMap::new();
+    // The hurt ones (reference, Health now, its full value, whom it fights): the guests'
+    // enemy health bars read it (`Value::Health`).
+    // Read a few times a second, not every frame; between, the last reading stands.
+    let mut hurt: Vec<(u32, f32, f32, Option<u32>)> = Vec::new();
+    let read_health = time.elapsed_secs() - coop.repl.vitals_at >= HEALTH_EVERY;
+    // Hurt at the last reading: a one that dies since still goes with Health 0.
+    let was_hurt: HashSet<u32> = coop.repl.host_vitals.keys().copied().collect();
+    // Sent below where they are not drawn: the players' own bodies are not.
+    simulated.retain(|u| u.0 != FormId::PLAYER_REF.0 && !is_puppet(u.0) && !players.contains(&u.0));
     if let (Some(rt), Some(sim)) = (script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim.as_deref_mut()) {
-        let refs: Vec<u32> = actors.iter().map(|(v, ..)| v.0).filter(|r| !is_puppet(*r) && !players.contains(r)).chain(undrawn.iter().map(|u| u.0)).collect();
+        let refs: Vec<u32> = actors.iter().map(|(v, ..)| v.0).filter(|r| !is_puppet(*r) && !players.contains(r)).chain(simulated.iter().map(|u| u.0)).collect();
         let others: Vec<FormId> = players.iter().map(|&p| FormId(p)).collect();
         nvf_play::script::with_world(rt, sim, |rt| {
             let g = &mut rt.game;
             for r in refs {
                 let id = FormId(r);
                 if g.is_dead(id) {
+                    // A killed actor keeps Health 0 on the guests, not its full value.
+                    if read_health {
+                        let full = g.max_health(id);
+                        let cur = fnv_game::functions::actor_health(g, id).unwrap_or(full);
+                        if let Some(now) = replication::vitals_reading(true, was_hurt.contains(&r), cur as f32, full as f32) {
+                            hurt.push((r, now, full as f32, None));
+                        }
+                    }
                     continue;
                 }
                 let fighting = g.awareness.get(id).and_then(|a| a.combat_target()).is_some_and(|(t, _)| t == FormId::PLAYER_REF || others.contains(&t));
@@ -3220,14 +3961,39 @@ fn share_npcs(
                 if let Some(w) = g.active_weapon_use(id).and_then(|u| u.weapon) {
                     using.insert(r, w);
                 }
+                if read_health {
+                    let full = g.max_health(id);
+                    let cur = fnv_game::functions::actor_health(g, id).unwrap_or(full);
+                    if let Some(now) = replication::vitals_reading(false, false, cur as f32, full as f32) {
+                        hurt.push((r, now, full as f32, g.awareness.get(id).and_then(|a| a.combat_target()).map(|(t, _)| t.0)));
+                    }
+                }
             }
         });
+    }
+    // The DT and DR each wears (Living Anatomy's line on a guest).
+    if read_health {
+        coop.repl.vitals_at = time.elapsed_secs();
+    }
+    let vitals: HashMap<u32, replication::Vitals> = hurt
+        .into_iter()
+        .map(|(r, cur, full, target)| {
+            let (dt, dr) = match (combat.as_deref(), sim.as_deref_mut()) {
+                (Some(c), Some(sim)) => nvf_play::combat::target_armor(c, script.as_deref_mut(), sim, FormId(r)),
+                _ => (0.0, 0.0),
+            };
+            (r, replication::Vitals { cur, full, dt, dr, target })
+        })
+        .collect();
+    if read_health {
+        coop.repl.host_vitals = vitals;
     }
     // What decides each one's look: its base, and the level and rolls its leveled picks
     // were drawn with ([`follow_looks`]).
     let rolls = actor_world.as_deref().and_then(|w| w.rolls.lock().ok().map(|r| r.clone())).unwrap_or_default();
     let mut npcs = Vec::new();
-    let mut wear: Vec<(u32, Vec<u32>)> = Vec::new();
+    let mut moving = HashSet::new();
+    let being_put_on = residents.as_deref().map(|res| res.being_put_on()).unwrap_or_default();
     // Knocked down and lying here: the guests' copies lie too.
     let knocked = |r: u32| script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.knockout(FormId(r)).is_some_and(|k| k.lying()));
     // A knocked-down body lies and gets up as a `Dying` too (`knockouts.rs`): only the
@@ -3249,6 +4015,16 @@ fn share_npcs(
         // pilot 2026-12-01].
         flags |= if hold.is_some_and(|h| h.drawn) || stance.is_some_and(|s| s.drawn) { npc_flag::DRAWN } else { 0 };
         flags |= if lo.is_some_and(|l| l.sneaking) { npc_flag::SNEAKING } else { 0 };
+        // Swimming or in the air, as its clips here have it (`swimming.rs`, `actor_jumps.rs`);
+        // a dead or knocked-down body plays neither.
+        let (swims, flies) = lo.filter(|_| !dying).map_or((false, false), |l| (l.swimming, l.in_air));
+        let limps = lo.is_some_and(|l| l.limping);
+        if swims || flies || limps || coop.npc_attacks.contains_key(&r) {
+            let acts = coop.npc_attacks.entry(r).or_default();
+            acts.moves(swims, flies);
+            acts.limps(limps);
+            moving.insert(r);
+        }
         flags |= if dying && !out_cold(r) { npc_flag::DEAD } else { 0 };
         flags |= if knocked(r) { npc_flag::KNOCKED } else { 0 };
         flags |= if pitch.is_some() { npc_flag::AIMING } else { 0 };
@@ -3258,7 +4034,7 @@ fn share_npcs(
         // stood up 3.4 s late and was put 187 units on where the host had walked it
         // meanwhile) [observed: buckallobill, in game, FNV 1.4.0.525].
         // Drawn but not seated yet while it is put on at once: sent as on.
-        let (furniture, seated) = sent_furniture(on.map(|f| (f.furniture(), f.seated(), f.leaving())), residents.as_deref().and_then(|res| res.being_put_on(r)));
+        let (furniture, seated) = sent_furniture(on.map(|f| (f.furniture(), f.seated(), f.leaving())), being_put_on.get(&r).copied());
         flags |= if seated { npc_flag::SEATED } else { 0 };
         // Drawn here further on than last frame than any run goes (a guest
         // put the Dead Horses 153-160 units on with no pause in these states).
@@ -3277,7 +4053,7 @@ fn share_npcs(
             flags,
             // Its fighting pose's weapon, else its weapon use's, else the one drawn on it.
             weapon: fighters.weapon(r).or_else(|| using.get(&r).copied()).or_else(|| dressed.and_then(|d| d.weapon).filter(|_| hold.is_some_and(|h| h.drawn))).map_or(0, |w| w.0),
-            attacks: coop.npc_attacks.get(&r).copied().unwrap_or(0),
+            attacks: coop.npc_attacks.get(&r).map_or(0, |n| n.attacks as u8),
             blocks: npc_blocks(&fighters, r),
             furniture,
             base: sim.as_deref().and_then(|s| s.base_of(r)).map_or(0, |b| b.0),
@@ -3297,15 +4073,12 @@ fn share_npcs(
                 .or_else(|| sim.as_deref().map(|s| space_of_ref(&s.world, FormId(r))))
                 .unwrap_or(0),
         });
-        // What it is drawn wearing and holding: each game rolls carried items from its
-        // own random numbers, so the guests dress their copies in this.
-        if let Some(d) = dressed {
-            wear.push((r, d.worn.iter().map(|i| i.0).chain(d.weapon.map(|w| w.0)).collect()));
-        }
     }
-    // The residents the host simulates in a guest's surroundings away from it and does
-    // not draw (`areas`): where its AI has them.
+    // Where the host's AI has residents without a visual pose, including in newly
+    // loaded cells before their bodies have spawned.
     {
+        let drawn: HashSet<u32> = npcs.iter().map(|n| n.reference).collect();
+        let undrawn = simulated.into_iter().filter(|u| !drawn.contains(&u.0));
         let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
         for (r, base, space, feet, heading, walking) in undrawn {
             let dead = game.is_some_and(|g| g.is_dead(FormId(r)));
@@ -3332,7 +4105,7 @@ fn share_npcs(
                 pitch: 0.0,
                 flags,
                 weapon: fighters.weapon(r).or(far.and_then(|f| f.weapon)).map_or(0, |w| w.0),
-                attacks: coop.npc_attacks.get(&r).copied().unwrap_or(0),
+                attacks: coop.npc_attacks.get(&r).map_or(0, |n| n.attacks as u8),
                 blocks: 0,
                 furniture: furniture.unwrap_or(0),
                 base: sim.as_deref().and_then(|s| s.base_of(r)).map_or(base, |b| b.0),
@@ -3378,7 +4151,7 @@ fn share_npcs(
                 pitch: 0.0,
                 flags: if dead { npc_flag::DEAD } else if furniture.is_some() { npc_flag::SEATED } else { 0 },
                 weapon: 0,
-                attacks: coop.npc_attacks.get(&r).copied().unwrap_or(0),
+                attacks: coop.npc_attacks.get(&r).map_or(0, |n| n.attacks as u8),
                 blocks: 0,
                 furniture: furniture.unwrap_or(0),
                 base: sim.as_deref().and_then(|s| s.base_of(r)).map_or(0, |b| b.0),
@@ -3398,14 +4171,23 @@ fn share_npcs(
     // The replication build dresses the guests' NPCs by the change log's Look (the
     // host's worn list, `replication`); two senders could disagree and the NPC would
     // flip between them, so this one stays quiet here.
-    drop(wear);
     link.set_wear(Vec::new());
     if npcs.len().abs_diff(*told) >= 5 || (*told == 0) != npcs.is_empty() {
         *told = npcs.len();
         info!("co-op: sending the guests {} NPCs", npcs.len());
     }
     // The replication build sends them on its compact stream (`replication`).
+    // One not drawn here any more is not known to swim or fly; its leg stays as it was.
+    let mut states = Vec::new();
+    for (&r, acts) in &mut coop.npc_attacks {
+        if !moving.contains(&r) {
+            acts.moves(false, false);
+        }
+        states.extend(acts.states(r));
+    }
+    coop.repl.npc_states = states;
     coop.repl.host_npcs = npcs;
+    coop.areas.share_secs += began.elapsed().as_secs_f64();
 }
 
 /// A guest's copies of the host's NPCs, made and drawn as the host's game made and draws
@@ -3449,7 +4231,7 @@ fn follow_looks(
     for s in newest {
         let r = FormId(s.reference);
         let key = (s.level, s.all_levels, s.rolls);
-        if s.base == 0 || coop.looks_taken.get(&r.0) == Some(&key) {
+        if s.base == 0 || fnv_extender::nvse_data::is_clone_alias(FormId(s.base)) || coop.looks_taken.get(&r.0) == Some(&key) {
             continue;
         }
         let name = rt.game.data.name(FormId(s.base));
@@ -3568,7 +4350,7 @@ fn follow_npcs(
     actor_world: Option<Res<ActorWorld>>,
     (mut attacks, mut hits, mut fired, combat, mut changed): (MessageWriter<PlayAttack>, MessageWriter<ActorHit>, MessageWriter<nvf_play::combat::ShotFired>, Option<Res<nvf_play::combat::Combat>>, MessageWriter<nvf_play::RefChanged>),
     main_menu: Option<Res<nvf_play::main_menu::MainMenu>>,
-    mut told: Local<usize>,
+    (mut told, mut drift_traced_at): (Local<usize>, Local<HashMap<u32, f32>>),
     (sfx, listener, mut sounds, mut sim, loc, second): (Option<Res<Sfx>>, Option<Res<Player>>, MessageWriter<PlaySound>, Option<ResMut<nvf_play::sim::SimState>>, Option<Res<Location>>, Option<Res<SecondListener>>),
     solo: Option<Res<nvf_play::save::SoloBase>>,
     mut streamed_since: Local<Option<f32>>,
@@ -3602,7 +4384,9 @@ fn follow_npcs(
                 g.coop_guest = false;
                 g.coop_disarms.clear();
                 g.world_logic_off = false;
+                g.coop_standing.host_reputation = None;
                 g.set_remote_speech(Vec::new(), |_| false);
+                g.coop_vitals.clear();
             }
             // What the host's world hid of this one's is back.
             if let Some(sim) = sim.as_deref_mut() {
@@ -3624,12 +4408,15 @@ fn follow_npcs(
                 }
             }
             coop.npcs.clear();
+            coop.npc_moves.clear();
+            coop.npc_limps.clear();
+            coop.reactions.clear();
             info!("co-op: this game runs its own NPCs again");
         }
         return;
     }
     let Some(g) = game else { return };
-    // Where the host's story put the NPCs it draws here, they are here too.
+    // Where the host's story put the NPCs around this guest, they are here too.
     let here = loc.as_deref().map(place_of);
     let settled = coop.host_place.filter(|(p, _)| Some(*p) == here).map(|(_, since)| since);
     // The host's disables come before its NPC samples (the Strip crowd the
@@ -3646,8 +4433,9 @@ fn follow_npcs(
             }
         }
     }
-    if let (Some(sim), Some(since)) = (sim.as_deref_mut(), settled) {
-        for r in place_like_host(&mut sim.world, g, &coop.npcs, &coop.host_disabled, since + HOST_SETTLE, now) {
+    if let Some(sim) = sim.as_deref_mut() {
+        let after = settled.map_or(f32::MIN, |since| since + HOST_SETTLE);
+        for r in place_like_host(&mut sim.world, g, &coop.npcs, &coop.host_disabled, after, now) {
             coop.hidden.remove(&r);
             coop.unheard.remove(&r.0);
         }
@@ -3782,14 +4570,28 @@ fn follow_npcs(
             // first states were blended from where they were placed at 1165-1399 units/s
             // otherwise [observed: buckallobill, in game, FNV 1.4.0.525].
             let top = residents.as_deref().and_then(|res| res.top_speed(r)).map_or(NPC_JUMP_SPEED, |run| (run * NPC_RUN_ROOM).min(NPC_JUMP_SPEED));
-            t.delay = eased_delay(t.delay, t.spacing(), dt);
+            t.delay = eased_npc_delay(t.delay, t.spacing(), dt, t.fighting(now));
             let pose = t.pose(now - t.delay, top);
             if let (true, Some((feet, _, moving))) = (traced(r), pose) {
                 info!("co-op trace: {r:08X} drawn at {now:.3} for {:.3} (top {top:.0}): ({:.0}, {:.0}, {:.0}) moving {moving}", now - t.delay, feet[0], feet[1], feet[2]);
+                if drift_traced_at.get(&r).is_none_or(|at| now - at >= 1.0) {
+                    let drawn = actors.iter().find(|(_, v, ..)| v.0 == r).map(|(_, _, _, _, _, _, t)| t.translation);
+                    if let (Some(drawn), Some((at, newest))) = (drawn, t.samples.back()) {
+                        let dist = (drawn.x - newest.feet[0]).hypot(drawn.y - newest.feet[1]);
+                        let age = now - at;
+                        drift_traced_at.insert(r, now);
+                        info!("co-op trace: {r:08X} drift {:.0} units from the host's newest pose ({:.2} s old)", dist, age);
+                    }
+                }
             }
-            pose.map(|(feet, heading, moving)| (r, RemotePose { feet, heading, moving, furniture, space }))
+            let in_air = coop.npc_moves.get_mut(&r).is_some_and(|m| {
+                m.drawn_at(now - t.delay);
+                m.in_air
+            });
+            pose.map(|(feet, heading, moving)| (r, RemotePose { feet, heading, moving, furniture, space, in_air }))
         })
         .collect();
+    coop.npc_moves.retain(|_, m| !m.walks() && !m.lost(now));
     if poses.len().abs_diff(*told) >= 5 || (*told == 0) != poses.is_empty() {
         *told = poses.len();
         let mut some: Vec<String> = poses.keys().take(8).map(|r| format!("{r:08X}")).collect();
@@ -3836,23 +4638,33 @@ fn follow_npcs(
             fighters.set_puppet(r, None);
             continue;
         }
-        let attacked = t.played.is_some_and(|a| a != s.attacks);
-        t.played = Some(s.attacks);
-        if attacked {
+        let weapon = (s.weapon != 0).then_some(FormId(s.weapon));
+        let melee = is_melee(actor_world.as_deref(), weapon);
+        // A reload keeps its aim up as an attack does: its clip plays only over one
+        // (`attack_anims::start`).
+        let did = t.acts.next(now, drawn, melee);
+        if did.is_some() {
             t.attacked_at = Some(now);
         }
-        let weapon = (s.weapon != 0).then_some(FormId(s.weapon));
         let sights = s.has(npc_flag::SIGHTS);
         let block_hit = block_pulse(&mut t.blocked, s.blocks, npc_block::COUNT);
         let blocking = drawn && s.blocks & npc_block::BLOCKING != 0;
-        let fighting = drawn && (s.has(npc_flag::AIMING) || blocking || attacked || t.attacked_at.is_some_and(|at| now - at < AIM_AFTER_ATTACK));
+        let fighting = drawn && (s.has(npc_flag::AIMING) || blocking || t.attacked_at.is_some_and(|at| now - at < AIM_AFTER_ATTACK));
         fighters.set_puppet(r, fighting.then_some(PuppetPose { pitch: s.pitch, weapon, sights, crouched: s.has(npc_flag::SNEAKING), blocking }));
         if fighting && block_hit {
             attacks.write(PlayAttack { actor: r, weapon, melee: true, sights: false, kind: Move::BlockHit, power: None, swing: None });
         }
-        if fighting && attacked {
-            let melee = is_melee(actor_world.as_deref(), weapon);
-            attacks.write(PlayAttack { actor: r, weapon, melee, sights: sights && !melee, kind: Move::Attack, power: None, swing: melee.then(SwingPick::default) });
+        if let Some(acts::Did::Reload(round)) = did {
+            if traced(r) {
+                info!("co-op trace: {r:08X} copy plays a reload{}", if round { "'s next round" } else { "" });
+            }
+            attacks.write(acts::copied_reload(r, weapon, round));
+        }
+        if let Some(acts::Did::Attack(told)) = did {
+            if traced(r) {
+                info!("co-op trace: {r:08X} copy plays {told:?}");
+            }
+            attacks.write(acts::copied_attack(r, weapon, melee, sights, told, true));
             // Its shot, heard as the host's NPC's is there (no shot is fired here).
             if let Some(snd) = weapon.filter(|_| !melee).and_then(|w| shot_sound(sfx.as_deref(), listener.as_deref(), second.as_deref(), w, s.feet)) {
                 sounds.write(snd);
@@ -3868,14 +4680,7 @@ fn follow_npcs(
         }
     }
     // Deaths: dead here too; a body drawn now falls as the host's did (`deaths`).
-    for (&r, t) in &coop.npcs {
-        let Some(&(_, s)) = t.samples.back() else { continue };
-        if !s.has(npc_flag::DEAD) || g.is_dead(FormId(r)) {
-            continue;
-        }
-        // Dead here too, with its body's death item (an animal's parts and hides): without
-        // it the body lay empty for the guest.
-        g.die_as_in_host_game(FormId(r));
+    for r in follow_deaths(g, sim.as_deref_mut().map(|s| &mut s.world), &coop.npcs) {
         if bodies.contains(&r) {
             hits.write(ActorHit { form_id: r, died: true, knocked_out: false, location: -1, crippled: false, part_crippled: false, torso_crippled: false, by: None, share: 1.0, guard_broken: false, weapon: None });
         }
@@ -3889,6 +4694,37 @@ fn follow_npcs(
             info!("co-op: {} is up in the host's world: gets up here too", g.data.name(id));
         }
     }
+}
+
+/// Run `f` with `g.world` swapped for the real `world`, then swap it back: outside
+/// `nvf_play::script::with_world`, `rt.game.world` holds a stand-in, not `SimState::world`.
+fn in_world<'a, R>(g: &mut fnv_game::Game<'a>, world: &mut fnv_sim::World<'a>, f: impl FnOnce(&mut fnv_game::Game<'a>) -> R) -> R {
+    std::mem::swap(&mut g.world, world);
+    let r = f(g);
+    std::mem::swap(&mut g.world, world);
+    r
+}
+
+/// A guest's deaths of the host's NPCs (`npcs`) follow the host's: each one dead in the
+/// host's newest state and not yet dead here dies here too, with its death item rolled
+/// into the real `world` (when given) instead of `g`'s stand-in. Returns those that died.
+fn follow_deaths<'a>(g: &mut fnv_game::Game<'a>, mut world: Option<&mut fnv_sim::World<'a>>, npcs: &HashMap<u32, NpcTrack>) -> Vec<u32> {
+    let mut died = Vec::new();
+    for (&r, t) in npcs {
+        let Some(&(_, s)) = t.samples.back() else { continue };
+        if !s.has(npc_flag::DEAD) || g.is_dead(FormId(r)) {
+            continue;
+        }
+        // Dead here too, with its body's death item (an animal's parts and hides): without
+        // it the body lay empty for the guest.
+        if let Some(world) = world.as_deref_mut() {
+            in_world(g, world, |g| g.die_as_in_host_game(FormId(r)));
+        } else {
+            g.die_as_in_host_game(FormId(r));
+        }
+        died.push(r);
+    }
+    died
 }
 
 /// A guest's knock-downs of the host's NPCs (`npcs`) follow the host's: one the host's
@@ -4277,7 +5113,7 @@ fn feet_placed(feet: [f32; 3]) -> bool {
 /// there are forgotten only after [`NPC_FORGET`]). Actors the host's scripts made (`FF`
 /// references) are this game's own numbers here: left alone. One dead in this game but
 /// alive in the host's stands up again (`Game::resurrect`). Returns those it enabled.
-fn place_like_host(world: &mut fnv_sim::World, g: &mut fnv_game::Game, npcs: &HashMap<u32, NpcTrack>, host_disabled: &HashSet<u32>, after: f32, now: f32) -> Vec<FormId> {
+fn place_like_host<'a>(world: &mut fnv_sim::World<'a>, g: &mut fnv_game::Game<'a>, npcs: &HashMap<u32, NpcTrack>, host_disabled: &HashSet<u32>, after: f32, now: f32) -> Vec<FormId> {
     let mut enabled = Vec::new();
     let Some(cell) = world.peek(FormId::PLAYER_REF).and_then(|s| s.cell) else { return enabled };
     let player_space = world.placed.world_of(cell);
@@ -4302,7 +5138,7 @@ fn place_like_host(world: &mut fnv_sim::World, g: &mut fnv_game::Game, npcs: &Ha
                 s.space,
                 was.map_or_else(|| "no state".to_string(), |p| format!("at ({:.0}, {:.0}, {:.0})", p[0], p[1], p[2]))
             );
-            g.coop_revive(id);
+            in_world(g, world, |g| g.coop_revive(id));
             // It stands up where the host has it: its place here may be the corpse's own,
             // or none at all (NPCs dead in the guest's save were revived standing at
             // (0, 0, 0)) [observed: buckallobill, in game, FNV 1.4.0.525]. In this player's space only;
@@ -4485,21 +5321,29 @@ fn lines_out(speech: &[fnv_game::game::Speech], player: impl Fn(FormId) -> Optio
         .collect()
 }
 
+/// How long after the host's last update (seconds) a line whose time has run out here goes
+/// on being said while the host has not taken it off its list: two updates
+/// ([`net::LINES_EVERY`]) and a little, for a lost one [design].
+const LINE_LINGER: f32 = 0.6;
+
 /// The host's lines as a guest says them, `ago` seconds after they came: each with the
-/// time it has left (those over are gone), this player (`me`) for its own id, the
-/// others' puppets for theirs.
+/// time it has left, this player (`me`) for its own id, the others' puppets for theirs.
+/// One whose time is up stays, with none left, as long as the host goes on listing it
+/// ([`LINE_LINGER`]): the host ends it. A line the host holds at its end (Click to Continue
+/// Dialogue, a menu over it) comes with next to no time left in every update; dropped as it
+/// ran out, it was said again for one frame at each, four times a second (#9599).
 fn lines_in(lines: &[net::LineView], ago: f32, me: Option<u8>) -> Vec<fnv_game::game::Speech> {
     use net::LineView as L;
     let map = |r: u32| if me.is_some_and(|m| r == L::guest(m)) { FormId::PLAYER_REF } else { FormId(r) };
     lines
         .iter()
-        .filter(|l| l.remaining - ago > 0.0)
+        .filter(|l| l.remaining - ago > 0.0 || ago < LINE_LINGER)
         .map(|l| fnv_game::game::Speech {
             speaker: map(l.speaker),
             target: (l.target != 0).then(|| map(l.target)),
             topic: FormId(l.topic),
             info: FormId(l.info),
-            remaining: (l.remaining - ago) as f64,
+            remaining: (l.remaining - ago).max(0.0) as f64,
             say_to: l.has(L::SAY_TO),
             greeting: l.has(L::GREETING),
             farewell: false,
@@ -4611,7 +5455,7 @@ fn peer_lights(
     let mut refs = std::collections::HashSet::new();
     for (&id, p) in &coop.peers {
         let (Some((place, feet, yaw, _)), Some(&(_, s))) = (p.pose(now - DELAY), p.samples.back()) else { continue };
-        if Some(place) != here || p.lost || !s.has(flag::LIGHT) || s.has(flag::DOWN) {
+        if Some(place) != here || p.lost || s.loading() || !s.has(flag::LIGHT) || s.has(flag::DOWN) {
             continue;
         }
         let eye = [feet[0], feet[1], feet[2] + if s.has(flag::SNEAKING) { nvf_play::player::EYE_HEIGHT * 0.7 } else { nvf_play::player::EYE_HEIGHT }];
@@ -4647,10 +5491,10 @@ fn peer_lights(
     }
 }
 
-/// The other players swimming in their own games: their bodies here swim too
-/// (`swimming.rs`).
+/// The other players swimming in their own games, and on a guest the host's NPCs swimming in
+/// the host's: their bodies here swim too (`swimming.rs`).
 fn swimmers(coop: Res<Coop>, mut swim: ResMut<crate::swimming::Swimmers>, mut was: Local<HashMap<u8, bool>>) {
-    let mut now = std::collections::HashSet::new();
+    let mut now: HashSet<u32> = coop.npc_moves.iter().filter(|(r, m)| m.swimming && coop.npcs.contains_key(r)).map(|(&r, _)| r).collect();
     for (&id, p) in coop.peers.iter() {
         let swims = !p.lost && p.samples.back().is_some_and(|(_, s)| s.more & nvf_coop::net::more_flag::SWIMMING != 0);
         if swims {
@@ -4681,6 +5525,7 @@ fn downed(
     mut cam: Option<ResMut<crate::death_cam::DeathCam>>,
     main_menu: Option<Res<nvf_play::main_menu::MainMenu>>,
     (target, mut screen, kit, mut downed_players): (Res<nvf_play::activate::Target>, ResMut<nvf_play::coop_downed::DownedScreen>, Option<Res<nvf_play::coop_mates::ReviveKit>>, Option<ResMut<nvf_play::coop_downed::DownedPlayers>>),
+    lobby: Option<Res<nvf_play::lobby_settings::LobbySettings>>,
 ) {
     let coop = &mut *coop;
     let in_coop = coop.link.is_some();
@@ -4717,7 +5562,9 @@ fn downed(
     }
     let now = time.elapsed_secs();
     let no_kit = nvf_play::coop_mates::ReviveKit(None);
-    downed_body(coop, &mut rt.game, sim, &player, &loc, &input, (&target, kit.as_deref().unwrap_or(&no_kit)), &mut corner, &mut travel, &mut hits, &mut shown, now);
+    // The host's lobby row counts for every player (a guest reads the host's value).
+    let wait = lobby.as_deref().map_or(RESPAWN_AFTER, |l| l.number("respawn-wait") as f32);
+    downed_body(coop, &mut rt.game, sim, &player, &loc, &input, (&target, kit.as_deref().unwrap_or(&no_kit)), &mut corner, &mut travel, &mut hits, &mut shown, (now, wait));
     if screen.0 != shown {
         screen.0 = shown;
     }
@@ -4735,6 +5582,13 @@ fn downed(
     }
 }
 
+/// Whether the Activate press respawns a downed player now: not on the frame they went down
+/// (the downed screen has not been up yet, so the press was for something else, and with a
+/// respawn wait of 0 it would take the respawn at once) [design].
+fn respawn_taken(just_downed: bool, pressed: bool) -> bool {
+    pressed && !just_downed
+}
+
 /// [`downed`]'s work once the game runs in a session.
 #[allow(clippy::too_many_arguments)]
 fn downed_body(
@@ -4749,7 +5603,7 @@ fn downed_body(
     travel: &mut MessageWriter<TravelRequest>,
     hits: &mut MessageWriter<ActorHit>,
     shown: &mut Option<nvf_play::coop_downed::Downed>,
-    now: f32,
+    (now, wait): (f32, f32),
 ) {
     let here = place_of(loc);
     let mut say = |n: String| {
@@ -4811,13 +5665,13 @@ fn downed_body(
         g.extra.entry(FormId(r)).or_default().dead = down;
         if down {
             hits.write(ActorHit { form_id: r, died: true, knocked_out: false, location: -1, crippled: false, part_crippled: false, torso_crippled: false, by: None, share: 1.0, guard_broken: false, weapon: None });
-            say(trf("{name} is down: go to them and revive them", &[("name", &label(id, &p.name))]));
+            say(trf("{name} is down: go to them and revive them", &[("name", &p.shown_name(id))]));
         } else {
             // Revived: its body gets up from where it lies ([`revive`]); a body this game
             // cannot raise is drawn anew standing there.
             p.rising = Some(revive::Rising::Start { since: now });
             p.body = None;
-            say(trf("{name} is back up", &[("name", &label(id, &p.name))]));
+            say(trf("{name} is back up", &[("name", &p.shown_name(id))]));
         }
     }
     let pressed = input.just_pressed(nvf_play::bindings::Control::Activate);
@@ -4831,12 +5685,16 @@ fn downed_body(
             coop.alone_down = alone;
             info!("co-op: down {}", if alone { "with no other player near enough to revive" } else { "with another player near enough to revive" });
         }
+        // The frame this player went down: an Activate pressed on it (looting, a door, a
+        // revive) was meant for something else, so it cannot take the respawn when the
+        // wait is 0 ([`respawn_taken`]).
+        let just_downed = coop.downed_at.is_none();
         let since = *coop.downed_at.get_or_insert_with(|| {
-            info!("co-op: you are down: another player can revive you with a Stimpak; in {RESPAWN_AFTER:.0} seconds you can respawn");
+            info!("co-op: you are down: another player can revive you with a Stimpak; in {wait:.0} seconds you can respawn");
             now
         });
-        if now - since < RESPAWN_AFTER {
-            *shown = Some(nvf_play::coop_downed::Downed::Waiting { seconds: (RESPAWN_AFTER - (now - since)).ceil().max(1.0) as u32 });
+        if now - since < wait {
+            *shown = Some(nvf_play::coop_downed::Downed::Waiting { seconds: (wait - (now - since)).ceil().max(1.0) as u32 });
             return;
         }
         // Beside the nearest player up, else anyone (the host first).
@@ -4846,13 +5704,13 @@ fn downed_body(
             .iter()
             .filter_map(|(&id, p)| p.samples.back().map(|&(_, q)| (id, p, q)))
             .min_by(|a, b| (a.2.has(flag::DOWN) || a.1.lost, dist(&a.2), a.0).partial_cmp(&(b.2.has(flag::DOWN) || b.1.lost, dist(&b.2), b.0)).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(id, p, q)| (label(id, &p.name), q));
+            .map(|(id, p, q)| (p.shown_name(id), q));
         if !coop.told_respawn {
             coop.told_respawn = true;
             info!("co-op: you can respawn{}", target.as_ref().map_or(String::new(), |(n, _)| format!(" by {n}")));
         }
         *shown = Some(nvf_play::coop_downed::Downed::Ready { by: target.as_ref().map(|(n, _)| n.clone()) });
-        if pressed {
+        if respawn_taken(just_downed, pressed) {
             g.resurrect(FormId::PLAYER_REF, false);
             if let Some((name, q)) = target {
                 let (world, interior) = match q.place {
@@ -4876,7 +5734,7 @@ fn downed_body(
     // A downed player aimed at where the body lies: the crosshair's "Revive" rollover
     // (`nvf_play::coop_mates`); Activate revives them with a Stimpak.
     let aimed = target.0.as_ref().filter(|t| matches!(t.action, nvf_play::activate::outcome::Action::Revive { .. })).map(|t| t.form_id);
-    let near = aimed.and_then(|r| coop.peers.iter().find(|(&id, p)| p.down && !p.lost && p.reference(id) == r)).map(|(&id, p)| (id, label(id, &p.name)));
+    let near = aimed.and_then(|r| coop.peers.iter().find(|(&id, p)| p.down && !p.lost && p.reference(id) == r)).map(|(&id, p)| (id, p.shown_name(id)));
     let Some((id, name)) = near else {
         coop.revive_offer = None;
         return;
@@ -4940,6 +5798,12 @@ fn shot_ray(feet: [f32; 3], heading: f32, pitch: f32) -> ([f32; 3], [f32; 3]) {
     ([feet[0], feet[1], feet[2] + 100.0], [sy * cp, cy * cp, sp])
 }
 
+fn puppet_fights(drawn: bool, aiming: bool, blocking: bool, attacked: bool, since_attack: Option<f32>, since_reload: Option<f32>) -> bool {
+    drawn && (aiming || blocking || attacked
+        || since_attack.is_some_and(|dt| dt < AIM_AFTER_ATTACK)
+        || since_reload.is_some_and(|dt| dt < RELOAD_HOLD))
+}
+
 /// Make a drawn puppet do what its player's newest state says (module notes). A new
 /// attack with a gun gives the gun, for the shot to be heard.
 #[allow(clippy::too_many_arguments)]
@@ -4978,42 +5842,32 @@ fn act(
     if let Ok((_, Some(mut lo))) = actors.get_mut(e) {
         lo.set_sneaking(sneaking);
     }
-    // New attacks and reloads: one each for whatever the counters went up by.
-    let (attacked, reloaded) = match p.played {
-        Some((a, r)) => (s.attacks != a, s.reloads != r),
-        None => (false, false),
-    };
-    p.played = Some((s.attacks, s.reloads));
-    if attacked {
-        p.attacked_at = Some(now);
-    }
+    let melee = is_melee(world, weapon);
+    let gun = weapon.filter(|_| drawn && !melee);
+    let (attacked, reloaded) = p.new_actions(s.attacks, s.reloads, gun, now);
     // Its block took a blow since the last state (none played for those before the first).
     let block_hit = block_pulse(&mut p.blocked, s.blocks, u8::MAX);
     let blocking = drawn && s.more & net::more_flag::BLOCKING != 0;
-    let fighting = drawn && (s.has(flag::AIMING) || blocking || attacked || p.attacked_at.is_some_and(|t| now - t < AIM_AFTER_ATTACK));
+    let fighting = puppet_fights(
+        drawn, s.has(flag::AIMING), blocking, attacked,
+        p.attacked_at.map(|t| now - t), p.reload_hold.map(|(_, t)| now - t),
+    );
     let sights = s.has(flag::SIGHTS);
     // The attack clips play only on an actor with an aim (attack_anims::start).
     fighters.set_puppet(reference, fighting.then_some(PuppetPose { pitch: s.pitch, weapon, sights, crouched: sneaking, blocking }));
     if !fighting {
         return None;
     }
-    let melee = is_melee(world, weapon);
     if block_hit && blocking {
         attacks.write(PlayAttack { actor: reference, weapon, melee: true, sights: false, kind: Move::BlockHit, power: None, swing: None });
     }
     if attacked {
-        let power = match s.attack_kind {
-            attack::POWER => Some(Power::Normal),
-            attack::POWER_FORWARD => Some(Power::Forward),
-            attack::POWER_BACK => Some(Power::Back),
-            attack::POWER_LEFT => Some(Power::Left),
-            attack::POWER_RIGHT => Some(Power::Right),
-            _ => None,
-        };
-        let swing = (melee && power.is_none()).then(SwingPick::default);
-        attacks.write(PlayAttack { actor: reference, weapon, melee, sights: sights && !melee, kind: Move::Attack, power: power.filter(|_| melee), swing });
+        // Which swing it was, when it told ([`acts`]); else the first of the weapon's own.
+        let told = p.told.filter(|(n, k)| *n == s.attacks && k.kind == s.attack_kind).map(|(_, k)| k);
+        attacks.write(acts::copied_attack(reference, weapon, melee, sights, told.or(Some(nvf_coop::acts::Attack { kind: s.attack_kind, ..Default::default() })), false));
     }
-    if reloaded && !melee {
+    if reloaded {
+        info!("co-op: stand-in {reference:08X} plays a reload (aiming {})", s.has(flag::AIMING));
         attacks.write(PlayAttack { actor: reference, weapon, melee: false, sights: false, kind: Move::Reload, power: None, swing: None });
     }
     weapon.filter(|_| attacked && !melee)
@@ -5038,6 +5892,129 @@ fn state_line(id: u8, s: &PlayerState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restarted_guests_stand_in_uses_only_the_new_run() {
+        let mut coop = Coop::new("Host".into());
+        let place = Place::Interior(1);
+        let gun = Some(FormId(1));
+        let p = coop.peers.entry(1).or_default();
+        p.samples.push_back((1.0, PlayerState::at(place, [10.0, 0.0, 0.0], 0.0)));
+        p.new_actions(4, 3, gun, 0.0);
+        assert_eq!(p.new_actions(5, 4, gun, 1.0), (true, true));
+        p.blocked = Some(3);
+        p.told = Some((1, Default::default()));
+
+        coop.restart_peer(1, &mut Fighters::default());
+        let p = coop.peers.get_mut(&1).unwrap();
+        assert!(p.purge);
+        assert!(p.drawn_at(1.5).is_none());
+        assert!(p.attacked_at.is_none() && p.reload_hold.is_none());
+        assert!(p.told.is_none(), "the old run's swing is not the new run's of the same count");
+
+        let after = PlayerState::at(place, [90.0, 0.0, 0.0], 0.0);
+        p.samples.push_back((2.0, after));
+        assert_eq!(p.drawn_at(1.5), Some((place, after.feet, after.yaw)));
+        assert_eq!(p.new_actions(0, 0, gun, 2.0), (false, false));
+        assert!(!block_pulse(&mut p.blocked, 0, u8::MAX));
+        assert_eq!(p.new_actions(1, 0, gun, 2.1), (true, false));
+        assert_eq!(p.new_actions(1, 1, gun, 2.2), (false, true));
+        assert_eq!(p.new_actions(1, 1, gun, 2.3), (false, false));
+        assert!(block_pulse(&mut p.blocked, 1, u8::MAX));
+    }
+
+    #[test]
+    fn hip_reload_holds_the_pose_only_for_the_clip() {
+        let mut p = Peer::default();
+        let gun = Some(FormId(1));
+        assert_eq!(p.new_actions(2, 4, gun, 0.0), (false, false));
+        assert_eq!(p.reload_hold, None);
+        assert_eq!(p.new_actions(2, 5, gun, 1.0), (false, true));
+        assert_eq!(p.new_actions(2, 5, gun, 2.0), (false, false));
+        let raised = |now: f32| puppet_fights(true, false, false, false, None, p.reload_hold.map(|(_, t)| now - t));
+        assert!(raised(1.0));
+        assert!(raised(1.0 + RELOAD_HOLD - 0.01));
+        assert!(!raised(1.0 + RELOAD_HOLD));
+    }
+
+    #[test]
+    fn melee_reload_does_not_hold_the_pose() {
+        let mut p = Peer::default();
+        p.new_actions(0, 0, None, 0.0);
+        assert_eq!(p.new_actions(0, 1, None, 1.0), (false, false));
+        assert_eq!(p.reload_hold, None);
+        assert_eq!(p.new_actions(0, 1, Some(FormId(1)), 2.0), (false, false));
+    }
+
+    #[test]
+    fn a_reload_hold_ends_on_weapon_change_or_a_visibility_gap() {
+        let mut p = Peer::default();
+        let gun = Some(FormId(1));
+        p.new_actions(0, 0, gun, 0.0);
+        assert_eq!(p.new_actions(0, 1, gun, 0.5), (false, true));
+        assert_eq!(p.new_actions(0, 1, Some(FormId(2)), 1.0), (false, false));
+        assert_eq!(p.reload_hold, None);
+        assert_eq!(p.new_actions(0, 2, gun, 1.5), (false, true));
+        assert_eq!(p.new_actions(0, 3, None, 2.0), (false, false));
+        assert_eq!(p.reload_hold, None);
+        assert_eq!(p.new_actions(0, 3, gun, 2.5), (false, false));
+        p.undraw();
+        assert_eq!(p.new_actions(0, 4, gun, 3.0), (false, false));
+        assert_eq!(p.new_actions(0, 5, gun, 3.5), (false, true));
+    }
+
+    #[test]
+    fn puppet_fights_only_when_drawn() {
+        assert!(!puppet_fights(false, true, true, true, Some(0.0), Some(0.0)));
+        assert!(puppet_fights(true, true, false, false, None, None));
+        assert!(puppet_fights(true, false, true, false, None, None));
+        assert!(puppet_fights(true, false, false, true, None, None));
+        assert!(puppet_fights(true, false, false, false, Some(0.0), None));
+        assert!(!puppet_fights(true, false, false, false, Some(AIM_AFTER_ATTACK), None));
+    }
+
+    /// An empty Username joins as "Courier" (#7301): messages about a player name its character.
+    #[test]
+    fn messages_tell_players_without_a_username_apart() {
+        let peer = |character: Option<&str>| Peer { name: "Courier".into(), character: character.map(Into::into), ..Default::default() };
+        assert_eq!(peer(Some("Field Scout")).shown_name(1), "Field Scout");
+        assert_eq!(peer(Some("Ranger")).shown_name(2), "Ranger");
+        assert_eq!(peer(None).shown_name(1), "Courier", "no look yet: the join name");
+    }
+
+    /// A guest's run that a load started asks at its host's address first: welcomed there
+    /// it is back at once; an address that never answers sends it on to the join by code,
+    /// where the host is asked as for any guest.
+    #[test]
+    fn a_reloaded_guest_goes_back_by_address_and_falls_back_to_the_code() {
+        assert_eq!(going_back_step(false, 0.0), GoBack::Wait);
+        assert_eq!(going_back_step(false, GO_BACK_FOR - 0.1), GoBack::Wait);
+        assert_eq!(going_back_step(true, 0.4), GoBack::Back);
+        assert_eq!(going_back_step(false, GO_BACK_FOR), GoBack::ByCode, "no answer: by the code");
+        assert_eq!(going_back_step(true, GO_BACK_FOR + 1.0), GoBack::Back, "an answer, however late, is an answer");
+    }
+
+    /// The way back goes to the next run through its environment and is read once.
+    #[test]
+    fn the_way_back_to_the_host_is_handed_to_the_next_run_once() {
+        let r = nvf_coop::stack::Resume { host: "203.0.113.7:27015".parse().unwrap(), host_key: [0xAB; 32], v4: Some(50123), v6: None };
+        carry_resume(Some(r));
+        assert_eq!(carried_resume(), Some(r));
+        assert_eq!(carried_resume(), None, "taken out: a later run does not go there by itself");
+        carry_resume(Some(r));
+        carry_resume(None);
+        assert_eq!(carried_resume(), None, "a link with no way back clears an older one");
+    }
+
+    /// An Activate pressed on the frame a player goes down (with a respawn wait of 0) must
+    /// not respawn them before the downed screen has been up; a later press does.
+    #[test]
+    fn a_press_on_the_frame_a_player_goes_down_does_not_respawn_them() {
+        assert!(!respawn_taken(true, true));
+        assert!(!respawn_taken(true, false));
+        assert!(!respawn_taken(false, false));
+        assert!(respawn_taken(false, true));
+    }
 
     /// #6070: one body per other player. A rig of `reference`, as `actors::spawn_body`
     /// puts on a body's root.
@@ -5269,6 +6246,117 @@ mod tests {
         assert!(guest.control.is_none() && coop.control.is_none());
     }
 
+    /// The co-op systems run with a lobby, after one (what it left behind is cleaned up), and
+    /// for the perf readout's test aid; a single player game that never had one runs none.
+    #[test]
+    fn coop_systems_run_only_in_a_run_that_had_a_lobby() {
+        assert!(!runs_coop(false, false, false), "single player");
+        assert!(runs_coop(true, false, false), "a lobby open, joined or being joined");
+        assert!(runs_coop(true, true, false));
+        assert!(runs_coop(false, true, false), "after the lobby ended");
+        assert!(runs_coop(false, false, true), "the solo perf baseline");
+        // The run condition reads the same.
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.insert_resource(Coop::new("Solo".into()));
+        assert_eq!(app.world_mut().run_system_once(coop_runs).unwrap(), replication::solo_perf());
+        let session = net::Session::host_on(Box::new(NoTransport), Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap()));
+        app.world_mut().resource_mut::<Coop>().link = Some(Link::new(session).unwrap());
+        assert!(app.world_mut().run_system_once(coop_runs).unwrap(), "a link set by hand");
+    }
+
+    /// Opening a lobby turns the co-op systems on for the rest of the run, closing it
+    /// included; a join that fails before any link exists turns nothing on.
+    #[test]
+    fn a_lobby_turns_the_coop_systems_on_for_the_rest_of_the_run() {
+        let mut coop = Coop::new("Courier".into());
+        assert!(!coop.session_seen);
+        coop.host_local(None).expect("a loopback lobby");
+        assert!(coop.session_seen && coop.runs());
+        coop.stop_hosting();
+        assert!(coop.link.is_none() && coop.runs(), "closed: still on, to clean up after it");
+        let mut guest = Coop::new("Guest".into());
+        guest.start_joining("anything");
+        assert!(guest.link.is_none() && matches!(guest.joining, Joining::Failed(_)));
+        assert!(!guest.session_seen, "no link was ever made");
+    }
+
+    /// A guest whose host loads a save (#5908): told why it waits, not told the host was
+    /// lost as well, and once the host's new run welcomes it back, told so and sent beside
+    /// the host again; a later quiet spell is a host lost as ever.
+    #[test]
+    fn a_guest_waits_for_its_host_loading_a_save_and_goes_beside_it_again() {
+        let mut g = Coop::new("Guest".into());
+        g.peers.entry(0).or_default().name = "Courier".into();
+        g.host_place = Some((Place::Exterior(0x3C), 5.0));
+        let told = g.host_event(&Event::HostRestarting).expect("a note");
+        assert!(told.contains("Courier") && told.contains("loading a save"), "{told}");
+        assert!(g.host_lost && g.host_restarting && !g.ended);
+        assert_eq!(g.host_event(&Event::HostLost), None, "said once");
+        let back = g.host_event(&Event::HostBack).expect("a note");
+        assert!(back.contains("Reconnected to Courier"), "{back}");
+        assert!(!g.host_lost && !g.host_restarting && g.trip_again);
+        assert!(g.host_place.is_none() && g.host.is_none(), "the new run's place, not the old one's");
+        assert_eq!(g.host_event(&Event::HostLost).as_deref(), Some("Lost the host: reconnecting"));
+        assert_eq!(g.host_event(&Event::HostBack).as_deref(), Some("Reconnected to the host"));
+    }
+
+    /// A host whose new run never comes back after its load: the guest is told the lobby
+    /// ended, and why, and leaves as for a host that left (#5908).
+    #[test]
+    fn a_guest_whose_host_never_comes_back_from_its_load_is_told_the_lobby_ended() {
+        let mut g = Coop::new("Guest".into());
+        g.host_event(&Event::HostRestarting);
+        let why = g.host_event(&Event::HostGone).expect("a note");
+        assert!(why.contains("lobby ended") && why.contains("loading the save"), "{why}");
+        assert!(g.ended && !g.host_restarting);
+        let mut plain = Coop::new("Guest".into());
+        assert_eq!(plain.host_event(&Event::HostGone).as_deref(), Some("The host's game has ended"));
+    }
+
+    /// The host's side of a load (#5908): its link goes with the guests told it is loading a
+    /// save (no goodbye), the lobby is handed off, and the guest's session says so.
+    #[test]
+    fn a_host_loading_a_save_tells_its_guests_before_its_link_goes() {
+        let mut host = Coop::new("Courier".into());
+        let (port, secret) = host.host_local(None).expect("a lobby");
+        let mut guest = Coop::new("Guest".into());
+        guest.start_joining(&crate::split::join_text(port, secret));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while guest.link.as_ref().and_then(|l| l.id()).is_none() {
+            assert!(std::time::Instant::now() < deadline, "the guest was never welcomed");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        connect::let_go(&mut host);
+        assert!(host.link.is_none() && host.control.is_none() && host.handed_off);
+        let mut seen = Vec::new();
+        while !seen.contains(&Event::HostRestarting) {
+            assert!(std::time::Instant::now() < deadline, "never told: {seen:?}");
+            seen.extend(guest.link.as_ref().unwrap().events().into_iter().filter(|e| !matches!(e, Event::State { .. })));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!seen.contains(&Event::HostGone), "no goodbye: {seen:?}");
+        let note = guest.host_event(&Event::HostRestarting).expect("a note");
+        assert!(note.contains("The host is loading a save"), "{note}");
+    }
+
+    /// A lobby a load handed over whose new run cannot host it again: the host's lobby
+    /// screen says so, with the reason (#5908).
+    #[test]
+    fn a_lobby_not_hosted_again_after_a_load_says_so() {
+        let mut coop = Coop::new("Courier".into());
+        coop.note = Some("Cannot open UDP port 27015".into());
+        coop.not_hosted_again();
+        let note = coop.note.clone().unwrap_or_default();
+        assert!(note.contains("after loading the save") && note.contains("Cannot open UDP port 27015"), "{note}");
+        // A lobby that is hosted again keeps its note as it was.
+        let mut hosted = Coop::new("Courier".into());
+        hosted.host_local(None).expect("a lobby");
+        hosted.note = None;
+        hosted.not_hosted_again();
+        assert!(hosted.note.is_none());
+    }
+
     /// Split screen's lobby for this PC only asks for no online code and says so on the page
     /// (it used to show "(asking for a code...)" for ever); opened to the network it asks;
     /// a lobby on the network with no code yet asks as before. Closing it online again does
@@ -5370,6 +6458,79 @@ mod tests {
         assert!(reach.is_ok());
         assert!(coop.link.as_ref().is_some_and(Link::is_host), "{:?}", coop.note);
         assert!(!coop.online_pending && coop.reaching.is_some(), "LAN only: an address code");
+    }
+
+    /// A join from the main menu loads its save only once the host welcomed it.
+    #[test]
+    fn a_menu_join_loads_only_when_welcomed() {
+        assert_eq!(menu_join_step(true, &Joining::Finding), MenuJoin::Wait);
+        assert_eq!(menu_join_step(true, &Joining::Found), MenuJoin::Load);
+        assert_eq!(menu_join_step(true, &Joining::Idle), MenuJoin::Forget);
+        assert_eq!(menu_join_step(true, &Joining::Failed("x".into())), MenuJoin::Forget);
+        for j in [Joining::Idle, Joining::Finding, Joining::Found, Joining::Failed("x".into())] {
+            assert_eq!(menu_join_step(false, &j), MenuJoin::Wait);
+        }
+    }
+
+    #[test]
+    fn a_welcomed_menu_join_keeps_its_link_until_load_handoff() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut coop = Coop::new("Guest".into());
+        let code = "127.0.0.1:27015";
+        let at = code.parse().unwrap();
+        let sockets = nvf_coop::sockets::Sockets::guest(&[at]).unwrap();
+        let me = nvf_coop::noise::Identity::generate();
+        let token = nvf_coop::stack::token_of(&me.public());
+        let (stack, ctl) = nvf_coop::stack::Stack::guest(sockets, me, 0);
+        let admission = stack.admission();
+        coop.link = Some(Link::new(Session::join_on(Box::new(stack), Box::new(admission), &[at], 0, "Guest", token)).unwrap());
+        coop.control = Some(ctl);
+        coop.joined_code = Some(code.into());
+        coop.joining = Joining::Found;
+        let path = std::path::PathBuf::from("menu-save.fos");
+        coop.load_on_welcome = Some((path.clone(), code.into(), String::new()));
+        let mut app = App::new();
+        app.insert_resource(coop)
+            .init_resource::<Time<Real>>()
+            .init_resource::<LobbyState>()
+            .init_resource::<CoopSwitch>()
+            .add_message::<LobbyRequest>()
+            .add_message::<nvf_play::save::LoadRequest>();
+        app.world_mut().run_system_once(lobby).unwrap();
+
+        let coop = app.world().resource::<Coop>();
+        assert!(coop.link.is_some() && coop.control.is_some());
+        assert_eq!(coop.joining, Joining::Found);
+        let mut loads = app.world_mut().resource_mut::<Messages<nvf_play::save::LoadRequest>>();
+        assert_eq!(loads.drain().last().map(|r| r.path), Some(path));
+    }
+
+    /// Each way a join from the main menu fails: no save loads, and the Join screen says
+    /// what to fix.
+    #[test]
+    fn a_failed_menu_join_loads_nothing_and_says_why() {
+        let mut app = App::new();
+        app.add_plugins(CoopPlugin(Config { host: None, join: None, name: "Courier".into() }));
+        let mut coop = app.world_mut().resource_mut::<Coop>();
+        let pending = || Some((std::path::PathBuf::from("a.fos"), "code".to_string(), String::new()));
+        coop.load_on_welcome = pending();
+        coop.start_joining("anything");
+        assert_eq!(coop.joining, Joining::Failed("That is not a lobby code: check it with the host.".into()));
+        assert_eq!(menu_join_step(coop.load_on_welcome.is_some(), &coop.joining), MenuJoin::Forget);
+        for why in [
+            "The host runs a different load order: both games need the same plugins in the same order.",
+            "Wrong password for this lobby.",
+            "The host's lobby is full.",
+            "The host turned your request to join away.",
+            "No answer from the host: check the code, and that their lobby is open.",
+        ] {
+            coop.load_on_welcome = pending();
+            coop.joining = Joining::Finding;
+            connect::online_event(&mut coop, nvf_coop::online::OnlineEvent::Failed(why.into()), &mut Vec::new());
+            assert_eq!(coop.joining, Joining::Failed(why.into()));
+            assert_eq!(menu_join_step(coop.load_on_welcome.is_some(), &coop.joining), MenuJoin::Forget, "{why}");
+        }
     }
 
     /// #6312: a join a load restarted, refused by the host (another version) while the
@@ -5657,7 +6818,7 @@ mod tests {
     /// A refused hit is logged with who, what, how much and why.
     #[test]
     fn a_refused_hit_says_who_what_and_why() {
-        let hit = net::HitView { target: 0x00AB_C104, dealt: 12.5, weapon: 0x0E37, location: 1, critical: false, power: false, limb: None };
+        let hit = net::HitView { target: 0x00AB_C104, dealt: 12.5, weapon: 0x0E37, location: 1, critical: false, power: false, limb: None, flags: 0, ammo: 0, blast: 0, poison: 0, at: None };
         let line = refused_hit_line(1, &hit, "out of reach");
         for part in ["HIT REFUSED", "player 2", "00ABC104", "00000E37", "12.5", "out of reach", "not applied"] {
             assert!(line.contains(part), "{part} in {line}");
@@ -5668,7 +6829,7 @@ mod tests {
     #[test]
     fn refused_hits_are_counted_and_their_log_is_gated_per_reason() {
         let mut coop = Coop::new("Host".into());
-        let hit = net::HitView { target: 1, dealt: 1.0, weapon: 2, location: 1, critical: false, power: false, limb: None };
+        let hit = net::HitView { target: 1, dealt: 1.0, weapon: 2, location: 1, critical: false, power: false, limb: None, flags: 0, ammo: 0, blast: 0, poison: 0, at: None };
         for i in 0..5 {
             refused_hit(&mut coop, 1, &hit, "out of reach", i as f32 * 0.1);
         }
@@ -5838,6 +6999,68 @@ mod tests {
         assert!(lights(&mut app).is_empty(), "a player who left");
     }
 
+    /// A guest behind a loading screen (a fast travel) is out of the place it was last seen
+    /// in at once: no light there, not "here" for the maps and name tags, and its stand-in's
+    /// map head is refused as a trip's end; its next normal state brings it back.
+    #[test]
+    fn a_guest_behind_a_loading_screen_leaves_the_place_it_was_seen_in() {
+        let mut app = lights_app();
+        let here = Place::Exterior(0xA001);
+        let on = lit(net::LightLook::default());
+        let mate = |app: &App| mate_of(1, &app.world().resource::<Coop>().peers[&1], here).expect("a state");
+        set_peer(&mut app, Some(on));
+        app.update();
+        assert_eq!(lights(&mut app).len(), 1);
+        assert!(mate(&app).here && !mate(&app).loading);
+        // The same state, marked as loading: gone from here.
+        set_peer(&mut app, Some(PlayerState { more: net::more_flag::LOADING, ..on }));
+        app.update();
+        assert!(lights(&mut app).is_empty(), "its light is gone");
+        let m = mate(&app);
+        assert!(!m.here && m.loading, "not here, loading: {m:?}");
+        // Its first state after the load: back (here again, or wherever it landed).
+        set_peer(&mut app, Some(PlayerState::at(here, [5.0, 5.0, 0.0], 0.0)));
+        app.update();
+        assert!(mate(&app).here && !mate(&app).loading);
+        // In a fight, or with travel to it turned off: marked so the maps refuse a trip to it.
+        set_peer(&mut app, Some(PlayerState { more: net::more_flag::COMBAT | net::more_flag::NO_TRAVEL, ..on }));
+        let m = mate(&app);
+        assert!(m.combat && m.no_travel && m.here);
+        // An interior, a worldspace.
+        set_peer(&mut app, Some(PlayerState::at(Place::Interior(0x77), [0.0; 3], 0.0)));
+        let m = mate(&app);
+        assert_eq!((m.interior, m.world), (Some(0x77), 0));
+        set_peer(&mut app, Some(PlayerState::at(here, [0.0; 3], 0.0)));
+        assert_eq!((mate(&app).interior, mate(&app).world), (None, 0xA001));
+        // The flag is its own bit, clear of the ones in use.
+        assert!(PlayerState { more: net::more_flag::LOADING, ..on }.loading() && !on.loading());
+        assert_eq!(net::more_flag::LOADING & (net::more_flag::SWIMMING | net::more_flag::COMBAT | net::more_flag::NO_TRAVEL), 0);
+    }
+
+    /// A guest behind a loading screen is no guest for the host's checks, and one that stays
+    /// there past the cap is held as out of touch until a state without the mark comes.
+    #[test]
+    fn a_guest_stuck_behind_a_loading_screen_is_refused_then_held_as_lost() {
+        let mut app = lights_app();
+        let here = Place::Exterior(0xA001);
+        set_peer(&mut app, Some(PlayerState::at(here, [1.0, 2.0, 3.0], 0.0)));
+        assert!(guest_at(app.world().resource::<Coop>(), 1).is_some());
+        set_peer(&mut app, Some(PlayerState { more: net::more_flag::LOADING, ..PlayerState::at(here, [1.0, 2.0, 3.0], 0.0) }));
+        assert!(guest_at(app.world().resource::<Coop>(), 1).is_none(), "its world actions are refused");
+        let mut p = Peer::default();
+        note_loading(&mut p, true, 10.0);
+        note_loading(&mut p, true, 10.0 + LOADING_CAP);
+        assert!(!p.lost, "not yet past the cap");
+        note_loading(&mut p, true, 10.0 + LOADING_CAP + 1.0);
+        assert!(p.lost && p.loading_capped, "past the cap");
+        note_loading(&mut p, false, 200.0);
+        assert!(!p.lost && !p.loading_capped && p.loading_since.is_none(), "back with its first normal state");
+        // A loss the link reported stays.
+        p.lost = true;
+        note_loading(&mut p, false, 201.0);
+        assert!(p.lost);
+    }
+
     #[test]
     fn a_state_is_logged_with_its_place_and_rounded_feet() {
         let s = PlayerState::at(Place::Exterior(0x1234), [-68375.4, 4800.6, 8700.0], std::f32::consts::FRAC_PI_2);
@@ -5910,7 +7133,7 @@ mod tests {
         let no_refs: &'static fnv_sim::RefTable = Box::leak(Box::default());
         let no_forms: &'static fnv_sim::FormStore = Box::leak(Box::default());
         let data: &'static fnv_game::GameData = Box::leak(Box::new(fnv_game::GameData::build(empty.lo, empty.schema, functions, &json, no_refs)));
-        fnv_game::Game::new(data, fnv_sim::World::new(no_forms, no_refs, Default::default()), Default::default())
+        fnv_extender::new_game(data, fnv_sim::World::new(no_forms, no_refs, Default::default()), Default::default())
     }
 
     /// The host's ED-E (`NVDLC04EDEREF`, 0x04004D16) as the guest hears it.
@@ -5918,6 +7141,57 @@ mod tests {
 
     fn ede_state(feet: [f32; 3], flags: u8) -> net::NpcState {
         net::NpcState { reference: EDE, feet, heading: 0.0, pitch: 0.0, flags, weapon: 0, attacks: 0, blocks: 0, furniture: 0, base: 0, level: 0, all_levels: false, rolls: 0, hostile: false, space: 7 }
+    }
+
+    fn guest_step(track: &NpcTrack, t: f32) -> (RemotePose, f32) {
+        let (before, ..) = track.pose(t - 0.05, 400.0).unwrap();
+        let (feet, heading, moving) = track.pose(t, 400.0).unwrap();
+        let distance = (feet[0] - before[0]).hypot(feet[1] - before[1]);
+        (RemotePose { feet, heading, moving, furniture: None, space: 7, in_air: false }, distance)
+    }
+
+    #[test]
+    fn guest_npc_walks_into_a_stop_even_when_the_new_pose_says_idle() {
+        let mut track = NpcTrack::default();
+        track.heard(0.0, ede_state([0.0; 3], npc_flag::MOVING));
+        track.heard(0.1, ede_state([3.0, 0.0, 0.0], 0));
+        let (pose, distance) = guest_step(&track, 0.075);
+        assert!(!pose.moving);
+        assert!(pose.walks(distance, 0.05));
+        assert!(!pose.walks(0.0, 0.05));
+    }
+
+    #[test]
+    fn guest_npc_follows_again_after_leaving_view_without_walking_the_placement() {
+        let mut track = NpcTrack::default();
+        track.heard(0.0, ede_state([0.0; 3], npc_flag::MOVING));
+        track.samples.clear();
+        track.heard(5.0, ede_state([600.0, 0.0, 0.0], 0));
+        let (first, _) = guest_step(&track, 5.0);
+        assert!(!first.walks(600.0, 0.05));
+        track.heard(5.1, ede_state([606.0, 0.0, 0.0], 0));
+        let (next, distance) = guest_step(&track, 5.075);
+        assert!(next.walks(distance, 0.05));
+    }
+
+    #[test]
+    fn guest_npc_runs_on_through_a_long_frame() {
+        let pose = RemotePose { feet: [0.0; 3], heading: 0.0, moving: true, furniture: None, space: 7, in_air: false };
+        assert!(pose.walks(955.0 * 0.2, 0.2));
+        assert!(!pose.walks(600.0, 0.2));
+        assert!(!RemotePose { moving: false, ..pose }.walks(955.0 * 0.2, 0.2));
+    }
+
+    #[test]
+    fn guest_npc_small_corrections_stay_idle_even_with_the_moving_flag() {
+        for speed in [5.0, 10.0] {
+            let mut track = NpcTrack::default();
+            track.heard(0.0, ede_state([0.0; 3], npc_flag::MOVING));
+            track.heard(0.1, ede_state([speed * 0.1, 0.0, 0.0], npc_flag::MOVING));
+            let (pose, distance) = guest_step(&track, 0.075);
+            assert!(pose.moving);
+            assert!(!pose.walks(distance, 0.05));
+        }
     }
 
     fn lying(g: &fnv_game::Game, r: u32) -> bool {
@@ -6123,6 +7397,39 @@ mod tests {
         assert!(biggest < 24.0, "largest step {biggest:.0}");
     }
 
+    /// An NPC in a fight, its poses coming at the top rate, is drawn 0.1 s behind (not
+    /// 0.2 s or more), reached within a quarter second; one that is not stays at 0.2 s
+    /// (#6393). Its states spaced as they come at 20 Hz do not drift later than they came.
+    #[test]
+    fn a_fighting_npc_is_drawn_two_rounds_of_the_top_rate_behind() {
+        const { assert!((NPC_FIGHT_DELAY - 0.1).abs() < 1e-6) };
+        assert_eq!(eased_npc_delay(0.0, 0.05, 1.0 / 60.0, true), NPC_FIGHT_DELAY);
+        assert_eq!(eased_npc_delay(0.0, 0.05, 1.0 / 60.0, false), NPC_DELAY);
+        // From a quiet NPC's 0.2 s: a quarter of the way in 1/16 s, all of it in a quarter second.
+        let step = eased_npc_delay(NPC_DELAY, 0.05, NPC_FIGHT_EASE / 4.0, true);
+        assert!(step < NPC_DELAY && step > NPC_FIGHT_DELAY, "{step}");
+        assert!((eased_npc_delay(NPC_DELAY, 0.05, NPC_FIGHT_EASE, true) - NPC_FIGHT_DELAY).abs() < 1e-6);
+        // A fight whose states come slower still follows them (never in front of the newest).
+        assert!((eased_npc_delay(0.0, 0.2, 1.0 / 60.0, true) - 0.2 * NPC_DELAY_ROUNDS).abs() < 1e-6);
+        // 20 Hz states heard on time keep the times they came at.
+        let state = |x: f32| net::NpcState { reference: 1, feet: [x, 0.0, 0.0], heading: 0.0, pitch: 0.0, flags: npc_flag::AIMING, weapon: 0, attacks: 0, blocks: 0, furniture: 0, base: 0, level: 0, all_levels: false, rolls: 0, hostile: false, space: 7 };
+        let mut t = NpcTrack::default();
+        for k in 0..8 {
+            t.heard(k as f32 * 0.05, state(k as f32 * 26.0));
+        }
+        assert!(t.samples.iter().enumerate().all(|(k, s)| (s.0 - k as f32 * 0.05).abs() < 1e-6), "{:?}", t.samples.iter().map(|s| s.0).collect::<Vec<_>>());
+        assert!(t.fighting(0.4), "aiming");
+        // Drawn at its pace, 0.1 s behind: where it was 0.1 s ago, not 0.2 s.
+        let x = t.pose(0.35 - NPC_FIGHT_DELAY, 5000.0).unwrap().0[0];
+        assert!((x - 0.25 / 0.05 * 26.0).abs() < 1.0, "{x}");
+        // Not aiming and no attack: not fighting; an attack makes it so for a moment.
+        let mut q = NpcTrack::default();
+        q.heard(0.0, net::NpcState { flags: 0, ..state(0.0) });
+        assert!(!q.fighting(0.0));
+        q.attacked_at = Some(1.0);
+        assert!(q.fighting(1.0 + AIM_AFTER_ATTACK - 0.1) && !q.fighting(1.0 + AIM_AFTER_ATTACK + 0.1));
+    }
+
     #[test]
     fn the_delay_eases_to_its_rounds_within_bounds() {
         // First drawn: at once.
@@ -6198,6 +7505,37 @@ mod tests {
         let host_grunt = speech(FormId::PLAYER_REF.0, None, 1.0);
         let stand_in_line = speech(stand_in.0, None, 1.0);
         assert!(lines_out(&[host_grunt, stand_in_line], |r| (r == stand_in).then_some(1)).is_empty());
+    }
+
+    /// A line the host holds at its end (Click to Continue Dialogue: its player has not
+    /// clicked) is heard once by a guest, not begun again at each of the host's updates
+    /// (#9599); it ends when the host says so, or when the host is not heard. A guest who
+    /// comes to it then does not begin it.
+    #[test]
+    fn a_line_the_host_holds_at_its_end_is_heard_once() {
+        let mut held = speech(0x0010_4C3A, Some(FormId::PLAYER_REF.0), 1e-6);
+        let mut g = bare_game();
+        // How often the line is begun over `seconds` of updates 0.25 s apart, 60 frames a
+        // second, the first update with `first` seconds left.
+        let begun = |g: &mut fnv_game::Game, held: &mut fnv_game::game::Speech, first: f64| {
+            let (mut times, mut said) = (0, false);
+            for frame in 0..120 {
+                let (update, ago) = (frame / 15, (frame % 15) as f32 / 60.0);
+                held.remaining = (first - update as f64 * 0.25).max(1e-6);
+                g.set_remote_speech(lines_in(&lines_out(std::slice::from_ref(held), |_| None), ago, Some(1)), |_| false);
+                let now = g.speech.iter().any(|s| s.remote);
+                times += usize::from(now && !said);
+                said = now;
+            }
+            (times, said)
+        };
+        assert_eq!(begun(&mut g, &mut held, 0.6), (1, true));
+        // The host's player clicked: over at once.
+        g.set_remote_speech(lines_in(&[], 0.0, Some(1)), |_| false);
+        assert!(g.speech.is_empty());
+        assert_eq!(begun(&mut g, &mut held, 0.0), (0, false), "first heard at its end");
+        // The host not heard any more: a line does not stay up for good.
+        assert!(lines_in(&lines_out(&[held], |_| None), LINE_LINGER, Some(1)).is_empty());
     }
 
     fn placed(id: u32, disabled: bool) -> fnv_sim::refs::PlacedRef {
@@ -6295,10 +7633,12 @@ mod tests {
     /// which hid its body) and stayed so after a revive.
     #[test]
     fn a_downed_players_stand_in_stays_in_the_world_but_is_not_hit() {
-        assert_eq!(stand_in_presence(true, false, false), (true, true), "up and here: in the world, hit");
-        assert_eq!(stand_in_presence(true, false, true), (true, false), "down: still drawn, never hit");
-        assert_eq!(stand_in_presence(true, true, false), (false, false), "out of touch: out of the world");
-        assert_eq!(stand_in_presence(false, false, true), (false, false), "elsewhere: out of this world");
+        assert_eq!(stand_in_presence(true, false, false, false), (true, true), "up and here: in the world, hit");
+        assert_eq!(stand_in_presence(true, false, true, false), (true, false), "down: still drawn, never hit");
+        assert_eq!(stand_in_presence(true, true, false, false), (false, false), "out of touch: out of the world");
+        assert_eq!(stand_in_presence(false, false, true, false), (false, false), "elsewhere: out of this world");
+        assert_eq!(stand_in_presence(true, false, false, true), (false, false), "loading: out of the world at once");
+        assert_eq!(stand_in_presence(true, false, true, true), (false, false), "down and loading: out of the world");
     }
 
     /// [observed: buckallobill, in game, FNV 1.4.0.525] A guest whose own game finished Ghost Town
@@ -6329,7 +7669,7 @@ mod tests {
         let no_refs: &'static fnv_sim::RefTable = Box::leak(Box::default());
         let no_forms: &'static fnv_sim::FormStore = Box::leak(Box::default());
         let data: &'static fnv_game::GameData = Box::leak(Box::new(fnv_game::GameData::build(empty.lo, empty.schema, functions, &json, no_refs)));
-        let mut g = fnv_game::Game::new(data, fnv_sim::World::new(no_forms, no_refs, Default::default()), Default::default());
+        let mut g = fnv_extender::new_game(data, fnv_sim::World::new(no_forms, no_refs, Default::default()), Default::default());
         // The guest's own game: every ganger killed.
         for r in [ALIVE, KILLED, GONE, UNPLACED] {
             g.extra.entry(FormId(r)).or_default().dead = true;
@@ -6354,6 +7694,132 @@ mod tests {
         assert!(!world.is_enabled(FormId(UNPLACED)).unwrap() && g.is_dead(FormId(UNPLACED)), "a sample at the origin is no place: left for the next");
         // Revived where the host has it, not where the corpse (or nothing) put it here.
         assert_eq!(world.peek(FormId(ALIVE)).map(|s| s.pos), Some([10.0, 20.0, 30.0]), "stands up at the host's feet");
+    }
+
+    fn test_game_data(table: &fnv_sim::RefTable) -> fnv_game::GameData {
+        let empty = crate::outfits::tests::empty_world_data();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+        let json = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let functions = fnv_script::FunctionTable::load(&path).unwrap();
+        fnv_game::GameData::build(empty.lo, empty.schema, functions, &json, table)
+    }
+
+    /// A creature killed on the host gets its death item in the real simulation world,
+    /// not `rt.game`'s stand-in world (which has no state for the body and would record
+    /// the drop as owed there while leaving the real body empty for the guest).
+    #[test]
+    fn a_dead_creature_from_the_host_gets_its_death_item_in_the_real_world() {
+        const CELL: u32 = 0x0010_C000;
+        const MEAT: u32 = 0x0010_0881;
+        const DROPS: u32 = 0x0010_0890;
+        const CREA: u32 = 0x0010_0840;
+        const BEAST: u32 = 0x0010_0320;
+        let mut table = fnv_sim::RefTable::default();
+        let mut beast = placed(BEAST, false);
+        beast.sig = *b"ACRE";
+        beast.base = FormId(CREA);
+        beast.cell = Some(FormId(CELL));
+        table.refs.insert(beast.id, beast);
+        let mut forms = fnv_sim::FormStore::default();
+        forms.sigs.insert(FormId(CREA), *b"CREA");
+        forms.bases.insert(FormId(CREA), fnv_sim::forms::BaseForm {
+            id: FormId(CREA),
+            sig: *b"CREA",
+            edid: None,
+            name: None,
+            script: None,
+            prompt: None,
+            voice_filter: false,
+            data: fnv_sim::forms::BaseData::Actor(fnv_sim::forms::ActorBase { entries: Vec::new(), attributes: None }),
+        });
+        forms.sigs.insert(FormId(DROPS), *b"LVLI");
+        forms.bases.insert(FormId(DROPS), fnv_sim::forms::BaseForm {
+            id: FormId(DROPS),
+            sig: *b"LVLI",
+            edid: None,
+            name: None,
+            script: None,
+            prompt: None,
+            voice_filter: false,
+            data: fnv_sim::forms::BaseData::LeveledItem(fnv_sim::forms::LeveledList {
+                chance_none: 0,
+                all_levels: false,
+                each: false,
+                use_all: false,
+                global: None,
+                entries: vec![fnv_sim::forms::LeveledEntry { level: 1, item: FormId(MEAT), count: 1, condition: None }],
+            }),
+        });
+        let mut data = test_game_data(&table);
+        data.actors.insert(FormId(CREA), fnv_game::data::ActorDef { sig: *b"CREA", death_item: Some(FormId(DROPS)), ..Default::default() });
+        let mut world = fnv_sim::World::new(&forms, &table, Default::default());
+        // The real world has state for the live creature; the stand-in world does not.
+        assert_eq!(world.item_count(FormId(BEAST), FormId(MEAT)).unwrap(), 0);
+        let stand_in = fnv_sim::World::new(&forms, &table, Default::default());
+        let mut g = fnv_extender::new_game(&data, stand_in, Default::default());
+        let mut npcs = HashMap::new();
+        let mut t = NpcTrack::default();
+        t.samples.push_back((10.0, net::NpcState { reference: BEAST, feet: [10.0, 20.0, 30.0], heading: 0.0, pitch: 0.0, flags: npc_flag::DEAD, weapon: 0, attacks: 0, blocks: 0, furniture: 0, base: 0, level: 0, all_levels: false, rolls: 0, hostile: false, space: 0 }));
+        npcs.insert(BEAST, t);
+
+        let died = follow_deaths(&mut g, Some(&mut world), &npcs);
+        assert_eq!(died, vec![BEAST]);
+        assert!(g.is_dead(FormId(BEAST)));
+        assert_eq!(world.item_count(FormId(BEAST), FormId(MEAT)).unwrap(), 1, "death item rolled into the real body");
+        assert!(g.world.owed_death_items().is_empty(), "nothing owed on the stand-in world");
+        assert_eq!(g.world.item_count(FormId(BEAST), FormId(MEAT)).unwrap(), 0, "stand-in stays untouched");
+    }
+
+    /// A dead actor revived to match the host restocks its carried items in the real
+    /// simulation world, not `rt.game`'s stand-in world.
+    #[test]
+    fn a_revived_actor_from_the_host_restocks_in_the_real_world() {
+        const CELL: u32 = 0x0010_C000;
+        const ITEM: u32 = 0x0010_0882;
+        const NPC: u32 = 0x0010_0841;
+        const ALIVE: u32 = 0x0010_4C70;
+        let mut table = fnv_sim::RefTable::default();
+        let mut player = placed(FormId::PLAYER_REF.0, false);
+        player.cell = Some(FormId(CELL));
+        table.refs.insert(player.id, player);
+        let mut actor = placed(ALIVE, false);
+        actor.sig = *b"ACHR";
+        actor.base = FormId(NPC);
+        actor.cell = Some(FormId(CELL));
+        table.refs.insert(actor.id, actor);
+        let mut forms = fnv_sim::FormStore::default();
+        forms.sigs.insert(FormId(NPC), *b"NPC_");
+        forms.bases.insert(FormId(NPC), fnv_sim::forms::BaseForm {
+            id: FormId(NPC),
+            sig: *b"NPC_",
+            edid: None,
+            name: None,
+            script: None,
+            prompt: None,
+            voice_filter: false,
+            data: fnv_sim::forms::BaseData::Actor(fnv_sim::forms::ActorBase {
+                entries: vec![fnv_sim::forms::Entry::new(FormId(ITEM), 1)],
+                attributes: None,
+            }),
+        });
+        let data = test_game_data(&table);
+        let mut world = fnv_sim::World::new(&forms, &table, Default::default());
+        let _ = world.get(FormId::PLAYER_REF).unwrap();
+        // Looted while dead in the real world; untouched in the stand-in.
+        assert_eq!(world.remove_item(FormId(ALIVE), FormId(ITEM), 1).unwrap(), 1);
+        assert_eq!(world.item_count(FormId(ALIVE), FormId(ITEM)).unwrap(), 0);
+        let stand_in = fnv_sim::World::new(&forms, &table, Default::default());
+        let mut g = fnv_extender::new_game(&data, stand_in, Default::default());
+        g.extra.entry(FormId(ALIVE)).or_default().dead = true;
+        let mut npcs = HashMap::new();
+        let mut t = NpcTrack::default();
+        t.samples.push_back((10.0, net::NpcState { reference: ALIVE, feet: [10.0, 20.0, 30.0], heading: 0.0, pitch: 0.0, flags: 0, weapon: 0, attacks: 0, blocks: 0, furniture: 0, base: 0, level: 0, all_levels: false, rolls: 0, hostile: false, space: 0 }));
+        npcs.insert(ALIVE, t);
+
+        place_like_host(&mut world, &mut g, &npcs, &HashSet::new(), 5.0, 10.2);
+        assert!(!g.is_dead(FormId(ALIVE)));
+        assert_eq!(world.item_count(FormId(ALIVE), FormId(ITEM)).unwrap(), 1, "revive restocks the real body");
+        assert!(g.world.peek(FormId(ALIVE)).is_none(), "stand-in stays untouched");
     }
 
     /// The host's doors reach a guest's: a door the host opened opens, one only the
@@ -6425,7 +7891,7 @@ mod tests {
 
     #[test]
     fn a_guests_limb_damage_is_taken_only_up_to_the_cap() {
-        let hit = |damage: f64, points: bool| RelayedHit { target: FormId(1), dealt: 20.0, weapon: None, location: 1, critical: false, power: false, limb: Some(fnv_game::combat::LimbHit { condition: 25, health_percent: 10.0, damage, points }) };
+        let hit = |damage: f64, points: bool| RelayedHit { target: FormId(1), dealt: 20.0, weapon: None, location: 1, critical: false, power: false, limb: Some(fnv_game::combat::LimbHit { condition: 25, health_percent: 10.0, damage, points }), more: HitMore::default() };
         let damage = |h: RelayedHit| h.limb.unwrap().damage;
         assert_eq!(damage(clamp_limb(hit(1e9, false), 40.0)), 40.0);
         assert_eq!(damage(clamp_limb(hit(35.0, false), 40.0)), 35.0, "a multiplier above 1 still works");
@@ -6437,13 +7903,47 @@ mod tests {
     fn a_hit_goes_over_the_link_and_back() {
         let limb = fnv_game::combat::LimbHit { condition: 27, health_percent: 15.5, damage: 33.25, points: true };
         for h in [
-            RelayedHit { target: FormId(0x100), dealt: 12.5, weapon: Some(FormId(0x200)), location: 2, critical: true, power: false, limb: Some(limb) },
-            RelayedHit { target: FormId(7), dealt: 0.0, weapon: None, location: -1, critical: false, power: false, limb: None },
+            RelayedHit {
+                target: FormId(0x100),
+                dealt: 12.5,
+                weapon: Some(FormId(0x200)),
+                location: 2,
+                critical: true,
+                power: true,
+                limb: Some(limb),
+                more: HitMore { ammo: Some(FormId(0x210)), blast: Some(FormId(0x230)), poison: Some(FormId(0x220)), sneak_attack: true, hit_pos: Some([10.0, -20.5, 64.0]), hit_dir: Some([0.0, 1.0, 0.0]) },
+            },
+            RelayedHit { target: FormId(7), dealt: 0.0, weapon: None, location: -1, critical: false, power: false, limb: None, more: HitMore { blast: Some(FormId(0x230)), ..HitMore::default() } },
+            RelayedHit { target: FormId(7), dealt: 0.0, weapon: None, location: -1, critical: false, power: false, limb: None, more: HitMore::default() },
         ] {
             let v = hit_view(&h);
             assert_eq!(v.weapon, h.weapon.map_or(0, |w| w.0));
             assert_eq!(format!("{:?}", relayed_hit(&v)), format!("{h:?}"));
         }
+    }
+
+    #[test]
+    fn overhead_uses_the_character_unless_a_username_is_set() {
+        assert_eq!(overhead_name(None, "Six", false), "Six");
+        assert_eq!(overhead_name(Some("Boone"), "Six", false), "Boone");
+        assert_eq!(overhead_name(Some("Courier"), "Six", false), "Courier");
+        assert_eq!(overhead_name(Some("Boone"), "Six", true), "Six");
+    }
+
+    #[test]
+    fn a_hosts_stand_in_uses_the_look_name_while_the_lobby_keeps_the_join_name() {
+        let mut peer = Peer { name: "Courier".into(), ..Peer::default() };
+        let mut stand_in = peer.world_name().to_owned();
+        assert_eq!(stand_in, "Courier");
+
+        peer.character = Some("Renamed character".into());
+        peer.update_stand_in_name(&mut stand_in);
+        assert_eq!(stand_in, "Renamed character");
+        assert_eq!(peer.name, "Courier");
+
+        peer.character = None;
+        peer.update_stand_in_name(&mut stand_in);
+        assert_eq!(stand_in, "Courier");
     }
 
     #[test]

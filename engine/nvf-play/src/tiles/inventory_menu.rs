@@ -326,7 +326,7 @@ impl Shown {
     pub fn of(m: &MenuModel, card: Option<Info>, tab: usize, device: bool, figures: [String; 4], repair: RepairButton, (hints, condition_title): (Hints, String), panel: Option<usize>) -> Shown {
         let selected = m.selected_row(Side::Player);
         let list = ListShown {
-            rows: item_menu::rows_shown(&m.list(Side::Player).rows),
+            rows: item_menu::rows_shown(&m.list(Side::Player).rows, m.quantity_suffix),
             category: m.category[Side::Player as usize],
             selected: selected.map(|_| m.selected[Side::Player as usize]),
             filtered: m.filtered[Side::Player as usize],
@@ -542,7 +542,15 @@ fn write_buttons(ui: &mut Ui, s: &Shown, file_repair_word: &mut Option<String>) 
                 }
             }
         };
-        put(ui, &path, "visible", on(shown));
+        let preserve_expr = button == Button::Repair
+            && resolve_tile(ui, &path).is_some_and(|t| {
+                ui.tile(t)
+                    .trait_index("visible")
+                    .is_some_and(|i| ui.tile(t).traits[i].expr.is_some())
+            });
+        if !preserve_expr {
+            put(ui, &path, "visible", on(shown));
+        }
         put(ui, &path, "_PCButtonText", text(hint));
         if let Some(usable) = usable {
             put(ui, &path, "target", on(usable));
@@ -885,8 +893,15 @@ pub(crate) fn page(ui: &mut Ui, new: Option<Shown>, late: bool, tiles: &mut Inve
     if let Some(s) = new {
         let list_new = tiles.view.is_new(menu, &s.list);
         if list_new || w.shown.as_ref() != Some(&s) {
+            // Update `IM_Tabline/_CurrentTab` and tab highlights before measuring row templates
+            // or writing model traits so expressions referencing `_CurrentTab` evaluate against
+            // the incoming tab rather than the previous one [design].
+            write_tabs(ui, &w.tabs, s.tab);
+            ui.update();
             let player = Side::Player as usize;
-            if mode_changed || w.shown.as_ref().is_none_or(|old| old.list.lists[player].rows != s.list.lists[player].rows) {
+            if mode_changed
+                || w.shown.as_ref().is_none_or(|old| old.tab != s.tab || old.list.lists[player].rows != s.list.lists[player].rows)
+            {
                 item_menu::measure_list_rows(ui, &s.list, &mut tiles.view, fonts);
             }
             write_model(ui, &s, &mut tiles.view, &mut w.file_repair_word);
@@ -1222,7 +1237,7 @@ fn sync_keyboard_focus(
         Some(m) if !m.pointer_pick && page_ok && !tiles.modal && !tiles.others && m.quantity.is_none() => {
             if m.selected_row(Side::Player).is_some() {
                 let sel = m.selected[Side::Player as usize];
-                if let Some(row) = tiles.view.rows[Side::Player as usize].get(sel) {
+                if let Some(row) = tiles.view.row_tile(Side::Player, sel) {
                     let target = row.tile;
                     let key = (tab, sel, target, m.navigated);
                     if tiles.last_key_focus != Some(key) {
@@ -3517,5 +3532,137 @@ End
         let row1 = t.view.rows[Side::Player as usize].get(1).expect("row 1");
         assert_eq!(ui.tile(row0.tile).get("id").map(Value::num), Some(29.0));
         assert_eq!(ui.tile(row1.tile).get("id").map(Value::num), Some(29.0));
+    }
+
+    #[test]
+    fn tab_switch_updates_current_tab_before_row_measurement_and_preserves_repair_visible_expr() {
+        // VUI+/ySIAssortedFixes-style repair visibility gated on `_CurrentTab <= 1 && !_KeyringOpen`,
+        // plus a tab-dependent row template width (PipBoyUITweaks pattern).
+        let mut ui = tree_changed(|xml| {
+            xml.replace(
+                r#"<image name="IM_RepairButton"><target>&true;</target>"#,
+                r#"<image name="IM_RepairButton"><visible><copy src="IM_Tabline" trait="_CurrentTab"/><lte>1</lte><and><not src="io()" trait="_KeyringOpen"/></and></visible><target>&true;</target>"#,
+            )
+            .replace(
+                r#"<hotrect name="IM_InventoryListTemplateRect"><target>&true;</target><x>10</x><width>250</width>"#,
+                r#"<hotrect name="IM_InventoryListTemplateRect"><target>&true;</target><x>10</x><width><copy>250</copy><sub><copy>40</copy><onlyif><copy src="IM_Tabline" trait="_CurrentTab"/><eq>2</eq></onlyif></sub></width>"#,
+            )
+        });
+        let mut t = InventoryTiles::default();
+        let repair = button_path("IM_RepairButton");
+
+        // Tab 0 (Weapons): `_CurrentTab == 0`, Repair visible, row width 250.
+        let mut s = shown(2, 0);
+        s.tab = 0;
+        run(&mut ui, Some(s.clone()), &mut t).unwrap();
+        assert_eq!(at(&ui, TABLINE, "_CurrentTab"), 0.0);
+        assert_eq!(at(&ui, &repair, "visible"), 1.0);
+        let row0_weapons = rows(&t)[0].tile;
+        assert_eq!(ui.tile(row0_weapons).get("width").map(Value::num), Some(250.0));
+
+        // Open and close keyring: expression must NOT be clobbered by scalar writes.
+        s.keyring = true;
+        s.repair.shown = false;
+        run(&mut ui, Some(s.clone()), &mut t).unwrap();
+        assert_eq!(at(&ui, &repair, "visible"), 0.0);
+        s.keyring = false;
+        s.repair.shown = true;
+        run(&mut ui, Some(s.clone()), &mut t).unwrap();
+        assert_eq!(at(&ui, &repair, "visible"), 1.0);
+
+        // Switch to Tab 2 (Aid): `_CurrentTab` updates BEFORE measuring rows & writing model,
+        // so Aid row width is 210 on the very first frame and Repair hides via its XML expression.
+        s.tab = 2;
+        run(&mut ui, Some(s), &mut t).unwrap();
+        assert_eq!(at(&ui, TABLINE, "_CurrentTab"), 2.0);
+        assert_eq!(at(&ui, &repair, "visible"), 0.0, "Aid tab hides Repair via authored XML expression");
+        let row0_aid = rows(&t)[0].tile;
+        assert_eq!(ui.tile(row0_aid).get("width").map(Value::num), Some(210.0));
+    }
+
+    #[test]
+    fn virtualized_list_keyboard_focus_tracks_scrolled_row_tile() {
+        use crate::menu::model::{MenuModel, Row};
+        use crate::script::ScriptState;
+
+        let make_row = |id: u32, name: String| Row {
+            item: fnv_sim::FormId(id),
+            at: None,
+            name,
+            count: 1,
+            weight: Some(1.0),
+            value: Some(10),
+            kind: None,
+            equipped: false,
+            quest: false,
+            condition: None,
+            icon: None,
+            price: None,
+            bartered: false,
+            loaded: false,
+            dim: false,
+            mods: 0,
+            mods_value: 0,
+            folder: None,
+            reference: None,
+            live: false,
+            source: None,
+            ysi: None,
+        };
+
+        let mut state = ScriptState::over_no_plugins();
+        let game = &mut state.rt.as_mut().unwrap().game;
+        game.ui_tree = tree_changed(|xml| {
+            xml.replace(
+                r#"<menu name="InventoryMenu">"#,
+                r#"<menu name="InventoryMenu"><class>&InventoryMenu;</class>"#,
+            )
+            .replace("<_y>0</_y><_VerticalSpacing>10</_VerticalSpacing>", "<_y>0</_y><height>40</height>")
+        });
+        let mut tiles = InventoryTiles::default();
+        let mut s = shown(40, 35);
+        s.tab = 2;
+        run_virtualized(&mut game.ui_tree, Some(s), &mut tiles).unwrap();
+        assert!(tiles.view.windowed(Side::Player), "40-row clipped list is virtualized");
+        let expected_tile = tiles.view.row_tile(Side::Player, 35).expect("row 35 tile in active window").tile;
+
+        let mut model = MenuModel::empty_inventory();
+        model.lists[Side::Player as usize].rows = (0..40).map(|i| make_row(0x2000 + i, format!("Aid {i:02}"))).collect();
+        model.selected[Side::Player as usize] = 35;
+        model.navigated = 1;
+
+        assert!(sync_keyboard_focus(game, &mut tiles, Some(&model), 2, false, true));
+        assert_eq!(game.ui_pointer.active(&game.ui_tree), Some(expected_tile));
+    }
+
+    #[test]
+    fn wrapped_list_container_resolves_highlight_and_scroll_in_item_menu() {
+        let mut ui = tree_changed(|xml| {
+            let start = xml.find(r#"<hotrect name="IM_InventoryList">"#).expect("list start");
+            let after = &xml[start..];
+            let end_rel = after.find(r#"<rect name="IM_HotKeyWheel">"#).expect("hotkey wheel after list");
+            let mut out = String::with_capacity(xml.len() + 40);
+            out.push_str(&xml[..start]);
+            out.push_str(r#"<rect name="ModListWrapper">"#);
+            out.push_str(&after[..end_rel]);
+            out.push_str("</rect>");
+            out.push_str(&after[end_rel..]);
+            out
+        });
+        assert!(ui.find_tile(LIST).is_none(), "wrapped list is not at direct vanilla path");
+        let list_id = super::list::find_or_resolve(&ui, LIST).expect("list resolves through wrapper");
+        let mut t = InventoryTiles::default();
+        run(&mut ui, Some(shown(4, 2)), &mut t).unwrap();
+        let hl = ui
+            .tile(list_id)
+            .children
+            .iter()
+            .copied()
+            .find(|&c| ui.is_live(c) && ui.tile(c).name.eq_ignore_ascii_case(super::list::HIGHLIGHT))
+            .expect("highlight child");
+        assert_eq!(ui.tile(hl).get(crate::tiles::layout::HOTRECT_FILL).map(Value::num), Some(1.0));
+        let row2 = t.view.row_tile(Side::Player, 2).expect("row 2").tile;
+        assert_eq!(ui.tile(list_id).get("_highlight_y").map(Value::num), ui.tile(row2).get("y").map(Value::num));
+        assert_eq!(ui.tile(list_id).get("_selected_height").map(Value::num), Some(ROW_H));
     }
 }

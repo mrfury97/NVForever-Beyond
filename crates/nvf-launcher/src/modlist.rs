@@ -75,41 +75,7 @@ pub fn new_mod_position(rows: usize, below: Option<usize>) -> usize {
     below.map_or(rows, |i| i.saturating_add(1).min(rows))
 }
 
-/// The folders a mod puts below `Data` whose files the game (or a script extender) reads loose
-/// [design: the installer's list, used for "does this hold game files" and "where is the mod's
-/// root"]. It is wider than the engine's file-system list: `config`, `uio` and `plugins` are
-/// taken to hold files the extenders read [hypothesis].
-pub const DATA_FOLDERS: &[&str] = &[
-    "meshes", "textures", "sound", "music", "video", "menus", "interface", "scripts", "facegen", "shaders", "lodsettings", "trees", "materials", "distantlod", "lsdata", "nvse", "config", "uio", "plugins",
-];
-
-/// `name` is one of [`DATA_FOLDERS`], without regard to case.
-pub fn is_data_folder(name: &str) -> bool {
-    DATA_FOLDERS.iter().any(|n| n.eq_ignore_ascii_case(name))
-}
-
-/// A plugin or an archive: a file the game loads from the top of `Data`.
-pub fn is_plugin_or_archive(name: &str) -> bool {
-    let l = name.to_ascii_lowercase();
-    l.ends_with(".esm") || l.ends_with(".esp") || l.ends_with(".bsa") || l.ends_with(".ba2")
-}
-
-/// What a folder holds, for the line under its name. `files` are Data-relative keys
-/// (`mod_file_keys`). A folder holds game files when it has a plugin or an archive, or a file
-/// below one of [`DATA_FOLDERS`]; a sound-only, interface-only or NVSE-only mod is not "no game
-/// files".
-pub fn folder_kind(files: &[String]) -> &'static str {
-    if files.is_empty() {
-        return "empty";
-    }
-    let game = files.iter().any(|f| {
-        let mut parts = f.split(['/', '\\']);
-        let first = parts.next().unwrap_or(f);
-        let last = f.rsplit(['/', '\\']).next().unwrap_or(f);
-        is_plugin_or_archive(last) || (parts.next().is_some() && is_data_folder(first))
-    });
-    if game { "" } else { "no game files" }
-}
+pub use crate::mod_archive::{folder_kind, is_mo2_meta};
 
 /// What a mod's folder holds for the game: `data` for files the game reads below `Data`,
 /// `game-root` for files it reads beside the game's program (a `.dll`, an `.ini`, an `.exe`),
@@ -135,14 +101,6 @@ pub fn folder_type(files: &[String], roots: &[String]) -> &'static str {
     }
 }
 
-/// Mod Organizer 2's per-mod `meta.ini` at the top of a mod folder [observed: a Mod Organizer 2
-/// instance's `mods` folder read on 2026-12-02, where 1798 of its 1803 mod folders hold one;
-/// the one opened starts with a `[General]` section holding `modid`, `version`,
-/// `installationFile` and `notes`] [design: the game never reads it].
-pub fn is_mo2_meta(name: &str) -> bool {
-    name.eq_ignore_ascii_case("meta.ini")
-}
-
 /// Archive file names in a mod folder. The mod list does not print them.
 #[allow(dead_code)]
 pub fn bsa_names(files: &[String]) -> Vec<String> {
@@ -161,16 +119,18 @@ pub fn bsa_names(files: &[String]) -> Vec<String> {
 
 /// Loose files in `incoming` that an enabled mod already has.
 pub fn clashes_with(incoming: &[String], enabled: &[(&str, &[String])]) -> Vec<String> {
-    let mut out = Vec::new();
-    for file in incoming {
-        let key = file.replace('\\', "/").to_ascii_lowercase();
-        for (mod_name, files) in enabled {
-            if files.iter().any(|f| f.replace('\\', "/").eq_ignore_ascii_case(&key)) {
-                out.push(format!("{file}  (also in {mod_name})"));
-                break;
+    let key = |file: &str| file.replace('\\', "/").to_ascii_lowercase();
+    // Each new file's key, and the first enabled mod found to have it: one pass over the new
+    // files and one over the installed ones.
+    let mut owners: HashMap<String, Option<&str>> = incoming.iter().map(|f| (key(f), None)).collect();
+    for (mod_name, files) in enabled {
+        for file in *files {
+            if let Some(owner) = owners.get_mut(&key(file)) {
+                owner.get_or_insert(mod_name);
             }
         }
     }
+    let mut out: Vec<String> = incoming.iter().filter_map(|file| owners[&key(file)].map(|mod_name| format!("{file}  (also in {mod_name})"))).collect();
     out.sort();
     out.dedup();
     out
@@ -811,5 +771,25 @@ mod tests {
         assert!(n <= 2);
         assert!(newest_history(&dir).is_some());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_clash_names_the_first_enabled_mod_that_has_the_file() {
+        let list = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let first = list(&[r"Meshes\A.nif", "meshes/a.nif", "textures/c.dds"]);
+        let second = list(&["MESHES/a.NIF", "textures/b.dds", "Textures\\C.dds"]);
+        let incoming = list(&["meshes/a.nif", "Textures\\B.dds", "textures/c.dds", "textures/c.dds", "meshes/A.nif", "new.txt"]);
+        let got = clashes_with(&incoming, &[("First", &first), ("Second", &second)]);
+        assert_eq!(
+            got,
+            [
+                "Textures\\B.dds  (also in Second)",
+                "meshes/A.nif  (also in First)",
+                "meshes/a.nif  (also in First)",
+                "textures/c.dds  (also in First)",
+            ]
+        );
+        assert!(clashes_with(&incoming, &[]).is_empty());
+        assert!(clashes_with(&[], &[("First", &first)]).is_empty());
     }
 }

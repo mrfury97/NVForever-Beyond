@@ -1,0 +1,25 @@
+[[scenario]]
+name = "settings-search-box-any-tab"
+source = "#6625: the settings page's search box is over the rows on every tab; Ctrl+F puts the keys in it with the tab still listed, typing lists the results at once, taking the last letter off shows the tab again with the keys still in the box, and Down gives them back to the tab's rows"
+note = "ctrl-f, type:<text> and backspace go in as real input the next frame; down presses Down"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/bindings.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:23", NVF_PLAY_TEST_SETTINGS = "11:tab:Display", NVF_PLAY_TEST_PAUSE_MENU = "12:ctrl-f,13:inspect,14:type:hud,15:backspace,16:backspace,17:backspace,18:inspect,19:down,20:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 25
+order = [[
+  { re = 'pause menu: tab Display; selected (\S+)', label = "on the Display tab" },
+  { text = "pause menu: the keys in the search box", label = "Ctrl+F puts the keys in the box" },
+  { text = "pause menu: inspect: Display, keys on the search text", label = "the tab stays listed while nothing is typed" },
+  { text = "pause menu: search open", label = "the first letter lists the results" },
+  { re = 'pause menu: search "hud": [1-9]\d* result\(s\)', label = "found as typed" },
+  { text = "pause menu: search closed", label = "the last letter taken off closes the results" },
+  { re = 'pause menu: tab Display; selected (\S+)', label = "back on the tab it came from" },
+  { text = "pause menu: inspect: Display, keys on the search text", label = "the keys still in the box" },
+  { text = "pause menu: the keys on the rows", label = "Down gives the keys to the tab's rows" },
+  { text = "pause menu: inspect: Display, keys on the rows", label = "on the tab's rows" },
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+  { text = "pause menu: inspect: Search, keys on the rows", label = "the results never took the keys" },
+]

@@ -1,0 +1,18 @@
+[[scenario]]
+name = "karma-lobotomite-hostile"
+source = "issue #9702 (player report R-LRAAZ583, \"Killing the lobotomites is removing my Karma\"): Big MT's lobotomites hold karma 0 (Neutral), are Very Aggressive, and their factions NVDLC03LobotomiteFaction and NVDLC03BigEmptyEnemyFaction are Enemy to PlayerFaction and Ally to themselves [observed: fnvtool esm decode NVDLC03Lobotomite01Avg, OldWorldBlues.esm]. A Neutral NPC's murder costs 25 karma (our design, docs/spec-notes/crime-karma.md §4); one that attacks the player on sight is never murdered (§3.4), whatever grudge or crime-enemy mark it holds"
+note = "in Big MT where the report was made; the script aid enables three of the encounter's lobotomites (NVDLC03EncLobotomite01REF..03REF, placed Initially Disabled, base NVDLC03LobotomiteLvl) and puts them 400 units from the player at 10 s, then kills two as the player (Game::kill) at 16 s and 18 s, each in sight of the others. The kill line is every NPC kill's verdict (crime::Note::KillJudged)"
+areas = ["crime", "karma"]
+paths = ["crates/fnv-game/src/crime.rs", "crates/fnv-game/src/provocation.rs", "crates/fnv-game/src/awareness.rs", "engine/nvf-play/src/crime.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "10:enable:NVDLC03EncLobotomite01REF,10:enable:NVDLC03EncLobotomite02REF,10:enable:NVDLC03EncLobotomite03REF,10.2:moveto:NVDLC03EncLobotomite01REF:player:0:400:0,10.2:moveto:NVDLC03EncLobotomite02REF:player:300:400:0,10.2:moveto:NVDLC03EncLobotomite03REF:player:-300:400:0,16:kill:NVDLC03EncLobotomite01REF,18:kill:NVDLC03EncLobotomite02REF" }
+args = ["--world", "NVDLC03BigMT", "--pos=-241,-37848,900", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 28
+expect = [
+  { re = 'test aid: the player killed ', count = 2, label = "the player kills two lobotomites (Game::kill)" },
+  { re = 'crime: the player killed .*\(Neutral\), karma \+0: no murder: it attacks the player on sight \(Aggression 2, faction relation 1\)', count = 2, label = "each kill's verdict: Neutral, no karma, no murder, because it attacks on sight (Very Aggressive against an Enemy)" },
+  { re = 'crime: karma .* for killing ', count = 0, label = "no karma for killing a lobotomite" },
+  { re = 'crime summary: .* 0 murders', label = "no murder" },
+]
+forbid = [
+  { re = 'crime: murder against ', label = "no kill of a lobotomite is a murder" },
+]

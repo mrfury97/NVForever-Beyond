@@ -50,9 +50,10 @@ fn headless_hud(game: &mut Game<'_>) {
         xp_label: text("XPMeter/XPLabel"),
         xp_level_up: text("XPMeter/XPLevelUp"),
         needs,
-        sneak: None,
+        sneak: None, sneak_warning: false,
         prompt_key: None,
         prompt_verb: None,
+        target_crime: false,
         frame: Default::default(),
     };
     let shown = Shown { root: true, corners: true, reticle: true, ..Default::default() };
@@ -220,6 +221,9 @@ fn sync_open(game: &mut Game<'_>, open: BTreeSet<u16>, retire_closed: bool) -> L
                 }
                 if crate::ui_search_bar::menu_search_enabled(game) {
                     crate::ui_search_bar::publish_for_menu(&mut game.ui_tree, files, root, Some(code));
+                }
+                if code == menus::START && game.cfg.native_mcm {
+                    fnv_ui::mcm_virtual::ensure_virtual_mcm(&mut game.ui_tree);
                 }
                 let mut count = 0;
                 let mut stack = vec![root];

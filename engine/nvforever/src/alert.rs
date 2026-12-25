@@ -61,6 +61,18 @@ const CHEST: f32 = 0.75;
 
 type Actors<'w> = (Entity, &'w ActorRig, Option<&'w mut WeaponHold>, Option<&'w LookOverride>, Option<&'w AlertLook>, Has<WeaponHidden>, (Has<crate::coop::Remote>, Has<crate::coop::Puppet>));
 
+/// Puts this module's head look on an actor. The actor can be gone by the time the command
+/// is applied (the host's disable despawned it in the same frame, a guest's copy of it
+/// with it), so a missing entity is not an error [#8914].
+fn put_look(commands: &mut Commands, e: Entity, at: LookAt) {
+    commands.entity(e).try_insert((LookOverride(at), AlertLook(at)));
+}
+
+/// Takes this module's head look off again (same rule as [`put_look`]).
+fn take_look(commands: &mut Commands, e: Entity) {
+    commands.entity(e).try_remove::<(LookOverride, AlertLook)>();
+}
+
 fn show(mut commands: Commands, script: Option<Res<ScriptState>>, world: Option<Res<ActorWorld>>, mut actors: Query<Actors>) {
     let Some(game) = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game) else { return };
     let drawn_by_default = world.is_some_and(|w| w.weapon_mode == WeaponMode::Drawn);
@@ -102,15 +114,20 @@ fn show(mut commands: Commands, script: Option<Res<ScriptState>>, world: Option<
                     commands.entity(part).try_insert(if hide { Visibility::Hidden } else { Visibility::Inherited });
                 }
                 if hide {
-                    commands.entity(e).insert(WeaponHidden);
+                    commands.entity(e).try_insert(WeaponHidden);
                 } else {
-                    commands.entity(e).remove::<WeaponHidden>();
+                    commands.entity(e).try_remove::<WeaponHidden>();
                 }
             }
         }
         let aware = game.awareness.get(id);
         let look = aware.and_then(|a| match a.state {
-            State::Combat => a.combat_target().map(|(t, _)| if t == FormId::PLAYER_REF { LookAt::Player } else { LookAt::Actor(t.0) }),
+            // One it only still knows of: where it last knew it to be (#9215).
+            State::Combat => a.combat_target().map(|(t, x)| match t {
+                _ if !a.perceives(t) => LookAt::Point([x.at[0], x.at[1], x.at[2] + EYE_HEIGHT * CHEST]),
+                FormId::PLAYER_REF => LookAt::Player,
+                _ => LookAt::Actor(t.0),
+            }),
             State::Alert | State::Lost => a.search_alarm().map(|x| LookAt::Point([x.at[0], x.at[1], x.at[2] + EYE_HEIGHT * CHEST])),
             State::Normal => None,
         });
@@ -119,21 +136,51 @@ fn show(mut commands: Commands, script: Option<Res<ScriptState>>, world: Option<
         match look {
             Some(at) if active && ours.is_some_and(|o| o.0 == at) => {}
             Some(at) if active || forced.is_none() => {
-                commands.entity(e).insert((LookOverride(at), AlertLook(at)));
+                put_look(&mut commands, e, at);
             }
             // Another's look comes first.
             Some(_) => {
                 if ours.is_some() {
-                    commands.entity(e).remove::<AlertLook>();
+                    commands.entity(e).try_remove::<AlertLook>();
                 }
             }
             None if active => {
-                commands.entity(e).remove::<(LookOverride, AlertLook)>();
+                take_look(&mut commands, e);
             }
             None if ours.is_some() => {
-                commands.entity(e).remove::<AlertLook>();
+                commands.entity(e).try_remove::<AlertLook>();
             }
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static ERRORS: AtomicUsize = AtomicUsize::new(0);
+
+    fn count_errors(_: BevyError, _: bevy::ecs::error::ErrorContext) {
+        ERRORS.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// An actor despawned in the frame its look is put on or taken off is not an error
+    /// (the guest of a co-op run logged one per disabled mongrel at Nipton, #8914).
+    #[test]
+    fn a_look_for_an_actor_that_is_gone_is_not_an_error() {
+        let mut app = App::new();
+        app.set_error_handler(count_errors);
+        let gone = app.world_mut().spawn((LookOverride(LookAt::Player), AlertLook(LookAt::Player))).id();
+        let kept = app.world_mut().spawn((LookOverride(LookAt::Player), AlertLook(LookAt::Player))).id();
+        ERRORS.store(0, Ordering::SeqCst);
+        app.world_mut().commands().entity(gone).despawn();
+        take_look(&mut app.world_mut().commands(), gone);
+        put_look(&mut app.world_mut().commands(), gone, LookAt::Player);
+        take_look(&mut app.world_mut().commands(), kept);
+        app.world_mut().flush();
+        assert_eq!(ERRORS.load(Ordering::SeqCst), 0);
+        assert!(app.world().get::<AlertLook>(kept).is_none(), "a live actor's look still comes off");
     }
 }

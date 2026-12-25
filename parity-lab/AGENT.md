@@ -31,6 +31,9 @@ mirrors a hidden one.
 - Work the `next_work` list in `runs/latest.md` top-down: lowest layer first, then
   worst score.
 - Fix or explain every regression before moving on. A run with regressions exits 1.
+  A regression is also a **new failing row** in a scenario whose score held or rose
+  (README, "What a regression is"): fixing one function of a probe set never pays for
+  breaking another.
 - Tag every factual claim: `[documented]` (cite the page/file), `[observed]`
   (derived from data or behaviour supplied), or `[hypothesis]` (needs verification).
 - End each work item with a report:

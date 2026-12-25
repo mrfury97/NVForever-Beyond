@@ -1,0 +1,23 @@
+# The job is what tools/capture/observe_fixture.py writes (tools/capture/tests hold the
+# committed file to it). Written without game data at hand (#8759): not yet run in a game
+# when it was added; the first run on a machine with the data is its check.
+[[scenario]]
+name = "observe-job"
+source = "#8759: test aid NVF_PLAY_TEST_OBSERVE runs an AI observer session job (fnv.capture.steps/1, as tools/capture/observe.py writes it for the original's plugin) inside --play through the plugin's own job runner, writes the plugin's lines and quits (docs/spec-notes/ai-observer.md §16)"
+areas = ["scripts", "ai"]
+paths = ["engine/nvf-play/src/observe_job.rs", "crates/fnv-game/src/observe_job.rs", "tools/capture/nvf_capture/src/runner.rs", "tools/capture/observe.py", "tools/smoke/fixtures/observe-job.steps.json"]
+env = { NVF_PLAY_TEST_OBSERVE = "{repo}/tools/smoke/fixtures/observe-job.steps.json", NVF_PLAY_TEST_OBSERVE_AT = "6" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--npc-packages", "all"]
+run_seconds = 60
+# The job quits once it has ended, before run_seconds: no "run finished" line.
+ends = "run log: the game exited normally"
+expect = [
+  "observe job: obs_smoke_01_town from",
+  "observe job: obs_smoke_01_town: observing",
+  { re = 'observe job: obs_smoke_01_town: "?town"?: [1-9]\d* samples \(until\)', label = "the observation ran to its game time, not to its sample cap or a failed step" },
+  { re = 'observe job: obs_smoke_01_town: ended, \d+ lines written to .*obs_smoke_01_town\.jsonl', label = "the lines file was written" },
+  "observe job: done, quitting",
+]
+forbid = [
+  { re = 'observe job: obs_smoke_01_town: step \d+: ', label = "no step failed" },
+]

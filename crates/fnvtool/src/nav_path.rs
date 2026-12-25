@@ -49,6 +49,18 @@ pub struct PathOpts {
     /// A large creature (keeps off "No Large Creatures" triangles).
     #[arg(long)]
     pub large: bool,
+    /// Harmless drops up to this height may be used where there is no other way (an
+    /// actor without Allow Falls: the load order's fJumpFallHeightMin).
+    #[arg(long)]
+    pub safe_drop: Option<f32>,
+    /// What a unit of water costs against 1 on land (an actor whose package does not
+    /// allow swimming: 50).
+    #[arg(long)]
+    pub water_cost: Option<f32>,
+    /// The most triangles one leg's search looks at before it is searched straight for
+    /// its end.
+    #[arg(long)]
+    pub max_expanded: Option<usize>,
     /// A creature that does not swim (keeps off water triangles).
     #[arg(long)]
     pub no_water: bool,
@@ -58,6 +70,10 @@ pub struct PathOpts {
     /// [design, #2716] In-place door known to stand open (FormID; repeatable).
     #[arg(long = "open-door", value_parser = crate::parse_formid)]
     pub open_doors: Vec<u32>,
+    /// Obstacle that stands now (FormID; repeatable): enabled, as a script may have it,
+    /// whatever the data place it as.
+    #[arg(long = "obstacle", value_parser = crate::parse_formid)]
+    pub obstacles: Vec<u32>,
     /// Keys the actor carries (FormIDs, comma-separated): the locked doors they open may
     /// be used.
     #[arg(long, value_delimiter = ',', value_parser = crate::parse_formid)]
@@ -70,6 +86,9 @@ impl PathOpts {
         PathParams {
             radius: self.clearance.unwrap_or(d.radius),
             ledges: self.ledges,
+            safe_drop_max: self.safe_drop,
+            water_cost: self.water_cost.unwrap_or(d.water_cost),
+            max_expanded: self.max_expanded.unwrap_or(d.max_expanded),
             doors: !self.no_doors,
             large: self.large,
             water: !self.no_water,
@@ -433,7 +452,11 @@ pub fn near_cmd(lo: &LoadOrder, schema: &Schema, at: &str, space: &str, radius: 
 }
 
 pub fn path_cmd(lo: &LoadOrder, schema: &Schema, ends: &Ends, opts: &PathOpts) -> anyhow::Result<Value> {
-    let nav = Nav::open(lo, schema, true);
+    let mut nav = Nav::open(lo, schema, true);
+    if let Some(&o) = opts.obstacles.iter().find(|o| !nav.graph.obstacles.contains_key(o)) {
+        return Err(anyhow!("{} is no obstacle on the navmesh that can be enabled or disabled", fid(o)));
+    }
+    nav.graph.sync_obstacles(opts.obstacles.iter().map(|&o| (o, true)));
     let (from, fr) = nav.place(&ends.from, &ends.space)?;
     let (to, tr) = nav.place(&ends.to, &ends.space)?;
     let params = opts.params();
@@ -457,7 +480,17 @@ pub fn path_cmd(lo: &LoadOrder, schema: &Schema, ends: &Ends, opts: &PathOpts) -
         },
     });
     match res {
-        Ok(p) => v["path"] = nav.path_json(&p),
+        Ok(p) => {
+            v["path"] = nav.path_json(&p);
+            // A long way round: what the direct one is closed by.
+            if fnv_nav::detour::is_detour(&p, from, to) {
+                v["direct"] = nav.graph.direct_way(from, to, &params).map_or(Value::Null, |d| {
+                    let ids = |l: &[u32]| l.iter().map(|&r| fid(r)).collect::<Vec<_>>();
+                    json!({"length": d.length, "obstacles": ids(&d.obstacles), "doors": ids(&d.doors), "navmeshes": ids(&d.navmeshes),
+                        "large": d.large, "water": d.water, "steep": d.steep, "narrow": d.narrow, "avoided": d.avoided})
+                });
+            }
+        }
         Err(e) => v["error"] = json!(e.to_string()),
     }
     Ok(v)

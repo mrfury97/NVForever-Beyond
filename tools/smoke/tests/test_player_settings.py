@@ -164,7 +164,12 @@ class LaunchHomeTests(unittest.TestCase):
     def test_the_runner_adds_only_the_listed_differences(self):
         # Every value the runner puts on a game launch beside the scenario's own is in
         # player.DIFFERENCES: the command line's switches and the environment's names.
-        receipt = self.run_child(self.launch({"NVF_PLAY_TEST_SCRIPT_MENUS": "0.3"}))
+        # Run from an environment with no NVF_/NVFOREVER_ names of its own: the runner passes
+        # the shell's through, and CI's smoke step sets NVF_SMOKE_BASE (#7978), which the
+        # runner did not add.
+        own = {k: v for k, v in os.environ.items() if not k.startswith(("NVF_", "NVFOREVER_"))}
+        with unittest.mock.patch.dict(os.environ, own, clear=True):
+            receipt = self.run_child(self.launch({"NVF_PLAY_TEST_SCRIPT_MENUS": "0.3"}))
         listed = " ".join(what for what, _ in player.DIFFERENCES)
         added_env = set(receipt["env"]) - {"NVF_PLAY_TEST_SCRIPT_MENUS", "NVFOREVER_HOME"}
         self.assertEqual(added_env, {runner.MUTE, runner.FROM_SCRIPTS})

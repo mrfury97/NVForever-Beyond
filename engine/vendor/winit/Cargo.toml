@@ -498,6 +498,7 @@ features = [
     "NSArray",
     "NSAttributedString",
     "NSData",
+    "NSDate",
     "NSDictionary",
     "NSDistributedNotificationCenter",
     "NSEnumerator",

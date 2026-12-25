@@ -5,11 +5,17 @@
 
 use crate::common;
 
+#[path = "combat_transitions/under_fire.rs"]
+mod under_fire;
+
 #[path = "combat_transitions/start_combat.rs"]
 mod start_combat;
 
 #[path = "combat_transitions/unloaded_search.rs"]
 mod unloaded_search;
+
+#[path = "combat_transitions/waited_hour.rs"]
+mod waited_hour;
 
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
@@ -154,7 +160,7 @@ fn fixture_with_gmsts(settings: &[(&str, Vec<u8>)]) -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.new_game();
     g.player_entered(Some(FormId(CELL)));
     g
@@ -392,7 +398,7 @@ fn a_fight_survives_a_save_and_load() {
     let json = serde_json::to_string(&snap).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&json).unwrap();
     let world = World::restore(&f.forms, &f.refs, &back.sim).unwrap();
-    let mut h = Game::restore(&f.data, world, g.cfg, &back).unwrap();
+    let mut h = fnv_extender::restore(&f.data, world, g.cfg, &back).unwrap();
     assert_eq!(h.awareness.actors, g.awareness.actors, "states, lists and targets fought");
     assert_eq!(h.awareness.forced, g.awareness.forced, "StartCombat's pair");
     assert_eq!(h.awareness.state(raider), State::Combat);
@@ -414,7 +420,7 @@ fn a_fight_survives_a_save_and_load() {
     old.as_object_mut().unwrap().remove("forced_combat");
     let old: fnv_game::game::GameSnapshot = serde_json::from_value(old).unwrap();
     let world = World::restore(&f.forms, &f.refs, &old.sim).unwrap();
-    let o = Game::restore(&f.data, world, GameConfig::default(), &old).unwrap();
+    let o = fnv_extender::restore(&f.data, world, GameConfig::default(), &old).unwrap();
     assert!(!o.awareness.hunted(FormId::PLAYER_REF));
 }
 
@@ -1077,7 +1083,7 @@ fn a_scripts_target_is_held_until_it_is_measured() {
     // Through a save too.
     let json = serde_json::to_string(&g.snapshot()).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&json).unwrap();
-    let mut h = Game::restore(&f.data, World::restore(&f.forms, &f.refs, &back.sim).unwrap(), g.cfg, &back).unwrap();
+    let mut h = fnv_extender::restore(&f.data, World::restore(&f.forms, &f.refs, &back.sim).unwrap(), g.cfg, &back).unwrap();
     for _ in 0..40 {
         round(&mut h, 1.0, &[], &[]);
     }
@@ -1126,7 +1132,7 @@ fn reloaded<'a>(f: &'a Fixture, g: &Game, old: bool) -> Game<'a> {
         field.remove("scripted_combat");
     }
     let back: fnv_game::game::GameSnapshot = serde_json::from_value(json).unwrap();
-    Game::restore(&f.data, World::restore(&f.forms, &f.refs, &back.sim).unwrap(), g.cfg, &back).unwrap()
+    fnv_extender::restore(&f.data, World::restore(&f.forms, &f.refs, &back.sim).unwrap(), g.cfg, &back).unwrap()
 }
 
 #[test]
@@ -1169,7 +1175,7 @@ fn a_new_save_says_which_targets_were_not_measured() {
     let snap = g.snapshot();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&snap).unwrap()).unwrap();
     assert_eq!(back, snap);
-    let h = Game::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), g.cfg, &snap).unwrap();
+    let h = fnv_extender::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), g.cfg, &snap).unwrap();
     assert_eq!(h.awareness.actors, g.awareness.actors, "scripted too");
     let again = h.snapshot();
     assert_eq!((again.awareness, again.scripted_combat), (snap.awareness, snap.scripted_combat), "and saved the same again");

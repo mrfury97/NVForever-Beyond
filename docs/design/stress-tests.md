@@ -196,7 +196,8 @@ them in again.
 - **Missing files and script errors.** The engine's own warnings while a cell is the one
   visited (from its start line to the next cell's) are that cell's: `model not loaded:` and
   `texture not loaded:` (nvf-assets `guard::failed`), `script error in` (nvf-play
-  script.rs). Each OK row keeps them; the results group them by file (a model's or
+  script.rs; an error that repeats is logged at its 1st, 10th, 100th … time and again
+  after each travel, `script_error_log.rs`). Each OK row keeps them; the results group them by file (a model's or
   texture's path) or by script and error (numbers taken out), with the cells that met each,
   and the report lists the commonest.
 - **Stray entity commands.** A command the engine sends to an entity that is gone is
@@ -383,7 +384,7 @@ fighters at once (`ai::draw_and_place`, about 130 ms), which play does not.
 
 ### 6.2 Comparing two builds
 
-[design] `compare tour`, `compare battle` and `compare soak` use four measured launches per side in ABBA order after one discarded warm-up each, with separate homes, metadata, early frame captures and retained coarse metrics (`tools/stress/stress/comparison.py:1`). The versioned `comparison.json` and `comparison.md` retain every launch and explain exclusions, spread and verdicts. See [reproducible stress comparisons](stress-comparisons.md) for the ten-second settle, thirty-second window, validation rules, accepted thresholds and the pending scene and continuous-movement coverage; captures cover only the first sixty seconds, so later laps retain coarse results. `compare soak` refuses before launching when `--event-every` is not above the settle plus the measurement (the defaults, 20 s against 10 + 30 s): its events interrupt the gameplay, so no launch would have a window [observed: #3276, all eight launches excluded].
+[design] `compare tour`, `compare battle`, `compare soak` and `compare scene` use four measured launches per side in ABBA order after one discarded warm-up each, with separate homes, metadata, early frame captures and retained coarse metrics (`tools/stress/stress/comparison.py:1`). `compare scene` names a scenario of `tools/profile/campaign.toml` (stationary, interior, crowd, moving or combat); `compare tour --move walk|run` holds the movement keys for a continuous walk or run, and `compare soak --duration SECONDS` runs for a fixed game-clock duration with a memory trend over its samples. The versioned `comparison.json` and `comparison.md` retain every launch and explain exclusions, spread and verdicts. See [reproducible stress comparisons](stress-comparisons.md) for the ten-second settle, thirty-second window, validation rules, accepted thresholds and the coverage table; captures cover only the first sixty seconds, so later laps retain coarse results. `compare soak` refuses before launching when `--event-every` is not above the settle plus the measurement (the defaults, 20 s against 10 + 30 s): its events interrupt the gameplay, so no launch would have a window [observed: #3276, all eight launches excluded].
 
 ```powershell
 python tools/stress compare battle --exe-base '<base.exe>' --exe-candidate '<candidate.exe>' --base-label base --candidate-label candidate --data '<Data>' --ini '<NVForever.ini>' --name battle-abba --per-side 10 --seconds 90 --repetitions 4 --order ABBA --warmup 1 --settle-seconds 10 --measure-seconds 30 --telemetry-seconds 60

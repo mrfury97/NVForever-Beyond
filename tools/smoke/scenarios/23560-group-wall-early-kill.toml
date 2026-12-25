@@ -1,0 +1,21 @@
+[[scenario]]
+name = "group-wall-early-kill"
+source = "issue #9882 (docs/spec-notes/combat-groups.md §5): with the first fighter dead before they joined, comrades without a view of the player stay out and the word goes to [HIDDEN] [observed in the original, 2026-12-24: dead after 0.7 s and 1.5 s]"
+note = "group-wall-join's scene with NVF_PLAY_TEST_KILL_FIRST=0.7. Must show: [DANGER], the kill, [HIDDEN], and neither comrade searching or fighting to the end of the run. The wall is a box car placed by the script; run 2026-12-24, passes"
+areas = ["combat-groups", "alert", "detection"]
+paths = ["crates/fnv-game/src/joining.rs", "crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/combat_group.rs", "engine/nvforever/src/detection.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close", NVF_PLAY_TEST_CONTROL = "2:sneak", NVF_PLAY_TEST_KILL_FIRST = "0.7", NVF_PLAY_TEST_SCRIPT = "2:set_av:player:Invisibility:100,2.6:moveto:player:0x0013DA13:851:228:40,4:call:player:PlaceAtMe:DLCPittBoxCar01:1,4.5:moveto:0xFF000000:0x0013DA13:1551:228:-5,4.7:call:0xFF000000:SetAngle:z:0,5:call:player:PlaceAtMe:LvlFiendGun:1:450:0,5.1:call:player:PlaceAtMe:LvlFiendGun:1:450:0,5.2:call:player:PlaceAtMe:LvlFiendGun:1:450:0,5.8:moveto:0xFF000001:0x0013DA13:1301:228:10,5.8:moveto:0xFF000002:0x0013DA13:1851:348:10,5.8:moveto:0xFF000003:0x0013DA13:1851:108:10,6.8:call:0xFF000001:SetAngle:z:270,6.8:call:0xFF000002:SetAngle:z:270,6.8:call:0xFF000003:SetAngle:z:270,7:set_av:player:Invisibility:0" }
+args = ["--cell", "Goodsprings", "--pos=37000,-117160,6096", "--heading", "90", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 20
+order = [[
+  { re = 'hud: sneak \[DANGER\]' },
+  { re = 'test aid: the player killed .*, the first to fight, [\d.]+ s after its fight began', label = "the first Fiend is killed" },
+  { re = 'hud: sneak \[HIDDEN\]', label = "the word goes to HIDDEN" },
+]]
+expect = [
+  { re = 'the first to fight, (?P<n>[\d.]+) s after its fight began', range = [0.7, 1.4], label = "killed before the others join" },
+]
+forbid = [
+  { re = 'hud: sneak \[(CAUTION|DANGER)\]', after = 'test aid: the player killed', label = "CAUTION or DANGER after the kill" },
+  { re = 'alert: .*FF00000[23] \S+ → (Alert|Combat)', label = "a comrade searches or fights" },
+]

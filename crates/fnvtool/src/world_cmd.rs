@@ -40,6 +40,7 @@ pub fn run(cmd: WorldCmd) -> anyhow::Result<Value> {
         WorldCmd::Audio { w, cell, at, hour } => {
             with_world(&w, |lo, schema, ix| crate::world_audio::audio(lo, schema, ix, cell.as_deref(), at.as_deref(), hour))
         }
+        WorldCmd::SoundFiles { w, flags, channels } => crate::world_sound_files::survey(&w, flags.as_deref(), channels.as_deref()),
         WorldCmd::Radio { w, functions } => crate::world_radio::run(&w, functions.as_deref()),
         WorldCmd::AltTextures { w, nif_schema, edid } => crate::world_alt_textures::survey(&w, nif_schema.as_deref(), &edid),
         WorldCmd::PosedClutter { w, nif_schema, summary } => crate::world_posed_clutter::run(&w, nif_schema.as_deref(), summary),

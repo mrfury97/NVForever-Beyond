@@ -51,7 +51,7 @@ fn with_game(test: impl for<'a> FnOnce(&mut Game<'a>, &'a FormStore, &'a RefTabl
     let refs = RefTable::build(&load, &schema);
     let data = GameData::build(&load, &schema, table, &json, &refs);
     let world = World::new(&forms, &refs, Default::default());
-    let mut game = Game::new(&data, world, GameConfig { strict: true, ..Default::default() });
+    let mut game = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..Default::default() });
     test(&mut game, &forms, &refs);
 }
 
@@ -147,7 +147,7 @@ fn session_handoff_uses_the_loaded_brain_condition() {
         assert_eq!(game.console_out, ["Frenzy 00000014"]);
 
         let world = World::restore(forms, refs, &positive_save.sim).unwrap();
-        let mut reloaded = Game::restore(game.data, world, game.cfg, &positive_save).unwrap();
+        let mut reloaded = fnv_extender::restore(game.data, world, game.cfg, &positive_save).unwrap();
         reloaded.put_session(game.take_session());
         listen(&mut reloaded, "");
         run(&mut reloaded, "PlayerRef.ForceAV BrainCondition 0");

@@ -1,11 +1,14 @@
-//! Save-scoped persistence and transient controls for #3705.
+//! Persistence and transient controls across a save and load (#3705, #9128). A
+//! SetPersistent change, and any other write of the persistent bit, lasts the session only:
+//! a load reads the authored persistence again, as the original's cold load does
+//! [observed: o46e2_setpersistent_reload_7902].
 
 use super::*;
 use fnv_game::game::{GameSnapshot, TEMP_REF_BASE};
 use fnv_save::{EngineSnapshot, SaveBody, SaveHeader, SaveKind};
 
 fn restore<'a>(f: &'a Fixture, snap: &GameSnapshot) -> Game<'a> {
-    Game::restore(
+    fnv_extender::restore(
         &f.data,
         World::restore(&f.forms, &f.refs, &snap.sim).unwrap(),
         GameConfig { strict: true, ..GameConfig::default() },
@@ -50,30 +53,37 @@ fn check_controls(g: &mut Game, enable_parent: u32, combat_disabled: f64) {
 }
 
 // Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
-// contested-rule: set-persistent [observed: w4d_06_player_setpersistent_0] [hypothesis: the save keeps the change; the return value 0]
+// contested-rule: set-persistent [observed: w4d_06_player_setpersistent_0, o46e_setpersistent_7902, o46e2_setpersistent_reload_7902]
 #[test]
-fn explicit_set_and_clear_follow_the_save_across_loads() {
+fn explicit_set_and_clear_last_the_session_only() {
     let f = fixture();
     let mut live = game(&f);
     let older = live.snapshot();
     let before_count = persistent_ref_count(&mut live, &ConsoleCtx::default(), &[]).unwrap();
 
+    // Set on a placed reference and cleared on a persistent one: both hold for the session
+    // [observed: o46e_setpersistent_7902].
     q(&mut live, "TempCrateRef.SetPersistent 1\nPersistCrateRef.SetPersistent 0");
+    check_ref(&mut live, "TempCrateRef", 1.0);
+    check_ref(&mut live, "PersistCrateRef", 0.0);
     q(&mut live, "TempCrateRef.SetEnableParent Player\nTestActorRef.SetCombatDisabled 1");
     q(&mut live, "TempCrateRef.SetReferenceFlag 64 1");
     check_controls(&mut live, FormId::PLAYER_REF.0, 1.0);
     let swapped = live.snapshot();
+    assert!(swapped.persistent_overrides.is_empty(), "the save keeps no persistence change");
 
     // Turn off both to make the enumeration and count change as well.
     q(&mut live, "TempCrateRef.SetPersistent 0");
     let neither = live.snapshot();
     let reduced_count = persistent_ref_count(&mut live, &ConsoleCtx::default(), &[]).unwrap();
     assert_ne!(reduced_count, before_count);
+    assert_eq!(num(&mut live, "Ar_Size (GetFormRefs TestCrate)"), 0.0);
 
+    // A load in the same run reads the authored values again.
     let mut same_run = restore(&f, &swapped);
     same_run.put_session(live.take_session());
-    check_ref(&mut same_run, "TempCrateRef", 1.0);
-    check_ref(&mut same_run, "PersistCrateRef", 0.0);
+    check_ref(&mut same_run, "TempCrateRef", 0.0);
+    check_ref(&mut same_run, "PersistCrateRef", 1.0);
     assert_eq!(num(&mut same_run, "Ar_Size (GetFormRefs TestCrate)"), 1.0);
     assert_eq!(persistent_ref_count(&mut same_run, &ConsoleCtx::default(), &[]).unwrap(), before_count);
     assert_eq!(num(&mut same_run, "TempCrateRef.GetReferenceFlag 64"), 0.0);
@@ -85,18 +95,16 @@ fn explicit_set_and_clear_follow_the_save_across_loads() {
     check_ref(&mut earlier, "PersistCrateRef", 1.0);
     assert_eq!(num(&mut earlier, "Ar_Size (GetFormRefs TestCrate)"), 1.0);
 
+    // A cold load, through the save file, as well [observed: o46e2_setpersistent_reload_7902].
     drop((live, same_run, earlier));
     drop(f);
     let fresh = fixture();
-    for (snap, temp, size, count) in [
-        (swapped, 1.0, 1.0, before_count),
-        (neither, 0.0, 0.0, reduced_count),
-    ] {
+    for snap in [swapped, neither] {
         let mut cold = restore(&fresh, &round_trip(snap));
-        check_ref(&mut cold, "TempCrateRef", temp);
-        check_ref(&mut cold, "PersistCrateRef", 0.0);
-        assert_eq!(num(&mut cold, "Ar_Size (GetFormRefs TestCrate)"), size);
-        assert_eq!(persistent_ref_count(&mut cold, &ConsoleCtx::default(), &[]).unwrap(), count);
+        check_ref(&mut cold, "TempCrateRef", 0.0);
+        check_ref(&mut cold, "PersistCrateRef", 1.0);
+        assert_eq!(num(&mut cold, "Ar_Size (GetFormRefs TestCrate)"), 1.0);
+        assert_eq!(persistent_ref_count(&mut cold, &ConsoleCtx::default(), &[]).unwrap(), before_count);
         check_controls(&mut cold, 0, 0.0);
     }
 }
@@ -111,14 +119,35 @@ fn a_legacy_save_without_overrides_reads_authored_persistence() {
     check_ref(&mut loaded, "PersistCrateRef", 1.0);
 }
 
+/// A save made between #3705 and #9128 carries `persistent_overrides`: it still loads, and
+/// the overrides are not applied.
 #[test]
-fn all_reference_flag_writers_update_restored_persistence() {
+fn a_save_with_overrides_loads_and_reads_authored_persistence() {
+    let f = fixture();
+    let g = game(&f);
+    let mut body = serde_json::to_value(SaveBody::new(g.snapshot(), EngineSnapshot::new())).unwrap();
+    let overrides: std::collections::BTreeMap<FormId, bool> = [(FormId(REF_TEMP), true), (FormId(REF_PERSIST), false), (FormId::PLAYER_REF, false)].into();
+    body["game"].as_object_mut().unwrap().insert("persistent_overrides".into(), serde_json::to_value(&overrides).unwrap());
+    let bytes = fnv_save::encode(&SaveHeader::new(SaveKind::Manual), &[], &serde_json::to_vec(&body).unwrap());
+    let file = fnv_save::decode(std::path::Path::new("Older.nvfsave"), &bytes, true).unwrap();
+    let decoded: SaveBody<GameSnapshot> = serde_json::from_slice(&file.body).unwrap();
+    assert_eq!(decoded.game.persistent_overrides, overrides, "the older field is read");
+    let mut loaded = restore(&f, &decoded.game);
+    check_ref(&mut loaded, "TempCrateRef", 0.0);
+    check_ref(&mut loaded, "PersistCrateRef", 1.0);
+    assert_eq!(num(&mut loaded, "player.IsPersistent"), 1.0);
+    assert!(serde_json::to_value(loaded.snapshot()).unwrap().get("persistent_overrides").is_none(), "and not written again");
+}
+
+#[test]
+fn all_reference_flag_writers_change_persistence_for_the_session_only() {
     let f = fixture();
     let mut initial = game(&f);
     q(&mut initial, "TempCrateRef.SetPersistent 1");
+    check_ref(&mut initial, "TempCrateRef", 1.0);
     let mut loaded = restore(&f, &round_trip(initial.snapshot()));
-    let both = prc(&mut loaded);
-    check_ref(&mut loaded, "TempCrateRef", 1.0);
+    let authored = prc(&mut loaded);
+    check_ref(&mut loaded, "TempCrateRef", 0.0);
 
     for (write, on) in [
         ("TempCrateRef.SetReferenceFlag 1024 0", false),
@@ -133,18 +162,19 @@ fn all_reference_flag_writers_update_restored_persistence() {
         let expected = f64::from(u8::from(on));
         check_ref(&mut loaded, "TempCrateRef", expected);
         assert_eq!(num(&mut loaded, "Ar_Size (GetFormRefs TestCrate)"), 1.0 + expected, "{write}");
-        assert_eq!(prc(&mut loaded), both - usize::from(!on), "{write}");
+        assert_eq!(prc(&mut loaded), authored + usize::from(on), "{write}");
     }
 
-    q(&mut loaded, "TempCrateRef.SetReferenceFlag 1024 0");
+    q(&mut loaded, "TempCrateRef.SetFlagsLow 1088");
+    check_ref(&mut loaded, "TempCrateRef", 1.0);
     let mut reloaded = restore(&f, &round_trip(loaded.snapshot()));
     check_ref(&mut reloaded, "TempCrateRef", 0.0);
     assert_eq!(num(&mut reloaded, "TempCrateRef.GetReferenceFlag 64"), 0.0);
-    assert_eq!(prc(&mut reloaded), both - 1);
+    assert_eq!(prc(&mut reloaded), authored);
 }
 
 #[test]
-fn saved_place_at_me_reference_counts_when_persistent() {
+fn place_at_me_reference_counts_when_persistent_until_a_load() {
     let f = fixture();
     let mut live = game(&f);
     let baseline = prc(&mut live);
@@ -152,10 +182,12 @@ fn saved_place_at_me_reference_counts_when_persistent() {
         panic!("PlaceAtMe did not return a reference");
     };
     assert_eq!(prc(&mut live), baseline + 1);
+    check_runtime_ref(&mut live, spawned, 1.0);
+    assert_eq!(num(&mut live, "Ar_Size (GetFormRefs TestCrate)"), 2.0);
     let mut loaded = restore(&f, &round_trip(live.snapshot()));
-    check_runtime_ref(&mut loaded, spawned, 1.0);
-    assert_eq!(num(&mut loaded, "Ar_Size (GetFormRefs TestCrate)"), 2.0);
-    assert_eq!(prc(&mut loaded), baseline + 1);
+    check_runtime_ref(&mut loaded, spawned, 0.0);
+    assert_eq!(num(&mut loaded, "Ar_Size (GetFormRefs TestCrate)"), 1.0);
+    assert_eq!(prc(&mut loaded), baseline);
 
     loaded.world.set_deleted(FormId(spawned), true).unwrap();
     assert_eq!(num(&mut loaded, "Ar_Size (GetFormRefs TestCrate)"), 1.0);
@@ -288,7 +320,11 @@ fn set_flags_low_adopts_created_npc_bit_and_preserves_authored_group() {
     assert_eq!(num(&mut live, "PersistGroupOnlyRef.GetPermanent"), 1.0);
     assert_eq!(num(&mut live, "PersistGroupOnlyRef.GetReferenceFlag 1024"), 0.0);
 
+    // After a load the created NPC reads as it was made: the bit, and not persistent.
     let snap = round_trip(live.snapshot());
-    assert!(!snap.persistent_overrides.contains_key(&FormId(REF_PERSIST_GROUP_ONLY)));
-    check_runtime_ref(&mut restore(&f, &snap), npc, 1.0);
+    assert!(snap.persistent_overrides.is_empty());
+    let mut back = restore(&f, &snap);
+    assert_eq!(runtime_ref_query(&mut back, npc, "SetFunctionValue (GetReferenceFlag 1024)"), XVal::Num(1.0));
+    assert_eq!(runtime_ref_query(&mut back, npc, "SetFunctionValue (IsPersistent)"), XVal::Num(0.0));
+    assert_eq!(num(&mut back, "PersistGroupOnlyRef.IsPersistent"), 1.0);
 }

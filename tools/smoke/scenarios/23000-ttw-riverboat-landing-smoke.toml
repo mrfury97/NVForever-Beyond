@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ttw-riverboat-landing-smoke"
+source = "issue #5841 (player reports R-M34HXR63, R-AWBAESB5) and #3673: on Tale of Two Wastelands' Riverboat Landing (Fallout3.esm cell DLC04RiverboatLanding 0A000E13) PointLookout.esm places tSmokePillerMesh01 (effects/tests/testsmokepillermesh01.nif) at scales 0.11 (0E010F85) and 0.03 (0E010F86, 0E010F87); its pSmokePuffs has radius 2,447.5 and grows from 0.08 over 20 s [observed: fnvtool world refs, nif decode]. This model's placed references size its particles by their scale, an exception to the fountain rule (particles.md §7.7, Update (#5841)): born at 260-278 and 71-76 units (2,447.5 +- 82.7 times the scale), not 2,447; a frame from the report's spot facing the steamboat in target/smoke (riverboat_smoke.png)"
+note = "NVF_TTW_DATA: a Data folder holding Tale of Two Wastelands' masters beside the New Vegas ones (the owner's merged folder); the load order is TTW's own (plugins.txt of its MO2 game folder). God mode; the emitter's rate is 0.36 a second, so each reference's first puff is born within about 3 s of its cell's load"
+areas = ["particles", "effects", "ttw"]
+paths = ["engine/nvforever/src/particles.rs", "engine/nvf-assets/src/particles.rs", "engine/nvforever/src/world.rs"]
+requires = ["NVF_TTW_DATA"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "20:riverboat_smoke.png" }
+args = ["--play", "--data", "{env:NVF_TTW_DATA}", "--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--world", "Wasteland", "--pos=45409,-78962,10548", "--heading", "82", "--hour", "12", "--weather", "UrbanDeep", "--no-voice", "--no-messages"]
+run_seconds = 22
+manual = "riverboat_smoke.png: the smoke rises from the steamboat's stacks in columns about as wide as the stacks, not a cloud wider than the boat"
+expect = [
+  { re = 'particles: 0E010F85 \S*testsmokepillermesh01\.nif at scale 0\.110 sizes its particles by it: pSmokePuffs radius 2447\.5 born 2[67]\d\.\d, 2\d\.\d at 0\.08 of its size', label = "the 0.11 reference's puffs are born at 0.11 of the file's radius, drawn at 0.08 of that" },
+  { re = 'particles: 0E010F8[67] \S*testsmokepillermesh01\.nif at scale 0\.030 sizes its particles by it: pSmokePuffs radius 2447\.5 born 7\d\.\d, \d\.\d at 0\.08 of its size', count = 2, label = "the two 0.03 references' puffs at 0.03 of it" },
+  { re = 'test aid: screenshot .*riverboat_smoke\.png', label = "the frame is saved" },
+]

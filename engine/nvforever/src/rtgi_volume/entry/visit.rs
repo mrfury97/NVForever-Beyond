@@ -126,8 +126,13 @@ pub(crate) enum Wait {
 pub(crate) struct Frame<'a> {
     pub(crate) now: Instant,
     pub(crate) here: Option<Place>,
-    /// A start's or a travel's screen is up, not a cover's.
+    /// Admission window for a start, travel, New Game or seamless swap. An ordinary
+    /// cover never opens it. Only a start or travel waits for this visit (`entry::tell`).
     pub(crate) screen: bool,
+    /// An admitted New Game or seamless arrival with no start's or travel's screen up: no screen
+    /// waits for it, so the hold does not end it while it waits for its room; the give-up limit
+    /// and the arrival's own window do (#8339).
+    pub(crate) arrival: bool,
     /// The scripts are made and a save put back, or there are none.
     pub(crate) scripts: bool,
     /// The destination is loaded: its root is there and its streaming settled.
@@ -339,8 +344,13 @@ impl Visits {
         let v = self.visit.expect("there is one");
         let (hold, give_up) = (self.hold_deadline().expect("armed"), self.give_up_deadline().expect("armed"));
         match v.phase {
-            Phase::Armed if f.now >= hold => {
+            Phase::Armed if f.now >= hold && !f.arrival => {
                 let why = self.not_taken();
+                out.extend(self.stock(f.now, why));
+            }
+            // Only an arrival comes here (the hold is never past the give-up limit).
+            Phase::Armed if f.now >= give_up => {
+                let why = format!("the give-up limit of {} s passed before the room could be taken", self.limits.give_up.as_secs_f64());
                 out.extend(self.stock(f.now, why));
             }
             Phase::Working if f.now >= hold => {

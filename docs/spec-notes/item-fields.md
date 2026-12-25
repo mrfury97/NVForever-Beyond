@@ -27,8 +27,15 @@ Not built, and why:
 
 - **Short Burst / Long Burst** (flags 2 bits 9 and 11; 0 and 13 weapons): how many shots a
   burst is, is not documented; VATS mode's bursts come from the fire rate (vats-mode.md).
-- **Don't Use 1st / 3rd Person IS Animations** (63 and 44 weapons): which clip plays
-  instead is not documented; the aim clips are chosen by weapon type (animation.md).
+- **Don't Use 1st Person IS Animations** (63 weapons): built 2026-12-19 (#8381). It decides
+  whether the first-person arms play the down-the-sights clips while aimed; with it they
+  keep the hip clips and the view only zooms (camera.md §4.1) [documented: GECK wiki
+  Weapons, "the player will not use the weapon's iron sight animation in 1st person
+  mode"; hypothesis: that the flag, not the model's sighting node, is what decides;
+  observer check 8381]. Read as `fnv_actor::records::Weapon::no_first_person_is`.
+- **Don't Use 3rd Person IS Animations** (44 weapons): which clip plays instead is not
+  documented; the third-person body always plays the down-the-sights clips (camera.md
+  §4.1).
 - **Hide Backpack** (16 weapons over the masters): built 2026-10-24 (weapon-data-fields.md
   §7). This note said there was nothing to hide; 4 ARMO and 7 ARMA use the Backpack slot
   (the power armours' backpack addons, the flamer and Rock-It hoses, `NVSlaveBackpack`)
@@ -42,7 +49,8 @@ Not built, and why:
   placed objects' own sounds are (audio.md §15.2): 1 MISC names one, 26 placed; no key.
 - **AMMO QNAM** "Abbrev." is shown on the HUD left of the ammo counter, the HUD's
   `AmmoTypeLabel` (hud.md §4); standard rounds have none.
-- **ARMO MOD4 and ICO2/MIC2** (female world model and icons; 107 armours have MOD4): the
+- **ARMO ICO2** (female inventory icon): built, §2.1.
+- **ARMO MOD4 and MIC2** (female world model and message icon; 107 armours have MOD4): the
   ground model stays the male one; whose sex picks the ground model (the player's, the
   last wearer's) is not documented. **BNAM** "Overrides Animation Sounds" (5 of 378 set):
   armour foley is played for every armour that names sounds; what is overridden when the
@@ -51,6 +59,35 @@ Not built, and why:
 - **CSNO**: the chip models are named in the code and only the last ICO2 deck back is
   kept (casino.rs); which deck back a table uses when a casino names several is not
   documented.
+
+### 2.1 Which icon the menus show of an item (#9643)
+
+One answer, `fnv_sim::World::item_icon` (`item_icons.rs`), read by the Pip-Boy's ITEMS,
+barter (the co-op one too), containers, item mods, both repair menus, crafting and the
+weapon wheel. In this order:
+
+1. The player is female and the item is an armour with a female icon: that one. The field
+   is `ICO2` [documented: xEdit wbDefinitionsFNV.pas ARMO], or what `SetBipedIconPathAlt
+   path 1` or `SetBipedIconPath path 1` put there [documented: the G.E.C.K. wiki
+   pages in ext-jg5.md]. That the menus pick it by the **player's** sex is [hypothesis: no source
+   in the repo says when the original reads ICO2; observer check
+   9643-female-inventory-icon].
+2. Else `ICON`, or what `SetTexturePath`, `SetIconPath` or a biped setter's male code put
+   there.
+
+- `SetTexturePath` writes `ICON` only, so an armour with an `ICO2` keeps its female icon
+  for a female player after it [hypothesis: the same observer check].
+- An empty path stands for an empty field: an armour without its female icon shows the
+  male one, an item without `ICON` shows none [design].
+- A temporary clone without a path of its own shows its original's, as `GetTexturePath`
+  reads it.
+- The game layer copies the set paths and the player's sex to the world once a frame, only
+  when they changed (`Game::sync_world_icons`), as it does the names SetName sets [design].
+- **Loads:** the set paths last for the session: a load in the same run keeps them, a save
+  file does not hold them, so a new run starts from the records (`Game::take_session`)
+  [hypothesis: the original keeps a base form's change until it exits; the same observer
+  check]. Names set with SetName are lost at every load.
+- A perk's icon in STATS shows a `SetTexturePath` path too.
 
 ## 3. Checks
 

@@ -133,7 +133,7 @@ mod tests {
         app.world_mut().resource_mut::<MovementInertia>().sprint = true;
         crate::bindings::rebind(app.world_mut(), Control::Sprint, crate::bindings::Input::Key(KeyCode::KeyK));
         assert_eq!(keys(&app), (Some(KeyCode::KeyK), Some(KeyCode::ShiftLeft)), "Sprint is on: it rebinds, Run untouched");
-        crate::bindings::clear_key(app.world_mut(), Control::Sprint);
+        crate::bindings::clear_binding(app.world_mut(), Control::Sprint);
         assert_eq!(keys(&app).0, None, "and clears");
     }
 }

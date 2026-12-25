@@ -1,0 +1,17 @@
+[[scenario]]
+name = "ttw-jury-pitching-machine"
+source = "#9035 (player report, TTW): in the Jury Street grocery (zJuryStreetGrocer) the pitching machine 0x0A0CC324 (TRAPPitchingMachineScript) fired its first ball from its reference's origin on the floor, and the other eleven 'landed' 4 units under its muzzle: they never flew"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise; the owner's merged folder, run with --data on it). The machine is activated by console with itself as the action reference (its script fires when the activator is not the player)"
+areas = ["combat", "traps"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvf-play/src/gas_traps.rs", "crates/fnv-game/src/functions/fighting.rs", "crates/fnv-game/src/nif_blocks.rs"]
+data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOTO = "2:300:460:5", NVF_PLAY_TEST_CONSOLE = "6:0A0CC324.activate 0A0CC324 1;6.5:close" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--cell", "zJuryStreetGrocer", "--play", "--no-voice", "--no-messages"]
+run_seconds = 18
+timeout = 900
+expect = [
+  { re = 'combat: FireWeapon: 0x0A0CC324 fires TrapBaseball from \(\d+, \d+, (?P<n>\d+)\)', label = "the first ball leaves the ProjectileNode at the wheels, about 70 units up, not the origin on the floor", range = [50, 100] },
+  { re = 'combat: FireWeapon: 0x0A0CC324 fires TrapBaseball from \(\d+, (?P<n>\d+), \d+\)', label = "the muzzle is on the room's side of the machine (south, y under 850), not against the north wall", range = [800, 845] },
+  { re = 'thrown: TrapBaseball \(0x00033D85\) thrown by 0x0A0CC324 landed at \(\d+, (?P<n>\d+), \d+\)', label = "the ball flies south across the room into the trap's clutter (the bucket on the pot, y about 500), not 4 units from the muzzle", range = [250, 700] },
+]
+forbid = ["a shot fired inside it reaches gas cloud"]

@@ -78,6 +78,10 @@ impl Editor {
 }
 
 impl App {
+    pub(super) fn theme_popup_open(&self) -> bool {
+        self.themes.popup.is_some()
+    }
+
     pub(super) fn themes_dir(&self) -> Option<PathBuf> {
         self.home.as_ref().map(|h| custom::dir(&h.root))
     }

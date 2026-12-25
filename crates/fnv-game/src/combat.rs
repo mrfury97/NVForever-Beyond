@@ -6,13 +6,13 @@
 //! - **Level** [documented: GECK wiki Stats Tab pages]: ACBS level, or with "PC Level
 //!   Mult" the player's level × the multiplier, kept within the calculated minimum and
 //!   maximum (a maximum of 0 is none).
-//! - **Maximum health** (the base of Health, code 16; `crate::actor_values` has the
-//!   other values), from permanent Endurance:
-//!   - player: `fAVDHealthEnduranceOffset` + Endurance × `fAVDHealthEnduranceMult` +
-//!     (level − 1) × `fAVDHealthLevelMult` + its NPC_ Base Health;
+//! - **Maximum health** (the natural base of Health, code 16):
+//!   - player: `fAVDHealthEnduranceOffset` + permanent Endurance × `fAVDHealthEnduranceMult`
+//!     + (level − 1) × `fAVDHealthLevelMult` + its NPC_ Base Health;
 //!   - NPC: Base Health + (Endurance − 1) × `fAVDNPCHealthEnduranceMult`, plus (level
-//!     − 1) × `fAVDNPCHealthLevelMult` when its stats are auto-calculated ("Auto-calc
-//!     stats"); a hand-set NPC's level adds nothing;
+//!     − 1) × `fAVDNPCHealthLevelMult` on the auto-calculated path. That path uses the
+//!     Stats supplier's unmodified Endurance; hand-set NPCs use permanent Endurance
+//!     and no level term [observed: docs/spec-notes/npc-natural-health.md];
 //!   - creature: its DATA Health.
 //!
 //!   [documented: the settings' names and values are in the masters, combat-data.md §3,
@@ -67,16 +67,26 @@ pub enum CombatRequest {
     /// Set off the placed explosives of this actor that detonate
     /// (`DetonatePlacedExplosives`).
     Detonate(FormId),
-    /// `from` fires one shot of `weapon` from its centre, straight ahead (`FireWeapon`).
-    Fire { from: FormId, weapon: FormId, muzzle: Option<[f32; 3]> },
+    /// `from` fires one shot of `weapon` from its centre, straight ahead (`FireWeapon`);
+    /// from `muzzle` when given, and along `aim` (a unit vector) when given.
+    Fire { from: FormId, weapon: FormId, muzzle: Option<[f32; 3]>, aim: Option<[f32; 3]> },
     /// Dismember the part at `location` (GetHitLocation's numbering) of a dead actor:
     /// KillActor's limb argument. The engine knows the actor's body parts
-    /// (docs/spec-notes/dismemberment.md §5).
-    Dismember { actor: FormId, location: i32, by: Option<FormId>, explode: Option<bool> },
+    /// (docs/spec-notes/dismemberment.md §5). `dressing`: asked by a reference's own OnLoad
+    /// block as its place loads (`Game::dressing_place`), to dress it: the part goes with no blast and nothing
+    /// thrown (§5, "Dressing a room", #9164).
+    Dismember { actor: FormId, location: i32, by: Option<FormId>, explode: Option<bool>, dressing: bool },
     /// Set off an explosion placed by a script (PlaceAtMe of an EXPL) where it was placed,
     /// carrying the script caller as `source` for explosion-ref queries and
-    /// `ShowOff:OnExplosionHit` without fabricating a weapon `Cause`.
-    Explode { explosion: FormId, at: [f32; 3], source: Option<FormId> },
+    /// `ShowOff:OnExplosionHit` without fabricating a weapon `Cause`. `placed` is the
+    /// reference PlaceAtMe returned: the engine makes it the blast's own
+    /// ([`Game::placed_explosion_goes_off`]), or removes it when the blast is dropped
+    /// ([`Game::remove_placed_explosion`]).
+    Explode { explosion: FormId, at: [f32; 3], source: Option<FormId>, placed: FormId },
+    /// A creature with a destruction stage (a turret) was killed by a hit (`by` its
+    /// killer): its stage goes off (docs/spec-notes/turret-death.md, `crate::turret_death`).
+    /// The engine calls [`Game::blow_up`], sets off the explosions and throws the debris.
+    BlowUp { actor: FormId, by: Option<FormId> },
 }
 
 /// A vetoed KillActor with a limb argument. The host decides whether the named
@@ -87,6 +97,17 @@ pub struct PendingScriptedKill {
     pub location: i32,
     pub by: Option<FormId>,
     pub cause: Option<i32>,
+}
+
+/// What damages a destructible object: it decides whether a destroyed one still takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ObjectDamage {
+    /// A weapon's hit or an explosion.
+    Hit,
+    /// A script's `DamageObject`.
+    Script,
+    /// Its destruction stage's own damage per second.
+    Fire,
 }
 
 /// What damage did to a destructible reference (step C7).
@@ -220,6 +241,14 @@ pub struct HitInfo {
     pub hit_dir: Option<[f32; 3]>,
     /// The body part's limb damage, when the hit is on a part with a condition.
     pub limb: Option<LimbHit>,
+    /// The ammunition the shot was loaded with (`AMMO`), when the hit is a shot's and
+    /// the engine knows it: [`Game::hit`] runs its impact script (`SCRI`) when present
+    /// (`#8295`), and co-op carries it to the host, whose world gives the hit what that
+    /// ammunition does [design].
+    pub ammo: Option<FormId>,
+    /// The explosion (`EXPL`) whose blast this hit is (`explosion`), when the engine
+    /// knows it; carried to a co-op host as `ammo` is [design].
+    pub blast: Option<FormId>,
 }
 
 fn finite_vec3(v: [f32; 3]) -> Option<[f32; 3]> {
@@ -352,7 +381,7 @@ pub fn worn_armor_class(world: &fnv_sim::World, id: FormId) -> fnv_sim::forms::A
 }
 
 /// Settings with their documented defaults (GECK wiki Experience Settings).
-pub(crate) fn setting(g: &Game, name: &str, default: f64) -> f64 {
+pub fn setting(g: &Game, name: &str, default: f64) -> f64 {
     g.world.setting_f32(name).map_or(default, |v| v as f64)
 }
 
@@ -372,7 +401,11 @@ impl Game<'_> {
         }
         let Some((id, d)) = self.stats_source(r) else { return 1.0 };
         if self.acbs_flag(id, d, crate::actor_values::acbs::PC_LEVEL_MULT, |d| d.pc_level_mult) {
-            let l = (self.player_level() * d.level_raw as f64 / 1000.0).round().max(d.calc_min as f64);
+            // The fraction is cut off, then the calculated bounds apply [observed: capture
+            // jobs o47a_lv30/lv14/lv50_8386, 2026-12-20: ED-E, Rex and Lily (× 0.75) read
+            // level 22 at player level 30, 10 at 14, 37 at 50; observer check
+            // 8386-creature-level-health, #9255].
+            let l = (self.player_level() * d.level_raw as f64 / 1000.0).floor().max(d.calc_min as f64);
             if d.calc_max > 0 {
                 l.min(d.calc_max as f64)
             } else {
@@ -384,23 +417,36 @@ impl Game<'_> {
         }
     }
 
-    /// Maximum health before any script changed it (see the module notes).
+    /// Natural maximum Health, before overrides and Health modifiers (see the module notes).
     pub fn max_health(&self, r: FormId) -> f64 {
+        use crate::actor_values::{acbs, ENDURANCE, STRENGTH};
+
+        // A co-op guest: the host's figure for a hurt actor (its level is the host's).
+        if let Some(v) = self.coop_vitals.get(&r).filter(|v| v.full > 0.0) {
+            return f64::from(v.full);
+        }
         let level = self.actor_level(r);
         let Some((id, d)) = self.stats_source(r) else { return 100.0 };
-        // The permanent value, as before the other actor values were read
-        // [hypothesis: whether damage to Endurance lowers the maximum].
-        let end = actor::inspect_permanent_actor_value(self, r, crate::actor_values::ENDURANCE);
+        let permanent_end = || actor::inspect_permanent_actor_value(self, r, ENDURANCE);
         if r == FormId::PLAYER_REF {
             return setting(self, "fAVDHealthEnduranceOffset", 0.0)
-                + end * setting(self, "fAVDHealthEnduranceMult", 20.0)
+                + permanent_end() * setting(self, "fAVDHealthEnduranceMult", 20.0)
                 + (level - 1.0).max(0.0) * setting(self, "fAVDHealthLevelMult", 5.0)
                 + d.base_health as f64;
         }
         if &d.sig == b"CREA" {
-            return (d.base_health as f64).max(1.0);
+            // A creature whose level follows the player's (ACBS "PC Level Mult") holds its
+            // Health per level: ED-E's 18 is 180 at level 10 [observed: capture jobs
+            // o47a_*_8386, 2026-12-20: ED-E, Rex and Lily read exactly DATA Health × their
+            // level at player levels 2 to 50; docs/spec-notes/combat-rules.md §9; observer
+            // check 8386-creature-level-health]. A fixed-level creature keeps its DATA
+            // Health.
+            let per_level = if self.acbs_flag(id, d, crate::actor_values::acbs::PC_LEVEL_MULT, |d| d.pc_level_mult) { level } else { 1.0 };
+            return (d.base_health as f64 * per_level).max(1.0);
         }
-        let autocalc = self.acbs_flag(id, d, crate::actor_values::acbs::AUTOCALC, |d| d.autocalc);
+        let autocalc = self.acbs_flag(id, d, acbs::AUTOCALC, |d| d.autocalc);
+        // The ordinary base AV can include SetAV. Read the resolved Stats data instead.
+        let end = d.attributes.filter(|_| autocalc).map(|a| f64::from(a[(ENDURANCE - STRENGTH) as usize])).unwrap_or_else(permanent_end);
         let by_level = if autocalc { (level - 1.0).max(0.0) * setting(self, "fAVDNPCHealthLevelMult", 5.0) } else { 0.0 };
         (d.base_health as f64 + (end - 1.0).max(0.0) * setting(self, "fAVDNPCHealthEnduranceMult", 5.0) + by_level).max(1.0)
     }
@@ -662,6 +708,9 @@ impl Game<'_> {
             e.furniture = None;
         }
         self.deaths.push(r);
+        // A creature with a destruction stage (a turret) killed by a hit blows up
+        // (`crate::turret_death`, #8149, #9129).
+        self.blow_up_if_destructible(r, killer, fatal.is_some());
         // A dead actor immediately stops detecting on the same tick
         // [observed: w4g_05_isactordetected_and_setclass_invalid].
         self.detection.forget_detector(r);
@@ -736,7 +785,7 @@ impl Game<'_> {
     /// 2; a world built without the setting, as in tests, keeps the old timing]. The
     /// player's own OnDeath does not wait [hypothesis: only NPC deaths were captured].
     pub(crate) fn on_death(&mut self, r: FormId, killer: Option<FormId>) {
-        self.jg_event(crate::nvse_jip3::JgEvent::Dying, Some(r));
+        (crate::ext_calls::EXTENDER.jg_event)(self, crate::ext_state::nvse_jip3::JgEvent::Dying, Some(r));
         let wait = self.dying_seconds(r);
         if wait > 0.0 {
             self.dying.retain(|d| d.0 != r);
@@ -843,7 +892,7 @@ impl Game<'_> {
 
     /// [`Game::apply_hit_effect`] with no hit to come: a Script effect's damage kills at once.
     pub(crate) fn start_hit_effect(&mut self, target: FormId, item: FormId, caster: Option<FormId>) -> Vec<crate::aid::Applied> {
-        if self.is_dead(target) || self.is_immune(target) {
+        if self.coop_blocks_hit(caster, target) || self.is_dead(target) || self.is_immune(target) {
             return Vec::new();
         }
         let mods = crate::aid::Mods { hit: true, ..crate::aid::Mods::default() };
@@ -881,7 +930,7 @@ impl Game<'_> {
     /// Health damage an effect does (a burn, a poison): as a hit's, kept at 1 for an
     /// essential actor (who falls unconscious) and killing the others at 0, the effect's
     /// caster the killer (docs/spec-notes/hit-effects.md §4).
-    pub(crate) fn effect_health_damage(&mut self, target: FormId, amount: f64, caster: Option<FormId>) {
+    pub fn effect_health_damage(&mut self, target: FormId, amount: f64, caster: Option<FormId>) {
         if self.is_dead(target) || self.is_immune(target) {
             return;
         }
@@ -992,6 +1041,45 @@ impl Game<'_> {
         }
     }
 
+    /// Run the `SCRI` impact script of `info.ammo` on a live actor target (`#8295`).
+    ///
+    /// [documented: GECK wiki, page "Ammo", section Fallout: New Vegas, field "Impact
+    /// Script"]: runs on an actor hit by a projectile fired from a weapon using this
+    /// ammo; must be an Effect-type script (`ScriptKind::Effect`); runs after the
+    /// weapon's Object Effects and before the ammo's Ammo Effects; does not run when
+    /// the projectile hits something that is not an actor (`Game::hit_object` does not
+    /// call this); `GetHitAttacker`, `GetHitHealthDamage`, `GetHitLimbDamage`,
+    /// `GetHitProjectile` and `GetHitWeapon` report this hit inside its
+    /// `ScriptEffectStart` block.
+    ///
+    /// [hypothesis]: only `ScriptEffectStart` runs (whether `ScriptEffectUpdate` or
+    /// `ScriptEffectFinish` run is not documented), and explosion hits
+    /// (`info.explosion`) do not run it (the wiki speaks of the projectile's hit).
+    fn run_ammo_impact_script(&mut self, target: FormId, info: &HitInfo) {
+        if info.explosion {
+            return;
+        }
+        let Some(ammo) = info.ammo else { return };
+        let ammo_key = if self.other.scripts.contains_key(&ammo) { ammo } else { self.unclone(ammo) };
+        let Some(script) = self.base_script(ammo_key) else { return };
+        let is_effect = self.data.enabled_script(script).is_some_and(|u| {
+            u.unit.kind == fnv_script::unit::ScriptKind::Effect && u.has_block(event::SCRIPT_EFFECT_START)
+        });
+        if !is_effect {
+            return;
+        }
+        let who = base_of(self, target).map_or_else(|| target.to_string(), |b| format!("{} ({target})", self.data.name(b)));
+        tracing::info!(
+            "combat: ammo impact script {} ({script}) of {} ({ammo}) on {who}",
+            self.data.name(script),
+            self.data.name(ammo),
+        );
+        let key = crate::game::InstKey::AmmoImpact { ammo, target };
+        let ctx = crate::game::RunCtx { self_ref: Some(target), action_ref: info.attacker, quest: None };
+        self.run_event(key, script, event::SCRIPT_EFFECT_START, None, ctx);
+        self.instances.remove(&key);
+    }
+
     /// Apply `damage` health damage to `target` (see the module notes).
     pub fn hit(&mut self, target: FormId, damage: f64, mut info: HitInfo) -> HitResult {
         // The difficulty scales the player's hits and the hits on the player, limb damage
@@ -1092,6 +1180,7 @@ impl Game<'_> {
             hit_dir,
         };
         self.jip.hits.insert(target, rec);
+        self.run_ammo_impact_script(target, &info);
         self.jip_event("hit", Some(target), Vec::new());
         // xNVSE's OnHit and OnHitWith events (SetEventHandler) run before the damage too,
         // unlike the OnHit and OnHitWith blocks below [documented: SetEventHandler's event
@@ -1256,7 +1345,7 @@ impl Game<'_> {
     /// Do No Damage, so the scene goes on only if such a hit runs it (#2433); hypothesis:
     /// that is what the original does, observer check 134.]
     pub fn harmless_hit(&mut self, target: FormId, info: HitInfo) -> bool {
-        self.hit_object(target, info)
+        !self.coop_blocks_hit(info.attacker, target) && self.hit_object(target, info)
     }
 
     /// Tell the rules which weapon the animating side draws for `actor`
@@ -1282,7 +1371,7 @@ impl Game<'_> {
         if was != out {
             let already_fired = self.showoff.unholster_pending.remove(&actor).is_some();
             if out && !already_fired {
-                self.showoff_on_weapon_unholster(actor);
+                (crate::ext_calls::EXTENDER.showoff_on_weapon_unholster)(self, actor);
             }
             self.extra.entry(actor).or_default().weapon_out = out;
         } else if !out {
@@ -1534,7 +1623,7 @@ impl Game<'_> {
         // JohnnyGuitar's limb handlers: (actor, limb) (`crate::nvse_jg8`).
         for &(l, _) in new {
             let (a, limb) = (fnv_script::vm::XVal::Ref(r.0), fnv_script::vm::XVal::Num(f64::from(l)));
-            self.jg8_fire(crate::nvse_jg8::Ev::LimbGone, &[a.clone(), limb.clone()], vec![a, limb]);
+            (crate::ext_calls::EXTENDER.jg8_fire)(self, crate::ext_state::nvse_jg8::Ev::LimbGone, &[a.clone(), limb.clone()], vec![a, limb]);
         }
     }
 
@@ -1578,24 +1667,42 @@ impl Game<'_> {
     /// - damage adds up to the object's health; each stage applies once its health
     ///   percentage is reached;
     /// - a stage with Cap Damage stops one hit from going past it;
-    /// - Destroy marks the object destroyed (it takes no more damage but its own
-    ///   self-damage), Disable disables it;
+    /// - Destroy marks the object destroyed (a hit or a blast does nothing to it any more;
+    ///   its own self-damage and a script's DamageObject still count,
+    ///   [`Game::script_damage_object`]), Disable disables it;
     /// - the stage's self-damage per second keeps damaging it ([`Game::destruction_tick`]);
     /// - each stage reached runs OnDestructionStageChange [hypothesis: once per change]
     ///   and its explosion is returned for the engine to set off.
     ///
     /// `None` when the reference has no destruction data or nothing changed hands.
     pub fn damage_object(&mut self, r: FormId, amount: f64) -> Option<DestructionChange> {
-        self.damage_object_inner(r, amount, false)
+        self.damage_object_inner(r, amount, ObjectDamage::Hit)
     }
 
-    fn damage_object_inner(&mut self, r: FormId, amount: f64, self_damage: bool) -> Option<DestructionChange> {
-        let def = base_of(self, r).and_then(|b| self.destruction(b)).cloned()?;
+    /// What a script's `DamageObject` does: as [`Game::damage_object`], but it counts in
+    /// full on a destroyed object too [observed: original game, 2026-12-24, #9850: four
+    /// calls on a wrecked `Car01` brought its last stage 9 s after the big blast instead of
+    /// 211 s, and the vertibird 0x000AC3AE did the same]. The wiki's "not already
+    /// destroyed" [documented: GECK wiki DamageObject] is not what the game does. An object
+    /// a script's SetDestroyed marked is taken the same way [hypothesis: not tried].
+    pub fn script_damage_object(&mut self, r: FormId, amount: f64) -> Option<DestructionChange> {
+        self.damage_object_inner(r, amount, ObjectDamage::Script)
+    }
+
+    fn damage_object_inner(&mut self, r: FormId, amount: f64, by: ObjectDamage) -> Option<DestructionChange> {
+        let def = self.ref_destruction(r).cloned()?;
         let e = self.extra.get(&r);
-        // [hypothesis, #4798] Once destroyed, a burning object advances only
-        // through its stage's timed self-damage.
-        if e.is_some_and(|e| e.destroyed) && (!self_damage || e.and_then(|e| e.burning).is_none()) {
-            return None;
+        // Once destroyed, weapon hits and explosions take nothing; its fire and a script's
+        // DamageObject still do [observed: original game, 2026-12-24, #9850].
+        if e.is_some_and(|e| e.destroyed) {
+            let counts = match by {
+                ObjectDamage::Hit => false,
+                ObjectDamage::Script => true,
+                ObjectDamage::Fire => e.is_some_and(|e| e.burning.is_some()),
+            };
+            if !counts {
+                return None;
+            }
         }
         let before = crate::functions::objects_destruction_stage(self, r);
         let health = def.health.max(0) as f64;
@@ -1702,7 +1809,7 @@ impl Game<'_> {
             .collect();
         let mut out = Vec::new();
         for (r, dps) in burning {
-            if let Some(c) = self.damage_object_inner(r, dps * dt, true) {
+            if let Some(c) = self.damage_object_inner(r, dps * dt, ObjectDamage::Fire) {
                 if c.after != c.before {
                     out.push((r, c));
                 }
@@ -1717,9 +1824,10 @@ impl Game<'_> {
     /// [documented: SetOnFireWeaponEventHandler], and fire ShowOff's
     /// `ShowOff:OnFireWeapon` event (`nvse_showoff.rs`). Returns whether an OnFire block ran.
     pub fn weapon_fired(&mut self, actor: FormId, weapon: FormId) -> bool {
+        self.note_shot(actor);
         let ran = self.item_event(actor, weapon, event::ON_FIRE, None);
         self.fire_weapon_jip_event(actor, weapon, false);
-        self.showoff_on_fire_weapon(actor, weapon, false);
+        (crate::ext_calls::EXTENDER.showoff_on_fire_weapon)(self, actor, weapon, false);
         ran
     }
 
@@ -1752,5 +1860,283 @@ impl Game<'_> {
             return xp;
         }
         xp * (1.0 + per * (level - self.player_level())).max(0.0)
+    }
+}
+
+#[cfg(test)]
+mod ammo_impact_tests {
+    use super::*;
+    use crate::common::*;
+    use crate::game::{GameConfig, InstKey};
+    use crate::GameData;
+    use fnv_esm::{LoadOrder, Plugin, Schema};
+    use fnv_script::FunctionTable;
+    use fnv_sim::{FormStore, RefTable, SimConfig, World};
+    use serde_json::Value as Json;
+
+    const ATTACKER_BASE: u32 = 0x801;
+    const TARGET_BASE: u32 = 0x802;
+    const CONT_BASE: u32 = 0x803;
+    const AMMO_EFFECT: FormId = FormId(0x810);
+    const AMMO_OBJECT: FormId = FormId(0x811);
+    const AMMO_PLAIN: FormId = FormId(0x812);
+    const WEAPON: FormId = FormId(0x820);
+    const PROJ_BASE: u32 = 0x821;
+    const MGEF_BURN: u32 = 0x830;
+    const ENCH_BURN: FormId = FormId(0x831);
+    const SCRIPT_EFFECT: u32 = 0x901;
+    const SCRIPT_OBJECT: u32 = 0x902;
+    const GLOB_RUNS: FormId = FormId(0xA00);
+    const GLOB_OBJ_RUNS: FormId = FormId(0xA01);
+    const GLOB_ATTACKER_OK: FormId = FormId(0xA02);
+    const GLOB_WEAPON_OK: FormId = FormId(0xA03);
+    const GLOB_PROJ_OK: FormId = FormId(0xA04);
+    const GLOB_HEALTH_DMG: FormId = FormId(0xA05);
+    const GLOB_LIMB_DMG: FormId = FormId(0xA06);
+    const CELL: u32 = 0x200;
+    const ATTACKER_REF: FormId = FormId(0x301);
+    const TARGET_REF: FormId = FormId(0x302);
+    const PROJ_REF: FormId = FormId(0x303);
+    const BOX_REF: FormId = FormId(0x304);
+
+    struct Fixture {
+        data: GameData,
+        forms: FormStore,
+        refs: RefTable,
+    }
+
+    fn glob(fid: FormId, edid: &str) -> Vec<u8> {
+        record(
+            b"GLOB",
+            0,
+            fid.0,
+            &[sub(b"EDID", z(edid)), sub(b"FNAM", vec![b'f']), sub(b"FLTV", 0f32.to_le_bytes().to_vec())],
+        )
+    }
+
+    fn npc(fid: u32, edid: &str) -> Vec<u8> {
+        let mut acbs = vec![0u8; 24];
+        acbs[12..14].copy_from_slice(&1u16.to_le_bytes()); // level 1
+        let data = [100i32.to_le_bytes().to_vec(), vec![5u8; 7]].concat();
+        record(b"NPC_", 0, fid, &[sub(b"EDID", z(edid)), sub(b"ACBS", acbs), sub(b"DATA", data)])
+    }
+
+    fn scpt(fid: u32, edid: &str, kind: u16, src: &str) -> Vec<u8> {
+        let mut subs = vec![sub(b"EDID", z(edid))];
+        subs.extend(unit(kind, &script(&[(event::SCRIPT_EFFECT_START, None, Vec::new())]), &[], &[]));
+        subs.push(sub(b"SCTX", src.as_bytes().to_vec()));
+        record(b"SCPT", 0, fid, &subs)
+    }
+
+    fn fixture() -> Fixture {
+        let mut mdata = vec![0u8; 72];
+        mdata[0..4].copy_from_slice(&0x0000_0005u32.to_le_bytes()); // Hostile | Detrimental
+        mdata[68..72].copy_from_slice(&16i32.to_le_bytes()); // Health
+        let enit = [2u32.to_le_bytes().as_slice(), &[0u8; 12]].concat(); // Weapon enchantment
+        let efit = [u32s(&[2, 0, 5, 0]), 16i32.to_le_bytes().to_vec()].concat(); // 2/s for 5s
+
+        let effect_src = "\
+scn TestAmmoImpactEffect
+string_var _src
+ref rAttacker
+ref rWeapon
+ref rProj
+Begin ScriptEffectStart
+  set ImpactRuns to ImpactRuns + 1
+  set rAttacker to GetHitAttacker
+  if rAttacker == AttackerRef
+    set AttackerOk to 1
+  endif
+  set rWeapon to GetHitWeapon
+  if rWeapon == TestRifle
+    set WeaponOk to 1
+  endif
+  set rProj to GetHitProjectile
+  if rProj == TestProjRef
+    set ProjOk to 1
+  endif
+  set HitHealthDmg to GetHitHealthDamage
+  set HitLimbDmg to GetHitLimbDamage
+  CastImmediateOnSelf TestBurnEnch
+End
+";
+        let object_src = "\
+scn TestAmmoImpactObject
+string_var _src
+Begin ScriptEffectStart
+  set ObjRuns to ObjRuns + 1
+End
+";
+        let ammo_effect = record(
+            b"AMMO",
+            0,
+            AMMO_EFFECT.0,
+            &[sub(b"EDID", z("AmmoIncendiary")), sub(b"SCRI", SCRIPT_EFFECT.to_le_bytes().to_vec())],
+        );
+        let ammo_object = record(
+            b"AMMO",
+            0,
+            AMMO_OBJECT.0,
+            &[sub(b"EDID", z("AmmoBadScript")), sub(b"SCRI", SCRIPT_OBJECT.to_le_bytes().to_vec())],
+        );
+        let ammo_plain = record(b"AMMO", 0, AMMO_PLAIN.0, &[sub(b"EDID", z("AmmoPlain"))]);
+
+        let placed = |sig: &[u8; 4], fid: FormId, base: u32, edid: &str| {
+            record(
+                sig,
+                0,
+                fid.0,
+                &[sub(b"EDID", z(edid)), sub(b"NAME", base.to_le_bytes().to_vec()), sub(b"DATA", vec![0u8; 24])],
+            )
+        };
+        let refs = [
+            placed(b"ACHR", ATTACKER_REF, ATTACKER_BASE, "AttackerRef"),
+            placed(b"ACHR", TARGET_REF, TARGET_BASE, "TargetRef"),
+            placed(b"REFR", PROJ_REF, PROJ_BASE, "TestProjRef"),
+            placed(b"REFR", BOX_REF, CONT_BASE, "TestBoxRef"),
+        ]
+        .concat();
+        let cell = [
+            record(b"CELL", 0, CELL, &[sub(b"EDID", z("ImpactCell")), sub(b"DATA", vec![1])]),
+            group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &refs)),
+        ]
+        .concat();
+
+        let bytes = [
+            tes4(),
+            top(
+                b"GLOB",
+                &[
+                    glob(GLOB_RUNS, "ImpactRuns"),
+                    glob(GLOB_OBJ_RUNS, "ObjRuns"),
+                    glob(GLOB_ATTACKER_OK, "AttackerOk"),
+                    glob(GLOB_WEAPON_OK, "WeaponOk"),
+                    glob(GLOB_PROJ_OK, "ProjOk"),
+                    glob(GLOB_HEALTH_DMG, "HitHealthDmg"),
+                    glob(GLOB_LIMB_DMG, "HitLimbDmg"),
+                ]
+                .concat(),
+            ),
+            top(b"MGEF", &record(b"MGEF", 0, MGEF_BURN, &[sub(b"EDID", z("TestBurnEff")), sub(b"DATA", mdata)])),
+            top(
+                b"ENCH",
+                &record(
+                    b"ENCH",
+                    0,
+                    ENCH_BURN.0,
+                    &[
+                        sub(b"EDID", z("TestBurnEnch")),
+                        sub(b"ENIT", enit),
+                        sub(b"EFID", u32s(&[MGEF_BURN])),
+                        sub(b"EFIT", efit),
+                    ],
+                ),
+            ),
+            top(
+                b"SCPT",
+                &[
+                    scpt(SCRIPT_EFFECT, "TestAmmoImpactEffect", 256, effect_src),
+                    scpt(SCRIPT_OBJECT, "TestAmmoImpactObject", 0, object_src),
+                ]
+                .concat(),
+            ),
+            top(b"AMMO", &[ammo_effect, ammo_object, ammo_plain].concat()),
+            top(b"WEAP", &record(b"WEAP", 0, WEAPON.0, &[sub(b"EDID", z("TestRifle"))])),
+            top(b"PROJ", &record(b"PROJ", 0, PROJ_BASE, &[sub(b"EDID", z("TestProj"))])),
+            top(b"CONT", &record(b"CONT", 0, CONT_BASE, &[sub(b"EDID", z("TestBox"))])),
+            top(
+                b"NPC_",
+                &[
+                    record(b"NPC_", 0, FormId::PLAYER_BASE.0, &[sub(b"EDID", z("Player"))]),
+                    npc(ATTACKER_BASE, "TestAttacker"),
+                    npc(TARGET_BASE, "TestTarget"),
+                ]
+                .concat(),
+            ),
+            top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cell))),
+        ]
+        .concat();
+
+        let plugins = [Plugin::parse(&bytes, "AmmoImpact.esm".into()).unwrap()];
+        let lo = LoadOrder::new(&plugins).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+        let schema = Schema::load_dir(root.join("fnv")).unwrap();
+        let path = root.join("script/functions.json");
+        let j: Json = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let forms = FormStore::build(&lo, &schema);
+        let refs = RefTable::build(&lo, &schema);
+        let data = GameData::build(&lo, &schema, FunctionTable::load(&path).unwrap(), &j, &refs);
+        Fixture { data, forms, refs }
+    }
+
+    fn game(f: &Fixture) -> Game<'_> {
+        let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+        g.player_entered(Some(FormId(CELL)));
+        g
+    }
+
+    #[test]
+    fn ammo_impact_effect_script_runs_on_actor_hit_and_sees_gethit_values() {
+        let f = fixture();
+        let mut g = game(&f);
+        let info = HitInfo {
+            attacker: Some(ATTACKER_REF),
+            weapon: Some(WEAPON),
+            projectile: Some(PROJ_REF),
+            ammo: Some(AMMO_EFFECT),
+            limb: Some(LimbHit { condition: TORSO, health_percent: 100.0, damage: 7.5, points: false }),
+            ..HitInfo::default()
+        };
+        g.hit(TARGET_REF, 12.0, info);
+
+        assert_eq!(g.world.global(GLOB_RUNS).unwrap(), 1.0, "Effect impact script must run once");
+        assert_eq!(g.world.global(GLOB_ATTACKER_OK).unwrap(), 1.0, "GetHitAttacker inside ScriptEffectStart must report the attacker");
+        assert_eq!(g.world.global(GLOB_WEAPON_OK).unwrap(), 1.0, "GetHitWeapon inside ScriptEffectStart must report the weapon");
+        assert_eq!(g.world.global(GLOB_PROJ_OK).unwrap(), 1.0, "GetHitProjectile inside ScriptEffectStart must report the projectile");
+        assert_eq!(g.world.global(GLOB_HEALTH_DMG).unwrap(), 12.0, "GetHitHealthDamage inside ScriptEffectStart must report this hit's damage");
+        assert_eq!(g.world.global(GLOB_LIMB_DMG).unwrap(), 7.5, "GetHitLimbDamage inside ScriptEffectStart must report this hit's limb damage");
+        assert!(
+            g.effects.iter().any(|e| e.target == TARGET_REF && e.source == ENCH_BURN),
+            "CastImmediateOnSelf inside the impact script must apply the burn enchantment to the target"
+        );
+        assert!(
+            !g.instances.contains_key(&InstKey::AmmoImpact { ammo: AMMO_EFFECT, target: TARGET_REF }),
+            "transient impact script instance must be removed after ScriptEffectStart"
+        );
+    }
+
+    #[test]
+    fn ammo_impact_script_skipped_without_ammo_or_for_non_effect_script() {
+        let f = fixture();
+        let mut g = game(&f);
+
+        // No ammo on HitInfo: nothing runs.
+        g.hit(TARGET_REF, 5.0, HitInfo { attacker: Some(ATTACKER_REF), ammo: None, ..HitInfo::default() });
+        // Ammo with no SCRI: nothing runs.
+        g.hit(TARGET_REF, 5.0, HitInfo { attacker: Some(ATTACKER_REF), ammo: Some(AMMO_PLAIN), ..HitInfo::default() });
+        // Ammo whose SCRI is an Object-type script (not Effect): must not run.
+        g.hit(TARGET_REF, 5.0, HitInfo { attacker: Some(ATTACKER_REF), ammo: Some(AMMO_OBJECT), ..HitInfo::default() });
+
+        assert_eq!(g.world.global(GLOB_RUNS).unwrap(), 0.0);
+        assert_eq!(g.world.global(GLOB_OBJ_RUNS).unwrap(), 0.0);
+        assert!(g.effects.is_empty());
+    }
+
+    #[test]
+    fn ammo_impact_script_skipped_for_explosions_corpses_and_non_actors() {
+        let f = fixture();
+        let mut g = game(&f);
+
+        // Explosion hit: skipped [hypothesis].
+        g.hit(TARGET_REF, 5.0, HitInfo { attacker: Some(ATTACKER_REF), ammo: Some(AMMO_EFFECT), explosion: true, ..HitInfo::default() });
+        // Non-actor reference hit: skipped [documented].
+        g.hit_object(BOX_REF, HitInfo { attacker: Some(ATTACKER_REF), ammo: Some(AMMO_EFFECT), ..HitInfo::default() });
+        assert_eq!(g.world.global(GLOB_RUNS).unwrap(), 0.0);
+
+        // Kill target with plain hit, then hit corpse with incendiary ammo: skipped.
+        g.hit(TARGET_REF, 10_000.0, HitInfo { attacker: Some(ATTACKER_REF), ammo: None, ..HitInfo::default() });
+        assert!(g.is_dead(TARGET_REF));
+        g.hit(TARGET_REF, 10.0, HitInfo { attacker: Some(ATTACKER_REF), ammo: Some(AMMO_EFFECT), ..HitInfo::default() });
+        assert_eq!(g.world.global(GLOB_RUNS).unwrap(), 0.0);
     }
 }

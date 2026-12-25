@@ -9,6 +9,9 @@ fn script_host_check_list_and_package() {
     let folder = Path::new(EXAMPLE);
     let checked = run(Cmd::Check {
         folder: folder.into(),
+        game_files: false,
+        data: None,
+        home: None,
     })
     .unwrap();
     assert_eq!(checked["runtime"], "script-host");
@@ -23,6 +26,7 @@ fn script_host_check_list_and_package() {
         .contains(&json!("on-event")));
 
     let temp = tempfile::tempdir().unwrap();
+    let game = super::game_files::tests::made_up_game(temp.path());
     let listed = run(Cmd::List {
         home: HomeArg {
             home: Some(temp.path().into()),
@@ -39,6 +43,8 @@ fn script_host_check_list_and_package() {
     run(Cmd::Package {
         folder: folder.into(),
         out: Some(zip.clone()),
+        data: Some(game.clone()),
+        home: crate::HomeArg { home: None },
     })
     .unwrap();
     let archive = zip::ZipArchive::new(std::fs::File::open(zip).unwrap()).unwrap();
@@ -57,6 +63,7 @@ fn script_host_check_list_and_package() {
 #[test]
 fn v02_lua_and_wasm_check_list_and_package() {
     let temp = tempfile::tempdir().unwrap();
+    let game = super::game_files::tests::made_up_game(temp.path());
 
     // 0.2 Lua package with a 0.2 capability token and mod_scope usage.
     let lua_dir = temp.path().join("lua-v02");
@@ -85,6 +92,9 @@ function-prefix = "LuaV02_"
 
     let checked = run(Cmd::Check {
         folder: lua_dir.clone(),
+        game_files: false,
+        data: None,
+        home: None,
     })
     .unwrap();
     assert_eq!(checked["api"], "0.2");
@@ -99,6 +109,8 @@ function-prefix = "LuaV02_"
     run(Cmd::Package {
         folder: lua_dir.clone(),
         out: Some(lua_zip.clone()),
+        data: Some(game.clone()),
+        home: crate::HomeArg { home: None },
     })
     .unwrap();
     let archive = zip::ZipArchive::new(std::fs::File::open(lua_zip).unwrap()).unwrap();
@@ -139,6 +151,9 @@ function-prefix = "WasmV02_"
 
     let checked = run(Cmd::Check {
         folder: wasm_dir.clone(),
+        game_files: false,
+        data: None,
+        home: None,
     })
     .unwrap();
     assert_eq!(checked["api"], "0.2");
@@ -164,6 +179,8 @@ function-prefix = "WasmV02_"
     run(Cmd::Package {
         folder: wasm_dir,
         out: Some(wasm_zip.clone()),
+        data: Some(game.clone()),
+        home: crate::HomeArg { home: None },
     })
     .unwrap();
     let archive = zip::ZipArchive::new(std::fs::File::open(wasm_zip).unwrap()).unwrap();
@@ -182,6 +199,7 @@ function-prefix = "WasmV02_"
 #[test]
 fn luau_runtime_checks_and_packages_cleanly() {
     let temp = tempfile::tempdir().unwrap();
+    let game = super::game_files::tests::made_up_game(temp.path());
 
     for (id, runtime, file, source) in [
         (
@@ -213,6 +231,9 @@ fn luau_runtime_checks_and_packages_cleanly() {
 
         let checked = run(Cmd::Check {
             folder: dir.clone(),
+            game_files: false,
+            data: None,
+            home: None,
         })
         .unwrap();
         assert_eq!(checked["runtime"], runtime);
@@ -222,6 +243,8 @@ fn luau_runtime_checks_and_packages_cleanly() {
         run(Cmd::Package {
             folder: dir,
             out: Some(zip_path.clone()),
+            data: Some(game.clone()),
+            home: crate::HomeArg { home: None },
         })
         .unwrap();
         let archive = zip::ZipArchive::new(std::fs::File::open(zip_path).unwrap()).unwrap();
@@ -242,6 +265,9 @@ fn luau_runtime_checks_and_packages_cleanly() {
     assert_eq!(scaffolded["api"], "0.3.1");
     let scaffold_checked = run(Cmd::Check {
         folder: temp.path().join("scaffold-luau"),
+        game_files: false,
+        data: None,
+        home: None,
     })
     .unwrap();
     assert_eq!(scaffold_checked["api"], "0.3.1");
@@ -265,6 +291,9 @@ fn luau_runtime_checks_and_packages_cleanly() {
     std::fs::write(ungranted_dir.join("main.luau"), "function on_init() end\n").unwrap();
     let err = run(Cmd::Check {
         folder: ungranted_dir,
+        game_files: false,
+        data: None,
+        home: None,
     })
     .unwrap_err();
     assert!(
@@ -348,7 +377,13 @@ fn scaffold_defaults_to_latest_supported_api_and_honors_explicit_api() {
         let luau_dir = temp.path().join(&luau_id);
         let parsed = Manifest::read(&luau_dir).unwrap();
         assert_eq!(parsed.api, *api);
-        let checked = run(Cmd::Check { folder: luau_dir }).unwrap();
+        let checked = run(Cmd::Check {
+            folder: luau_dir,
+            game_files: false,
+            data: None,
+            home: None,
+        })
+        .unwrap();
         assert_eq!(checked["api"], *api);
         assert_eq!(checked["runtime"], "luau");
     }

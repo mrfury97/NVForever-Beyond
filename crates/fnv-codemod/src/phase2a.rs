@@ -306,6 +306,14 @@ pub enum Phase2aCommand {
         owner: OwnerScope,
         spec: ParticleEmitterSpec,
     },
+    UpdateDecal {
+        owner: OwnerScope,
+        token: HandleToken,
+        alpha: Option<f32>,
+        scale: Option<f32>,
+        position: Option<[f32; 3]>,
+        rotation: Option<f32>,
+    },
     SpawnDecal {
         owner: OwnerScope,
         token: HandleToken,

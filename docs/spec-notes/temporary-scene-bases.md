@@ -34,7 +34,7 @@ ordinary-reference independence plus explicit safe save/restore boundaries.
 Test unknown and unsupported bases explicitly. Required engine/native checks
 remain pending; no rendered/native run or complete B42 operation is established.
 
-[hypothesis: remaining work] Clone-of-clone edits, post-placement model reload,
+[hypothesis: remaining work] Clone-of-clone edits, redrawing already placed references,
 NPC/inventory cloning, all per-record traits, IDLE admission and complete save
 parity are separate. They must not be implied by a nonzero placement return.
 
@@ -53,8 +53,9 @@ The descriptor stores the authored original and the effective pre-placement MODL
 override: clone-local first, then the original's session override. Explicit empty
 is distinct from no override. Both created drawing and collision use that descriptor;
 the selected path determines model kind, including an authored .spt replaced by NIF.
-Post-placement model and script changes on both alias and its inherited original,
-and clone chains, are explicitly refused in this candidate. Unrelated ordinary
+Post-placement script changes on both alias and its inherited original, model
+changes on the original, and clone chains, are explicitly refused in this candidate
+(a model change on the placed alias itself is admitted since #9132, below). Unrelated ordinary
 placement and setters remain unchanged. The alias
 itself stays the reference base. No screenshot, collision or consumer pass is yet
 claimed; the implementation must remain a draft until the remaining validation
@@ -116,13 +117,18 @@ FE200000. This bounds the existing allocator; it does not declare an original-ga
 capacity or persist unrelated unused clones. Ordinary snapshots without retired
 provenance retain their existing temporary-clone invalid-ID behavior.
 
-[hypothesis: load scope] Identical load orders, including plugins appended after the
-saved list, may restore this format. Reordered or missing saved plugins explicitly
-refuse before the generic fnv-save FormID walker can reinterpret alias identities.
-Ordinary saves retain their existing name-based plugin remapping. Restoration
-checks the actual loaded original kind and script admission, and refuses authored
-alias collisions. A loaded retired alias stays unavailable to scene placement.
-This first policy does not claim arbitrary load-order migration.
+[hypothesis: load scope] A save of this format loads with any load order (#7411).
+With an identical or appended list it loads as it is. With a reordered list, or with
+saved plugins missing, the loader takes the retired records and the tombstones naming
+their aliases out of the body before the generic fnv-save FormID walker runs: an alias
+is a runtime identity (index FE, or the local index-zero range), not a plugin record,
+and the walker would drop or move it. Each record's original moves to its plugin's
+current index by name; the aliases, tombstones and clone-sequence reservation come back
+unchanged. A record whose original's plugin is no longer loaded is dropped with its
+tombstones, as everything else of that plugin is; when none is left, the snapshot takes
+the format without retired provenance. Restoration still checks the actual loaded
+original kind and script admission, and refuses authored alias collisions. A loaded
+retired alias stays unavailable to scene placement.
 
 Live scene clones, clone chains, unsupported/scripted or inventory placement, and
 unadmitted aliases keep their existing refusal boundaries. SaveGame callbacks
@@ -228,3 +234,24 @@ refusal, whose message now names the clone's original base.
 [hypothesis] The original may keep such references in its save; whether a mod's
 script sees the reference again after loading in the original is not checked
 (docs/handoff/observer-checks.md has no row for it yet).
+
+### Model change on a placed clone (#9132)
+
+[observed: player report R-P5SXZNHQ, #9132] B42 Loot/Interact places one
+`TempCloneForm` clone again on every pickup after `SetModelPathEx` of the taken item's
+model. With the change refused once the clone was placed, every later hand item drew the
+first item's model (a skill book in place of frag grenades).
+
+[observed: w6d5_29 above] In the original, `SetModelPath` on a clone after it was placed
+succeeds and its getter reads the new path (`c1After`); the original's model is not
+changed by it. That probe did not look at the reference already placed.
+
+[hypothesis] References placed after the change draw the new model; references
+already placed keep the model they were placed with (their 3D is not rebuilt), until
+the original shows otherwise (observer check 9132-placed-clone-model-change). The
+getter on either reference reads the base form's current path. `World` keeps each
+placed reference's model (`World::temporary_scene_placement`); drawing and collision
+read it (`nvf-play` `dropped::created_model_path`). The alias's descriptor holds the
+latest model, which the next placement takes and a retired-scene save keeps. Another
+original under the same alias stays refused. A model change on the original of a
+placed clone stays refused, now with a warning in the log.

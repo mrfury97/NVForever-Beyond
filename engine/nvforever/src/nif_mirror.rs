@@ -35,6 +35,7 @@ impl Plugin for NifMirrorPlugin {
         crate::nif_attachments::install(app);
         nvf_play::visual_root_cache::install(app);
         app.configure_sets(PostUpdate, MirrorSystems.before(BoneOverrideSystems::Record));
+        app.add_systems(Startup, enable_separate_player_models);
         app.add_systems(
             PostUpdate,
             (
@@ -47,6 +48,21 @@ impl Plugin for NifMirrorPlugin {
                 .in_set(MirrorSystems)
                 .before(TransformSystems::Propagate),
         );
+    }
+}
+
+/// A rig's root, posed in the world, as the reference at `pos` with `angles` (radians)
+/// holds it: what `fnv_game::nif_blocks::node_place` turns and moves back, with the
+/// rotation a reference is drawn with (`fnv_world::transform::ref_rotation`, #9109).
+fn root_in_reference(posed: Transform, pos: [f32; 3], angles: [f32; 3]) -> Transform {
+    let undo = Quat::from_euler(EulerRot::ZYX, angles[2], angles[1], angles[0]);
+    Transform { translation: undo * (posed.translation - Vec3::from(pos)), rotation: undo * posed.rotation, scale: posed.scale }
+}
+
+/// Record the host setting before the first Update initializes or restores the runtime.
+fn enable_separate_player_models(script: Option<ResMut<ScriptState>>) {
+    if let Some(mut script) = script {
+        script.set_separate_player_models();
     }
 }
 
@@ -65,10 +81,44 @@ pub(crate) struct NifHiddenRevision(pub u64);
 #[derive(Clone, Copy, PartialEq)]
 struct PublishedModelKey {
     root: Entity,
+    is_rig_root: bool,
     root_told: Option<Transform>,
     node_count: usize,
     has_data: bool,
+    has_assets: bool,
     has_placed_particles: bool,
+}
+
+/// Cached per-node static metadata for a published `(ref, view)` tree so animation-only
+/// updates can rebuild `Vec<SceneNode>` without walking ECS trees, hashing names, or
+/// probing material/property tables [design].
+struct CachedSceneNode {
+    entity: Entity,
+    walked_index: usize,
+    parent: Option<usize>,
+    is_rig_root_node: bool,
+    shown: String,
+    attached_flags_base: u32,
+    material: Option<[f32; 9]>,
+    alpha: Option<[f32; 2]>,
+    stencil: Option<[f32; 3]>,
+    uses_live_material: bool,
+    last_rot: Quat,
+    last_euler: [f32; 3],
+}
+
+struct PublishedModelCache {
+    key: PublishedModelKey,
+    skel: Option<std::sync::Arc<nvf_assets::actor::PreparedSkeleton>>,
+    rig_nodes: Vec<Entity>,
+    walked: Vec<(Entity, Option<usize>)>,
+    walked_has_transform: Vec<bool>,
+    nodes: Vec<CachedSceneNode>,
+    bounds: Vec<Option<[f32; 4]>>,
+    model: Option<String>,
+    has_live_material_fallback: bool,
+    has_attached_emitters: bool,
+    last_checked_epoch: u64,
 }
 
 /// What the mirror keeps between frames: the references it logged, the held transforms,
@@ -108,10 +158,17 @@ struct Memory {
     /// Reusable per-node sphere buckets for `compute_node_bounds` to avoid allocating
     /// hundreds of `Vec`s per watched rig each frame [design].
     bounds_scratch: Vec<Vec<(Vec3, f32)>>,
-    /// Last published drawn-tree key per `(ref, view)` so watched rigs/models whose node
+    /// Last published drawn-tree cache per `(ref, view)` so watched rigs/models whose node
     /// transforms/hierarchy/visibility did not change skip `compute_node_bounds` and
-    /// `Vec<SceneNode>` rebuilding [design].
-    published_models: HashMap<(u32, ModelView), PublishedModelKey>,
+    /// `Vec<SceneNode>` rebuilding, and transform-only updates reuse static metadata [design].
+    published_models: HashMap<(u32, ModelView), PublishedModelCache>,
+    /// Monotonic per-invocation epoch used to retain only hierarchical cache entries whose
+    /// inputs were actually examined during the current `mirror` pass [design].
+    cache_epoch: u64,
+    #[cfg(test)]
+    full_rebuilds: u64,
+    #[cfg(test)]
+    fast_updates: u64,
     /// The nodes marked [`ScriptHeldNode`] as of the last frame, and those found holding a
     /// turn or a place this frame (gathered, then swapped in).
     held_nodes: HashSet<Entity>,
@@ -133,7 +190,7 @@ struct WatchedDrawn {
     stamp: Option<u64>,
     /// The watched references.
     seen: HashSet<u32>,
-    /// VisualRootCache::refs_revision when isual was taken.
+    /// VisualRootCache::refs_revision when visual was taken.
     cache_revision: Option<u64>,
     /// The watched references with a marked entity.
     visual: Vec<u32>,
@@ -638,7 +695,19 @@ pub(crate) struct ScriptTransformedNode;
 #[derive(Component)]
 pub(crate) struct ScriptHeldNode;
 
-pub(crate) type NodeQuery<'w, 's> = Query<'w, 's, (Option<&'static Name>, &'static mut Transform, Option<&'static Children>, Has<NifHidden>, Has<RenamedNifNode>, Option<&'static crate::nif_attachments::AttachedNode>)>;
+pub(crate) type NodeQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Option<&'static Name>,
+        &'static mut Transform,
+        Option<&'static Children>,
+        Has<NifHidden>,
+        Has<RenamedNifNode>,
+        Option<&'static crate::nif_attachments::AttachedNode>,
+        Has<ScriptTransformedNode>,
+    ),
+>;
 
 /// The actors' rigs and both built player models.
 pub(crate) type Rigs<'w, 's> = (Query<'w, 's, (Entity, &'static ActorRig)>, Option<Res<'w, crate::player_body::PlayerBody>>);
@@ -653,21 +722,36 @@ fn selected_player_rig<T>(view: ModelView, third: impl FnOnce() -> Option<T>, fi
     if view == ModelView::FirstPerson { first() } else { third() }
 }
 
-/// A reference's rig: its root entity and the rig.
-fn rig_of(r: u32, view: ModelView, rigs: &Rigs) -> Option<(Entity, ActorRig)> {
+/// Borrowed view of an actor or player rig for per-frame mirror lookups without cloning
+/// `ActorRig` [design].
+#[derive(Clone, Copy)]
+struct RigRef<'a> {
+    root: Entity,
+    skel: &'a std::sync::Arc<nvf_assets::actor::PreparedSkeleton>,
+    nodes: &'a [Entity],
+}
+
+/// A reference's rig: borrowed root, skeleton, and node-entity mapping.
+fn rig_ref_of<'a>(r: u32, view: ModelView, rigs: &'a Rigs) -> Option<RigRef<'a>> {
     let (actors, player) = rigs;
     if r == FormId::PLAYER_REF.0 {
         // Player callers resolve the current-view sentinel before selecting a rig.
         if view == ModelView::Reference { return None; }
-        return player.as_deref().and_then(|p| selected_player_rig(view, || p.script_rig(false), || p.script_rig(true)));
+        return player.as_deref().and_then(|p| {
+            selected_player_rig(view, || p.script_rig_ref(false), || p.script_rig_ref(true))
+                .map(|(root, skel, nodes)| RigRef { root, skel, nodes })
+        });
     }
-    actors.iter().find(|(_, a)| a.reference == r).map(|(e, a)| (e, a.clone()))
+    actors
+        .iter()
+        .find(|(_, a)| a.reference == r)
+        .map(|(root, a)| RigRef { root, skel: &a.skel, nodes: &a.nodes })
 }
 
 /// The root entity of a reference's drawing.
 pub(crate) fn root_of(r: u32, view: ModelView, rigs: &Rigs, visuals: &Visuals) -> Option<Entity> {
-    if let Some((e, _)) = rig_of(r, view, rigs) {
-        return Some(e);
+    if let Some(rig) = rig_ref_of(r, view, rigs) {
+        return Some(rig.root);
     }
     if r == FormId::PLAYER_REF.0 { return None; }
     visuals.iter().filter(|(_, v, _)| v.0 == r).find(|(_, _, p)| p.is_none_or(|p| visuals.get(p.parent()).map_or(true, |(_, v, _)| v.0 != r))).map(|(e, _, _)| e)
@@ -690,8 +774,8 @@ pub(crate) fn root_of_cached(
     visuals: &Visuals,
     cache: Option<&VisualRootCache>,
 ) -> Option<Entity> {
-    if let Some((e, _)) = rig_of(r, view, rigs) {
-        return Some(e);
+    if let Some(rig) = rig_ref_of(r, view, rigs) {
+        return Some(rig.root);
     }
     if r == FormId::PLAYER_REF.0 {
         return None;
@@ -722,13 +806,13 @@ fn walk_ref(root: Entity, nodes: &NodeQuery, rig: &RigNamesRef<'_>) -> Vec<(Enti
     } else {
         None
     };
-    if let Ok((_, _, Some(ch), _, _, _)) = nodes.get(root) {
+    if let Ok((_, _, Some(ch), _, _, _, _)) = nodes.get(root) {
         stack.extend(ch.iter().rev().map(|c| (c, top)));
     }
     while let Some((e, parent)) = stack.pop() {
         let at = out.len();
         out.push((e, parent));
-        if let Ok((_, _, Some(ch), _, _, _)) = nodes.get(e) {
+        if let Ok((_, _, Some(ch), _, _, _, _)) = nodes.get(e) {
             stack.extend(ch.iter().rev().map(|c| (c, Some(at))));
         }
     }
@@ -748,6 +832,36 @@ fn name_of_ref<'a>(e: Entity, nodes: &'a NodeQuery, rig: &RigNamesRef<'a>) -> &'
     node.and_then(|n| n.0.map(|n| n.as_str())).or_else(|| rig.names.get(&e).copied()).unwrap_or("")
 }
 
+fn find_ref(root: Entity, name: &str, nodes: &NodeQuery, rig: &RigNamesRef<'_>) -> Option<Entity> {
+    let mut ci_match = None;
+    if rig.root == Some(root) {
+        let n = name_of_ref(root, nodes, rig);
+        if n == name {
+            return Some(root);
+        }
+        if n.eq_ignore_ascii_case(name) {
+            ci_match = Some(root);
+        }
+    }
+    let mut stack: Vec<Entity> = Vec::new();
+    if let Ok((_, _, Some(ch), _, _, _, _)) = nodes.get(root) {
+        stack.extend(ch.iter().rev());
+    }
+    while let Some(e) = stack.pop() {
+        let n = name_of_ref(e, nodes, rig);
+        if n == name {
+            return Some(e);
+        }
+        if ci_match.is_none() && n.eq_ignore_ascii_case(name) {
+            ci_match = Some(e);
+        }
+        if let Ok((_, _, Some(ch), _, _, _, _)) = nodes.get(e) {
+            stack.extend(ch.iter().rev());
+        }
+    }
+    ci_match
+}
+
 /// The node entities under `root`, depth first, with their parent's index; an actor's
 /// root first (its skeleton's root node), the rest under it.
 fn walk(root: Entity, nodes: &NodeQuery, rig: &RigNames) -> Vec<(Entity, Option<usize>)> {
@@ -759,13 +873,13 @@ fn walk(root: Entity, nodes: &NodeQuery, rig: &RigNames) -> Vec<(Entity, Option<
     } else {
         None
     };
-    if let Ok((_, _, Some(ch), _, _, _)) = nodes.get(root) {
+    if let Ok((_, _, Some(ch), _, _, _, _)) = nodes.get(root) {
         stack.extend(ch.iter().rev().map(|c| (c, top)));
     }
     while let Some((e, parent)) = stack.pop() {
         let at = out.len();
         out.push((e, parent));
-        if let Ok((_, _, Some(ch), _, _, _)) = nodes.get(e) {
+        if let Ok((_, _, Some(ch), _, _, _, _)) = nodes.get(e) {
             stack.extend(ch.iter().rev().map(|c| (c, Some(at))));
         }
     }
@@ -791,8 +905,8 @@ impl RigNames {
 }
 
 pub(crate) fn rig_names(r: u32, view: ModelView, rigs: &Rigs) -> RigNames {
-    rig_of(r, view, rigs)
-        .map(|(root, a)| RigNames { root: Some(root), names: a.nodes.iter().zip(&a.skel.names).filter_map(|(e, n)| n.clone().map(|n| (*e, n))).collect() })
+    rig_ref_of(r, view, rigs)
+        .map(|rig| RigNames { root: Some(rig.root), names: rig.nodes.iter().zip(&rig.skel.names).filter_map(|(e, n)| n.clone().map(|n| (*e, n))).collect() })
         .unwrap_or_default()
 }
 
@@ -835,13 +949,65 @@ fn remember_transform(view: ModelView, edit: &SceneEdit, held: &mut HeldModels) 
     true
 }
 
-/// Resolve an opaque published identity only inside the actual current model.
+/// Fast-path hop budget for [`bound_entity`] before switching to a cycle-safe
+/// visited-set upward traversal with no depth limit [design].
+const BOUND_ANCESTOR_FAST_LIMIT: usize = 64;
+
+pub(crate) fn is_rig_root(r: u32, view: ModelView, rigs: &Rigs, root: Entity) -> bool {
+    rig_ref_of(r, view, rigs).is_some_and(|rig| rig.root == root)
+}
+
+/// Resolve an opaque published identity only inside the actual current model in `O(depth)`.
 /// Entity bits include the generation; live query membership rejects stale rig
-/// selections, and ancestry rejects a node moved outside this model subtree.
-pub(crate) fn bound_entity(root: Entity, identity: SceneIdentity, nodes: &NodeQuery, rig: &RigNames) -> Option<Entity> {
-    if identity.model != root.to_bits() || nodes.get(root).is_err() { return None; }
-    walk(root, nodes, rig).into_iter().map(|(e, _)| e)
-        .find(|e| e.to_bits() == identity.node && nodes.get(*e).is_ok())
+/// selections, and upward `ChildOf` ancestry rejects a node moved outside this model subtree.
+pub(crate) fn bound_entity(
+    root: Entity,
+    identity: SceneIdentity,
+    is_rig_root: bool,
+    nodes: &NodeQuery,
+    parents: &Query<&ChildOf>,
+) -> Option<Entity> {
+    if identity.model != root.to_bits() || nodes.get(root).is_err() {
+        return None;
+    }
+    let entity = Entity::try_from_bits(identity.node)?;
+    if nodes.get(entity).is_err() {
+        return None;
+    }
+    if entity == root {
+        return is_rig_root.then_some(entity);
+    }
+    let mut cur = entity;
+    for _ in 0..BOUND_ANCESTOR_FAST_LIMIT {
+        let Ok(parent) = parents.get(cur) else {
+            return None;
+        };
+        let up = parent.parent();
+        if up == root {
+            return Some(entity);
+        }
+        if nodes.get(up).is_err() {
+            return None;
+        }
+        cur = up;
+    }
+    // Deep hierarchy (> BOUND_ANCESTOR_FAST_LIMIT edges): continue upward with a
+    // cycle-safe visited set so valid depths match `walk()` without an arbitrary cutoff.
+    let mut visited = HashSet::new();
+    visited.insert(cur);
+    loop {
+        let Ok(parent) = parents.get(cur) else {
+            return None;
+        };
+        let up = parent.parent();
+        if up == root {
+            return Some(entity);
+        }
+        if nodes.get(up).is_err() || !visited.insert(up) {
+            return None;
+        }
+        cur = up;
+    }
 }
 
 fn hold_value(edit: &SceneEdit, held: &mut OrderedHeld, order: u64) -> bool {
@@ -881,18 +1047,41 @@ fn merge_held(target: &mut OrderedHeld, source: OrderedHeld) {
 
 /// A held rotation is in the scripts' angles, whose rotation is the transpose (the
 /// inverse) of the one a node is drawn with (`fnv_game::nif_blocks::SceneNode::rotation`).
-fn apply_value(entity: Entity, held: Held, nodes: &mut NodeQuery, commands: &mut Commands) {
+fn apply_value(entity: Entity, held: Held, nodes: &mut NodeQuery, commands: &mut Commands) -> bool {
     if held.translation.is_none() && held.rotation.is_none() && held.scale.is_none() {
-        return;
+        return false;
     }
-    if let Ok(mut t) = nodes.get_mut(entity) {
-        if let Some(v) = held.translation { t.1.translation = v; }
-        if let Some(q) = held.rotation { t.1.rotation = q.inverse(); }
-        if let Some(s) = held.scale { t.1.scale = Vec3::splat(s); }
+    let Ok(mut t) = nodes.get_mut(entity) else {
+        return false;
+    };
+    let mut changed = false;
+    if let Some(v) = held.translation {
+        if t.1.translation != v {
+            t.1.translation = v;
+            changed = true;
+        }
+    }
+    if let Some(q) = held.rotation {
+        let inv = q.inverse();
+        if t.1.rotation != inv {
+            t.1.rotation = inv;
+            changed = true;
+        }
+    }
+    if let Some(s) = held.scale {
+        let vs = Vec3::splat(s);
+        if t.1.scale != vs {
+            t.1.scale = vs;
+            changed = true;
+        }
+    }
+    if !t.6 {
         commands.entity(entity).insert_if_new(ScriptTransformedNode);
     }
+    changed
 }
 
+#[cfg(test)]
 fn apply_held(root: Entity, node: &str, held: Held, nodes: &mut NodeQuery, rig: &RigNames, commands: &mut Commands) {
     if held.translation.is_none() && held.rotation.is_none() && held.scale.is_none() {
         return;
@@ -921,9 +1110,9 @@ pub(crate) struct OnActor;
 /// watched or edited reference (`O(V + R + D + W)` instead of `O(W * V)`).
 #[derive(Default)]
 struct MirrorIndex<'a> {
-    player_third: Option<(Entity, ActorRig)>,
-    player_first: Option<(Entity, ActorRig)>,
-    rigs_by_ref: HashMap<u32, (Entity, &'a ActorRig)>,
+    player_third: Option<RigRef<'a>>,
+    player_first: Option<RigRef<'a>>,
+    rigs_by_ref: HashMap<u32, RigRef<'a>>,
     visual_roots: HashMap<u32, Entity>,
     flat_by_ref: HashMap<u32, String>,
 }
@@ -942,7 +1131,10 @@ impl<'a> MirrorIndex<'a> {
         let (actors, player) = rigs;
         let (player_third, player_first) = if wanted_refs.contains(&FormId::PLAYER_REF.0) {
             match player.as_deref() {
-                Some(p) => (p.script_rig(false), p.script_rig(true)),
+                Some(p) => (
+                    p.script_rig_ref(false).map(|(root, skel, nodes)| RigRef { root, skel, nodes }),
+                    p.script_rig_ref(true).map(|(root, skel, nodes)| RigRef { root, skel, nodes }),
+                ),
                 None => (None, None),
             }
         } else {
@@ -951,7 +1143,9 @@ impl<'a> MirrorIndex<'a> {
         let mut rigs_by_ref = HashMap::new();
         for (e, a) in actors.iter() {
             if wanted_refs.contains(&a.reference) {
-                rigs_by_ref.entry(a.reference).or_insert((e, a));
+                rigs_by_ref
+                    .entry(a.reference)
+                    .or_insert(RigRef { root: e, skel: &a.skel, nodes: &a.nodes });
             }
         }
         let mut flat_by_ref = HashMap::new();
@@ -990,7 +1184,10 @@ impl<'a> MirrorIndex<'a> {
         let (actors, player) = rigs;
         let (player_third, player_first) = if wanted_refs.contains(&FormId::PLAYER_REF.0) {
             match player.as_deref() {
-                Some(p) => (p.script_rig(false), p.script_rig(true)),
+                Some(p) => (
+                    p.script_rig_ref(false).map(|(root, skel, nodes)| RigRef { root, skel, nodes }),
+                    p.script_rig_ref(true).map(|(root, skel, nodes)| RigRef { root, skel, nodes }),
+                ),
                 None => (None, None),
             }
         } else {
@@ -999,7 +1196,9 @@ impl<'a> MirrorIndex<'a> {
         let mut rigs_by_ref = HashMap::new();
         for (e, a) in actors.iter() {
             if wanted_refs.contains(&a.reference) {
-                rigs_by_ref.entry(a.reference).or_insert((e, a));
+                rigs_by_ref
+                    .entry(a.reference)
+                    .or_insert(RigRef { root: e, skel: &a.skel, nodes: &a.nodes });
             }
         }
         let mut flat_by_ref = HashMap::new();
@@ -1035,45 +1234,36 @@ impl<'a> MirrorIndex<'a> {
         Self { player_third, player_first, rigs_by_ref, visual_roots, flat_by_ref }
     }
 
-    fn rig_of(&self, r: u32, view: ModelView) -> Option<(Entity, &ActorRig)> {
+    fn rig_of(&self, r: u32, view: ModelView) -> Option<RigRef<'a>> {
         if r == FormId::PLAYER_REF.0 {
             if view == ModelView::Reference { return None; }
-            return selected_player_rig(
-                view,
-                || self.player_third.as_ref().map(|(e, a)| (*e, a)),
-                || self.player_first.as_ref().map(|(e, a)| (*e, a)),
-            );
+            return selected_player_rig(view, || self.player_third, || self.player_first);
         }
         self.rigs_by_ref.get(&r).copied()
     }
 
     fn root_of(&self, r: u32, view: ModelView) -> Option<Entity> {
-        if let Some((e, _)) = self.rig_of(r, view) {
-            return Some(e);
+        if let Some(rig) = self.rig_of(r, view) {
+            return Some(rig.root);
         }
         if r == FormId::PLAYER_REF.0 { return None; }
         self.visual_roots.get(&r).copied()
     }
 
-    fn rig_names(&self, r: u32, view: ModelView) -> RigNames {
-        self.rig_of(r, view)
-            .map(|(root, a)| RigNames {
-                root: Some(root),
-                names: a.nodes.iter().zip(&a.skel.names).filter_map(|(e, n)| n.clone().map(|n| (*e, n))).collect(),
-            })
-            .unwrap_or_default()
+    fn is_rig_root(&self, r: u32, view: ModelView, root: Entity) -> bool {
+        self.rig_of(r, view).is_some_and(|rig| rig.root == root)
     }
 
-    fn rig_names_ref(&self, r: u32, view: ModelView) -> RigNamesRef<'_> {
+    fn rig_names_ref(&self, r: u32, view: ModelView) -> RigNamesRef<'a> {
         self.rig_of(r, view)
-            .map(|(root, a)| {
-                let mut names = HashMap::with_capacity(a.nodes.len());
-                for (e, n) in a.nodes.iter().zip(&a.skel.names) {
+            .map(|rig| {
+                let mut names = HashMap::with_capacity(rig.nodes.len());
+                for (e, n) in rig.nodes.iter().zip(&rig.skel.names) {
                     if let Some(n) = n.as_deref() {
                         names.insert(*e, n);
                     }
                 }
-                RigNamesRef { root: Some(root), names }
+                RigNamesRef { root: Some(rig.root), names }
             })
             .unwrap_or_default()
     }
@@ -1116,48 +1306,110 @@ fn drawn_flat(r: u32, (roots, nested): &Dropped) -> Option<String> {
 /// The shapes' meshes, for SUP's NifBlockGetVerticles.
 type Shapes<'w, 's> = (Query<'w, 's, &'static Mesh3d>, Option<Res<'w, Assets<Mesh>>>);
 
-type ChangedNodes<'w, 's> = Query<
-    'w,
-    's,
-    (),
-    Or<(
-        Changed<Children>,
-        Changed<NifHidden>,
-        Changed<Name>,
-        Changed<RenamedNifNode>,
-        Changed<crate::nif_attachments::AttachedNode>,
-        Changed<GlobalTransform>,
-        Changed<Aabb>,
-    )>,
->;
+type ChangedNodes<'w, 's> = (
+    Query<
+        'w,
+        's,
+        (),
+        Or<(
+            Changed<Children>,
+            Changed<Name>,
+            Changed<RenamedNifNode>,
+            Changed<crate::nif_attachments::AttachedNode>,
+            Changed<ActorRig>,
+        )>,
+    >,
+    Query<
+        'w,
+        's,
+        (),
+        Or<(
+            Changed<NifHidden>,
+            Changed<GlobalTransform>,
+            Changed<Aabb>,
+        )>,
+    >,
+    Query<
+        'w,
+        's,
+        (),
+        Or<(
+            Changed<MeshMaterial3d<NifMaterial>>,
+            Changed<crate::mesh_terrain_blend::BlendShape>,
+            Changed<nvf_assets::nif_material::MaterialOverride>,
+            Changed<nvf_play::fade::Fading>,
+            Changed<nvf_assets::nif_material::HoledCopy>,
+            Changed<nvf_assets::nif_material::ProjectedCopy>,
+        )>,
+    >,
+);
+
+#[derive(Default)]
+struct RemovedSets {
+    structure: HashSet<Entity>,
+    visual: HashSet<Entity>,
+    material: HashSet<Entity>,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct RemovedMaterialNodes<'w, 's> {
+    mesh_mat: RemovedComponents<'w, 's, MeshMaterial3d<NifMaterial>>,
+    blend_shape: RemovedComponents<'w, 's, crate::mesh_terrain_blend::BlendShape>,
+    mat_override: RemovedComponents<'w, 's, nvf_assets::nif_material::MaterialOverride>,
+    fading: RemovedComponents<'w, 's, nvf_play::fade::Fading>,
+    holed: RemovedComponents<'w, 's, nvf_assets::nif_material::HoledCopy>,
+    projected: RemovedComponents<'w, 's, nvf_assets::nif_material::ProjectedCopy>,
+}
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct RemovedNodes<'w, 's> {
-    hidden: RemovedComponents<'w, 's, NifHidden>,
     children: RemovedComponents<'w, 's, Children>,
-    attached: RemovedComponents<'w, 's, crate::nif_attachments::AttachedNode>,
-    aabb: RemovedComponents<'w, 's, Aabb>,
     name: RemovedComponents<'w, 's, Name>,
     renamed: RemovedComponents<'w, 's, RenamedNifNode>,
+    attached: RemovedComponents<'w, 's, crate::nif_attachments::AttachedNode>,
+    transform: RemovedComponents<'w, 's, Transform>,
+    rig: RemovedComponents<'w, 's, ActorRig>,
+    hidden: RemovedComponents<'w, 's, NifHidden>,
+    aabb: RemovedComponents<'w, 's, Aabb>,
+    global_transform: RemovedComponents<'w, 's, GlobalTransform>,
+    material: RemovedMaterialNodes<'w, 's>,
 }
 
 impl RemovedNodes<'_, '_> {
-    fn drain_into(&mut self, out: &mut HashSet<Entity>) {
-        out.extend(self.hidden.read());
-        out.extend(self.children.read());
-        out.extend(self.attached.read());
-        out.extend(self.aabb.read());
-        out.extend(self.name.read());
-        out.extend(self.renamed.read());
+    fn drain_into(&mut self, out: &mut RemovedSets) {
+        out.structure.extend(self.children.read());
+        out.structure.extend(self.name.read());
+        out.structure.extend(self.renamed.read());
+        out.structure.extend(self.attached.read());
+        out.structure.extend(self.transform.read());
+        out.structure.extend(self.rig.read());
+        out.visual.extend(self.hidden.read());
+        out.visual.extend(self.aabb.read());
+        out.visual.extend(self.global_transform.read());
+        out.material.extend(self.material.mesh_mat.read());
+        out.material.extend(self.material.blend_shape.read());
+        out.material.extend(self.material.mat_override.read());
+        out.material.extend(self.material.fading.read());
+        out.material.extend(self.material.holed.read());
+        out.material.extend(self.material.projected.read());
     }
 
     fn drain(&mut self) {
-        self.hidden.read().for_each(drop);
         self.children.read().for_each(drop);
-        self.attached.read().for_each(drop);
-        self.aabb.read().for_each(drop);
         self.name.read().for_each(drop);
         self.renamed.read().for_each(drop);
+        self.attached.read().for_each(drop);
+        self.transform.read().for_each(drop);
+        self.rig.read().for_each(drop);
+        self.hidden.read().for_each(drop);
+        self.aabb.read().for_each(drop);
+        self.global_transform.read().for_each(drop);
+        self.material.mesh_mat.read().for_each(drop);
+        self.material.blend_shape.read().for_each(drop);
+        self.material.mat_override.read().for_each(drop);
+        self.material.fading.read().for_each(drop);
+        self.material.holed.read().for_each(drop);
+        self.material.projected.read().for_each(drop);
     }
 }
 
@@ -1262,10 +1514,17 @@ fn mirror_game_impl(
         flat_published,
         bounds_scratch,
         published_models,
+        cache_epoch,
+        #[cfg(test)]
+        full_rebuilds,
+        #[cfg(test)]
+        fast_updates,
         held_nodes,
         held_nodes_now,
         watch,
     } = mem;
+    *cache_epoch = cache_epoch.wrapping_add(1);
+    let epoch = *cache_epoch;
     game.scene.use_separate_player_models();
     let edits = game.scene.take_targeted_edits();
     let mut dirty_refs: HashSet<u32> = HashSet::with_capacity(edits.len());
@@ -1274,12 +1533,9 @@ fn mirror_game_impl(
             dirty_refs.insert(r.0);
         }
     }
-    dirty_refs.extend(held.keys().map(|(r, _, _)| *r));
-    dirty_refs.extend(pending_held.keys().map(|(r, _, _)| *r));
-    dirty_refs.extend(bound_held.keys().map(|(r, _, _)| *r));
-    let mut removed_entities: HashSet<Entity> = HashSet::new();
+    let mut removed_sets = RemovedSets::default();
     if let Some(removed) = removed_nodes {
-        removed.drain_into(&mut removed_entities);
+        removed.drain_into(&mut removed_sets);
     }
     // Collect watched refs and wanted vertices upfront so a single per-frame pass
     // indexes rigs, flat drops, and RefVisual roots for every ref touched this frame.
@@ -1396,10 +1652,10 @@ fn mirror_game_impl(
             continue;
         }
         let Some(root) = root else { continue };
-        let rig = index.rig_names(r.0, view);
+        let is_rig_root = index.is_rig_root(r.0, view, root);
         let entity = match queued.target {
             SceneTarget::Node(identity) => {
-                let Some(entity) = bound_entity(root, identity, &nodes, &rig) else { continue };
+                let Some(entity) = bound_entity(root, identity, is_rig_root, &nodes, &parents) else { continue };
                 if matches!(&edit, SceneEdit::Translation { .. } | SceneEdit::Rotation { .. } | SceneEdit::Scale { .. }) {
                     hold_value(&edit, bound_held.entry((r.0, view, identity)).or_default(), order);
                     continue;
@@ -1410,24 +1666,27 @@ fn mirror_game_impl(
         };
         edits_rest.push((view, edit, Some(entity)));
     }
+    let mut rig_cache: HashMap<(u32, ModelView), RigNamesRef<'_>> = HashMap::new();
     // The private material copies made in this drain, by shape (`SceneEdit::Material`).
     let mut made_now: HashMap<Entity, Handle<NifMaterial>> = HashMap::new();
     for (view, edit, entity) in edits_rest {
         let Some(r) = edit_ref(&edit) else { continue };
         let Some(root) = index.root_of(r.0, view) else { continue };
-        let rig = index.rig_names(r.0, view);
         // Cold compatibility and the legacy file path resolve once by name/index. Keeping
         // an absent entity is significant: particle/material handlers historically
         // did work before or without finding a concrete shape.
-        let entity = entity.or_else(|| match &edit {
-            SceneEdit::ChildFlags { node, child, .. } => find(root, node, &nodes, &rig)
-                .and_then(|p| nodes.get(p).ok().and_then(|(_, _, ch, _, _, _)| ch.and_then(|c| c.iter().nth(*child)))),
-            SceneEdit::Insert { target, .. } | SceneEdit::Attach { target, .. } | SceneEdit::Light { target, .. } => find(root, target, &nodes, &rig),
-            SceneEdit::Flags { node, .. } | SceneEdit::Rename { node, .. }
-            | SceneEdit::Remove { node, .. } | SceneEdit::Material { node, .. }
-            | SceneEdit::AlphaProperty { node, .. } | SceneEdit::StencilProperty { node, .. }
-            | SceneEdit::Particle { node, .. } => find(root, node, &nodes, &rig),
-            _ => None,
+        let entity = entity.or_else(|| {
+            let rig = rig_cache.entry((r.0, view)).or_insert_with(|| index.rig_names_ref(r.0, view));
+            match &edit {
+                SceneEdit::ChildFlags { node, child, .. } => find_ref(root, node, &nodes, rig)
+                    .and_then(|p| nodes.get(p).ok().and_then(|(_, _, ch, _, _, _, _)| ch.and_then(|c| c.iter().nth(*child)))),
+                SceneEdit::Insert { target, .. } | SceneEdit::Attach { target, .. } | SceneEdit::Light { target, .. } => find_ref(root, target, &nodes, rig),
+                SceneEdit::Flags { node, .. } | SceneEdit::Rename { node, .. }
+                | SceneEdit::Remove { node, .. } | SceneEdit::Material { node, .. }
+                | SceneEdit::AlphaProperty { node, .. } | SceneEdit::StencilProperty { node, .. }
+                | SceneEdit::Particle { node, .. } => find_ref(root, node, &nodes, rig),
+                _ => None,
+            }
         });
         match edit {
             SceneEdit::ForModel { .. } => {}
@@ -1634,12 +1893,15 @@ fn mirror_game_impl(
         }
     }
     // The held transforms, over this frame's pose.
-    let keys: Vec<(u32, ModelView, String)> = held.keys().cloned().collect();
-    for (r, view, node) in keys {
+    for (&(r, view, ref node), &h) in held.iter() {
+        if h.translation.is_none() && h.rotation.is_none() && h.scale.is_none() {
+            continue;
+        }
         let Some(root) = index.root_of(r, view) else { continue };
-        let rig = index.rig_names(r, view);
-        let h = held[&(r, view, node.clone())];
-        apply_held(root, &node, h, &mut nodes, &rig, &mut commands);
+        let rig = rig_cache.entry((r, view)).or_insert_with(|| index.rig_names_ref(r, view));
+        if let Some(entity) = find_ref(root, node, &nodes, rig) {
+            apply_value(entity, h, &mut nodes, &mut commands);
+        }
     }
     // Name-based startup holds acquire a model as soon as it exists. They may
     // wait for a late child only in that model, then become concrete node holds.
@@ -1649,10 +1911,11 @@ fn mirror_game_impl(
         let model = root.to_bits();
         if pending.model.is_some_and(|captured| captured != model) { return false }
         pending.model = Some(model);
-        let rig = index.rig_names(r, view);
-        let Some(entity) = find(root, name, &nodes, &rig) else { return true };
+        let rig = rig_cache.entry((r, view)).or_insert_with(|| index.rig_names_ref(r, view));
+        let Some(entity) = find_ref(root, name, &nodes, rig) else { return true };
         let identity = SceneIdentity { model, node: entity.to_bits() };
-        if bound_entity(root, identity, &nodes, &rig).is_none() { return true }
+        let is_rig_root = rig.root == Some(root);
+        if bound_entity(root, identity, is_rig_root, &nodes, &parents).is_none() { return true }
         let value = bound_held.entry((r, view, identity)).or_default();
         merge_held(value, pending.value);
         false
@@ -1661,8 +1924,8 @@ fn mirror_game_impl(
     // disappearance, immediate root replacement, child ABA or subtree departure expires it.
     bound_held.retain(|&(r, view, identity), value| {
         let Some(root) = index.root_of(r, view) else { return false };
-        let rig = index.rig_names(r, view);
-        let Some(entity) = bound_entity(root, identity, &nodes, &rig) else { return false };
+        let is_rig_root = index.is_rig_root(r, view, root);
+        let Some(entity) = bound_entity(root, identity, is_rig_root, &nodes, &parents) else { return false };
         apply_value(entity, value.value, &mut nodes, &mut commands);
         if value.value.translation.is_some() || value.value.rotation.is_some() {
             held_nodes_now.insert(entity);
@@ -1717,6 +1980,9 @@ fn mirror_game_impl(
             told_now.push(r.0);
         }
         if let Some(model) = index.drawn_flat(r.0) {
+            for &view in views {
+                published_models.remove(&(r.0, view));
+            }
             if flat_published.get(&r.0).is_some_and(|(m, rev)| m == model && *rev == *flat_revision)
                 && game.scene.has_tree(r, ModelView::Reference)
             {
@@ -1767,46 +2033,174 @@ fn mirror_game_impl(
             // True Leaning's `B42TLCamB` at the feet, its sideways ray along the ground].
             let posed = rigs.1.as_deref().filter(|_| r == FormId::PLAYER_REF).and_then(|p| p.posed_root(view == ModelView::FirstPerson));
             let placed = sim.as_deref().and_then(|s| s.world.peek(r)).map(|s| (s.pos, s.rot));
-            let root_told = posed.zip(placed).map(|(p, (rp, ra))| {
-                let rr = Quat::from_euler(EulerRot::ZYX, ra[2], ra[1], ra[0]);
-                Transform { translation: rr.inverse() * (p.translation - Vec3::from(rp)), rotation: rr.inverse() * p.rotation, scale: p.scale }
-            });
-            let rig = index.rig_names_ref(r.0, view);
-            let walked = walk_ref(root, &nodes, &rig);
-            // Fast path: when no edits/holds touched `r`, no particle systems live on `r`,
-            // the same root/root_told/node-count/data-availability were already published to
-            // `game.scene`, and no node in the subtree changed Transform/GlobalTransform/Aabb/
-            // Children/Hidden/Name/AttachedNode (or had those components removed) this frame,
-            // keep the previously published `SceneNode` tree intact [design].
+            let root_told = posed.zip(placed).map(|(p, (rp, ra))| root_in_reference(p, rp, ra));
+            let rig_entry = index.rig_of(r.0, view);
+            let is_rig_root = rig_entry.is_some_and(|rig| rig.root == root);
             let has_placed_particles = view != ModelView::FirstPerson && placed_particle_refs.contains(&r.0);
+            let assets_changed = assets.as_ref().is_some_and(DetectChanges::is_changed);
+            let mut resolved_model: Option<Option<String>> = None;
+            // Fast path: check cached subtree entities without calling rig_names_ref or walk_ref.
+            // Tier 1 skips Vec<SceneNode> rebuilding completely when nothing changed.
+            // Tier 2 (animation-only / bound-only / hidden-only) reuses cached names, materials,
+            // properties, and unchanged Euler angles without tree walks or hash lookups [design].
+            if let (Some((changed_struct, changed_vis, changed_mat)), Some(cached)) =
+                (changed_nodes, published_models.get_mut(&(r.0, view)))
+            {
+                let rig_matches = match (&cached.skel, rig_entry) {
+                    (Some(cached_skel), Some(live)) => {
+                        std::sync::Arc::ptr_eq(cached_skel, live.skel)
+                            && cached.rig_nodes.as_slice() == live.nodes
+                    }
+                    (None, None) => cached.rig_nodes.is_empty(),
+                    _ => false,
+                };
+                let key_meta_matches = !has_placed_particles
+                    && !cached.key.has_placed_particles
+                    && !dirty_refs.contains(&r.0)
+                    && cached.key.root == root
+                    && cached.key.is_rig_root == is_rig_root
+                    && rig_matches
+                    && cached.key.has_data == data.is_some()
+                    && cached.key.has_assets == assets.is_some()
+                    && game.scene.has_tree(r, view);
+                if key_meta_matches && !cached.has_attached_emitters {
+                    let mut struct_ok = !changed_struct.contains(root)
+                        && !removed_sets.structure.contains(&root)
+                        && !changed_mat.contains(root)
+                        && !removed_sets.material.contains(&root);
+                    let mut vis_bounds_changed = changed_vis.contains(root) || removed_sets.visual.contains(&root);
+                    let mut any_transform_changed = false;
+                    if struct_ok {
+                        for (&(e, _), &had_transform) in cached.walked.iter().zip(&cached.walked_has_transform) {
+                            if changed_struct.contains(e)
+                                || removed_sets.structure.contains(&e)
+                                || changed_mat.contains(e)
+                                || removed_sets.material.contains(&e)
+                            {
+                                struct_ok = false;
+                                break;
+                            }
+                            if !vis_bounds_changed && (changed_vis.contains(e) || removed_sets.visual.contains(&e)) {
+                                vis_bounds_changed = true;
+                            }
+                            match nodes.get_mut(e) {
+                                Ok(n) => {
+                                    if !had_transform {
+                                        struct_ok = false;
+                                        break;
+                                    }
+                                    if n.1.is_changed() {
+                                        any_transform_changed = true;
+                                    }
+                                }
+                                Err(_) => {
+                                    if had_transform {
+                                        struct_ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if struct_ok {
+                        // Resolve and verify current MODL before allowing Tier 1 so a same-root
+                        // base/MODL replacement refreshes material and property tables immediately.
+                        let model = if view == ModelView::FirstPerson { None }
+                            else { fnv_game::nif_blocks::model_of(game, r) };
+                        if model == cached.model {
+                            let mat_ok = !cached.has_live_material_fallback || !assets_changed;
+                            if !vis_bounds_changed
+                                && !any_transform_changed
+                                && mat_ok
+                                && cached.key.root_told == root_told
+                            {
+                                cached.last_checked_epoch = epoch;
+                                continue;
+                            }
+                            if vis_bounds_changed {
+                                cached.bounds = compute_node_bounds(&cached.walked, &globals, &boxes, bounds_scratch);
+                            }
+                            let refresh_live_mats = cached.has_live_material_fallback && assets_changed;
+                            let mut tree = Vec::with_capacity(cached.nodes.len());
+                            let mut aborted = false;
+                            for c in &mut cached.nodes {
+                                let Ok((_, raw_t, _, hidden, _, _, _)) = nodes.get(c.entity) else {
+                                    aborted = true;
+                                    break;
+                                };
+                                let t = root_told.filter(|_| c.is_rig_root_node).unwrap_or(*raw_t);
+                                let rotation = if t.rotation == c.last_rot {
+                                    c.last_euler
+                                } else {
+                                    let (z, y, x) = t.rotation.inverse().to_euler(EulerRot::ZYX);
+                                    let euler = [x.to_degrees(), y.to_degrees(), z.to_degrees()];
+                                    c.last_rot = t.rotation;
+                                    c.last_euler = euler;
+                                    euler
+                                };
+                                if refresh_live_mats && c.uses_live_material {
+                                    c.material = if view == ModelView::FirstPerson {
+                                        live_material_values(c.entity, &drawn, assets.as_deref()).map(|live| {
+                                            (!materials.is_empty())
+                                                .then(|| materials.get(&(r.0, view, c.shown.clone())).copied())
+                                                .flatten()
+                                                .unwrap_or(live)
+                                        })
+                                    } else {
+                                        live_material_values(c.entity, &drawn, assets.as_deref())
+                                    };
+                                }
+                                let info = NodeInfo {
+                                    identity: Some(SceneIdentity { model: root.to_bits(), node: c.entity.to_bits() }),
+                                    bound: cached.bounds[c.walked_index],
+                                    emitter: None,
+                                    alpha: c.alpha,
+                                    stencil: c.stencil,
+                                };
+                                tree.push(SceneNode {
+                                    name: c.shown.clone(),
+                                    parent: c.parent,
+                                    translation: t.translation.to_array(),
+                                    rotation,
+                                    scale: t.scale.x,
+                                    flags: c.attached_flags_base | u32::from(hidden),
+                                    material: c.material,
+                                    info: Some(Box::new(info)),
+                                });
+                            }
+                            if !aborted {
+                                cached.key.root_told = root_told;
+                                cached.last_checked_epoch = epoch;
+                                #[cfg(test)]
+                                {
+                                    *fast_updates += 1;
+                                }
+                                game.scene.set_identified_model_for(r, view, root.to_bits(), tree);
+                                continue;
+                            }
+                        }
+                        resolved_model = Some(model);
+                    }
+                }
+            }
+            let rig = rig_cache.entry((r.0, view)).or_insert_with(|| index.rig_names_ref(r.0, view));
+            let walked = walk_ref(root, &nodes, rig);
             let publish_key = PublishedModelKey {
                 root,
+                is_rig_root,
                 root_told,
                 node_count: walked.len(),
                 has_data: data.is_some(),
+                has_assets: assets.is_some(),
                 has_placed_particles,
             };
-            let can_skip = changed_nodes.is_some_and(|changed| {
-                !has_placed_particles
-                    && !dirty_refs.contains(&r.0)
-                    && published_models.get(&(r.0, view)) == Some(&publish_key)
-                    && game.scene.has_tree(r, view)
-                    && !walked.iter().any(|&(e, _)| {
-                        changed.contains(e)
-                            || removed_entities.contains(&e)
-                            || nodes.get_mut(e).ok().is_some_and(|n| {
-                                n.1.is_changed() || n.5.and_then(|a| a.emitter_owner).is_some()
-                            })
-                    })
-            });
-            if can_skip {
-                continue;
-            }
             // Per-view cache keys do not establish per-view file ownership. Until
             // the first-person model's actual shape source is supplied, metadata
             // from MODL/placed systems of the reference is unavailable for that rig.
-            let model = if view == ModelView::FirstPerson { None }
-                else { fnv_game::nif_blocks::model_of(game, r) };
+            let model = resolved_model.unwrap_or_else(|| {
+                if view == ModelView::FirstPerson { None }
+                else { fnv_game::nif_blocks::model_of(game, r) }
+            });
             if let (Some(d), Some(m)) = (data.as_deref(), model.as_deref()) {
                 tables.entry(m.to_string()).or_insert_with(|| material_table(d, m));
                 props.entry(m.to_string()).or_insert_with(|| property_table(d, m));
@@ -1819,9 +2213,11 @@ fn mirror_game_impl(
                 .unwrap_or_default() };
             let bounds = compute_node_bounds(&walked, &globals, &boxes, bounds_scratch);
             let mut attached_emitters: HashMap<Entity, Vec<EmitterSummary>> = HashMap::new();
+            let mut has_attached_emitters = false;
             if let Some(p) = particles.as_deref_mut() {
                 for &(e, _) in &walked {
                     if let Some(owner) = nodes.get(e).ok().and_then(|n| n.5).and_then(|a| a.emitter_owner) {
+                        has_attached_emitters = true;
                         attached_emitters.entry(owner).or_insert_with(|| {
                             crate::particles::instance_systems(p, owner)
                                 .into_iter()
@@ -1830,69 +2226,98 @@ fn mirror_game_impl(
                         });
                     }
                 }
+            } else {
+                has_attached_emitters = walked.iter().any(|&(e, _)| nodes.get(e).ok().and_then(|n| n.5).and_then(|a| a.emitter_owner).is_some());
             }
             let mut seen: HashMap<CiStr<'_>, u32> = HashMap::with_capacity(walked.len());
-            let tree: Vec<SceneNode> = walked
-                .iter()
-                .enumerate()
-                .filter_map(|(k, &(e, parent))| {
-                    let base = name_of_ref(e, &nodes, &rig);
-                    let (_, t, _, hidden, _, attached) = nodes.get(e).ok()?;
-                    let t = root_told.filter(|_| k == 0 && rig.root == Some(e)).unwrap_or(*t);
-                    // A name seen before gets ":0", ":1" … [observed: "Object", "Object:0"].
-                    let n = seen.entry(CiStr(base)).or_insert(0);
-                    let shown = if *n == 0 { base.to_string() } else { format!("{base}:{}", *n - 1) };
-                    *n += 1;
-                    // Told in the scripts' angles: the drawn rotation's inverse (`apply_value`).
-                    let (z, y, x) = t.rotation.inverse().to_euler(EulerRot::ZYX);
-                    let material = if let Some(attached) = attached {
-                        attachment_materials.get(&e).copied().or(attached.material)
-                    } else if view == ModelView::FirstPerson {
-                        live_material_values(e, &drawn, assets.as_deref()).map(|live| {
-                            (!materials.is_empty())
-                                .then(|| materials.get(&(r.0, view, shown.clone())).copied())
-                                .flatten()
-                                .unwrap_or(live)
-                        })
-                    } else {
+            let mut walked_has_transform = Vec::with_capacity(walked.len());
+            let mut cached_nodes = Vec::with_capacity(walked.len());
+            let mut has_live_material_fallback = false;
+            let mut tree: Vec<SceneNode> = Vec::with_capacity(walked.len());
+            for (k, &(e, parent)) in walked.iter().enumerate() {
+                let base = name_of_ref(e, &nodes, rig);
+                let Ok((_, t, _, hidden, _, attached, _)) = nodes.get(e) else {
+                    walked_has_transform.push(false);
+                    continue;
+                };
+                walked_has_transform.push(true);
+                let is_rig_root_node = k == 0 && rig.root == Some(e);
+                let t = root_told.filter(|_| is_rig_root_node).unwrap_or(*t);
+                // A name seen before gets ":0", ":1" … [observed: "Object", "Object:0"].
+                let n = seen.entry(CiStr(base)).or_insert(0);
+                let shown = if *n == 0 { base.to_string() } else { format!("{base}:{}", *n - 1) };
+                *n += 1;
+                // Told in the scripts' angles: the drawn rotation's inverse (`apply_value`).
+                let (z, y, x) = t.rotation.inverse().to_euler(EulerRot::ZYX);
+                let euler = [x.to_degrees(), y.to_degrees(), z.to_degrees()];
+                let mut uses_live_material = false;
+                let material = if let Some(attached) = attached {
+                    attachment_materials.get(&e).copied().or(attached.material)
+                } else if view == ModelView::FirstPerson {
+                    uses_live_material = drawn.get(e).is_ok_and(|(m, blend, ..)| m.is_some() || blend.is_some());
+                    live_material_values(e, &drawn, assets.as_deref()).map(|live| {
                         (!materials.is_empty())
                             .then(|| materials.get(&(r.0, view, shown.clone())).copied())
                             .flatten()
-                            .or_else(|| table.and_then(|t| t.get(base)).copied())
-                            .or_else(|| live_material_values(e, &drawn, assets.as_deref()))
-                    };
-                    let (alpha, stencil) = if let Some(attached) = attached {
-                        (
-                            attachment_alpha.get(&e).copied().or(attached.source.alpha),
-                            attachment_stencil.get(&e).copied().or(attached.source.stencil),
-                        )
-                    } else {
-                        let (base_alpha, base_stencil) = prop_table.and_then(|p| p.get(base)).copied().unwrap_or_default();
-                        (
-                            (!alpha_props.is_empty()).then(|| alpha_props.get(&(r.0, view, shown.clone())).copied()).flatten().or(base_alpha),
-                            (!stencil_props.is_empty()).then(|| stencil_props.get(&(r.0, view, shown.clone())).copied()).flatten().or(base_stencil),
-                        )
-                    };
-                    let emitter = if let Some(attached) = attached {
-                        attached.emitter_owner
-                            .and_then(|owner| attached_emitters.get(&owner))
-                            .and_then(|list| list.iter().find(|(n, o, _)| n.eq_ignore_ascii_case(base) || o.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(base))).map(|s| s.2))
-                    } else {
-                        systems.iter().find(|(n, o, _)| n.eq_ignore_ascii_case(base) || o.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(base))).map(|s| s.2)
-                    };
-                    let info = NodeInfo { identity: Some(SceneIdentity { model: root.to_bits(), node: e.to_bits() }), bound: bounds[k], emitter, alpha, stencil };
-                    Some(SceneNode {
-                        name: shown,
-                        parent,
-                        translation: t.translation.to_array(),
-                        rotation: [x.to_degrees(), y.to_degrees(), z.to_degrees()],
-                        scale: t.scale.x,
-                        flags: attached.map_or(0, |n| n.source.flags & !1) | u32::from(hidden),
-                        material,
-                        info: Some(Box::new(info)),
+                            .unwrap_or(live)
                     })
-                })
-                .collect();
+                } else {
+                    let from_override = (!materials.is_empty())
+                        .then(|| materials.get(&(r.0, view, shown.clone())).copied())
+                        .flatten();
+                    let from_table = from_override.or_else(|| table.and_then(|t| t.get(base)).copied());
+                    from_table.or_else(|| {
+                        uses_live_material = drawn.get(e).is_ok_and(|(m, blend, ..)| m.is_some() || blend.is_some());
+                        live_material_values(e, &drawn, assets.as_deref())
+                    })
+                };
+                has_live_material_fallback |= uses_live_material;
+                let (alpha, stencil) = if let Some(attached) = attached {
+                    (
+                        attachment_alpha.get(&e).copied().or(attached.source.alpha),
+                        attachment_stencil.get(&e).copied().or(attached.source.stencil),
+                    )
+                } else {
+                    let (base_alpha, base_stencil) = prop_table.and_then(|p| p.get(base)).copied().unwrap_or_default();
+                    (
+                        (!alpha_props.is_empty()).then(|| alpha_props.get(&(r.0, view, shown.clone())).copied()).flatten().or(base_alpha),
+                        (!stencil_props.is_empty()).then(|| stencil_props.get(&(r.0, view, shown.clone())).copied()).flatten().or(base_stencil),
+                    )
+                };
+                let emitter = if let Some(attached) = attached {
+                    attached.emitter_owner
+                        .and_then(|owner| attached_emitters.get(&owner))
+                        .and_then(|list| list.iter().find(|(n, o, _)| n.eq_ignore_ascii_case(base) || o.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(base))).map(|s| s.2))
+                } else {
+                    systems.iter().find(|(n, o, _)| n.eq_ignore_ascii_case(base) || o.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(base))).map(|s| s.2)
+                };
+                let attached_flags_base = attached.map_or(0, |n| n.source.flags & !1);
+                let info = NodeInfo { identity: Some(SceneIdentity { model: root.to_bits(), node: e.to_bits() }), bound: bounds[k], emitter, alpha, stencil };
+                cached_nodes.push(CachedSceneNode {
+                    entity: e,
+                    walked_index: k,
+                    parent,
+                    is_rig_root_node,
+                    shown: shown.clone(),
+                    attached_flags_base,
+                    material,
+                    alpha,
+                    stencil,
+                    uses_live_material,
+                    last_rot: t.rotation,
+                    last_euler: euler,
+                });
+                tree.push(SceneNode {
+                    name: shown,
+                    parent,
+                    translation: t.translation.to_array(),
+                    rotation: euler,
+                    scale: t.scale.x,
+                    flags: attached_flags_base | u32::from(hidden),
+                    material,
+                    info: Some(Box::new(info)),
+                });
+            }
             // A model drawn without its nodes' names, or without node entities (a cell model's,
             // TestTraps' pitching machine, #3128), is told from its file instead, as
             // a flat-drawn item is, so scripts and FireWeapon find its nodes by name.
@@ -1913,14 +2338,34 @@ fn mirror_game_impl(
             if logged.insert(r.0 | 0x8000_0000) {
                 info!("nif mirror: {:08X} told, {} nodes, first {:?}", r.0, tree.len(), tree.iter().take(4).map(|n| n.name.as_str()).collect::<Vec<_>>());
             }
+            #[cfg(test)]
+            {
+                *full_rebuilds += 1;
+            }
             game.scene.set_identified_model_for(r, view, root.to_bits(), tree);
             if has_placed_particles {
                 published_models.remove(&(r.0, view));
             } else {
-                published_models.insert((r.0, view), publish_key);
+                published_models.insert(
+                    (r.0, view),
+                    PublishedModelCache {
+                        key: publish_key,
+                        skel: rig_entry.map(|rig| std::sync::Arc::clone(rig.skel)),
+                        rig_nodes: rig_entry.map_or_else(Vec::new, |rig| rig.nodes.to_vec()),
+                        walked,
+                        walked_has_transform,
+                        nodes: cached_nodes,
+                        bounds,
+                        model,
+                        has_live_material_fallback,
+                        has_attached_emitters,
+                        last_checked_epoch: epoch,
+                    },
+                );
             }
         }
     }
+    published_models.retain(|_, c| c.last_checked_epoch == epoch && nodes.get(c.key.root).is_ok());
     watch.told = told_now;
     if let Some(first) = undrawn_first {
         info!("nif mirror: {undrawn_new} more watched reference(s) not drawn, first {first:08X}");
@@ -1932,7 +2377,10 @@ fn mirror_game_impl(
         let view = concrete_view(r.0, ModelView::Reference);
         let verts = index
             .root_of(r.0, view)
-            .and_then(|root| find(root, &node, &nodes, &index.rig_names(r.0, view)))
+            .and_then(|root| {
+                let rig = rig_cache.entry((r.0, view)).or_insert_with(|| index.rig_names_ref(r.0, view));
+                find_ref(root, &node, &nodes, rig)
+            })
             .and_then(|e| shapes.get(e).ok())
             .and_then(|m| meshes.as_deref()?.get(&m.0))
             // `try_`: a mesh extracted to the render world gives none, where `attribute` panics (#2202).
@@ -2706,5 +3154,21 @@ mod tests {
                 assert_eq!(index.root_of(0x4200_0000 + i, ModelView::Reference), None);
             }
         }).unwrap();
+    }
+
+    #[test]
+    fn enable_separate_player_models_system_sets_host_flag_before_runtime_init() {
+        let mut state = ScriptState::over_plugins(&[]);
+        state.rt = None;
+        assert!(!state.separate_player_models_enabled());
+
+        let mut app = App::new();
+        app.insert_resource(state).add_plugins(NifMirrorPlugin);
+        app.world_mut().run_schedule(Startup);
+
+        assert!(
+            app.world().resource::<ScriptState>().separate_player_models_enabled(),
+            "NifMirrorPlugin::enable_separate_player_models must record separate player models even while ScriptState::rt is None"
+        );
     }
 }

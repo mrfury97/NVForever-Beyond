@@ -112,7 +112,7 @@ impl Fixture {
     }
 
     fn game(&self) -> Game<'_> {
-        let mut g = Game::new(
+        let mut g = fnv_extender::new_game(
             &self.data,
             World::new(&self.forms, &self.refs, Default::default()),
             GameConfig {
@@ -185,6 +185,22 @@ fn show_book_menu_opens_menu_1026_with_show_take_0_and_1() {
     assert_eq!(res, XVal::Num(1.0));
     assert!(!g.open_book.as_ref().unwrap().can_take);
     assert_eq!(g.close_menu(), Some(menus::BOOK));
+}
+
+#[test]
+fn take_open_book_keeps_menu_and_item_on_pre_pickup_veto() {
+    let f = Fixture::new();
+    let mut g = f.game();
+    assert_eq!(query(&mut g, Some(LORE_REF), "SetFunctionValue (ShowBookMenu 1)"), XVal::Num(1.0));
+    g.run_source(r#"SetEventHandler "ITR:OnPrePickUp" (Begin Function {}
+SetFunctionValue 0
+End)"#, Default::default()).unwrap();
+
+    assert!(!g.take_open_book().unwrap());
+    assert_eq!(g.menu, Some(menus::BOOK));
+    assert_eq!(g.open_book.as_ref().unwrap().reference, Some(LORE_REF));
+    assert_eq!(g.world.item_count(FormId::PLAYER_REF, LORE_BOOK).unwrap(), 0);
+    assert!(!g.world.get(LORE_REF).unwrap().deleted());
 }
 
 #[test]
@@ -295,7 +311,7 @@ fn snapshot_and_restore_never_strand_book_menu_without_open_book() {
     assert_eq!(snap.menu, Some(menus::INVENTORY));
     assert_eq!(snap.menu_under, None);
 
-    let mut restored = Game::restore(
+    let mut restored = fnv_extender::restore(
         &f.data,
         World::new(&f.forms, &f.refs, Default::default()),
         GameConfig { strict: true, ..Default::default() },

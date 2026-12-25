@@ -683,13 +683,13 @@ pub(crate) fn checks_condition_actor(opcode: u16) -> bool {
     matches!(opcode, 0x430b | 0x430c)
 }
 
-pub(crate) fn call(
+pub fn call(
     g: &mut Game,
     name: &str,
     subject: Option<FormId>,
     args: &[XVal],
 ) -> Option<Result<XVal, String>> {
-    use crate::nvse::as_form;
+    use crate::live_reads::as_form;
     let vehicle = subject.unwrap_or(FormId(0));
     let value = match name {
         "isdrivable" => u8::from(g.is_drivable(vehicle)),

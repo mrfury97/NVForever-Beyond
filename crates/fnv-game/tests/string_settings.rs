@@ -96,7 +96,7 @@ fn fixture() -> Fixture {
     Fixture { data, forms, refs }
 }
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(
+    fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, Default::default()),
         GameConfig {
@@ -240,9 +240,13 @@ fn console_legacy_and_numeric_neighbors_share_readback_and_session_transfer() {
         value(&mut g, "GetStringSetting \"sMissingSetting\""),
         XVal::Str(String::new())
     );
+    // The fallback is `fnv_ui::strings::BUILT_IN`'s label, the one the menus draw:
+    // `inventory_menu.xml`'s headline shows `&-sInventoryWeight;` [documented], and the
+    // original's screen reads "Wg" there [observed: docs/spec-notes/screen-strings-observed.md,
+    // the Pip-Boy ITEMS page and the container menu, capture o40].
     assert_eq!(
         value(&mut g, "GetStringSetting \"sInventoryWeight\""),
-        XVal::Str("Weight".into())
+        XVal::Str("Wg".into())
     );
     assert_eq!(
         value(&mut g, "GetStringSetting \"sInventoryCaps\""),

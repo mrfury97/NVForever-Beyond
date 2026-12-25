@@ -1106,11 +1106,23 @@ pub(crate) fn stored_at_start(key: &str) -> Option<String> {
 /// it: for the upscaler's rows, read before the renderer exists (`UpscalerIni`). None without
 /// the INI.
 pub(crate) fn settings_text_at_start() -> Option<String> {
+    std::fs::read_to_string(settings_path_at_start()?).ok()
+}
+
+fn settings_path_at_start() -> Option<std::path::PathBuf> {
     // Unattended: a test aid drives this run (as nvf_play's test_aid::Unattended); a benchmark
     // reading the stored rows is not, though its driver sets a measuring aid in it.
     let unattended = !BENCHMARK_READS_INI.load(std::sync::atomic::Ordering::Relaxed) && std::env::vars_os().any(|(k, _)| k.to_str().is_some_and(nvf_play::drives_run));
-    let path = nvf_play::settings::SettingsFile::for_run(unattended).0?;
-    std::fs::read_to_string(path).ok()
+    nvf_play::settings::SettingsFile::for_run(unattended).0
+}
+
+/// A command-line or resumed session connects before the lobby rows load at PostStartup.
+pub(crate) fn username_at_start() -> String {
+    use nvf_play::lobby_settings::{file_for, LobbySettings, ROWS};
+    let Some(path) = settings_path_at_start() else { return String::new() };
+    let file = std::fs::read_to_string(file_for(&path)).unwrap_or_default();
+    let legacy = std::fs::read_to_string(path).unwrap_or_default();
+    LobbySettings::parse_in(ROWS, &file, &legacy).0.own_choice("username")
 }
 
 /// Set for a benchmark run with `--benchmark-settings stored` ([`read_ini_in_benchmark`]): its
@@ -1130,16 +1142,14 @@ pub(crate) fn read_ini_in_benchmark() {
 pub(crate) const BENCHMARK_ABSENT: &[(&str, &str)] = &[
     ("quality", "it reads the rows it covers and sets none at the start; its Steam Deck first start writes the INI"),
     (crate::quality_governor::KEY, "a benchmark measures fixed settings, which the governor would lower while it measures"),
-    ("head-tracking", "actors' animation, not the picture"),
-    ("foot-ik", "actors' animation, not the picture"),
-    ("npc-diagonal-movement", "actors' animation, not the picture"),
     (crate::texture_streaming::KEY, "a benchmark measures fixed settings, and streaming changes the textures loaded while it measures"),
-    ("sky-clock", "a benchmark's clock stands still"),
     ("monitor", "the window is the benchmark's own (--size)"),
     (nvf_play::settings_layout::gpu::KEY, "not a row there: the start reads the saved GPU itself (gpu_choice.rs), as a play run does"),
     ("resolution", "the window is the benchmark's own (--size)"),
     ("borderless", "the window is the benchmark's own (--size)"),
     ("split-layout", "the window is the benchmark's own (--size)"),
+    ("field-of-view", "a benchmark keeps the command line's (--fov)"),
+    ("viewmodel-field-of-view", "a benchmark draws no weapon in the hands"),
     ("hdr-output", "the window's output is the benchmark's own"),
     ("display-sync", "every benchmark presents its frames uncapped"),
     ("frame-cap", "every benchmark presents its frames uncapped"),
@@ -1149,6 +1159,12 @@ pub(crate) const BENCHMARK_ABSENT: &[(&str, &str)] = &[
     ("language", "the game's interface, which a benchmark does not draw"),
     ("menu-font", "the game's interface, which a benchmark does not draw"),
     ("box-background", "the game's interface, which a benchmark does not draw"),
+    ("dialogue-subtitles", "the game's interface, which a benchmark does not draw"),
+    ("general-subtitles", "the game's interface, which a benchmark does not draw"),
+    ("dialogue-goodbye-hint", "the game's interface, which a benchmark does not draw"),
+    ("UsePipBoy", "the game's interface, which a benchmark does not draw"),
+    ("quantity-select-short-keys", "the game's interface, which a benchmark does not draw"),
+    ("restart-prompt", "the game's interface, which a benchmark does not draw"),
     ("subtitle-position", "the game's interface, which a benchmark does not draw"),
     ("settings-view", "the pause menu's settings page, which a benchmark does not draw"),
     ("sneak-gauges", "the game's interface, which a benchmark does not draw"),
@@ -1200,12 +1216,16 @@ pub(crate) const BENCHMARK_ABSENT: &[(&str, &str)] = &[
     ("fps-counter-low", "a benchmark draws its own performance overlay, whatever this row says"),
 ];
 
+/// The rows of another tab a benchmark with stored settings reads all the same: how its
+/// frames reach the window, on Debug since #9746.
+const BENCHMARK_ELSEWHERE: &[&str] = &[DEFERRED_PRESENT_KEY];
+
 /// Whether a benchmark run with stored settings reads the row `key` (any case): a row the
 /// settings page shows on its Graphics or Display tab (`nvf_play::settings_layout::SECTIONS`)
-/// and not one of [`BENCHMARK_ABSENT`].
+/// and not one of [`BENCHMARK_ABSENT`], or one of [`BENCHMARK_ELSEWHERE`].
 pub(crate) fn benchmark_reads(key: &str) -> bool {
     let tab = nvf_play::settings_layout::SECTIONS.iter().find(|s| s.keys.iter().any(|k| k.eq_ignore_ascii_case(key))).map(|s| s.placement.tab);
-    matches!(tab, Some("Graphics" | "Display")) && !BENCHMARK_ABSENT.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
+    BENCHMARK_ELSEWHERE.iter().any(|k| k.eq_ignore_ascii_case(key)) || matches!(tab, Some("Graphics" | "Display")) && !BENCHMARK_ABSENT.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
 }
 
 /// How many of the rows a benchmark run reads ([`benchmark_rows_only`]'s lines) `text` holds:
@@ -1471,7 +1491,7 @@ pub(crate) const QUALITY_KEY: &str = "upscaler-quality";
 pub(crate) const LEGACY_KEY: &str = "fsr-upscaling";
 
 /// The two rows' notes.
-pub(crate) const UPSCALER_NOTE: &str = "SGSR 2, FSR 3.1 and NVIDIA DLSS rebuild the world at display resolution; Bilinear only stretches it, for weak GPUs. DLSS needs an RTX card and the dlss folder.";
+pub(crate) const UPSCALER_NOTE: &str = "SGSR 2, FSR 3.1 and DLSS rebuild the world at display resolution; Bilinear only stretches it, for weak GPUs. DLSS needs an RTX card.";
 pub(crate) const QUALITY_NOTE: &str = "The share of the screen the world is drawn at; the upscaler rebuilds the rest. Native AA: full size. Quality to Ultra Performance: ever faster.";
 
 /// The two rows' command-line switches: each row names all three, so a test run that gives
@@ -1599,7 +1619,7 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
             key: "anti-aliasing",
             group: GROUP_GRAPHICS,
             label: "Anti-aliasing",
-            note: "How edges are smoothed: multisampling 2x, 4x or 8x (dearer per step; 2x and 8x only where the device supports them) or FXAA, SMAA or TAA afterwards. Shown with Upscaler Off or Bilinear (FXAA/SMAA).",
+            note: "Multisampling 2x, 4x or 8x (dearer each step; 2x, 8x where supported) or FXAA, SMAA or TAA after. Shown with Upscaler Off or Bilinear (FXAA, SMAA).",
             switches: "--msaa, --graphics-only",
             get: |_| false,
             set: |_, _| {},
@@ -1796,7 +1816,20 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         Setting { key: CLOUDS_KEY, group: GROUP_GRAPHICS, label: "Volumetric clouds (experimental)", note: CLOUDS_NOTE, switches: "--graphics-only", get: |_| false, set: |_, _| {}, slider: None },
         ChoiceList { names: |_| CLOUD_CHOICES.iter().map(|c| (*c).to_string()).collect(), chosen: clouds_chosen, pick: take_clouds, save: clouds_chosen, load: take_clouds, ask_keep: false },
     );
-    let switches: [Switch; 29] = [
+    // Cloud height (#4727 part B; cloud_height.rs): the archetype clouds' base, Default first,
+    // applied at once (eased while they draw); greyed while they are not drawn
+    // ([`cloud_height_status`]; the launcher by the shared rules, which name the same two rows).
+    app.init_resource::<crate::cloud_height::CloudHeightSetting>();
+    add_choice_list(
+        app,
+        Setting { key: crate::cloud_height::KEY, group: GROUP_GRAPHICS, label: crate::cloud_height::LABEL, note: crate::cloud_height::NOTE, switches: "", get: |_| false, set: |_, _| {}, slider: None },
+        ChoiceList { names: |_| crate::cloud_height::names(), chosen: crate::cloud_height::chosen, pick: crate::cloud_height::take, save: crate::cloud_height::chosen, load: crate::cloud_height::take, ask_keep: false },
+    );
+    nvf_play::settings::set_needs_in_game(app, crate::cloud_height::KEY, |w| {
+        let g = w.get_resource::<Graphics>();
+        cloud_height_status(g.is_some_and(|g| g.volumetric_clouds), g.is_some_and(|g| g.physical_pbr), nvf_assets::authored::physical_pbr())
+    });
+    let switches: [Switch; 30] = [
         (
             "fine-shadows",
             "Longer sun shadows",
@@ -1804,6 +1837,24 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
             "--shadow-distance, --graphics, --graphics-only",
             |w| w.resource::<Graphics>().fine_shadows,
             |w, on| w.resource_mut::<Graphics>().fine_shadows = on,
+        ),
+        // #5246: off by default, today's look [design: maintainer 2026-12-13, until observer
+        // check #101 says whether the original's interiors cast them]; graphics.rs
+        // `shadow_key_of` and `sky::set_shadows` follow it.
+        (
+            crate::sky::NO_INTERIOR_SUN_SHADOWS_KEY,
+            "No sun shadows indoors",
+            NO_INTERIOR_SUN_SHADOWS_NOTE,
+            "",
+            // Optional: a test app with the Graphics rows and no sky still runs.
+            |w| w.get_resource::<SkyState>().is_some_and(|s| s.no_interior_sun_shadows),
+            |w, on| {
+                let Some(mut sky) = w.get_resource_mut::<SkyState>() else { return };
+                sky.no_interior_sun_shadows = on;
+                // The Shadows row's own path: maps on or off at once, indoors or out.
+                let shadows = sky.shadows;
+                crate::sky::set_shadows(w, shadows);
+            },
         ),
         (
             "cloud-shadows",
@@ -2051,6 +2102,10 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
     ];
     for (key, label, note, switches, get, set) in switches {
         add_setting(app, Setting { key, group: GROUP_GRAPHICS, label, note, switches, get, set, slider: None });
+        if key == MESH_BLEND_KEY {
+            // #8607: greyed with the reason where the known-crash rule refuses it.
+            crate::mesh_blend_rule::grey_row(app);
+        }
         if key == crate::graphics::AUTHORED_MATERIALS_KEY {
             // #2981 reflections, right after Authored materials: a list of Off, Sky and room
             // and Scene (#6035, graphics-enhanced.md §8.9: one row, since one cube fits a
@@ -2315,6 +2370,39 @@ pub(crate) fn authored_after_ini(command_line: bool, given: Option<&nvf_play::se
 /// The Physical lighting row's note (graphics-enhanced.md §3.25).
 const PHYSICAL_PBR_NOTE: &str = "On: light, sky, fog and exposure follow physical rules instead of the original's display values. Takes effect at the next start. Not in the original.";
 
+/// The NEEDS words of the Cloud height row while Volumetric clouds is Off (nvf_settings_layout
+/// `NEEDS`).
+pub(crate) const CLOUD_HEIGHT_NEEDS_CLOUDS: &str = "Needs Volumetric Clouds.";
+
+/// The NEEDS words of the Cloud height row while Physical lighting's row is off
+/// (nvf_settings_layout `NEEDS`, the same words as Subsurface scattering's rule).
+pub(crate) const CLOUD_HEIGHT_NEEDS_PHYSICAL: &str = "Needs Physical Lighting.";
+
+/// What the Cloud height row says while Physical lighting is on but waits for the next start.
+pub(crate) const CLOUD_HEIGHT_RESTART: &str = "After a restart (Physical Lighting)";
+
+/// The Cloud height row's availability in the game (#4727 part B; cloud_height.rs): it moves
+/// only the archetype clouds, drawn while Volumetric clouds is on (`clouds`) under this run's
+/// Physical lighting (`physical_run`), so it is greyed otherwise. A run that has Physical
+/// lighting draws them whatever its row says now (Physical lighting is fixed at the start, with
+/// or without a material pack since #8060), so it is free then, as the Terrain parallax row
+/// follows the run's Authored materials. A run without it: by the shared rules' words
+/// (nvf-settings-layout `NEEDS`) while Physical lighting's row is off, and as waiting for a
+/// restart while the row is on. Nothing here asks for a material pack (#8060 undid #7711's rule).
+///
+/// Smoke `cloud-height-steps` (first run 14 Dec 2026, under #7711's pack rule): a run with
+/// Physical lighting but no pack greyed this row, so the pause menu dropped each choice; the
+/// row now follows the run's Physical lighting.
+pub(crate) fn cloud_height_status(clouds: bool, physical_row: bool, physical_run: bool) -> Option<&'static str> {
+    if !clouds {
+        return Some(CLOUD_HEIGHT_NEEDS_CLOUDS);
+    }
+    if physical_run {
+        return None;
+    }
+    Some(if physical_row { CLOUD_HEIGHT_RESTART } else { CLOUD_HEIGHT_NEEDS_PHYSICAL })
+}
+
 /// Where a run's asked-for Physical lighting came from ([`physical_pbr_asked`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PhysicalAsk {
@@ -2533,6 +2621,9 @@ fn take_clouds(world: &mut World, text: &str) -> bool {
     }
     true
 }
+
+/// The No sun shadows indoors row's note (#5246).
+const NO_INTERIOR_SUN_SHADOWS_NOTE: &str = "On: in a room with its own light the sun casts no shadows, which saves frame time. Off keeps them. Whether the original casts them indoors is not known yet.";
 
 /// The Cloud shadows row's note (#2670; docs/design/sun-visibility.md): the label says the
 /// feature is experimental (as 3D scopes' says "(test)"), the note that its look is still
@@ -2802,11 +2893,21 @@ fn shadow_resolution_chosen(w: &World) -> String {
     graphics::SHADOW_RESOLUTIONS[graphics::shadow_resolution_choice(w)].0.to_string()
 }
 
-/// The shadow resolution `text` names (or an older slider's part stands for: 0 is 2048, 1
-/// is 4096).
+/// The shadow resolution `text` names (or an older slider's part in `0.0..=1.0`: 0 is the
+/// first choice, 1 is the second). Out-of-range numbers such as `"4096"` on Android (where
+/// the choices are `1024` / `2048`) return `None` so an existing INI falls back to the
+/// first choice (`1024`) rather than clamping onto `2048`.
+fn shadow_resolution_index(text: &str, choices: &[(&str, usize)]) -> Option<usize> {
+    let t = text.trim();
+    if let Some(i) = choices.iter().position(|&(name, _)| name.eq_ignore_ascii_case(t)) {
+        return Some(i);
+    }
+    let v = t.parse::<f32>().ok().filter(|v| v.is_finite() && (0.0..=1.0).contains(v))?;
+    Some(choice_index(v, choices.len()))
+}
+
 fn take_shadow_resolution(w: &mut World, text: &str) -> bool {
-    let names: Vec<String> = graphics::SHADOW_RESOLUTIONS.iter().map(|r| r.0.to_string()).collect();
-    match nvf_play::settings::choice_of(text, &names, |v| choice_index(v, graphics::SHADOW_RESOLUTIONS.len())) {
+    match shadow_resolution_index(text, &graphics::SHADOW_RESOLUTIONS) {
         Some(i) => {
             graphics::set_shadow_resolution_choice(w, i);
             true
@@ -3077,14 +3178,14 @@ pub(crate) fn upscaler_after_ini(command_line: UpscalerChoice, ini: Option<&Upsc
 
 /// The Frame generation row's key and note (#2317).
 pub(crate) const FRAME_GENERATION_KEY: &str = "frame-generation";
-pub(crate) const FRAME_GENERATION_NOTE: &str = "Frames made between the real ones: smoother motion, input a little later. FSR 3.1 needs FSR upscaling; DLSS an RTX 40 or newer. Not in the original.";
+pub(crate) const FRAME_GENERATION_NOTE: &str = "Frames made between the real ones: smoother motion, input a little later. FSR 3.1 needs FSR 3.1 or DLSS upscaling; DLSS an RTX 40 or newer. Not in the original.";
 
 /// The Frame generation row's command-line switch: a test run that gives it keeps the row at
 /// the command line's choice over the INI.
 pub(crate) const FRAME_GENERATION_SWITCHES: &str = "--frame-generation";
 
 /// The Sharp Pip-Boy screen row's note (`upscaler/pipboy_native.rs`, #6619).
-pub(crate) const PIPBOY_NATIVE_RES_NOTE: &str = "On: while the Pip-Boy is up, the world is drawn at display resolution so the screen's text stays sharp. Costs frame rate in the Pip-Boy only. Not in the original.";
+pub(crate) const PIPBOY_NATIVE_RES_NOTE: &str = "On: with the Pip-Boy up, the world draws at display resolution so its text stays sharp; costs frame rate there only. Not in the original.";
 
 /// The Deferred present row (`deferred_present.rs`), off by default [design: the owner,
 /// 2026-12-06: an experimental row, so the frame of input delay is the player's choice]: a
@@ -3396,7 +3497,7 @@ mod fsr_settings_tests {
         assert!(!crate::ffx_api::enabled());
         assert_eq!(((list.chosen)(app.world()), (list.save)(app.world())), ("Built-in".to_string(), "Built-in".to_string()));
         // As the page gives it (with the library named) and as the INI keeps it.
-        assert!((list.pick)(app.world_mut(), "Game folder (amd_fidelityfx_vk.dll)"));
+        assert!((list.pick)(app.world_mut(), "Game folder (SDK 1)"));
         assert!(crate::ffx_api::enabled());
         assert_eq!((list.save)(app.world()), "Game folder");
         assert!((list.load)(app.world_mut(), "built-in") && !crate::ffx_api::enabled());
@@ -3733,8 +3834,8 @@ mod fsr_settings_tests {
             settings.choice_unavailable(app.world(), u, "MetalFX")
         };
         let unsupported = Some(Unavailable::MetalFxUnsupported.words().to_string());
-        if !cfg!(target_os = "macos") {
-            assert_eq!(reason(READY), unsupported, "off macOS");
+        if !cfg!(apple_metal) {
+            assert_eq!(reason(READY), unsupported, "off macOS and iPadOS");
             return;
         }
         assert_eq!(reason(READY), None, "in reach on a Mac that can run it");
@@ -4314,6 +4415,7 @@ dlss-model=Preset K
             ("heat-haze", &["--graphics-only"]),
             ("desert-haze", &["--graphics", "--graphics-only"]),
             ("volumetric-clouds", &["--graphics-only"]),
+            (crate::cloud_height::KEY, &[]),
             ("aerial-perspective", &["--graphics", "--graphics-only"]),
             ("night-sky-detail", &["--graphics", "--graphics-only"]),
             ("physical-pbr", &["--graphics-only"]),
@@ -4383,6 +4485,26 @@ dlss-model=Preset K
         assert!(!(s.get)(app.world()), "off at the start");
         (s.set)(app.world_mut(), true);
         assert!(app.world().resource::<PipBoyNativeRes>().on);
+        assert!((s.get)(app.world()));
+        (s.set)(app.world_mut(), false);
+        assert!(!(s.get)(app.world()));
+    }
+
+    /// The No sun shadows indoors row (#5246): off at the start, today's look [design:
+    /// maintainer 2026-12-13], a switch of `SkyState::no_interior_sun_shadows`, its note
+    /// within the page's limit.
+    #[test]
+    fn no_sun_shadows_indoors_is_off_by_default_and_switches_the_sky() {
+        let _offer_probe = crate::dlss_download::TestOfferProbe::new(Some(false));
+        let mut app = rows_app();
+        app.world_mut().init_resource::<SkyState>();
+        let i = row(&app, crate::sky::NO_INTERIOR_SUN_SHADOWS_KEY);
+        let s = app.world().resource::<Settings>().list()[i];
+        assert_eq!((s.group, s.label, s.switches), (GROUP_GRAPHICS, "No sun shadows indoors", ""));
+        assert!(NO_INTERIOR_SUN_SHADOWS_NOTE.chars().count() <= 200);
+        assert!(!(s.get)(app.world()), "off at the start");
+        (s.set)(app.world_mut(), true);
+        assert!(app.world().resource::<SkyState>().no_interior_sun_shadows);
         assert!((s.get)(app.world()));
         (s.set)(app.world_mut(), false);
         assert!(!(s.get)(app.world()));
@@ -4471,6 +4593,72 @@ dlss-model=Preset K
         let again = ini_app(&path, &ini, UpscalerChoice::Off, GivenSwitches::default());
         assert_eq!(*again.world().resource::<AirStrengthSetting>(), AirStrengthSetting(0.5), "50 % at the next start");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #4727 part B: the Cloud height row is a list of its four steps, Default first, kept in
+    /// the INI by name, its note within the page's limit and naming no switch.
+    #[test]
+    fn the_cloud_height_row_is_a_list_kept_by_name() {
+        use crate::cloud_height::{CloudHeightSetting, KEY, LABEL, NOTE};
+        let _offer_probe = crate::dlss_download::TestOfferProbe::new(Some(false));
+        let mut app = rows_app();
+        let i = row(&app, KEY);
+        let s = app.world().resource::<Settings>().list()[i];
+        assert_eq!((s.group, s.label, s.note, s.switches), (GROUP_GRAPHICS, LABEL, NOTE, ""));
+        assert!(NOTE.chars().count() <= 200 && NOTE.ends_with("Not in the original."));
+        let list = app.world().resource::<Settings>().choices(i).expect("a list");
+        assert_eq!((list.names)(app.world()), ["Default", "High", "Higher", "Highest"]);
+        assert_eq!((list.chosen)(app.world()), "Default", "Default at the start");
+        for name in ["High", "Higher", "Highest", "Default"] {
+            assert!((list.pick)(app.world_mut(), name), "{name}");
+            assert_eq!((list.save)(app.world()), name);
+        }
+        let dir = std::env::temp_dir().join(format!("nvf-cloud-height-row-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("NVForever.ini");
+        let app = ini_app(&path, "[Settings]\ncloud-height=higher\n", UpscalerChoice::Off, GivenSwitches::default());
+        assert_eq!(*app.world().resource::<CloudHeightSetting>(), CloudHeightSetting(2), "the stored choice at the start, any case");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #4727 part B: the Cloud height row moves the archetype clouds only, so it is greyed while
+    /// they are not drawn: Volumetric clouds Off, or this run started without Physical lighting
+    /// (its row off, or waiting for a restart). A run with Physical lighting draws them whatever
+    /// the row says now. No case asks for a material pack: #8060 dropped that rule.
+    #[test]
+    fn the_cloud_height_row_greys_while_the_archetype_clouds_are_not_drawn() {
+        assert_eq!(cloud_height_status(true, true, true), None);
+        assert_eq!(cloud_height_status(false, true, true), Some("Needs Volumetric Clouds."));
+        assert_eq!(cloud_height_status(false, false, false), Some("Needs Volumetric Clouds."), "the clouds' rule first, as the shared rules list it");
+        assert_eq!(cloud_height_status(false, true, false), Some("Needs Volumetric Clouds."));
+        // Smoke cloud-height-steps: a run with Physical lighting draws the archetype clouds, so
+        // the row is free (under #7711's pack rule it was greyed, every choice lost).
+        assert_eq!(cloud_height_status(true, false, true), None, "the run's Physical lighting, its row turned off since");
+        assert_eq!(cloud_height_status(true, false, false), Some("Needs Physical Lighting."));
+        assert_eq!(cloud_height_status(true, true, false), Some(CLOUD_HEIGHT_RESTART));
+        // The words are the shared rules' (the launcher's), in their order.
+        let rules = nvf_play::settings_layout::needs(crate::cloud_height::KEY);
+        let words: Vec<(&str, &str)> = rules.iter().map(|r| (r.parent, r.why)).collect();
+        assert_eq!(words, [("volumetric-clouds", CLOUD_HEIGHT_NEEDS_CLOUDS), ("physical-pbr", CLOUD_HEIGHT_NEEDS_PHYSICAL)]);
+        // The page's own rule as registered, as the Terrain parallax row's test reads it. The
+        // tests' run has no Physical lighting (nothing sets it), so the row is greyed throughout.
+        assert!(!nvf_assets::authored::physical_pbr(), "the tests' run started without Physical lighting");
+        let _offer_probe = crate::dlss_download::TestOfferProbe::new(Some(false));
+        let mut app = rows_app();
+        let i = row(&app, crate::cloud_height::KEY);
+        let status = |app: &App| app.world().resource::<Settings>().disabled_status(app.world(), i);
+        let set = |app: &mut App, clouds: bool, physical: bool| {
+            let mut g = app.world_mut().resource_mut::<Graphics>();
+            g.volumetric_clouds = clouds;
+            g.physical_pbr = physical;
+        };
+        set(&mut app, false, true);
+        assert_eq!(status(&app), Some(CLOUD_HEIGHT_NEEDS_CLOUDS));
+        set(&mut app, true, false);
+        assert_eq!(status(&app), Some(CLOUD_HEIGHT_NEEDS_PHYSICAL));
+        set(&mut app, true, true);
+        assert_eq!(status(&app), Some(CLOUD_HEIGHT_RESTART), "the row on, this run without it: waits for a restart");
     }
 
     /// #3322 review: in the game the Terrain parallax row follows the run's Authored
@@ -5037,19 +5225,29 @@ scene-reflections=1
 mod shadow_resolution_tests {
     use super::*;
 
-    /// The Shadow resolution list takes its choices by name (2048, 4096, as it saves them) and
-    /// the older slider's part of the row before the menu overhaul (0 is 2048, 1 is 4096).
+    /// The Shadow resolution list takes its choices by name (`2048` / `4096` on desktop,
+    /// `1024` / `2048` on Android) and the older slider's part in `0.0..=1.0`; an Android INI
+    /// holding `"4096"` is rejected so the row falls back to the first choice (`1024`).
     #[test]
     fn the_row_takes_its_names_and_the_older_slider_part() {
+        let first = graphics::SHADOW_RESOLUTIONS[0].0;
+        let second = graphics::SHADOW_RESOLUTIONS[1].0;
         let mut w = World::new();
-        assert_eq!(shadow_resolution_chosen(&w), "2048", "the default without the map resource");
-        for (text, want) in [("4096", "4096"), ("0", "2048"), ("1", "4096"), (" 2048 ", "2048"), ("1.0", "4096")] {
+        assert_eq!(shadow_resolution_chosen(&w), first, "the default without the map resource");
+        for (text, want) in [(second, second), ("0", first), ("1", second), (&format!(" {first} "), first), ("1.0", second)] {
             assert!(take_shadow_resolution(&mut w, text), "{text}");
             assert_eq!(shadow_resolution_chosen(&w), want, "{text}");
             assert_eq!(w.resource::<bevy::light::DirectionalLightShadowMap>().size.to_string(), want, "{text}");
         }
         assert!(!take_shadow_resolution(&mut w, "big"));
-        assert_eq!(shadow_resolution_chosen(&w), "4096", "an unknown text leaves the choice");
+        assert_eq!(shadow_resolution_chosen(&w), second, "an unknown text leaves the choice");
+
+        let android = [("1024", 1024), ("2048", 2048)];
+        assert_eq!(shadow_resolution_index("1024", &android), Some(0));
+        assert_eq!(shadow_resolution_index("2048", &android), Some(1));
+        assert_eq!(shadow_resolution_index("0", &android), Some(0));
+        assert_eq!(shadow_resolution_index("1.0", &android), Some(1));
+        assert_eq!(shadow_resolution_index("4096", &android), None, "existing Android INI 4096 falls back to default first choice");
     }
 }
 
@@ -5300,6 +5498,8 @@ fn register_window_display(app: &mut App) {
             ask_keep: true,
         },
     );
+    // Where full screen's resolution is a render scale for the driver's sake (#8608).
+    nvf_play::settings::set_note_now(app, "resolution", window_mode::resolution_note);
     add_setting(
         app,
         Setting {

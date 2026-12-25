@@ -94,6 +94,15 @@ pub(super) fn compare(a: &str, b: &str) -> Option<Ordering> {
     Some(Version::parse(a)?.cmp(Version::parse(b)?))
 }
 
+/// Whether `new` is newer than `old` by the last number only: the same first two numbers and
+/// a higher third. The same three numbers (a pre-release to its release, or to a later
+/// pre-release) is not a hotfix.
+pub(super) fn is_hotfix(old: &str, new: &str) -> bool {
+    Version::parse(old)
+        .zip(Version::parse(new))
+        .is_some_and(|(old, new)| old.core[..2] == new.core[..2] && new.core[2] > old.core[2])
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Op {
     Exact,
@@ -228,4 +237,61 @@ impl<'a> Requirement<'a> {
                     .iter()
                     .any(|c| !c.target.pre.is_empty() && c.target.core == version.core))
     }
+}
+
+/// A version rule as a player reads it: the rule a mod's manifest writes for another mod it
+/// needs (`^0.2`, `>=0.2`, `=0.2.1`), put in plain words for the Code Mods page (#8692).
+///
+/// NVForever's code-mod API keeps to `0.x` (ZeroVer, docs/design/code-mods.md §11), so the words
+/// name the `0.n` line a rule stays inside: `^0.2` is "any 0.2 release" [design]. A rule on a
+/// version above 0 gets words for the whole major it allows: `^1.2` is "1.2 or a later 1.x
+/// release". `None` is a rule that allows any version (`*`, or no rule): nothing to show. A rule
+/// with no plain form (`<0.3`, a pre-release, several rules joined by commas, or one this
+/// launcher cannot read) comes back as written.
+pub(super) fn in_words(rule: &str) -> Option<String> {
+    let rule = rule.trim();
+    if rule.is_empty() {
+        return None;
+    }
+    let as_written = || Some(rule.to_string());
+    let Some(Requirement(comparators)) = Requirement::parse(rule) else {
+        return as_written();
+    };
+    let [comparator] = comparators.as_slice() else {
+        return as_written();
+    };
+    if !comparator.target.pre.is_empty() {
+        return as_written();
+    }
+    let [major, minor, patch] = comparator.target.core;
+    let any_major = || Some(format!("any {major}.x release"));
+    let any_minor = || Some(format!("any {major}.{minor} release"));
+    let exact = format!("{major}.{minor}.{patch}");
+    let words = match (comparator.op, comparator.len) {
+        (Op::Wildcard, 0) => return None,
+        (Op::Wildcard | Op::Exact | Op::Caret | Op::Tilde, 1) => return any_major(),
+        (Op::Wildcard | Op::Exact | Op::Tilde, 2) => return any_minor(),
+        (Op::Exact, 3) => format!("exactly {exact}"),
+        // A caret keeps the first number that is not 0, and everything to its left.
+        (Op::Caret, 2) if major == 0 => return any_minor(),
+        (Op::Caret, 2) if minor == 0 => return any_major(),
+        (Op::Caret, 2) => format!("{major}.{minor} or a later {major}.x release"),
+        (Op::Caret, 3) if major == 0 && minor == 0 => format!("exactly {exact}"),
+        (Op::Caret, 3) if major == 0 && patch == 0 => return any_minor(),
+        (Op::Caret, 3) if major == 0 => format!("{exact} or a later {major}.{minor} release"),
+        (Op::Caret, 3) if minor == 0 && patch == 0 => return any_major(),
+        (Op::Caret, 3) => format!("{exact} or a later {major}.x release"),
+        (Op::Tilde, 3) if patch == 0 => return any_minor(),
+        (Op::Tilde, 3) => format!("{exact} or a later {major}.{minor} release"),
+        (Op::GreaterEq, 1) => format!("{major}.0 or later"),
+        (Op::GreaterEq, 2) => format!("{major}.{minor} or later"),
+        (Op::GreaterEq, 3) => format!("{exact} or later"),
+        _ => return as_written(),
+    };
+    Some(words)
+}
+
+/// A needed mod as the page names it: its id, then the versions it must have in words.
+pub(super) fn needed_mod(id: &str, rule: &str) -> String {
+    in_words(rule).map_or_else(|| id.to_string(), |words| format!("{id} ({words})"))
 }

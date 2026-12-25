@@ -9,6 +9,7 @@
 
 use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
+use fnv_extender::traits::*;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
 use fnv_actor::locomotion::{choose_with_speed, hurt_move_in, wrap01, Blend, Body, Choice, ClipInfo, Dir, LocomotionSet, Move, Slot, HURT_FOLDER, RATE_MAX, RATE_MIN};
@@ -551,9 +552,9 @@ pub struct Locomotion {
     /// swimming and standing sets of an actor on the bed): while it fades, a creature
     /// does not set off at once ([`Locomotion::step`]). Cleared when that fade ends.
     pub bed_fade: bool,
-    /// Whether the actor also sets off at once while a change of set fades (creatures,
-    /// as on main). A person waits for that fade's end: setting off would drop the old
-    /// set's pose still showing (half crouched, say) in one frame [design, #3670].
+    /// Creatures set off while a change of set fades. Remote NPCs do so separately
+    /// in `step_body`. A local person waits for the fade to end to avoid dropping
+    /// the old set's pose (half crouched, say) in one frame [design, #3670].
     pub set_off_across_sets: bool,
 }
 
@@ -612,7 +613,7 @@ impl Locomotion {
     /// Every actor sets off at once from a standing clip, even part way through a fade
     /// into one within its set (`Blend::set_off_at_once`): people as creatures (#3670),
     /// else a person walking off during a fade into the idle or a turn slid on that
-    /// standing clip. Across a change of set only creatures do ([`Locomotion::set_off_across_sets`]).
+    /// standing clip. Across sets, creatures and remote NPCs do ([`Locomotion::set_off_across_sets`]).
     pub fn new(set: Arc<ClipSet>, phase: f32) -> Locomotion {
         let mut blend = Blend::new(Move::Idle, phase);
         blend.set_off_at_once = true;
@@ -808,12 +809,23 @@ impl Locomotion {
 
     /// Choose the move for the current velocity and turn rate, and advance the blend.
     pub fn step(&mut self, dt: f32) {
-        let set = &self.set;
+        self.step_body(dt, false);
+    }
+
+    /// [`Locomotion::step`], for a co-op copy (`remote`) or the actor itself; whether a
+    /// walk it had just stopped was taken up again ([`Locomotion::take_up`]).
+    fn step_body(&mut self, dt: f32, remote: bool) -> bool {
+        let set = &self.set.clone();
         let pace = if self.pace > 0.0 { self.pace } else { 1.0 };
         let v = [self.velocity[0] / pace, self.velocity[1] / pace];
         let speed = v[0].hypot(v[1]);
         self.gait_speed += (speed - self.gait_speed) * (1.0 - (-dt.max(0.0) / GAIT_SMOOTHING).exp());
-        let (mut choice, dir) = choose_with_speed(|m| set.info(m), v, speed, self.turn);
+        let (mut choice, mut dir) = choose_with_speed(|m| set.info(m), v, speed, self.turn);
+        // [design, docs/spec-notes/guest-npc-gait.md] A remote strafe
+        // without a matching clip still needs a gait under the moving body.
+        if remote && dir.is_some() && !choice.mv.is_moving() {
+            (choice, dir) = choose_with_speed(|m| set.info(m), [0.0, speed], speed, self.turn);
+        }
         let cur = self.blend.cur.mv;
         if let Some(kept) = held_gait(set, cur, choice.mv, speed, dir, self.gait_speed) {
             choice = kept;
@@ -826,6 +838,14 @@ impl Locomotion {
             self.prev_set = None;
         }
         self.bed_fade &= self.prev_set.is_some();
+        // A short correction can end before the gait has faded in. Reverse
+        // that same-set fade at its current weight instead of finishing it.
+        if remote && speed == 0.0 && self.prev_set.is_none() && cur.is_moving()
+            && self.blend.prev.is_some_and(|p| p.mv == choice.mv)
+        {
+            self.reverse_fade();
+        }
+        let taken_up = self.take_up(choice.mv, remote);
         let before = self.blend.cur.mv;
         // While the bed rest's change of set fades (`bed_fade`), a creature does not set
         // off at once (`Blend::set_off_at_once`): that would start the walk from the clip
@@ -833,10 +853,10 @@ impl Locomotion {
         // for the fade's end (a blend time) [design, #2980: a lakelurk setting off from
         // the bed part way through its swimming idle's fade into the standing one]. Other
         // changes of set set off at once as before.
-        // A person does not set off at once while a change of set fades either
-        // (`set_off_across_sets`).
+        // A guest cannot defer the host's step until a stance fade ends.
+        // Furniture poses return before this step in drive_one.
         let at_once = self.blend.set_off_at_once;
-        self.blend.set_off_at_once = at_once && !self.bed_fade && (self.set_off_across_sets || self.prev_set.is_none());
+        self.blend.set_off_at_once = remote || (at_once && !self.bed_fade && (self.set_off_across_sets || self.prev_set.is_none()));
         self.blend.step(choice, dt, |m| set.info(m));
         self.blend.set_off_at_once = at_once;
         let dir = fnv_actor::jump::dir_index(fnv_actor::jump::jump_dir(self.velocity));
@@ -856,6 +876,43 @@ impl Locomotion {
         } else if let Some(len) = self.set.info(Move::Idle).map(|c| c.duration).filter(|l| *l > 1e-3) {
             self.under.phase = wrap01(self.under.phase + dt.max(0.0) / len);
         }
+        taken_up
+    }
+
+    /// Run the fade that is on the other way from where it is: the clip fading out comes
+    /// back in from the weight it still has, so the pose does not jump.
+    fn reverse_fade(&mut self) {
+        let blend = &mut self.blend;
+        let Some(prev) = blend.prev.as_mut() else { return };
+        std::mem::swap(&mut blend.cur, prev);
+        blend.fade = blend.fade_time - blend.fade;
+    }
+
+    /// A walk or run asked for again (`wanted`, at either gait) while it still fades out
+    /// into a standing clip goes on from the step it was in [design]. A walker stands for
+    /// a single frame on its way where it opens a door or looks for its way anew
+    /// (`residents.rs`), and setting off anew within a fade starts from the standing clip
+    /// alone (`Blend::set_off_at_once`): the legs went from mid-stride to standing in one
+    /// frame, a jump back, and the walk began again at its first step (#9492). Not across
+    /// a change of set, whose old clip is another set's. Whether it did so.
+    fn take_up(&mut self, wanted: Move, remote: bool) -> bool {
+        let blend = &self.blend;
+        // The walk or the run of one direction.
+        let same_way = |a: Move| {
+            [Dir::Forward, Dir::Backward, Dir::Left, Dir::Right].iter().any(|&d| {
+                let gaits = [Move::moving(d, false), Move::moving(d, true)];
+                gaits.contains(&a) && gaits.contains(&wanted)
+            })
+        };
+        let goes_on = (remote || blend.set_off_at_once)
+            && self.prev_set.is_none()
+            && wanted.is_moving()
+            && !blend.cur.mv.is_moving()
+            && blend.prev.is_some_and(|p| same_way(p.mv));
+        if goes_on {
+            self.reverse_fade();
+        }
+        goes_on
     }
 
     /// The blend's clips and weights as player layers; the fading-out clip from the set
@@ -1051,6 +1108,9 @@ pub struct ActorAnimCost {
     /// showing: drawn on its idle, or under a clip that keys its legs over the walk (a
     /// creature's whole-body blow), summed over actors (issue #1073: the slide).
     pub clipless_frames: u64,
+    /// Walks and runs taken up again while they still faded out into a standing clip
+    /// ([`Locomotion::take_up`], #9492), summed over actors.
+    pub walks_taken_up: u64,
     /// Frames in which a dead actor's death pose stood as it was and nothing was sampled
     /// for it (`BlendPlayer::pose_held`), summed over actors: at the clip's end, or part
     /// way through it with time stopped. Such an actor is not counted as posed in
@@ -1123,6 +1183,7 @@ type ActorAnimParts = (
     Option<&'static Name>,
     Option<&'static crate::talk_clips::TalkClip>,
     Option<&'static crate::limbs::ActorRig>,
+    Has<crate::coop::Remote>,
 );
 
 /// Actors posed in one task of [`drive`] on the compute pool.
@@ -1234,7 +1295,7 @@ type ActorAnimItem<'w, 's> = bevy::ecs::query::QueryItem<'w, 's, ActorAnimParts>
 /// one. Only the actor's own components are touched.
 #[allow(clippy::too_many_arguments)]
 fn drive_one(item: &mut ActorAnimItem<'_, '_>, written: bool, dt: f32, now: f32, target_scale: Option<(u32, f32)>, scratch: &mut Vec<(usize, Transform)>, out: &mut Vec<(Entity, Transform)>, cost: &mut ActorAnimCost) {
-    let (_entity, lo, player, weapon, dying, flinch, seated, idle, pose, creature, name, talk, rig) = item;
+    let (_entity, lo, player, weapon, dying, flinch, seated, idle, pose, creature, name, talk, rig, remote) = item;
     let (flinch, seated, idle, name, talk, rig) = (*flinch, *seated, *idle, *name, *talk, *rig);
     let dt = match (target_scale, rig) {
         (Some((target, scale)), Some(rig)) if rig.reference == target => dt * scale,
@@ -1305,7 +1366,7 @@ fn drive_one(item: &mut ActorAnimItem<'_, '_>, written: bool, dt: f32, now: f32,
         // A drawn weapon's own walks, runs and turns (`WeaponMoves`).
         let drawn = weapon.as_deref().filter(|w| crate::attack_anims::drawn(Some(w)));
         lo.set_armed(drawn.map(|w| &w.stance.moves));
-        lo.step(dt);
+        cost.walks_taken_up += u64::from(lo.step_body(dt, *remote));
         if let Some((prefix, mv, path)) = lo.armed_clip_news() {
             info!("armed locomotion: {} {prefix} {} plays {path}", name.map_or("actor", |n| n.as_str()), mv.group());
         }
@@ -1408,6 +1469,7 @@ impl ActorAnimCost {
         self.turn_frames += o.turn_frames;
         self.under_frames += o.under_frames;
         self.clipless_frames += o.clipless_frames;
+        self.walks_taken_up += o.walks_taken_up;
         self.held_frames += o.held_frames;
         self.finished_held_frames += o.finished_held_frames;
         self.held_time += o.held_time;
@@ -1441,7 +1503,7 @@ pub fn spot_turn(heading: f32, target: f32, dt: f32) -> (f32, bool) {
     (d.clamp(-max, max), d.abs() <= max)
 }
 
-/// FaceObject and Turn (`fnv_game::nvse_jip13`): the actor turns on the spot to the
+/// FaceObject and Turn (`fnv_extender::nvse_jip13`): the actor turns on the spot to the
 /// heading, playing its turn clip.
 pub fn script_turns(mut commands: Commands, script: Option<ResMut<nvf_play::script::ScriptState>>, actors: Query<(Entity, &crate::limbs::ActorRig), With<Locomotion>>) {
     let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) else { return };
@@ -1849,6 +1911,119 @@ mod tests {
         lo.velocity = [0.0, 85.26];
         lo.step(1.0 / 60.0);
         assert_eq!(lo.blend.cur.mv, Move::Forward, "the walk starts at once");
+    }
+
+    /// #9492: a walker that stands for one frame on its way (a door opened, a path looked
+    /// for anew) goes on in the step it was in: before, the next frame showed the
+    /// standing clip alone and the walk began again at its first step.
+    #[test]
+    fn a_walk_stopped_for_one_frame_goes_on_in_its_step() {
+        let mut lo = Locomotion::new(set(), 0.0);
+        lo.velocity = [0.0, 85.26];
+        for _ in 0..40 {
+            assert!(!lo.step_body(1.0 / 60.0, false));
+        }
+        assert!(lo.blend.prev.is_none(), "walking, faded in");
+        let phase = lo.blend.cur.phase;
+        // Stood for a frame, then on.
+        lo.velocity = [0.0; 2];
+        lo.step(1.0 / 60.0);
+        assert_eq!(lo.blend.cur.mv, Move::Idle);
+        lo.velocity = [0.0, 85.26];
+        assert!(lo.step_body(1.0 / 60.0, false), "taken up again");
+        assert_eq!(lo.blend.cur.mv, Move::Forward);
+        assert!(lo.blend.weight() > 0.95, "the walk still shows: {}", lo.blend.weight());
+        let on = (lo.blend.cur.phase - phase).rem_euclid(1.0);
+        assert!((0.0..0.05).contains(&on), "in its step, not at its first: {on} of a cycle further");
+        // Half way out: it comes back from the weight it still had.
+        for _ in 0..30 {
+            lo.step(1.0 / 60.0);
+        }
+        lo.velocity = [0.0; 2];
+        for _ in 0..7 {
+            lo.step(1.0 / 60.0);
+        }
+        let shown = 1.0 - lo.blend.weight();
+        assert!((0.3..0.7).contains(&shown), "{shown}");
+        lo.velocity = [0.0, 85.26];
+        lo.step(1.0 / 60.0);
+        assert!(lo.blend.weight() >= shown && lo.blend.weight() < shown + 0.2, "{} after {shown}", lo.blend.weight());
+        // Asked to go another way, it sets off from the standing clip as before.
+        for _ in 0..30 {
+            lo.step(1.0 / 60.0);
+        }
+        lo.velocity = [0.0; 2];
+        lo.step(1.0 / 60.0);
+        lo.velocity = [0.0, -60.0];
+        assert!(!lo.step_body(1.0 / 60.0, false));
+        assert_eq!(lo.blend.cur.mv, Move::Backward);
+    }
+
+    #[test]
+    fn guest_npc_told_again_while_moving_reports_the_walk_during_a_stance_fade() {
+        use nvf_play::script::ScriptState;
+        let mut app = App::new();
+        app.init_resource::<Time>().init_resource::<ActorAnimCost>()
+            .insert_resource(ScriptState::over_plugins(&[]))
+            .add_plugins(crate::anim_state::AnimStatePlugin)
+            .add_systems(Update, drive);
+        let rig = crate::limbs::ActorRig { reference: 7, base: 8, body: 8, skeleton: String::new(), skel: default(), nodes: vec![], base_scale: 1.0 };
+        let player = BlendPlayer::new(vec![], Arc::new(vec![]));
+        let actor = app.world_mut().spawn((rig, InheritedVisibility::VISIBLE, crate::coop::Remote, Locomotion::new(set(), 0.0), player)).id();
+        let tick = |app: &mut App| {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));
+            app.update();
+            app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.anim_state(fnv_sim::FormId(7)).map(|s| (s.group, s.moving.code()))
+        };
+        assert_eq!(tick(&mut app), Some((Some("Idle"), 0)));
+        app.world_mut().entity_mut(actor).insert(InheritedVisibility::HIDDEN);
+        assert_eq!(tick(&mut app), None);
+        app.world_mut().entity_mut(actor).insert(InheritedVisibility::VISIBLE);
+        {
+            let mut lo = app.world_mut().get_mut::<Locomotion>(actor).unwrap();
+            lo.sneak = Some(set());
+            assert!(lo.set_sneaking(true));
+            lo.velocity = [0.0, 76.0];
+        }
+        assert_eq!(tick(&mut app), Some((Some("Forward"), 1)));
+        assert_eq!(app.world().get::<Locomotion>(actor).unwrap().blend.cur.mv, Move::Forward);
+    }
+
+    #[test]
+    fn guest_npc_short_correction_fades_back_as_soon_as_it_stops() {
+        let mut lo = Locomotion::new(set(), 0.0);
+        lo.velocity = [0.0, 30.0];
+        for _ in 0..5 {
+            lo.step_body(0.02, true);
+        }
+        assert_eq!(lo.blend.cur.mv, Move::Forward);
+        let gait_weight = lo.blend.weight();
+        lo.velocity = [0.0; 2];
+        lo.step_body(0.02, true);
+        assert_eq!(lo.blend.cur.mv, Move::Idle);
+        assert!(1.0 - lo.blend.weight() < gait_weight);
+    }
+
+    #[test]
+    fn guest_npc_sets_off_again_only_while_followed() {
+        let mut lo = Locomotion::new(set(), 0.0);
+        lo.sneak = Some(set());
+        assert!(lo.set_sneaking(true));
+        lo.velocity = [0.0, 61.0];
+        lo.step_body(0.016, true);
+        assert_eq!(lo.blend.cur.mv, Move::Forward);
+        lo.velocity = [0.0; 2];
+        lo.step(0.3);
+        lo.step(0.3);
+        assert!(lo.set_sneaking(false));
+        lo.velocity = [0.0, 61.0];
+        lo.step(0.016);
+        assert_eq!(lo.blend.cur.mv, Move::Idle, "a local person waits for the fade");
+        lo.step_body(0.016, true);
+        assert_eq!(lo.blend.cur.mv, Move::Forward);
+        lo.velocity = [61.0, 0.0];
+        lo.step_body(0.3, true);
+        assert_eq!(lo.blend.cur.mv, Move::Forward, "no sideways clip in this set");
     }
 
     #[test]

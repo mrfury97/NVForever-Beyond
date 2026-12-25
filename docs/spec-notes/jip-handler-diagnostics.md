@@ -34,8 +34,9 @@
 - [documented: this implementation policy] Deduplication uses the original unit and
   error before the diagnostic context is constructed or logged. A lazy callback is
   invoked only after that gate admits a report. Different diagnostic context must not make a
-  previously suppressed unusable-function error repeat. No failed registration is
-  removed or repaired; attempts, ordering, successful-neighbor execution and return
+  previously suppressed unusable-function error repeat. A registration whose callable
+  can never run is refused before it gets here (#9501, ext-events.md §3); no failed
+  registration is removed or repaired; attempts, ordering, successful-neighbor execution and return
   counts remain unchanged.
 
 ## Authored controls

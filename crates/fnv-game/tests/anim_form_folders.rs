@@ -1,11 +1,13 @@
 //! kNVSE's AnimGroupOverride folders by plugin and form (#7670,
 //! docs/spec-notes/knvse-anim-folders.md §1): `AnimGroupOverride\<plugin>\<form ID>\`
 //! with `_male` (third person) and `_1stperson` files, no JSON file, for a weapon, the
-//! player and a race. A made-up Data folder read through a synthetic plugin (no game
+//! player and a race; and the set for a plugin's forms (#8613): a JSON entry naming a
+//! plugin and no form. A made-up Data folder read through a synthetic plugin (no game
 //! data). Its own test binary: the Data roots are global to the process.
 
 mod common;
 
+use fnv_extender::traits::*;
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig};
@@ -81,6 +83,8 @@ fn files() {
             "FormFolders.esm/811/_male/Locomotion/mtback.kf",
             // Named by a JSON entry, with a condition.
             "FormFolders.esm/7/_1stperson/mtfastforward.kf",
+            // A JSON entry for the plugin's bare-handed actors, as NVAO Melee's Rock_Fists.
+            "Fists/_1stperson/h2hattackright.kf",
             // Left out.
             "NotLoaded.esp/800/_male/2hrAttack3.kf",
             "FormFolders.esm/Notes/_male/2hrAttack3.kf",
@@ -89,6 +93,11 @@ fn files() {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, b"kf").unwrap();
         }
+        std::fs::write(
+            ago.join("fists.json"),
+            r#"[{"mod": "FormFolders.esm", "folder": "Fists", "condition": "!(GetEquippedObject 5)"}, {"mod": "NotLoaded.esp", "folder": "Fists"}]"#,
+        )
+        .unwrap();
         std::fs::write(ago.join("flagged.json"), r#"{"mod": "FormFolders.esm", "form": "7", "folder": "FormFolders.esm\\7", "condition": "GetActorValue Strength == 99"}"#).unwrap();
         set_roots(Roots { read: vec![dir], ..Roots::default() });
     });
@@ -107,29 +116,35 @@ fn folders_by_plugin_and_form_reach_both_views() {
     files();
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.player_entered(Some(FormId(ROOM)));
     g.tick();
     // One entry a form folder, before the JSON file's; the plugin not loaded and the
     // name that is not hex are left out, the JSON-named folder is the JSON entry's.
-    let entries: Vec<(String, Vec<FormId>, bool)> = g.anim_folders.entries.iter().map(|e| (e.folder.replace('\\', "/"), e.forms.clone(), e.condition.is_some())).collect();
+    // The form folders first, then the JSON files' entries in name order; the entry for a plugin that is not loaded is left out.
+    let entries: Vec<(String, Vec<FormId>, Vec<u32>, bool)> =
+        g.anim_folders.entries.iter().map(|e| (e.folder.replace('\\', "/"), e.forms.clone(), e.plugins.clone(), e.condition.is_some())).collect();
     assert_eq!(
         entries,
         [
-            ("FormFolders.esm/00000014".to_string(), vec![FormId::PLAYER_REF], false),
-            ("FormFolders.esm/800".to_string(), vec![FormId(WEAPON)], false),
-            ("FormFolders.esm/810".to_string(), vec![FormId(RACE)], false),
-            ("FormFolders.esm/811".to_string(), vec![FormId(OTHER_RACE)], false),
-            ("FormFolders.esm/7".to_string(), vec![FormId::PLAYER_BASE], true),
+            ("FormFolders.esm/00000014".to_string(), vec![FormId::PLAYER_REF], vec![], false),
+            ("FormFolders.esm/800".to_string(), vec![FormId(WEAPON)], vec![], false),
+            ("FormFolders.esm/810".to_string(), vec![FormId(RACE)], vec![], false),
+            ("FormFolders.esm/811".to_string(), vec![FormId(OTHER_RACE)], vec![], false),
+            ("Fists".to_string(), vec![], vec![0], true),
+            ("FormFolders.esm/7".to_string(), vec![FormId::PLAYER_BASE], vec![], true),
         ]
     );
-    // Without the gun: the player's reference folder and its race's, third person only.
+    // Without the gun: the player's reference folder and its race's in third person; bare-handed, the plugin's Fists entry in first person (#8613).
     g.refresh_anim_folders();
     assert_eq!(
         slash(g.anim_overrides(FormId::PLAYER_REF, false)),
-        ["AnimGroupOverride/FormFolders.esm/00000014/_Male/Locomotion/mtforward.kf", "AnimGroupOverride/FormFolders.esm/810/_male/Locomotion/mtidle.kf"]
+        [
+            "AnimGroupOverride/FormFolders.esm/00000014/_Male/Locomotion/mtforward.kf",
+            "AnimGroupOverride/FormFolders.esm/810/_male/Locomotion/mtidle.kf"
+        ]
     );
-    assert!(g.anim_overrides(FormId::PLAYER_REF, true).is_empty(), "no first-person files for the reference or the race");
+    assert_eq!(slash(g.anim_overrides(FormId::PLAYER_REF, true)), ["AnimGroupOverride/Fists/_1stperson/h2hattackright.kf"]);
     // With the gun: its folder's files in both views.
     q(&mut g, "player.AddItem TestGun 1\nplayer.EquipItem TestGun");
     g.refresh_anim_folders();
@@ -153,7 +168,7 @@ fn folders_by_plugin_and_form_reach_both_views() {
 fn form_folder_names_resolve_to_load_order_ids() {
     let order = ["FalloutNV.esm".to_string(), "Titans.esp".to_string()];
     let top = ["b.json", "titans.ESP", "FalloutNV.esm", "Other.esp", "Loose"].map(String::from);
-    let got = fnv_game::nvse_anim_folders::form_folders(&top, &order, |plugin| match plugin {
+    let got = fnv_extender::nvse_anim_folders::form_folders(&top, &order, |plugin| match plugin {
         "FalloutNV.esm" => ["8ED0B", "readme.txt", "133166", "123456789", ""].map(String::from).to_vec(),
         "titans.ESP" => ["0100ABCD", "zz"].map(String::from).to_vec(),
         _ => panic!("{plugin} is not listed"),

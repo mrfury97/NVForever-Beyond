@@ -126,7 +126,7 @@
     {"op": "wait_talk"},
     {"op": "trigger_enter", "trigger": "scripted:0x00157375"},
     {"op": "note", "text": "At the Ultra-Luxe (stand-in) Marjorie and Mortimer die (combat stand-in)."},
-    {"op": "note", "text": "Leaving the Fort the way a player does: the gate vCCFortGateREF's OnActivate (YUPTTW SCPT 0x0013ACAA) has Lucullus offer the ride while VMQ02 110 is not done; his \"I'm ready to return to Cottonwood Cove.\" (topic 008) starts vCCmovetothefort, which puts the player on the Cove's landing."},
+    {"op": "note", "text": "Leaving the Fort the way a player does: the gate vCCFortGateREF's OnActivate (YUPTTW SCPT 0x0013ACAA) has Lucullus offer the ride while VMQ02 110 is not done; his line about going back to Cottonwood Cove (topic 008) starts vCCmovetothefort, which puts the player on the Cove's landing."},
     {"op": "move_player", "to": "vCCFortGateREF"},
     {"op": "player_activate", "target": "vCCFortGateREF"},
     {"op": "wait_talk"},

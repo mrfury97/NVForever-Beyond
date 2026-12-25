@@ -37,7 +37,7 @@
     {"op": "advance_seconds", "seconds": 20},
     {"op": "get_ref", "of": "NVDLC04EDEREF", "label": "ede"},
     {"op": "move_player", "to": "NVDLC04EDEREF"},
-    {"op": "note", "text": "Talking to ED-E (its default activation starts the conversation; the runner does this since this branch). 'Can you come with me' says the FollowersHired line whose begin script hires ED-E and sets NVDLC04MQ01a 30 (a perk message box during the line)."},
+    {"op": "note", "text": "Talking to ED-E (its default activation starts the conversation; the runner does this since this branch). the player's request to come along says the FollowersHired line whose begin script hires ED-E and sets NVDLC04MQ01a 30 (a perk message box during the line)."},
     {"op": "player_activate", "target": "NVDLC04EDEREF"},
     {"op": "wait_talk", "max_frames": 30000, "label": "ede greeting"},
     {"op": "choose", "topic": "NVDLC04DialogueEDENVDLC04EDETopic007", "max_frames": 30000},

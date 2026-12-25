@@ -63,7 +63,7 @@ impl Delayed {
 }
 
 /// The delayed-call functions; `None` for any other name.
-pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
+pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
     let on = on.or(ctx.self_ref);
     let num = |k: usize| match args.get(k) {
         Some(XVal::Num(x)) => *x,
@@ -105,7 +105,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, a
 
 /// Call the function `func` with `args` next frame, in a menu too (SUP's dialog boxes
 /// answer their handler this way, `crate::nvse_sup5`).
-pub(crate) fn call_next_frame(g: &mut Game, func: XVal, on: Option<FormId>, args: Vec<XVal>) {
+pub fn call_next_frame(g: &mut Game, func: XVal, on: Option<FormId>, args: Vec<XVal>) {
     for a in &args {
         g.ext.retain(a);
     }
@@ -115,7 +115,7 @@ pub(crate) fn call_next_frame(g: &mut Game, func: XVal, on: Option<FormId>, args
 /// SUP's CallFunctionNextFrame (`crate::nvse_sup4`): `func` on `on` `frames` frames from
 /// now, in menus too [hypothesis: frames pass in menu mode as well]; `keep` outlasts a
 /// load (`Game::take_session`).
-pub(crate) fn call_in_frames(g: &mut Game, func: XVal, on: Option<FormId>, frames: u64, keep: bool) {
+pub fn call_in_frames(g: &mut Game, func: XVal, on: Option<FormId>, frames: u64, keep: bool) {
     g.delayed.push(Delayed { when: When::AfterFrames(frames), func, on, args: Vec::new(), mode: 1, condition_flags: false, keep_on_load: keep });
 }
 

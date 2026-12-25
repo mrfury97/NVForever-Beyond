@@ -10,6 +10,21 @@ final class InstallConfig {
                 || name.contains("/") || name.contains("\\") || name.indexOf('\0') >= 0)
             throw new IOException("Unsafe document name");
     }
+    static String sanitizePickedName(String raw, String fallback) {
+        if (raw == null) return fallback;
+        int slash = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+        String tail = slash >= 0 ? raw.substring(slash + 1) : raw;
+        StringBuilder clean = new StringBuilder(tail.length());
+        for (int i = 0; i < tail.length(); i++) {
+            char c = tail.charAt(i);
+            if (c >= 32 && c != 127) clean.append(c);
+        }
+        String result = clean.toString().trim();
+        if (result.isEmpty() || result.equals(".") || result.equals("..") || result.startsWith(".")) {
+            return fallback;
+        }
+        return result;
+    }
     static boolean ownedImport(java.io.File external, java.io.File root) throws IOException {
         return !java.nio.file.Files.isSymbolicLink(root.toPath())
             && root.getCanonicalFile().getParentFile().equals(external.getCanonicalFile())

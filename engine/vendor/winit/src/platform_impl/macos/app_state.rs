@@ -3,13 +3,18 @@ use std::mem;
 use std::rc::Weak;
 use std::time::Instant;
 
-use objc2::rc::Retained;
+use objc2::rc::{autoreleasepool, Retained};
 use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSRunningApplication,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEventMask, NSEventType,
+    NSRunningApplication,
 };
-use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
+use objc2_foundation::{
+    MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSNotification, NSObject, NSObjectProtocol,
+    NSRunLoop,
+};
 
+use super::event::dummy_event;
 use super::event_handler::EventHandler;
 use super::event_loop::{notify_windows_of_exit, stop_app_immediately, ActiveEventLoop, PanicInfo};
 use super::observer::{EventLoopWaker, RunLoop};
@@ -40,6 +45,8 @@ pub(super) struct AppState {
     start_time: Cell<Option<Instant>>,
     wait_timeout: Cell<Option<Instant>>,
     pending_redraw: RefCell<Vec<WindowId>>,
+    /// NVForever pending pointer motion: set while `drain_pointer_motion` runs.
+    draining: Cell<bool>,
     // NOTE: This is strongly referenced by our `NSWindowDelegate` and our `NSView` subclass, and
     // as such should be careful to not add fields that, in turn, strongly reference those.
 }
@@ -98,6 +105,7 @@ impl ApplicationDelegate {
             start_time: Cell::new(None),
             wait_timeout: Cell::new(None),
             pending_redraw: RefCell::new(vec![]),
+            draining: Cell::new(false),
         });
         unsafe { msg_send_id![super(this), init] }
     }
@@ -344,6 +352,12 @@ impl ApplicationDelegate {
             return;
         }
 
+        // NVForever pending pointer motion: a run loop pass nested in the drain is not a pass
+        // of the event loop's own.
+        if self.ivars().draining.get() {
+            return;
+        }
+
         if self.ivars().stop_after_wait.get() {
             let app = NSApplication::sharedApplication(mtm);
             stop_app_immediately(&app);
@@ -365,6 +379,66 @@ impl ApplicationDelegate {
         self.handle_event(Event::NewEvents(cause));
     }
 
+    /// NVForever pending pointer motion: hand over the pointer motion AppKit already holds, so
+    /// the frame `AboutToWait` is about to run reads it.
+    ///
+    /// A redraw asked for in the frame before wakes the run loop itself (`queue_redraw`), and
+    /// that wake-up can come round to here again before AppKit's event source is served. A
+    /// frame slower than the mouse's reports then ran with no motion and the next with twice
+    /// as much.
+    ///
+    /// Only motion at the head of the queue is taken, in order. Anything else is left to
+    /// `-[NSApplication run]`, as a click can start a nested tracking loop, which must not run
+    /// inside this observer; motion behind a click also stays behind it.
+    fn drain_pointer_motion(&self, mtm: MainThreadMarker) {
+        /// Motion events at most a frame, so a flood of them cannot hold the frame up.
+        const MOST: usize = 1024;
+
+        // Not while a window is dragged or resized, or a menu is open (other run loop modes).
+        let mode = unsafe { NSRunLoop::currentRunLoop().currentMode() };
+        if !mode.is_some_and(|m| &*m == unsafe { NSDefaultRunLoopMode }) {
+            return;
+        }
+
+        let app = NSApplication::sharedApplication(mtm);
+        self.ivars().draining.set(true);
+        for _ in 0..MOST {
+            let more = autoreleasepool(|_| {
+                let next = |dequeue| unsafe {
+                    app.nextEventMatchingMask_untilDate_inMode_dequeue(
+                        NSEventMask::Any,
+                        Some(&NSDate::distantPast()),
+                        NSDefaultRunLoopMode,
+                        dequeue,
+                    )
+                };
+                let Some(head) = next(false) else { return false };
+                if !matches!(
+                    unsafe { head.r#type() },
+                    NSEventType::MouseMoved
+                        | NSEventType::LeftMouseDragged
+                        | NSEventType::RightMouseDragged
+                        | NSEventType::OtherMouseDragged
+                ) {
+                    // Looking may have used up the wake-up that came with this event: post
+                    // one behind it, so `run` does not sleep on it.
+                    if let Some(wake) = dummy_event() {
+                        app.postEvent_atStart(&wake, false);
+                    }
+                    return false;
+                }
+                if let Some(event) = next(true) {
+                    unsafe { app.sendEvent(&event) };
+                }
+                true
+            });
+            if !more {
+                break;
+            }
+        }
+        self.ivars().draining.set(false);
+    }
+
     // Called by RunLoopObserver before waiting for new events
     pub fn cleared(&self, panic_info: Weak<PanicInfo>) {
         let mtm = MainThreadMarker::from(self);
@@ -378,6 +452,14 @@ impl ApplicationDelegate {
         if panic_info.is_panicking() || !self.ivars().event_handler.ready() || !self.is_running() {
             return;
         }
+
+        // NVForever pending pointer motion: a run loop pass nested in the drain is not a pass
+        // of the event loop's own.
+        if self.ivars().draining.get() {
+            return;
+        }
+
+        self.drain_pointer_motion(mtm);
 
         self.handle_event(Event::UserEvent(HandlePendingUserEvents));
 

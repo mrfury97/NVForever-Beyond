@@ -423,7 +423,7 @@ pub struct Dispatch;
 pub fn install(app: &mut App) {
     app.init_resource::<Options>().init_resource::<TouchBarter>().init_resource::<commit::Guards>()
         .add_message::<MenuInput>()
-        .add_systems(Update, dispatch.in_set(Dispatch).before(super::MenuSystems).run_if(resource_exists::<crate::sim::SimState>))
+        .add_systems(Update, dispatch.in_set(Dispatch).after(crate::PlaySet::Scripts).before(super::MenuSystems).run_if(resource_exists::<crate::sim::SimState>))
         .add_systems(Update, view::draw.after(super::MenuSystems));
     #[cfg(any(target_os = "android", test))]
     register_settings(app);

@@ -30,6 +30,11 @@ pub(super) struct Now {
     pub(super) admission: Admission,
     /// A view may get the bindings now ([`Latch`]).
     pub(super) open: bool,
+    /// The visit a texture was last bound for under its screen, its pipelines waited for then: one
+    /// of the same visit asked for again later (the exterior window's request taken away and asked
+    /// for again after its pause, #8341) is bound at any time, as the first binding's keys are the
+    /// same [hypothesis: the pipelines made under the screen stay in the cache for the visit].
+    pub(super) bound_before: Option<Place>,
     /// A world camera's view is drawn in this frame.
     pub(super) views: bool,
     /// The visit that has the stock light to its end.
@@ -74,8 +79,9 @@ pub(super) fn older(want: Key, held: Key) -> bool {
     want.place == held.place && want.revision < held.revision
 }
 
-/// The first binding of a visit only while its screen is up and has not settled; another texture of
-/// the same visit at any time, as it changes no key.
+/// A first binding requires an open loading screen latch or a matching New Game or
+/// seamless arrival (`gpu::extract`), or the visit's last binding let go; another texture of the
+/// same visit at any time, as it changes no key.
 pub(super) fn plan(request: Option<Key>, now: &Now, held: Option<Key>) -> Plan {
     let Some(want) = request else { return Plan::Stock(Why::Nothing) };
     if now.here != Some(want.place) {
@@ -98,7 +104,7 @@ pub(super) fn plan(request: Option<Key>, now: &Now, held: Option<Key>) -> Plan {
         Some(h) if older(want, h) => Plan::Keep,
         Some(h) => Plan::Bind { new: h != want },
         None if !now.views => Plan::Stock(Why::Waiting),
-        None if now.open => Plan::Bind { new: true },
+        None if now.open || now.bound_before == Some(want.place) => Plan::Bind { new: true },
         None => Plan::Stock(Why::Late),
     }
 }

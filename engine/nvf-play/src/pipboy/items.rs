@@ -65,6 +65,7 @@
 //! - While a hotkey's key is held, the hotkey panel stands in the picture's place and a
 //!   left click (or Enter) puts the row's item in that slot (`super::hotkey_panel`).
 
+use fnv_extender::traits::*;
 use super::frame::{self, Align, Card, Ctx, Hint, Kit, LINE, MAIN, THICK};
 use super::hotkey_panel::HotkeyHold;
 use crate::hotkeys::Hotkeys;
@@ -215,37 +216,42 @@ pub fn weapon_dps(w: &fnv_combat::data::WeaponStats, condition: f32) -> f32 {
 }
 
 /// The damage a weapon's card shows (DAM, unrounded): the damage a shot does in combat
-/// before perks, armour and criticals (`fnv_combat::damage::hit`'s base for one
-/// projectile): the base damage times `fDamageWeaponMult`, the condition's share
+/// before armour and criticals (`fnv_combat::damage::hit`'s `modified` for one projectile,
+/// no ammunition effect): the base damage times `fDamageWeaponMult`, the condition's share
 /// (`Rules::condition_damage_*`, the tweaks' and `SetConditionDamagePenalty`'s) and,
-/// but for an unarmed weapon, the skill bonus at the player's `skill`. The original's
+/// but for an unarmed weapon, the skill bonus at the player's `skill`; then the player's
+/// Calculate Weapon Damage entries for that weapon (`perks`, `crate::combat::card_perks`)
+/// [observed: #9474, capture `o50h_weapon_card_9474`: the 9mm Pistol's 16 read 20 with
+/// Grunt, the .357 Magnum Revolver's 26 read 33 with Cowboy]. The original's
 /// 9mm Pistol (base 16, health 150) read DAM 9, 9, 8 and 5 at 100, 75, 50 and 10 %
 /// [observed: #7273, capture `o299_hover`]; the skill is how it starts below the
 /// record's 16 [hypothesis: the save's Guns was not read; 13 to 18 fits the column].
 /// The Strength and Unarmed Damage parts of a melee or unarmed hit are left out
 /// [hypothesis].
-pub fn card_damage(r: &fnv_combat::tuning::Rules, w: &fnv_combat::data::WeaponStats, condition: f32, skill: f32) -> f32 {
+pub fn card_damage(r: &fnv_combat::tuning::Rules, w: &fnv_combat::data::WeaponStats, condition: f32, skill: f32, perks: &dyn fnv_combat::damage::PerkHooks) -> f32 {
     use fnv_combat::damage::{skill_bonus, AttackKind};
     let base = w.base_damage.max(0) as f32 * w.split_beam_mult.unwrap_or(1.0) * r.damage_weapon_mult;
     let cond = (1.0 - (r.condition_damage_threshold - condition.clamp(0.0, 1.0)).max(0.0) * r.condition_damage_penalty).max(0.0);
-    match AttackKind::of(w) {
+    let plain = match AttackKind::of(w) {
         AttackKind::Unarmed => base * cond,
         _ => base * cond * skill_bonus(r, skill),
-    }
+    };
+    perks.weapon_damage(plain).max(0.0)
 }
 
 /// Damage a second on a weapon's card: [`card_damage`] plus the critical's share
 /// (`crit_chance` percent of the weapon's critical damage times its critical multiplier,
 /// that over the fire rate for an automatic weapon), times its shots a second, as
-/// JohnnyGuitar's `GetCalculatedWeaponDPS` reads (`fnv_game::nvse_gaps`) [observed:
+/// JohnnyGuitar's `GetCalculatedWeaponDPS` reads (`fnv_extender::nvse_gaps`) [observed:
 /// gaps7 and gaps9, that function's figures]. The critical's share does not fall with condition,
 /// which is how the original's 9mm Pistol card kept DPS 22 at 10 % where DAM fell to 5
 /// (34, 34, 29, 22 at 100, 75, 50, 10 %) [observed: #7273; hypothesis: that its card
-/// counts the critical so].
-pub fn card_dps(r: &fnv_combat::tuning::Rules, w: &fnv_combat::data::WeaponStats, condition: f32, skill: f32, crit_chance: f32) -> f32 {
+/// counts the critical so]. The `perks` change the damage alone: with Grunt the pistol's DPS
+/// rose from 55 to 67, less than its DAM did (#9474) [hypothesis: the critical's share stays].
+pub fn card_dps(r: &fnv_combat::tuning::Rules, w: &fnv_combat::data::WeaponStats, condition: f32, skill: f32, crit_chance: f32, perks: &dyn fnv_combat::damage::PerkHooks) -> f32 {
     let crit_mult = if w.automatic && w.fire_rate > 0.0 && !r.crit_ignores_fire_rate { w.crit_mult / w.fire_rate } else { w.crit_mult };
     let crit = crit_chance.max(0.0) / 100.0 * w.crit_damage as f32 * crit_mult * r.crit_damage_scale;
-    (card_damage(r, w, condition, skill) + crit) * shots_per_second(w)
+    (card_damage(r, w, condition, skill, perks) + crit) * shots_per_second(w)
 }
 
 /// The DT on an armour's card: its record's DT at its `condition`
@@ -358,6 +364,13 @@ fn ammo_card_effects(i: &mut Info, item: FormId, forms: &fnv_combat::data::Comba
     i.effects = (!lines.is_empty()).then(|| lines.join("\n"));
 }
 
+/// One111's value vector (type 1) of a weapon row at its condition: the multiplier on its
+/// Value; `None` for no vector, or a row that is not a weapon (ext-one111.md §3.1).
+pub(crate) fn vector_value_mult(r: &Row, game: Option<&fnv_game::Game<'_>>) -> Option<f32> {
+    let c = r.condition.filter(|_| r.kind == Some(fnv_sim::forms::ItemKind::Weapon))?;
+    game?.one111_weapon_stat(r.item, fnv_extender::nvse_one111::vector::VALUE, c)
+}
+
 /// What the figures show of a row, from the records (the ITEMS page's, and the
 /// container and barter menus' item figures, `crate::menu::look`). An aid item's effects
 /// are those that would apply to the player now (`fnv_game::Game::aid_preview`: the
@@ -379,9 +392,12 @@ pub fn info_of(r: &Row, combat: Option<&crate::combat::Combat>, sim: &mut SimSta
         }
         None => w,
     };
+    // A weapon with One111's value vector is worth its Value times the vector at its
+    // condition (ext-one111.md §3.1) [hypothesis].
+    let value_mult = vector_value_mult(r, script.as_ref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game)).unwrap_or(1.0);
     let mut i = Info {
         weight: r.weight.filter(|_| !hidden).and_then(|w| figure(unit(w) * n, true)),
-        value: r.value.filter(|_| !hidden).and_then(|v| figure(v as f32 * n, false)),
+        value: r.value.filter(|_| !hidden).and_then(|v| figure(v as f32 * value_mult * n, false)),
         condition: r.condition.filter(|_| matches!(r.kind, Some(ItemKind::Weapon | ItemKind::Armor))),
         ..Info::default()
     };
@@ -408,21 +424,24 @@ pub fn info_of(r: &Row, combat: Option<&crate::combat::Combat>, sim: &mut SimSta
                 let skill = skill_of(w, script.as_deref_mut(), sim);
                 let crit_chance = crate::combat::actor_av(script.as_deref_mut(), sim, FormId::PLAYER_REF, fnv_game::actor_values::CRITICAL_CHANCE).unwrap_or(rules.crit_luck_base + rules.crit_luck_mult * d.luck);
                 let condition = r.condition.unwrap_or(1.0);
-                i.first = (w.base_damage > 0).then(|| (FirstStat::Damage, built_in_label("sInventoryDamage"), format!("{:.0}", card_damage(rules, w, condition, skill))));
+                // The player's damage perks for this weapon, by the rule a hit uses (#9474).
+                let perks = crate::combat::card_perks(script.as_deref_mut(), sim, r.item);
+                i.first = (w.base_damage > 0).then(|| (FirstStat::Damage, built_in_label("sInventoryDamage"), format!("{:.0}", card_damage(rules, w, condition, skill, &perks))));
                 i.strength = (w.strength_req > 0).then_some(w.strength_req);
                 i.badge = w.skill.as_deref().and_then(skill_badge).map(str::to_string);
                 i.skill_req = i.badge.is_some().then_some(w.skill_req);
                 if w.base_damage > 0 {
-                    i.dps = Some(format!("{:.0}", card_dps(rules, w, condition, skill, crit_chance)));
+                    i.dps = Some(format!("{:.0}", card_dps(rules, w, condition, skill, crit_chance, &perks)));
                 }
                 // The player's tweak compares with the weapon in hand, both whole, each at
-                // the player's skill for it [design: docs/design/tweaks.md].
+                // the player's skill for it and with the player's perks for it [design: docs/design/tweaks.md].
                 if tweaks.compare_weapons && w.base_damage > 0 {
                     let held = sim.world.equipment(FormId::PLAYER_REF).unwrap_or_default().into_iter().find(|&e| sim.forms.item(e).is_some_and(|it| it.kind == ItemKind::Weapon));
                     if let Some(cur) = held.filter(|&e| e != r.item).and_then(|e| cf.and_then(|f| f.weapons.get(&e))) {
                         let cur_skill = skill_of(cur, script.as_deref_mut(), sim);
-                        let dam = card_damage(rules, w, 1.0, skill).round() as i64 - card_damage(rules, cur, 1.0, cur_skill).round() as i64;
-                        let dps = card_dps(rules, w, 1.0, skill, crit_chance) - card_dps(rules, cur, 1.0, cur_skill, crit_chance);
+                        let cur_perks = held.map(|e| crate::combat::card_perks(script.as_deref_mut(), sim, e)).unwrap_or_default();
+                        let dam = card_damage(rules, w, 1.0, skill, &perks).round() as i64 - card_damage(rules, cur, 1.0, cur_skill, &cur_perks).round() as i64;
+                        let dps = card_dps(rules, w, 1.0, skill, crit_chance, &perks) - card_dps(rules, cur, 1.0, cur_skill, crit_chance, &cur_perks);
                         if let Some((_, _, v)) = i.first.as_mut() {
                             *v = format!("{v} ({dam:+})");
                         }
@@ -476,7 +495,7 @@ pub fn info_of(r: &Row, combat: Option<&crate::combat::Combat>, sim: &mut SimSta
                     }
                 }
             }
-            i.beside = sim.forms.item(r.item).map(|it| format!("{:?}", it.armor_class));
+            i.beside = sim.forms.item(r.item).map(|it| super::labels::armour_class(it.armor_class).to_string());
         }
         _ => {}
     }
@@ -487,7 +506,7 @@ pub fn info_of(r: &Row, combat: Option<&crate::combat::Combat>, sim: &mut SimSta
             .filter(|_| r.kind == Some(ItemKind::Aid))
             .map(|rt| crate::script::with_world(rt, sim, |rt| (rt.game.aid_preview(FormId::PLAYER_REF, r.item), rt.game.aid_preview_names(FormId::PLAYER_REF, r.item))));
         if let Some((lines, named)) = preview {
-            let changes: Vec<super::stats::model::Change> = lines.into_iter().filter(|(_, amount)| amount.abs() >= 0.5).map(|(code, amount)| super::stats::model::Change { value: forms.short_name(code), amount: amount.abs(), detrimental: amount < 0.0 }).collect();
+            let changes: Vec<super::stats::model::Change> = lines.into_iter().filter(|(_, amount)| amount.abs() >= 0.5).map(|(code, amount)| super::stats::model::Change { value: if code == fnv_game::item_text::ALL_LIMBS { fnv_game::item_text::ALL_LIMBS_LABEL.into() } else { forms.short_name(code) }, amount: amount.abs(), detrimental: amount < 0.0 }).collect();
             // Script effects shown by name (Psycho's "Damage +25%", Cateye's "Low-Light
             // Vision") after the values (#3119).
             let text = super::stats::read::with_names(super::stats::model::changes_text(&changes), named.iter().map(|m| forms.text(m.0).name.clone()));
@@ -508,9 +527,26 @@ pub fn info_of(r: &Row, combat: Option<&crate::combat::Combat>, sim: &mut SimSta
         }
         // Aid items carry their effects; apparel and weapons their enchantment's.
         let ench = if r.kind == Some(ItemKind::Aid) { Some(r.item.0) } else { forms.item_ench(r.item.0) };
-        if let Some(e) = ench.map(|e| forms.ench(e)).filter(|e| !e.changes.is_empty()) {
-            let changes: Vec<super::stats::model::Change> = e.changes.iter().map(|&(code, amount, detrimental)| super::stats::model::Change { value: forms.short_name(code), amount, detrimental }).collect();
-            i.effects = Some(super::stats::model::changes_text(&changes));
+        // An apparel enchantment's effect whose conditions fail for the player now is left
+        // out, by the game's own check (`fnv_game::Game::effects_holding`), as the EFF list
+        // leaves out an inactive one (#2495): plain glasses show no Perception +2 without
+        // Four Eyes [hypothesis: the original's card hides them, #8387;
+        // docs/spec-notes/pipboy.md §5]. Without the scripts' game every effect shows.
+        if let Some((id, e)) = ench.map(|id| (id, forms.ench(id))).filter(|(_, e)| !e.changes.is_empty()) {
+            let holding = script
+                .as_mut()
+                .and_then(|s| s.rt.as_mut())
+                .filter(|_| e.apparel)
+                .map(|rt| crate::script::with_world(rt, sim, |rt| rt.game.effects_holding(FormId::PLAYER_REF, FormId(id))))
+                .unwrap_or_default();
+            let changes: Vec<super::stats::model::Change> = e
+                .changes
+                .iter()
+                .zip(&e.effects)
+                .filter(|(_, index)| holding.get(**index).copied().unwrap_or(true))
+                .map(|(&(code, amount, detrimental), _)| super::stats::model::Change { value: forms.short_name(code), amount, detrimental })
+                .collect();
+            i.effects = (!changes.is_empty()).then(|| super::stats::model::changes_text(&changes));
         }
         // The player's Show Weapon Poison Effects tweak: a poisoned weapon's poison, its hits
         // left and its effects after the weapon's own (`fnv_game::weapon_poison`) [design:
@@ -900,7 +936,7 @@ const UNEQUIP: &str = "Unequip";
 
 /// [design, #2312] The existing hint/glyph path names RB (or R1) for the panel.
 pub fn hotkey_button() -> String {
-    format!("[{}]", crate::pad::pad_label(crate::pad::PadInput::Button(GamepadButton::RightTrigger), crate::pad::labels()))
+    format!("{})", crate::pad::pad_label(crate::pad::PadInput::Button(GamepadButton::RightTrigger), crate::pad::labels()))
 }
 
 /// The drop hint's key: a right click on the keyboard and mouse (owner 2026-11-02, #1393),
@@ -909,8 +945,8 @@ pub fn hotkey_button() -> String {
 fn drop_key() -> String {
     use crate::pad::{labels, pad_label, Labels, PadInput};
     match labels() {
-        Labels::Keys => format!("[{}]", crate::bindings::mouse_name(MouseButton::Right)),
-        l => format!("[{}]", pad_label(PadInput::Button(GamepadButton::West), l)),
+        Labels::Keys => format!("{})", crate::bindings::mouse_name(MouseButton::Right)),
+        l => format!("{})", pad_label(PadInput::Button(GamepadButton::West), l)),
     }
 }
 
@@ -979,7 +1015,7 @@ pub(crate) fn wg_text(m: &MenuModel) -> String {
 fn row_heights(c: &mut Ctx, m: &MenuModel) -> Vec<f32> {
     let rows = &m.list(Side::Player).rows;
     let wrap = WRAP - if rows.iter().any(|r| r.ysi.is_some()) { YSI_ICON_ADVANCE } else { 0.0 };
-    rows.iter().map(|r| ROW_H + LINE_PITCH * c.lines(2, &row_text(r), Some(wrap)).len().saturating_sub(1) as f32).collect()
+    rows.iter().map(|r| ROW_H + LINE_PITCH * c.lines(2, &row_text(r, m.quantity_suffix), Some(wrap)).len().saturating_sub(1) as f32).collect()
 }
 
 /// The first row to draw: the list's own first row, or a later one when the rows from
@@ -1013,7 +1049,7 @@ fn list(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MenuModel, first: usize, 
         let r = &rows[i];
         // Ammo the weapon cannot fire at half brightness (`Row::dim`, #3442).
         let bright = if r.dim { bright.with_alpha(bright.alpha() * DIM_ROW) } else { bright };
-        let lines = c.lines(2, &row_text(r), Some(wrap));
+        let lines = c.lines(2, &row_text(r, m.quantity_suffix), Some(wrap));
         let h = heights[i];
         if y + h > MAIN.min.y + LIST.max.y {
             break;
@@ -1054,7 +1090,7 @@ fn list(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MenuModel, first: usize, 
 /// Where the scroll bar's line starts and how much of the track it takes, when the rows
 /// from `first`, `fit` of them, are not all of `len`.
 pub fn scroll_part(first: usize, fit: usize, len: usize) -> Option<(f32, f32)> {
-    (len > 0 && (first > 0 || first + fit < len)).then(|| (first as f32 / len as f32, fit as f32 / len as f32))
+    (len > 0 && (first > 0 || first + fit < len)).then_some((first as f32 / len as f32, fit as f32 / len as f32))
 }
 
 #[cfg(test)]
@@ -1157,12 +1193,14 @@ mod tests {
             source: None,
             ysi: None,
         };
-        assert_eq!(row_text(&r), "Stimpak (9)");
+        assert_eq!(row_text(&r, true), "Stimpak (9)");
+        assert_eq!(row_text(&r, false), "Stimpak");
         r.count = 1;
-        assert_eq!(row_text(&r), "Stimpak");
+        assert_eq!(row_text(&r, true), "Stimpak");
         r.name = "SMGs".into();
         r.folder = Some(crate::menu::model::FolderRow::Open(crate::menu::model::Folder::Ysi(4)));
-        assert_eq!(row_text(&r), "SMGs (1)");
+        assert_eq!(row_text(&r, true), "SMGs (1)");
+        assert_eq!(row_text(&r, false), "SMGs");
     }
 
     fn row(kind: Option<fnv_sim::forms::ItemKind>) -> Row {
@@ -1281,26 +1319,26 @@ mod tests {
         let keys_misc_ammo: Vec<_> = [Category::Misc, Category::Ammo].map(|tab| shown(&page_hints(tab, Some(&misc(tab)), ("Repair", false), false, false))).into();
         let keys_empty = shown(&page_hints(Category::Weapons, None, ("Repair", false), false, true));
 
-        assert_eq!(weapons, [hint("Equip [A]", false), hint("Drop [X]", false), hint("Repair [Y]", false), hint("Hotkey [RB]", false), hint("Modify [LB]", false)]);
-        assert_eq!(bare, ("Repair", true, "Modify", true, false));
-        assert_eq!(apparel, [hint("Unequip [A]", false), hint("Drop [X]", false), hint("Maintain [Y]", true), hint("Hotkey [RB]", false)]);
-        assert_eq!(aid, [hint("Use [A]", false), hint("Drop [X]", false), hint("Repair [Y]", true), hint("Hotkey [RB]", false)]);
+        assert_eq!(weapons, [hint("Equip A)", false), hint("Drop X)", false), hint("Repair Y)", false), hint("Hotkey RB)", false), hint("Mod LB)", false)]);
+        assert_eq!(bare, ("Repair", true, "Mod", true, false));
+        assert_eq!(apparel, [hint("Unequip A)", false), hint("Drop X)", false), hint("Maintain Y)", true), hint("Hotkey RB)", false)]);
+        assert_eq!(aid, [hint("Use A)", false), hint("Drop X)", false), hint("Repair Y)", true), hint("Hotkey RB)", false)]);
         assert_eq!(book, "Use");
-        assert_eq!(refused, ("Equip [A]".to_string(), true, false));
+        assert_eq!(refused, ("Equip A)".to_string(), true, false));
         for h in &misc_ammo {
-            assert_eq!(h, &[hint("Equip [A]", true), hint("Drop [X]", false), hint("Repair [Y]", true), hint("Hotkey [RB]", true)]);
+            assert_eq!(h, &[hint("Equip A)", true), hint("Drop X)", false), hint("Repair Y)", true), hint("Hotkey RB)", true)]);
         }
         assert!(quest);
         assert_eq!(empty, (5, true), "an empty Weapons tab: all five controller hints, all dim");
 
-        assert_eq!(keys_weapons, [hint("Repair [R]", false), hint("Modify [X]", false)]);
-        assert_eq!(keys_bare, [hint("Repair [R]", true), hint("Modify [X]", true)]);
-        assert_eq!(keys_apparel, [hint("Maintain [R]", true)]);
-        assert_eq!(keys_aid, [hint("Repair [R]", true)]);
+        assert_eq!(keys_weapons, [hint("Repair R)", false), hint("Mod X)", false)]);
+        assert_eq!(keys_bare, [hint("Repair R)", true), hint("Mod X)", true)]);
+        assert_eq!(keys_apparel, [hint("Maintain R)", true)]);
+        assert_eq!(keys_aid, [hint("Repair R)", true)]);
         for h in &keys_misc_ammo {
-            assert_eq!(h, &[hint("Repair [R]", true)]);
+            assert_eq!(h, &[hint("Repair R)", true)]);
         }
-        assert_eq!(keys_empty, [hint("Repair [R]", true), hint("Modify [X]", true)]);
+        assert_eq!(keys_empty, [hint("Repair R)", true), hint("Mod X)", true)]);
     }
 
     /// Five hints 46 apart from the Repair button's place end above the figures' highest
@@ -1336,23 +1374,24 @@ mod tests {
     /// player's Critical Chance were not read].
     #[test]
     fn the_weapon_card_shows_the_originals_damage_at_condition_and_skill() {
+        use fnv_combat::damage::NoPerks;
         let r = fnv_combat::tuning::Rules::defaults();
         let pistol = fnv_combat::data::WeaponStats { base_damage: 16, health: 150, attack_shots_per_sec: 2.944, crit_damage: 16, crit_mult: 1.0, ..Default::default() };
         // 2.19 a shot from the critical: 13.7 % of 16.
         let crit_chance = 2.19 / 16.0 * 100.0;
         for (condition, dam, dps) in [(1.0, 9, 34), (0.75, 9, 34), (0.5, 8, 29), (0.1, 5, 22)] {
-            assert_eq!(card_damage(&r, &pistol, condition, 17.0).round() as i32, dam, "DAM at {condition}");
-            assert_eq!(card_dps(&r, &pistol, condition, 17.0, crit_chance).round() as i32, dps, "DPS at {condition}");
+            assert_eq!(card_damage(&r, &pistol, condition, 17.0, &NoPerks).round() as i32, dam, "DAM at {condition}");
+            assert_eq!(card_dps(&r, &pistol, condition, 17.0, crit_chance, &NoPerks).round() as i32, dps, "DPS at {condition}");
         }
         // Every Guns from 13 to 18 gives the DAM column; 12 and 19 do not.
-        let column = |skill: f32| [1.0, 0.75, 0.5, 0.1].map(|c| card_damage(&r, &pistol, c, skill).round() as i32);
+        let column = |skill: f32| [1.0, 0.75, 0.5, 0.1].map(|c| card_damage(&r, &pistol, c, skill, &NoPerks).round() as i32);
         assert!((13..=18).all(|g| column(g as f32) == [9, 9, 8, 5]));
         assert!(column(12.0) != [9, 9, 8, 5] && column(19.0) != [9, 9, 8, 5]);
         // The record's 16 shows only at Guns 100 and full condition.
-        assert_eq!(card_damage(&r, &pistol, 1.0, 100.0).round() as i32, 16);
+        assert_eq!(card_damage(&r, &pistol, 1.0, 100.0, &NoPerks).round() as i32, 16);
         // An unarmed weapon takes no skill factor, as its hit does.
         let knuckles = fnv_combat::data::WeaponStats { base_damage: 10, anim_type: Some("Hand to Hand".into()), ..Default::default() };
-        assert_eq!(card_damage(&r, &knuckles, 1.0, 0.0), 10.0);
+        assert_eq!(card_damage(&r, &knuckles, 1.0, 0.0, &NoPerks), 10.0);
     }
 
     /// The original's card for a Leather Armor, Reinforced (DT 10, health 250) at 250,
@@ -1423,7 +1462,7 @@ mod tests {
         };
         let t = info_tiles(&weapon);
         let titles: Vec<&str> = t.iter().map(|t| t.title.as_str()).collect();
-        assert_eq!(titles, ["DAM", "WEIGHT", "Value", "Strength Req.", "DPS", "Condition", "40mm Grenade (1/19)"]);
+        assert_eq!(titles, ["DAM", "WG", "VAL", "STR", "DPS", "CND", "40mm Grenade (1/19)"]);
         assert_eq!(t[4].rect.min, Vec2::new(0.0, -h));
         assert_eq!(t[1].rect.min, Vec2::new(w + 10.0, 0.0));
         assert_eq!(t[3].rect.min, Vec2::new(2.0 * (w + 10.0), -h));
@@ -1433,7 +1472,7 @@ mod tests {
         let aid = Info { value: Some("675".into()), effects: Some("HP +40".into()), ..Info::default() };
         let t = info_tiles(&aid);
         assert_eq!(t[0].value, "--");
-        assert_eq!((t[2].title.as_str(), t[2].rect.min.y), ("Effects", h));
+        assert_eq!((t[2].title.as_str(), t[2].rect.min.y), ("EFFECTS", h));
         // Armour: effects under the condition row.
         let armour = Info { condition: Some(1.0), beside: Some("Medium".into()), effects: Some("AGL -1".into()), ..Info::default() };
         assert_eq!(info_tiles(&armour).last().map(|t| t.rect.min.y), Some(2.0 * h));

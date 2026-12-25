@@ -10,7 +10,7 @@ impl Game<'_> {
     }
 }
 
-pub(crate) fn call(g: &mut Game<'_>, name: &str, args: &[XVal]) -> Option<Result<XVal, String>> {
+pub fn call(g: &mut Game<'_>, name: &str, args: &[XVal]) -> Option<Result<XVal, String>> {
     if name != "setmaxaniso" {
         return None;
     }

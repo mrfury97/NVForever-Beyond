@@ -28,6 +28,7 @@ use bevy::render::sync_world::RenderEntity;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderSystems};
 use nvf_rtgi_live::{scoped, Room};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The effects' probe (one ray from the eye along the view, against the room, its tables bound).
 const PROBE: &str = include_str!("probe.wgsl");
@@ -171,6 +172,10 @@ struct RtState {
     /// The references repositioned in the visit (nvf_play moved.rs), kept from its first frame for
     /// every build of its structure.
     repositioned: Option<(Place, BTreeSet<u32>)>,
+    /// The visit's last structure let go to be made again with references placed on their own, set
+    /// once the queue is past it: the new one is built only then, so that the two are not counted on
+    /// the budget at once (#8341).
+    draining: Option<(Place, Arc<AtomicBool>)>,
 }
 
 /// What this frame's pass draws, settled in prepare: the half-resolution size, the main pass's size
@@ -956,7 +961,7 @@ fn prepare(
         });
         // ALC's housing rule for the movables at their poses and the slotted lamps' now.
         if let Some((_, Ok(scene))) = state.scene.as_mut().filter(|(p, _)| Some(*p) == bound_place) {
-            scene.house(&lamps.map(|l| l.map(|l| l.at)));
+            scene.house(&housing_lamps(mode_now, lamps.map(|l| l.map(|l| l.at))));
         }
         let contact_now = pass.targets.as_ref().is_some_and(|t| t.half_contact) && state.half_visible && scene_ready && (state.contact & 255) != 0;
         pass.frame = match (room.filter(|_| traced), frame_view, main, (mode_now != Mode::Off || contact_now) && !made_anew, pass.failed()) {
@@ -1211,6 +1216,38 @@ fn now_of(scene: &Scene, shape: usize) -> Option<[f32; 12]> {
     scene.slot_of(shape).and_then(|m| scene.now[m])
 }
 
+/// Where a structure let go to be made again stands ([`drain_wait`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Drain {
+    /// None let go for this visit.
+    None,
+    /// The queue is not past it yet: nothing is built.
+    Waiting,
+    /// The queue is past it: the new one is built now (forgotten here).
+    Drained,
+}
+
+/// Of the structure let go to be made again (`draining`), for the visit `place`: one of another
+/// visit forgotten (its own visit's structure is made afresh), this visit's waited for until the
+/// queue is past it (#8341).
+pub(super) fn drain_wait(draining: &mut Option<(Place, Arc<AtomicBool>)>, place: Place) -> Drain {
+    let state = match draining.as_ref() {
+        None => return Drain::None,
+        Some((p, _)) if *p != place => Drain::None,
+        Some((_, done)) if !done.load(Ordering::Acquire) => return Drain::Waiting,
+        Some(_) => Drain::Drained,
+    };
+    *draining = None;
+    state
+}
+
+/// The lamps whose housings the effects' structure skips ([`Scene::house`]): none with the lamp
+/// shadows off (`Mode::Off`, the contact rays alone), as no direct ray is traced for them then; a
+/// housing judged for them would only rebuild the top level structure (#8342).
+pub(super) fn housing_lamps(mode: Mode, at: [Option<Vec3>; K]) -> [Option<Vec3>; K] {
+    if mode == Mode::Off { [None; K] } else { at }
+}
+
 /// Extraction, slice S2: the effects' own structure of the bound room's visit, made once a visit from
 /// the room and its parts on the bounce light's budget (a failure latched for the visit, said once;
 /// its lamps go back to ALC), made again when a reference is repositioned since the capture
@@ -1237,7 +1274,13 @@ fn effects_scene(state: &mut RtState, share: &RoomShare, device: &wgpu::Device, 
     if state.s2.room_only {
         return;
     }
-    let first = state.scene.is_none();
+    // A structure made again waits for the last one's bytes to leave the budget (#8341).
+    let again = match drain_wait(&mut state.draining, place) {
+        Drain::Waiting => return,
+        Drain::Drained => true,
+        Drain::None => false,
+    };
+    let first = state.scene.is_none() && !again;
     // Made: looked at again only when a reference was repositioned this frame.
     let (parts, base) = match &state.scene {
         Some((_, Ok(s))) if !moved_refs.is_empty() => (s.parts.clone(), s.promoted.clone()),
@@ -1261,15 +1304,20 @@ fn effects_scene(state: &mut RtState, share: &RoomShare, device: &wgpu::Device, 
     };
     let retained = state.repositioned.as_ref().filter(|(p, _)| *p == place).map(|(_, r)| r.iter().copied().collect::<Vec<u32>>()).unwrap_or_default();
     let promoted = promote(&parts, &base, retained).unwrap_or_else(|| base.clone());
-    if !first && promoted == base {
+    if !first && !again && promoted == base {
         return;
     }
     let Some(room) = share.room.as_ref().filter(|(p, _)| *p == place).and_then(|(_, w)| w.upgrade()) else { return };
-    if !first {
+    if !first && !again {
+        info!("rt shadows: {}: references repositioned since the capture ({:?}): the effects' structure made again with them placed on their own once the GPU is done with the last one", at(place), promoted.difference(&base).map(|r| format!("{r:08X}")).collect::<Vec<_>>());
         if let Some((_, Ok(old))) = state.scene.take() {
-            old.retire(queue);
+            // Built in a later frame, once the queue is past the last one's work and its bytes
+            // left the budget: built now, both would be counted and a refusal latched for the
+            // visit (#8341). The lamps go back to ALC until then.
+            state.draining = Some((place, old.retire(queue)));
+            *scene_place.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            return;
         }
-        info!("rt shadows: {}: references repositioned since the capture ({:?}): the effects' structure made again with them placed on their own", at(place), promoted.difference(&base).map(|r| format!("{r:08X}")).collect::<Vec<_>>());
     }
     let parts = Some(parts);
     let mut made = match (parts, share.budget.as_ref()) {
@@ -1788,7 +1836,7 @@ pub(super) fn drawn_fits(origin: UVec2, main: UVec2, depth: UVec2) -> bool {
     main.x > 0 && main.y > 0 && (origin + main).cmple(depth).all()
 }
 
-/// The lamp loop's hook in `pbr_functions` (rt_shadows/hook.rs), as lights.rs made it.
+/// The lamp loop's hook in `pbr_functions` (`NVF_LIGHTS_RT_SHADOWS`), as lights.rs turned it on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HookState {
     Pending,

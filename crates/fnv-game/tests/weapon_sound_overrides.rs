@@ -2,10 +2,11 @@
 //! sharing, slot/form validation, `TempCloneForm` WEAP & SOUN isolation, and canonical
 //! `Game::weapon_sound*` consumer views in `fnv-game`.
 
+use fnv_extender::traits::*;
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig, RunCtx};
-use fnv_game::nvse_gaps::{WeaponSoundChange, WEAPON_SOUND_SLOTS};
+use fnv_extender::nvse_gaps::{WeaponSoundChange, WEAPON_SOUND_SLOTS};
 use fnv_game::GameData;
 use fnv_script::vm::XVal;
 use fnv_script::FunctionTable;
@@ -110,11 +111,11 @@ fn fixture() -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
+    fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
 }
 
 fn call(g: &mut Game, name: &str, args: &[XVal]) -> XVal {
-    fnv_game::nvse::call(g, &RunCtx::default(), name, None, args).unwrap().unwrap()
+    fnv_extender::nvse::call(g, &RunCtx::default(), name, None, args).unwrap().unwrap()
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {

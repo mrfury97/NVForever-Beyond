@@ -1273,6 +1273,35 @@ fn rgba(s: &Struct, key: &str) -> [f32; 4] {
     s.floats(key).filter(|c| c.len() >= 4).map_or([1.0; 4], |c| [c[0], c[1], c[2], c[3]])
 }
 
+/// The geometry blocks a `NiPSysMeshEmitter` of this file emits from (its
+/// `emitter_meshes`) that name no texture: the particles start on them, and they are not
+/// drawn [hypothesis, #8787: Honest Hearts' `effects\ambient\fxfallingrocks02.nif`
+/// emits its rocks and dust from `eFallingDebris02:0`, a shader with an empty texture
+/// name and no hidden flag, drawn as plain white triangles by a Zion cliff]. Most emitter
+/// meshes carry the hidden flag; of the ones that do not in the base and DLC archives,
+/// the untextured ones are placeholders like it (the Lonesome Road nuke's emitters, Point
+/// Lookout's crash dust, Mothership Zeta's ring fireballs), while the textured ones are
+/// made to be seen (the projector's beam, the waterfalls' sheets, Mothership Zeta's
+/// burning edges), and are drawn [observed: `fnvtool nif decode`, docs/spec-notes/
+/// particles.md §6.1].
+pub fn emitter_mesh_blocks(dec: &Decoded) -> std::collections::HashSet<usize> {
+    let named = |b: i32| dec.get(b).is_some_and(|p| {
+        p.text("file_name").is_some_and(|f| !f.is_empty())
+            || p.block_ref("texture_set").and_then(|t| dec.get(t)).and_then(|t| t.list("textures")).and_then(|t| t.first()).is_some_and(|t| matches!(t, fnv_nif::value::Value::Str { text: Some(f), .. } if !f.is_empty()))
+            || p.get("has_base_texture").is_some_and(|v| matches!(v, fnv_nif::value::Value::Bool(true)))
+    });
+    let textured = |g: usize| dec.get(g as i32).and_then(|s| s.refs("properties")).is_some_and(|ps| ps.iter().any(|&p| named(p)));
+    dec.lineage
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.first().is_some_and(|t| t == "NiPSysMeshEmitter"))
+        .filter_map(|(i, _)| dec.get(i as i32))
+        .flat_map(|m| m.refs("emitter_meshes").unwrap_or_default().to_vec())
+        .filter_map(|r| usize::try_from(r).ok())
+        .filter(|&g| !textured(g))
+        .collect()
+}
+
 /// A mesh with the attributes a particle mesh has, for the material to be built against.
 pub fn particle_mesh() -> Mesh {
     let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
@@ -2022,6 +2051,32 @@ mod tests {
         // A face centre is a third of the way between its corners.
         let (c, _) = m.pick(EmitFrom::FaceCenter, &mut || 0.0).unwrap();
         assert!((c - Vec3::new(2.0, 1.0, 0.0) / 3.0).length() < 1e-6);
+    }
+
+    #[test]
+    fn an_untextured_emitter_mesh_is_not_drawn_but_a_textured_one_is() {
+        use fnv_nif::value::Value;
+        let st = |f: Vec<(&str, Value)>| Ok(Struct { fields: f.into_iter().map(|(k, v)| (Arc::from(k), v)).collect() });
+        let name = |s: &str| Value::Str { index: None, text: Some(s.into()) };
+        let dec = Decoded {
+            blocks: vec![
+                // 0: the emitter, from the two shapes 1 and 3.
+                st(vec![("emitter_meshes", Value::RefList(vec![1, 3]))]),
+                // 1: a shape whose shader names no texture (fxfallingrocks02.nif's eFallingDebris02:0).
+                st(vec![("flags", Value::Int(0x8000E)), ("properties", Value::RefList(vec![2]))]),
+                st(vec![("file_name", name(""))]),
+                // 3: a shape with a texture (nv_waterfall.nif's sheets).
+                st(vec![("flags", Value::Int(0xC000E)), ("properties", Value::RefList(vec![4]))]),
+                st(vec![("file_name", name("textures\\effects\\fxenerygtiler.dds"))]),
+                // 5: a shape no emitter names.
+                st(vec![("flags", Value::Int(0x8000E)), ("properties", Value::RefList(vec![2]))]),
+            ],
+            lineage: [vec!["NiPSysMeshEmitter"], vec!["NiTriStrips"], vec!["BSShaderNoLightingProperty"], vec!["NiTriStrips"], vec!["BSShaderNoLightingProperty"], vec!["NiTriStrips"]]
+                .into_iter()
+                .map(|l| l.into_iter().map(String::from).collect())
+                .collect(),
+        };
+        assert_eq!(emitter_mesh_blocks(&dec), [1].into_iter().collect());
     }
 
     const I: Affine3A = Affine3A::IDENTITY;

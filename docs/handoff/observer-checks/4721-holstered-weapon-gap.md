@@ -12,8 +12,8 @@ clips put the `Weapon` node there: `1hpholster.kf` holds it at (1.7, −2.2, −
 `Bip01 Pelvis`, `1gtholster.kf` at (2.4, 0.2, −14.6); posed with `mtidle.kf` that is about
 8 units off the right thigh bone's line (pistol 8.8, dynamite 7.5), where NVForever draws
 it [observed: #4721, Fallout - Meshes.bsa, `hand_probe`]. NVForever hangs the model at
-holster bone ∘ the holster clip's `Weapon` place ∘ the model root's own transform ∘ the
-shape (`player_body::held_model_root`, `weapons::spawn_model`) [hypothesis: the original
+holster bone ∘ the holster clip's `Weapon` place ∘ the shape's place below the model's
+root (`player_body`, `weapons::spawn_model`) [hypothesis: the original
 attaches the model the same way, and shows the same gap; unmodded New Vegas has no holster
 models].
 

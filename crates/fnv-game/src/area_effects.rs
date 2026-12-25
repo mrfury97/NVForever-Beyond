@@ -99,7 +99,7 @@ impl Game<'_> {
     pub fn spread_area(&mut self, center: FormId, item: FormId, caster: Option<FormId>, hit: bool) -> Vec<(FormId, Vec<u32>)> {
         let mut out = Vec::new();
         for (target, indices) in self.area_targets(center, item) {
-            if hit && self.is_immune(target) {
+            if hit && (self.coop_blocks_hit(caster, target) || self.is_immune(target)) {
                 continue;
             }
             let mut ids = Vec::new();

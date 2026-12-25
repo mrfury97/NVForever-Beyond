@@ -5,13 +5,8 @@
 
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::{
-    anim_state::{AnimAction, AnimState},
-    game::{Game, GameConfig},
-    nvse_hud::WEAPON_FRAMES,
-    trace::EventKind,
-    GameData,
-};
+use fnv_extender::nvse_hud::WEAPON_FRAMES;
+use fnv_game::{anim_state::{AnimAction, AnimState}, game::{Game, GameConfig}, trace::EventKind, GameData};
 use fnv_script::{vm::XVal, FunctionTable};
 use fnv_sim::{FormId, FormStore, RefTable, World};
 
@@ -108,7 +103,7 @@ fn fixture(with_fists: bool) -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(
+    fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, Default::default()),
         GameConfig { strict: true, ..Default::default() },
@@ -338,7 +333,7 @@ End) 1::OwnedHoldImad"#,
 
     // Snapshot restore with active IMOD must not spuriously fire OnApplyIMOD.
     let snap = g.snapshot();
-    let restored = Game::restore(&f.data, World::new(&f.forms, &f.refs, Default::default()), GameConfig { strict: true, ..Default::default() }, &snap).unwrap();
+    let restored = fnv_extender::restore(&f.data, World::new(&f.forms, &f.refs, Default::default()), GameConfig { strict: true, ..Default::default() }, &snap).unwrap();
     assert!(restored.image_modifier_active(FormId(IMAD_HOLD)));
     assert_eq!(restored.image_modifiers.len(), 2);
     assert!(restored.events.is_empty());
@@ -591,7 +586,7 @@ End) 0::OwnedGuardNpc 1::OwnedRifle"#,
 
     // Snapshot restore with weapon_out == true does not spuriously fire OnWeaponUnholster.
     let snap = g.snapshot();
-    let mut restored = Game::restore(&f.data, World::new(&f.forms, &f.refs, Default::default()), GameConfig { strict: true, ..Default::default() }, &snap).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, World::new(&f.forms, &f.refs, Default::default()), GameConfig { strict: true, ..Default::default() }, &snap).unwrap();
     assert!(restored.extra.get(&FormId::PLAYER_REF).is_some_and(|e| e.weapon_out));
     query(
         &mut restored,

@@ -26,7 +26,15 @@
 //!
 //! Soft intersections: an unlit effect shape that adds or blends (light beams, glows,
 //! smoke and dust sheets, particles; [`soft_intersections`]) fades out over
-//! [`SOFT_DISTANCE`] towards the opaque surface behind it (the view's depth prepass), so
+//! [`SOFT_DISTANCE`], or a quarter of its own largest side (in the shape's own units)
+//! when that is less ([`soft_distance`]), towards the opaque surface behind it (the
+//! view's depth prepass). Only a billboard glow card (`nif_spawn::billboard_glow_card`:
+//! under a billboard node, emitted light over white and up to twice white; the shapes
+//! #8385 lets fade) has that side times the reference's scale ([`placed_soft_distance`]),
+//! and only for a plain uniform reference scale with no clip scaling it; every other soft
+//! shape keeps its distance at every reference scale [design: a fade that follows the
+//! placed size for all shapes changed the look of scaled light rays, left for a change of
+//! its own]. So
 //! a beam's panels end softly where they pass into a road or a wall instead of along a
 //! hard line, the way they blend in the game's frames [engineering choice: the game's
 //! own rule is not known; docs/spec-notes/nif.md §6 "Soft intersections"]. Where the
@@ -657,6 +665,31 @@ pub fn enable_foliage_canopy(descriptor: &mut RenderPipelineDescriptor) {
 /// takes it by [`reads_rtgi_volume`].
 pub const RTGI_VOLUME_DEF: &str = "NVF_RTGI_VOLUME";
 
+// [design] Faithful keeps the original global layout and composed shader.
+// The other looks can use wet ground even without the contact-ray pass.
+const SURFACE_WEATHER_DEF: &str = "NVF_SURFACE_WEATHER";
+static RTGI_WEATHER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Fix the bounce look before specializing NIF or landscape pipelines.
+pub fn set_rtgi_surface_weather(enabled: bool) {
+    let _ = RTGI_WEATHER.set(enabled);
+}
+
+/// Select wet ground independently after the material has chosen its bounce path.
+pub fn surface_weather_opt_in(descriptor: &mut RenderPipelineDescriptor) {
+    if descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
+        return;
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        let defs = &mut fragment.shader_defs;
+        if (!defs.contains(&RTGI_VOLUME_DEF.into()) || RTGI_WEATHER.get() == Some(&true))
+            && !defs.contains(&SURFACE_WEATHER_DEF.into())
+        {
+            defs.push(SURFACE_WEATHER_DEF.into());
+        }
+    }
+}
+
 /// Whether the main-pass pipeline of a NIF surface reads the probe volume of a view that has
 /// one ([`MeshPipelineKey::NVF_RTGI_VOLUME`]): every opaque or alpha-tested shape of the world,
 /// solid decals and actors among them. Told by the material and the blend bits, not by the
@@ -744,7 +777,7 @@ pub fn rt_spike() -> bool {
 }
 
 /// The shader def of the RT lamp shadows (nvforever `rt_shadows`, slice S1b, its aid's `hard`
-/// arm): bevy_pbr's lamp loop, as nvforever rt_shadows/hook.rs patches it, takes the
+/// arm): bevy_pbr's lamp loop, under its hook's def `NVF_LIGHTS_RT_SHADOWS` (pbr_functions.wesl), takes the
 /// visibility of the view's slotted lamps from the view's RT pass (bindings 59-61).
 pub const RT_SHADOWS_DEF: &str = "NVF_RT_SHADOWS";
 const RT_BOUNCE_CONTACT_DEF: &str = "NVF_RT_BOUNCE_CONTACT";
@@ -933,8 +966,8 @@ pub(crate) fn rtgi_volume_opt_out(descriptor: &mut RenderPipelineDescriptor) {
 /// shared binding arrays use the same limit.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 #[data(50, NifSurfaceUniform, binding_array(101))]
-#[cfg_attr(any(target_os = "macos", target_os = "ios"), bindless(index_table(range(50..57), binding(100))))]
-#[cfg_attr(not(any(target_os = "macos", target_os = "ios")), bindless(limit(512), index_table(range(50..57), binding(100))))]
+#[cfg_attr(apple_metal, bindless(index_table(range(50..57), binding(100))))]
+#[cfg_attr(not(apple_metal), bindless(limit(512), index_table(range(50..57), binding(100))))]
 #[bind_group_data(NifSurfaceKey)]
 pub struct NifSurface {
     /// Start angle, stop angle (cosines), start opacity, stop opacity; constant opacity 1
@@ -1022,7 +1055,12 @@ pub struct NifSurface {
     pub holes_edge: Vec4,
     /// Soft intersections (module notes, "Soft intersections"): x the distance in game
     /// units over which the shape fades out towards the opaque surface behind it, 0 for
-    /// none; y, z, w unused.
+    /// none; y the shape's largest side in its own units ([`soft_distance`]'s extent),
+    /// stored only for a billboard glow card whose scale no clip animates
+    /// (`nif_spawn::billboard_glow_card`), 0 for every other shape; z the scale its model
+    /// gives the shape, from the model's root, stored by the model loader where y is (0
+    /// otherwise). With y and z the shader scales the fade by the reference's scale
+    /// ([`placed_soft_distance`]); without them x is used as it is. w unused.
     pub soft: Vec4,
     /// The holes texture; `None` with no holes.
     #[texture(51)]
@@ -1190,17 +1228,98 @@ pub fn soft_distance(extent: f32) -> f32 {
     (extent * SOFT_SIZE_SHARE).clamp(1.0, SOFT_DISTANCE)
 }
 
+/// How far the scale a shape is drawn at may be from the scale its model gives it and
+/// still count as the same: within it the stored distance is used as it is, so a world
+/// reference placed at scale 1 keeps its fade distance exactly, whatever the rounding of
+/// its transforms on the way to the shader.
+pub const SOFT_SCALE_SAME: f32 = 1e-3;
+
+/// How far a drawn shape's shortest axis may fall short of its longest and the drawn
+/// scale still count as uniform: a shape stretched along one axis (a beam, scaled to its
+/// length by nvforever shot_fx.rs) keeps its model-size fade distance [design, #8385].
+pub const SOFT_SCALE_UNIFORM: f32 = 0.01;
+
+/// The fade distance of a soft shape drawn with the upper 3x3 `m` of its world transform
+/// (the reference's scale times what its model gives it): [`soft_distance`] of its own
+/// largest side (`soft.y`, in the shape's own units) times the largest axis over the
+/// model's own scale of the shape (`soft.z`), that is its own side times the reference's
+/// scale. Node scales inside the model stay out (a 64-unit card under a node of scale 0.5,
+/// placed at scale 1, fades over 16, not 8). A card placed at 0.2 fades over a fifth of
+/// the distance it has at scale 1 (#8385: the model's own size gave a lantern's halo a
+/// fade longer than the halo is tall as placed).
+///
+/// Only a billboard glow card stores a side (`nif_spawn::billboard_glow_card`: a shape
+/// under a billboard node, whether or not the path that draws it turns the node), and the
+/// model loader stores `soft.z` only beside it; every other soft shape keeps `soft.x` at
+/// every scale [design: following the placed size for all shapes changed the look of
+/// scaled light rays, left for a change of its own]. A card keeps `soft.x` too, the
+/// model-size distance dimmer effect cards (up to white) already have, when the shader
+/// cannot take its drawn scale for a reference's [design]:
+/// - no side is stored when the model's own clips or free-running controllers scale the
+///   shape, a node above it or the root (any scale channel on the root, a pose equal to
+///   the stored scale included: the pose replaces the reference's transform), or when the
+///   shape is skinned (its joints move it; model.rs `clip_scales_node`,
+///   `Props::scale_animated`, `Props::skinned`);
+/// - drawn with axes that differ by more than [`SOFT_SCALE_UNIFORM`] (stretched: a beam),
+///   or with a volume (|det m|) short of the longest axis cubed by more than three times
+///   that (sheared: a turned card under a node stretched along one axis can have three
+///   equal axes);
+/// - drawn within [`SOFT_SCALE_SAME`] of its model's scale (a world reference at scale 1).
+///
+/// A mirrored uniform scale (a negative determinant) counts as uniform: the volume test
+/// takes its size.
+///
+/// What the check does not see acts like a reference's scale, so the fade follows the
+/// drawn size, held to 1..[`SOFT_DISTANCE`]: a scale applied from outside the model's own
+/// clips, to the whole drawn model or to a node of it. That is an animation from a separate file played on the
+/// model, a script's node scale (nvforever nif_mirror.rs), the root node's own transform
+/// where a path draws `model.root * s.transform` with a depth prepass (object LOD,
+/// lod.rs; the debris and gore pieces, dismember.rs), and attachment and holder paths
+/// that place the model under a scaled node or bone (anim_objects.rs, a creature's parts
+/// on a bone in actors.rs, codemod_anim.rs, nif_attachments.rs, the grass-fire holder
+/// that grows its flames in grass_fire_fx.rs). No placed fade there: weapons
+/// (weapons.rs) and other actor parts, whose materials (actor.rs) never mark a billboard;
+/// the dialogue Pip-Boy (dialogue_pipboy.rs) clears `soft`; the terminal, roulette and
+/// scope overlay cameras have no depth prepass, so only the near fade runs there (the
+/// scope's lens camera has one, but draws the world's references).
+///
+/// The shader's `placed_soft_distance` (nif_material.wesl) is this rule, computed in the
+/// same order (the axes, the volume, the uniform test, the model scale's floor, the clamp,
+/// then the choice), so the two agree at every scale, 0 included.
+pub fn placed_soft_distance(soft: Vec4, m: Mat3) -> f32 {
+    let axes = Vec3::new(m.x_axis.length(), m.y_axis.length(), m.z_axis.length());
+    let scale = axes.x.max(axes.y.max(axes.z));
+    let volume = m.determinant().abs();
+    let uniform = axes.x.min(axes.y.min(axes.z)) >= scale * (1.0 - SOFT_SCALE_UNIFORM) && volume >= scale * scale * scale * (1.0 - 3.0 * SOFT_SCALE_UNIFORM);
+    let ratio = scale / soft.z.max(1e-6);
+    let placed = (soft.y * ratio * SOFT_SIZE_SHARE).clamp(1.0, SOFT_DISTANCE);
+    if soft.x > 0.0 && soft.y > 0.0 && soft.z > 0.0 && uniform && (ratio - 1.0).abs() > SOFT_SCALE_SAME {
+        placed
+    } else {
+        soft.x
+    }
+}
+
+/// The largest scale of a transform's axes: the shader's measure of a drawn shape's scale
+/// (`placed_soft_distance` in nif_material.wesl), and so the model's own scale of a shape
+/// that [`NifSurface::soft`]'s z stores.
+pub fn largest_axis_scale(t: &bevy::math::Affine3A) -> f32 {
+    t.matrix3.x_axis.length().max(t.matrix3.y_axis.length()).max(t.matrix3.z_axis.length())
+}
+
 /// Whether a shape of this alpha mode fades out where it meets the surface behind it
 /// (module notes, "Soft intersections"): unlit, added or blended (not multiplied: those
 /// darken what they lie on), and not refracting. Shapes with the decal flags are
 /// included: a decal laid on a surface lies along it and is not faded, while Dead Money's
 /// lantern glow (three crossed discs through the glass, decal flags set) must fade where
 /// it comes out of a pane, or the pane shows a hard seam (nif.md §6 "Soft intersections
-/// of small shapes"). Not burning shapes either (emissive colour × multiplier over 1 in
-/// its brightest channel: neon tubes and glowing signs mounted on a building): Gomorrah's
-/// porch tube (`OverHangGlow`, × 15) is tilted 45° a few units off the fascia and faded
-/// almost to nothing, where the original burns it bright with a halo (owner's frames
-/// 2026-10-25, nif.md §6 "Soft intersections").
+/// of small shapes"). Not burning shapes either (`nif_spawn::burns`: emissive colour ×
+/// multiplier over 1 in its brightest channel: neon tubes and glowing signs mounted on a
+/// building): Gomorrah's porch tube (`OverHangGlow`, × 15) is tilted 45° a few units off
+/// the fascia and faded almost to nothing, where the original burns it bright with a halo
+/// (owner's frames 2026-10-25, nif.md §6 "Soft intersections"). A billboard glow card (a
+/// card under a billboard node, over white and up to twice white,
+/// `nif_spawn::billboard_glow_card`) is not burning and fades (#8385).
 pub fn soft_intersections(alpha_mode: AlphaMode, unlit: bool, refracts: bool, burning: bool) -> bool {
     unlit && !refracts && !burning && matches!(alpha_mode, AlphaMode::Add | AlphaMode::Blend | AlphaMode::Premultiplied)
 }
@@ -1417,6 +1536,7 @@ impl MaterialExtension for NifSurface {
         // draws out of the depth prepass.
         apply_ambient_occlusion_policy(descriptor, &key.bind_group_data, key.mesh_key);
         rtgi_volume_opt_in(descriptor, &key.bind_group_data, key.mesh_key);
+        surface_weather_opt_in(descriptor);
         rt_effects_opt_in(descriptor, &key.bind_group_data, key.mesh_key);
         if key.bind_group_data.refract {
             refraction_pipeline(descriptor);
@@ -1438,8 +1558,8 @@ impl MaterialExtension for NifSurface {
         // tests an alpha-tested height-mapped shape's cut at the unshifted coordinates, as the
         // depth-only passes do, which need no def for it.
         // Reflections (crate::reflection_cube; the run's Reflections on authored materials,
-        // fixed at the start): the opt-in to the view's environment map light, main pass only (nvforever
-        // lights/reflection_gate.rs compiles bevy_pbr's environment blocks under it), and the
+        // fixed at the start): the opt-in to the view's environment map light, main pass only (bevy_pbr's
+        // pbr_functions.wesl compiles its environment blocks under it with NVF_LIGHTS_DISPLAY), and the
         // view-dependent metallic in nif_material.wesl.
         let reflect = crate::reflection_cube::enabled();
         let metallic_def: &[&str] = if crate::authored::metallic_debug() && !reflect { &["NVF_PBR_METALLIC"] } else { &[] };
@@ -2184,9 +2304,9 @@ mod tests {
     fn ordinary_surface_gpu_interface_matches_main() {
         use bevy::render::render_resource::BindlessResourceType as R;
         let slab_limit = NifMaterial::bindless_slot_count().unwrap().resolve();
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(apple_metal)]
         assert_eq!(slab_limit, StandardMaterial::bindless_slot_count().unwrap().resolve());
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(not(apple_metal))]
         assert_eq!(slab_limit, 512);
         assert_eq!(NifSurfaceUniform::min_size().get(), 176);
         assert_eq!(NifSurfaceUniform::from(&NifSurface::default()).size().get(), 176);
@@ -2286,6 +2406,23 @@ mod tests {
 
     /// #3009: the bounce light's def goes to the fragment of a main-pass pipeline that reads the
     /// volume, once, and to nothing else; the blend's opt-out leaves the descriptor as it was.
+    #[test]
+    fn wet_ground_tracks_the_final_bounce_path() {
+        let mut d = main_pipeline(1, None);
+        d.fragment.as_mut().unwrap().shader_defs.push(RTGI_VOLUME_DEF.into());
+        surface_weather_opt_in(&mut d);
+        assert_eq!(d.fragment.as_ref().unwrap().shader_defs, vec![ShaderDefVal::from(RTGI_VOLUME_DEF)]);
+        rtgi_volume_opt_out(&mut d);
+        surface_weather_opt_in(&mut d);
+        surface_weather_opt_in(&mut d);
+        assert_eq!(d.fragment.unwrap().shader_defs, vec![ShaderDefVal::from(SURFACE_WEATHER_DEF)]);
+        let mut prepass = prepass_pipeline(1);
+        prepass.fragment = main_pipeline(1, None).fragment;
+        let before = prepass.clone();
+        surface_weather_opt_in(&mut prepass);
+        assert_eq!(prepass, before);
+    }
+
     #[test]
     fn the_rtgi_def_is_the_main_pass_fragments_alone() {
         let key = NifSurfaceKey::with_hdr(&NifSurface::default(), false);
@@ -2934,6 +3071,129 @@ mod tests {
     }
 
     #[test]
+    fn a_card_placed_at_a_fifth_fades_over_a_fifth() {
+        // A glow card 64 units across in its model, the model's own scale of it 1.
+        let soft = Vec4::new(soft_distance(64.0), 64.0, 1.0, 0.0);
+        assert_eq!(soft.x, 16.0);
+        // Placed at scale 1: the stored distance, exactly.
+        assert_eq!(placed_soft_distance(soft, Mat3::from_diagonal(Vec3::splat(1.0))), soft.x);
+        // Rounding on the way to the shader changes nothing.
+        assert_eq!(placed_soft_distance(soft, Mat3::from_diagonal(Vec3::splat(1.0 + SOFT_SCALE_SAME / 2.0))), soft.x);
+        // Placed at 0.2 the card is 12.8 units across and fades over a quarter of that.
+        assert!((placed_soft_distance(soft, Mat3::from_diagonal(Vec3::splat(0.2))) - 3.2).abs() < 1e-4);
+        // Placed at 2 it is 128 across.
+        assert!((placed_soft_distance(soft, Mat3::from_diagonal(Vec3::splat(2.0))) - 32.0).abs() < 1e-4);
+        // The same card scaled by its model (0.5) and placed at scale 1 keeps the stored
+        // distance; placed at 0.2 it is drawn at a fifth of its model's size.
+        let in_model = Vec4::new(soft_distance(64.0), 64.0, 0.5, 0.0);
+        assert_eq!(placed_soft_distance(in_model, Mat3::from_diagonal(Vec3::splat(0.5))), in_model.x);
+        assert!((placed_soft_distance(in_model, Mat3::from_diagonal(Vec3::splat(0.1))) - 3.2).abs() < 1e-4);
+        // The limits hold as drawn: a large sheet placed small is not held at the most,
+        // a tiny one placed large is not held at the least.
+        let sheet = Vec4::new(soft_distance(1_000.0), 1_000.0, 1.0, 0.0);
+        assert_eq!(sheet.x, SOFT_DISTANCE);
+        assert!((placed_soft_distance(sheet, Mat3::from_diagonal(Vec3::splat(0.5))) - 125.0).abs() < 1e-3);
+        assert_eq!(placed_soft_distance(sheet, Mat3::from_diagonal(Vec3::splat(2.0))), SOFT_DISTANCE);
+        let speck = Vec4::new(soft_distance(2.0), 2.0, 1.0, 0.0);
+        assert_eq!(placed_soft_distance(speck, Mat3::from_diagonal(Vec3::splat(0.5))), 1.0);
+        assert!((placed_soft_distance(speck, Mat3::from_diagonal(Vec3::splat(10.0))) - 5.0).abs() < 1e-4);
+        // Drawn at scale 0 (a node animated to nothing): the shader's clamp gives the
+        // least distance, 1 unit, and so does the mirror (not the most, as a side of 0
+        // would give through `soft_distance`).
+        assert_eq!(placed_soft_distance(soft, Mat3::from_diagonal(Vec3::splat(0.0))), 1.0);
+        assert_eq!(placed_soft_distance(sheet, Mat3::from_diagonal(Vec3::splat(0.0))), 1.0);
+    }
+
+    #[test]
+    fn a_stretched_card_keeps_its_model_size_distance() {
+        let soft = Vec4::new(soft_distance(64.0), 64.0, 1.0, 0.0);
+        // Stretched along one axis (a beam drawn to its length): the stored distance.
+        assert_eq!(placed_soft_distance(soft, Mat3::from_diagonal(Vec3::new(0.5, 40.0, 0.5))), soft.x);
+        assert_eq!(placed_soft_distance(soft, Mat3::from_diagonal(Vec3::new(0.2, 0.2, 0.3))), soft.x);
+        // Axes within SOFT_SCALE_UNIFORM of each other (rounding of a uniform scale) still
+        // count as uniform.
+        let nearly = Vec3::new(0.2, 0.2 * (1.0 - SOFT_SCALE_UNIFORM / 2.0), 0.2);
+        assert!((placed_soft_distance(soft, Mat3::from_diagonal(nearly)) - 3.2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_sheared_card_keeps_its_model_size_distance() {
+        let soft = Vec4::new(soft_distance(64.0), 64.0, 1.0, 0.0);
+        // A card turned so that each of its axes leans equally on y, under a node stretched
+        // (1, 10, 1): the stretch times the turn, whose three columns are all sqrt(34) long.
+        let turn = Mat3::from_cols(
+            Vec3::new(1.0, -1.0, 0.0) / 2.0f32.sqrt(),
+            Vec3::new(1.0, 1.0, 1.0) / 3.0f32.sqrt(),
+            Vec3::new(1.0, 1.0, -2.0) / 6.0f32.sqrt(),
+        )
+        .transpose();
+        let sheared = Mat3::from_diagonal(Vec3::new(1.0, 10.0, 1.0)) * turn;
+        let axes = [sheared.x_axis.length(), sheared.y_axis.length(), sheared.z_axis.length()];
+        for a in axes {
+            assert!((a - 34.0f32.sqrt()).abs() < 1e-4, "{axes:?}");
+        }
+        // The axis test alone takes it for uniform; the volume (10, not 34^1.5) does not.
+        assert!((sheared.determinant().abs() - 10.0).abs() < 1e-3);
+        assert_eq!(placed_soft_distance(soft, sheared), soft.x);
+        // A mirrored uniform scale counts as uniform: placed at a fifth, a fifth.
+        let mirrored = Mat3::from_diagonal(Vec3::new(-0.2, 0.2, 0.2));
+        assert!(mirrored.determinant() < 0.0);
+        assert!((placed_soft_distance(soft, mirrored) - 3.2).abs() < 1e-4);
+        // And a turned uniform scale.
+        let turned = Mat3::from_quat(Quat::from_rotation_z(1.0)) * 0.2;
+        assert!((placed_soft_distance(soft, turned) - 3.2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_soft_shape_without_its_size_or_model_scale_keeps_its_distance() {
+        // Every soft shape but a billboard glow card, particles and shapes built outside a
+        // model (actor parts, the viewer) store no side, or no model scale.
+        assert_eq!(placed_soft_distance(Vec4::new(30.0, 0.0, 0.0, 0.0), Mat3::from_diagonal(Vec3::splat(0.2))), 30.0);
+        assert_eq!(placed_soft_distance(Vec4::new(16.0, 64.0, 0.0, 0.0), Mat3::from_diagonal(Vec3::splat(0.2))), 16.0);
+        // A shape that faded before #8385, with its model scale stored but no side.
+        for scale in [0.2, 0.4, 3.0] {
+            assert_eq!(placed_soft_distance(Vec4::new(16.0, 0.0, 1.0, 0.0), Mat3::from_diagonal(Vec3::splat(scale))), 16.0);
+        }
+        // Not soft: stays 0.
+        assert_eq!(placed_soft_distance(Vec4::ZERO, Mat3::from_diagonal(Vec3::splat(0.2))), 0.0);
+    }
+
+    #[test]
+    fn largest_axis_scale_reads_a_placed_scale() {
+        use bevy::math::Affine3A;
+        let t = Affine3A::from_scale_rotation_translation(Vec3::splat(0.2), Quat::from_rotation_z(1.0), Vec3::new(10.0, 64.0, 0.0));
+        assert!((largest_axis_scale(&t) - 0.2).abs() < 1e-6);
+        assert_eq!(largest_axis_scale(&Affine3A::IDENTITY), 1.0);
+    }
+
+    #[test]
+    fn the_shader_places_the_soft_distance_by_the_same_numbers() {
+        let wesl = include_str!("nif_material.wesl");
+        for line in [
+            format!("const SOFT_DISTANCE: f32 = {SOFT_DISTANCE:?};"),
+            format!("const SOFT_SIZE_SHARE: f32 = {SOFT_SIZE_SHARE:?};"),
+            format!("const SOFT_SCALE_SAME: f32 = {SOFT_SCALE_SAME:?};"),
+            format!("const SOFT_SCALE_UNIFORM: f32 = {SOFT_SCALE_UNIFORM:?};"),
+        ] {
+            assert!(wesl.contains(&line), "nif_material.wesl lacks `{line}`");
+        }
+        // The formula, line by line (trimmed, so CRLF and LF checkouts read alike).
+        let lines: Vec<&str> = wesl.lines().map(str::trim).collect();
+        for line in [
+            "let axes = vec3(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz));",
+            "let scale = max(axes.x, max(axes.y, axes.z));",
+            "let volume = abs(determinant(mat3x3(m[0].xyz, m[1].xyz, m[2].xyz)));",
+            "let uniform = min(axes.x, min(axes.y, axes.z)) >= scale * (1.0 - SOFT_SCALE_UNIFORM) && volume >= scale * scale * scale * (1.0 - 3.0 * SOFT_SCALE_UNIFORM);",
+            "let ratio = scale / max(soft.z, 1e-6);",
+            "let placed = clamp(soft.y * ratio * SOFT_SIZE_SHARE, 1.0, SOFT_DISTANCE);",
+            "return select(soft.x, placed, soft.x > 0.0 && soft.y > 0.0 && soft.z > 0.0 && uniform && abs(ratio - 1.0) > SOFT_SCALE_SAME);",
+            "@if(!PREPASS_PIPELINE && NVF_SOFT_FADE) let distance = placed_soft_distance(soft, ii);",
+        ] {
+            assert!(lines.contains(&line), "nif_material.wesl lacks the line `{line}`");
+        }
+    }
+
+    #[test]
     fn soft_intersections_for_unlit_added_and_blended_shapes_only() {
         // Beams and glows (added), smoke and particles (blended), premultiplied.
         for mode in [AlphaMode::Add, AlphaMode::Blend, AlphaMode::Premultiplied] {
@@ -3282,5 +3542,205 @@ mod tests {
             apply_ambient_occlusion_policy(&mut d, &key, ao_key);
             assert!(!has_ao(&d), "{key:?} must stay without AO");
         }
+    }
+
+    /// An `@if` condition of nif_material.wesl (`!`, `&&`, `||`, brackets, def names) under
+    /// the defs in `on`.
+    fn gate_holds(gate: &str, on: &[&str]) -> bool {
+        fn or(t: &mut std::iter::Peekable<std::vec::IntoIter<String>>, on: &[&str]) -> bool {
+            let mut v = and(t, on);
+            while t.peek().is_some_and(|x| x == "||") {
+                t.next();
+                v |= and(t, on);
+            }
+            v
+        }
+        fn and(t: &mut std::iter::Peekable<std::vec::IntoIter<String>>, on: &[&str]) -> bool {
+            let mut v = not(t, on);
+            while t.peek().is_some_and(|x| x == "&&") {
+                t.next();
+                v &= not(t, on);
+            }
+            v
+        }
+        fn not(t: &mut std::iter::Peekable<std::vec::IntoIter<String>>, on: &[&str]) -> bool {
+            match t.next().expect("a term").as_str() {
+                "!" => !not(t, on),
+                "(" => {
+                    let v = or(t, on);
+                    assert_eq!(t.next().as_deref(), Some(")"));
+                    v
+                }
+                name => on.contains(&name),
+            }
+        }
+        let spaced = gate.replace('(', " ( ").replace(')', " ) ").replace('!', " ! ");
+        let mut tokens = spaced.split_whitespace().map(str::to_owned).collect::<Vec<_>>().into_iter().peekable();
+        let v = or(&mut tokens, on);
+        assert!(tokens.next().is_none(), "{gate}: read to its end");
+        v
+    }
+
+    /// #8261's siblings: the screen derivatives of the fragment's position that nif_material.wesl
+    /// takes are taken of the camera-relative rebuild (bevy_pbr pbr_fragment.wesl
+    /// `parallax_camera_relative_position`), not of the absolute f32 `in.world_position`, whose
+    /// steps (0.0078 units at x ~ 70,000) are a large share of a close-up pixel's footprint:
+    /// the hair strand direction, the iris shift, the mesh-to-terrain blend's steepness fade and
+    /// gradients, the skin, leather and weave micro normal, the skin curvature's fallback, the
+    /// anti-tiled landscape's coordinate change and the soft fade's two facings. The rebuild is
+    /// taken once at nif_fragment's top, before any discard (the soft fade's two in soft_fade,
+    /// where its derivatives are), and only in the variants that take one of these derivatives
+    /// and have no ray-traced lighting compiled in (#8437: `NVF_RT_SHADOWS`, `NVF_RTGI_VOLUME`;
+    /// a Radeon 780M lost the device with the rebuild beside the ray queries). There `camera_p`
+    /// is the absolute position and the soft fade keeps its absolute facings, as on main; the
+    /// bounce volume's face (only in such shaders) is of the absolute position. Every gate is
+    /// tried over every def combination, so every variant without a site composes the text it did.
+    ///
+    /// What it can catch: a `dpdx`/`dpdy`/`fwidth` of `in.world_position` or `world_pos` written
+    /// in nif_material.wesl outside a ray-traced shader, a fed site put back, a use of `camera_p`
+    /// beyond the sites, a gate out of step, the rebuild let into a ray-traced shader. What it
+    /// cannot: a derivative taken inside another module's function of a value made from the
+    /// absolute position (a coordinate, say) that the NIF path calls. The two such callees are
+    /// checked by name here (`nvf_rtgi_face`, ray-traced shaders only, is given the absolute
+    /// position; the landscape footprint, `terrain_footprint_from_derivatives`, takes none); a new
+    /// one is not.
+    #[test]
+    fn position_derivatives_are_camera_relative() {
+        let shader = include_str!("nif_material.wesl").replace("\r\n", "\n");
+        // A gated line's condition (inside its `@if(...)`, to the matching bracket) and the rest.
+        let split_gate = |line: &str| -> Option<(String, String)> {
+            let inner = line.trim().strip_prefix("@if(")?;
+            let mut depth = 1;
+            let end = inner
+                .char_indices()
+                .find(|&(_, c)| {
+                    depth += match c { '(' => 1, ')' => -1, _ => 0 };
+                    depth == 0
+                })?
+                .0;
+            Some((inner[..end].to_owned(), inner[end + 1..].to_owned()))
+        };
+        // The condition of the `@if(...)` the statement's line starts with.
+        let gate_of = |statement: &str| -> String {
+            let line = shader.lines().map(str::trim).find(|l| l.contains(statement)).unwrap_or_else(|| panic!("{statement}"));
+            let (gate, rest) = split_gate(line).unwrap_or_else(|| panic!("{statement}: no gate"));
+            assert!(rest.contains(statement), "{statement}: on the gate's line");
+            gate
+        };
+        let defs = ["PREPASS_PIPELINE", "TERRAIN_ANTI_TILING", "MESH_TERRAIN_BLEND", "NVF_RTGI_VOLUME", "NVF_RT_SHADOWS", "NVF_SKIN_SSS", "NVF_EYE", "NVF_HAIR", "NVF_OUTFIT", "VERTEX_UVS_A", "VERTEX_UVS_B", "NVF_SOFT_FADE", "DEPTH_PREPASS"];
+        let combinations = || {
+            (0u32..1 << defs.len()).map(|bits| defs.iter().enumerate().filter(|&(i, _)| bits & (1u32 << i) != 0).map(|(_, d)| *d).collect::<Vec<&str>>())
+        };
+        let ray_traced = |on: &[&str]| on.contains(&"NVF_RT_SHADOWS") || on.contains(&"NVF_RTGI_VOLUME");
+        // An absolute position's derivative only in a shader with the ray-traced lighting (#8437):
+        // its gate holds in no combination without either def.
+        let mut absolute_lines = 0;
+        for line in shader.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            if ["dpdx(in.world_position", "dpdy(in.world_position", "fwidth(in.world_position", "dpdx(world_pos", "dpdy(world_pos", "fwidth(world_pos", "position_ndc_to_world("].iter().any(|a| line.contains(a)) {
+                let (gate, _) = split_gate(line).unwrap_or_else(|| panic!("#8261: ungated: {line}"));
+                assert!(combinations().all(|on| ray_traced(&on) || !gate_holds(&gate, &on)), "#8261: outside a ray-traced shader: {line}");
+                absolute_lines += 1;
+            }
+        }
+        assert_eq!(absolute_lines, 2, "the soft fade's two absolute facings, in ray-traced shaders only");
+        let rebuild = "let camera_p = parallax_camera_relative_position(in.position);";
+        let absolute = "let camera_p = in.world_position.xyz;";
+        assert_eq!(shader.matches(rebuild).count(), 1);
+        assert_eq!(shader.matches(absolute).count(), 1);
+        let face = "nvf_rtgi_face(in.world_position.xyz);";
+        assert_eq!(shader.matches(face).count(), 1);
+        assert_eq!(gate_of(face), "NVF_RTGI_VOLUME && !PREPASS_PIPELINE");
+        let sites = [
+            "let terrain_wdx = dpdx(camera_p);",
+            "let terrain_wdy = dpdy(camera_p);",
+            "let skin_curv_raw = length(fwidth(skin_n_unit)) / max(length(fwidth(camera_p)), 1e-4);",
+            "let eye_shift = eye_iris_shift(in.uv, dpdx(camera_p), dpdy(camera_p), dpdx(in.uv), dpdy(in.uv), select(-eye_n, eye_n, is_front), eye_v);",
+            "let hair_dp_dx = dpdx(camera_p);",
+            "let hair_dp_dy = dpdy(camera_p);",
+            "let detail_dp_dx = dpdx(camera_p);",
+            "let detail_dp_dy = dpdy(camera_p);",
+            "let terrain_fp = terrain_footprint_from_derivatives(in.world_position, dpdx(camera_p), dpdy(camera_p), nif_surface(in.instance_index).terrain.x, standard_material(in.instance_index).uv_transform);",
+        ];
+        // Taken where the other derivatives are: nif_fragment's top level, before the
+        // visibility dither, every discard and every block; each site after it.
+        let fragment = shader.find("\nfn nif_fragment(").expect("nif_fragment");
+        let opening = ") -> FragmentOutput {";
+        let body = &shader[fragment + shader[fragment..].find(opening).unwrap() + opening.len()..];
+        let at = |needle: &str| body.find(needle).unwrap_or_else(|| panic!("nif_fragment: {needle}"));
+        for taken in [at(rebuild), at(absolute)] {
+            for later in ["visibility_range_dither(in.position", "discard;", "{"] {
+                assert!(taken < at(later), "camera_p before {later}");
+            }
+            for site in sites {
+                assert!(taken < at(site) && at(site) < at("discard;"), "{site}: after camera_p, before any discard");
+            }
+        }
+        for site in sites {
+            assert_eq!(shader.matches(site).count(), 1, "{site}");
+        }
+        let code_uses: usize = shader.lines().filter(|l| !l.trim_start().starts_with("//")).map(|l| l.matches("camera_p").count()).sum();
+        assert_eq!(code_uses, 2 + 9 + 2, "camera_p: its two statements and the sites' uses (the iris shift's and the footprint's two each), no other");
+        // The soft fade's facings: the surface behind at the prepass depth, the shape's own at
+        // its frag coord, both camera-relative outside a ray-traced shader; inside one, the
+        // absolute facings as on main.
+        let soft = &shader[shader.find("fn soft_fade(").expect("soft_fade")..];
+        let soft = &soft[..soft.find("\n}\n").expect("its end")];
+        let soft_on = "!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS";
+        for (statement, gate) in [
+            ("let scene = parallax_camera_relative_position(vec4(frag_coord.xy, max(depth, 1e-7), 1.0));", format!("{soft_on} && !NVF_RT_SHADOWS && !NVF_RTGI_VOLUME")),
+            ("let own = parallax_camera_relative_position(frag_coord);", format!("{soft_on} && !NVF_RT_SHADOWS && !NVF_RTGI_VOLUME")),
+            ("let own_n = cross(dpdx(own), dpdy(own));", format!("{soft_on} && !NVF_RT_SHADOWS && !NVF_RTGI_VOLUME")),
+            ("let scene = position_ndc_to_world(frag_coord_to_ndc(vec4(frag_coord.xy, max(depth, 1e-7), 1.0)));", format!("{soft_on} && (NVF_RT_SHADOWS || NVF_RTGI_VOLUME)")),
+            ("let own_n = cross(dpdx(world_pos), dpdy(world_pos));", format!("{soft_on} && (NVF_RT_SHADOWS || NVF_RTGI_VOLUME)")),
+            ("let scene_n = cross(dpdx(scene), dpdy(scene));", soft_on.to_owned()),
+        ] {
+            assert!(soft.contains(statement), "{statement}");
+            assert_eq!(gate_of(statement), gate, "{statement}");
+        }
+        // The gates: the rebuild exists exactly where a site uses it outside a ray-traced shader,
+        // the absolute `camera_p` exactly where one does inside one, and the import exactly where
+        // the rebuild or the soft fade's camera-relative facings do.
+        let import = gate_of("import bevy_pbr::render::pbr_fragment::parallax_camera_relative_position;");
+        let own_gate = gate_of(rebuild);
+        let absolute_gate = gate_of(absolute);
+        let site_gates: Vec<String> = sites.iter().map(|&s| gate_of(s)).collect();
+        let soft_gate = gate_of("let own = parallax_camera_relative_position(frag_coord);");
+        for on in combinations() {
+            let rt = ray_traced(&on);
+            let used = site_gates.iter().any(|g| gate_holds(g, &on));
+            assert_eq!(gate_holds(&own_gate, &on), used && !rt, "{on:?}: the rebuild where a site uses it, outside a ray-traced shader");
+            assert_eq!(gate_holds(&absolute_gate, &on), used && rt, "{on:?}: the absolute camera_p where a site uses it, inside one (#8437)");
+            assert_eq!(gate_holds(&import, &on), (used && !rt) || gate_holds(&soft_gate, &on), "{on:?}: the import");
+            assert!(!(rt && gate_holds(&import, &on)), "{on:?}: #8437: no rebuild in a ray-traced shader");
+        }
+        // None of the defs: no rebuild, no import (the default variants' text is unchanged;
+        // nvf-shader-tests camera_relative_derivatives.rs composes it).
+        assert!(!gate_holds(&import, &["VERTEX_UVS_A", "VERTEX_UVS_B", "DEPTH_PREPASS"]));
+        // The anti-tiled landscape: no coordinate made of the absolute position is
+        // differentiated on the NIF path. Its footprint's change is the linear part of the
+        // coordinate's affine map (no offset in `terrain_world_uv`; the transform at w = 0) applied
+        // to `camera_p`'s derivatives, and the function takes no derivative of its own;
+        // terrain.wesl keeps `terrain_footprint`.
+        assert!(shader.contains("@if(TERRAIN_ANTI_TILING) import nvf_assets::terrain_pbr::{terrain_footprint_from_derivatives, terrain_pbr_standard};"));
+        assert!(!shader.contains("terrain_footprint("), "the NIF path does not call the footprint that differentiates its coordinate");
+        let terrain_pbr = include_str!("terrain_pbr.wesl").replace("\r\n", "\n");
+        let from = terrain_pbr.split("fn terrain_footprint_from_derivatives(").nth(1).expect("the footprint from derivatives").split("\n}\n").next().unwrap();
+        for derivative in ["dpdx", "dpdy", "fwidth"] {
+            assert!(!from.contains(derivative), "{derivative}");
+        }
+        for line in [
+            "let uv = (uv_transform * vec3(terrain_world_uv(world.xyz, repeat), 1.0)).xy;",
+            "let mip_scale = exp2(view.mip_bias);",
+            "let duv_dx = (uv_transform * vec3(terrain_world_uv(dp_dx, repeat), 0.0)).xy;",
+            "let duv_dy = (uv_transform * vec3(terrain_world_uv(dp_dy, repeat), 0.0)).xy;",
+            "return TerrainFootprint(uv, duv_dx * mip_scale, duv_dy * mip_scale);",
+        ] {
+            assert!(from.contains(line), "{line}");
+        }
+        let plain = terrain_pbr.split("fn terrain_footprint(").nth(1).expect("terrain.wesl's footprint").split("\n}\n").next().unwrap();
+        assert!(plain.contains("let uv = (uv_transform * vec3(terrain_world_uv(world.xyz, repeat), 1.0)).xy;") && plain.contains("let mip_scale = exp2(view.mip_bias);"), "the same coordinate and bias as the plain footprint");
+        let sampling = include_str!("terrain_sampling.wesl").replace("\r\n", "\n");
+        assert!(sampling.contains("fn terrain_world_uv(world: vec3<f32>, repeat: f32) -> vec2<f32> {\n    return vec2<f32>(world.x, -world.z) / repeat;\n}"), "linear in the position: no offset");
+        assert!(gate_holds("!A && (B || (C && !D))", &["B"]) && !gate_holds("!A && (B || (C && !D))", &["A", "B"]) && !gate_holds("(C && !D)", &["C", "D"]));
     }
 }

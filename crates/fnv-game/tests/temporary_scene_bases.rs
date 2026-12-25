@@ -42,7 +42,7 @@ fn fixture() -> Fixture {
     Fixture { data, forms, refs }
 }
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
+    fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
 }
 fn place(g: &mut Game, temporary: bool) -> FormId {
     let prepare = if temporary { "let ownBase := TempCloneForm OwnedSceneBase 1\nSetModelPath \"owned\\replacement.nif\" ownBase\n" } else { "let ownBase := OwnedSceneBase\n" };
@@ -151,16 +151,37 @@ fn unsupported_scene_clone_shape_does_not_silently_place_an_original() {
 }
 
 #[test]
-fn scene_clone_uses_its_preplacement_override_and_refuses_late_replacement() {
+fn scene_clone_uses_its_preplacement_override_and_takes_a_late_replacement() {
     let f = fixture();
     let mut g = game(&f);
     let placed = place(&mut g, true);
     let base = g.world.peek(placed).unwrap().base;
-    let read = fnv_game::nvse::call(&mut g, &Default::default(), "getmodelpath", Some(placed), &[]).unwrap().unwrap();
+    let read = fnv_extender::nvse::call(&mut g, &Default::default(), "getmodelpath", Some(placed), &[]).unwrap().unwrap();
     assert_eq!(read, XVal::Str("owned\\replacement.nif".into()));
-    let changed = fnv_game::nvse::call(&mut g, &Default::default(), "setmodelpath", None, &[XVal::Str("owned\\late.nif".into()), XVal::Ref(base.0)]).unwrap();
-    assert!(changed.is_err(), "the preview must not claim a reload it cannot apply");
-    assert_eq!(fnv_game::nvse::call(&mut g, &Default::default(), "getmodelpath", Some(placed), &[]).unwrap().unwrap(), read);
+    let changed = fnv_extender::nvse::call(&mut g, &Default::default(), "setmodelpath", None, &[XVal::Str("owned\\late.nif".into()), XVal::Ref(base.0)]).unwrap();
+    assert_eq!(changed, Ok(XVal::Num(1.0)), "a placed clone takes a new model (#9132)");
+    assert_eq!(fnv_extender::nvse::call(&mut g, &Default::default(), "getmodelpath", Some(placed), &[]).unwrap().unwrap(), XVal::Str("owned\\late.nif".into()));
+    // The reference already placed keeps the model it was drawn with [hypothesis].
+    assert_eq!(g.world.temporary_scene_placement(placed).unwrap().model_override.as_deref(), Some("owned\\replacement.nif"));
+}
+
+/// B42 Loot's pattern (#9132): one clone, placed again after each SetModelPathEx. The
+/// later reference draws the new model; the earlier one keeps its own [hypothesis].
+#[test]
+fn a_placed_clone_placed_again_after_set_model_path_draws_the_new_model() {
+    let f = fixture();
+    let mut g = game(&f);
+    let source = "ref ownBase\nref ownFirst\nref ownSecond\nBegin Function {}\nlet ownBase := TempCloneForm OwnedProjectileBase 1\nSetModelPathEx \"owned\\book.nif\" ownBase\nlet ownFirst := player.PlaceAtMe ownBase\nSetModelPathEx \"owned\\grenade.nif\" ownBase\nlet ownSecond := player.PlaceAtMe ownBase\nSetFunctionValue ownSecond\nEnd";
+    let XVal::Ref(second) = g.run_query(source, Default::default()).unwrap() else { panic!("expected reference") };
+    assert_ne!(second, 0, "the second placement is made: {:?}", g.events.iter().filter(|e| matches!(e.kind, fnv_game::trace::EventKind::CallFailed { .. })).collect::<Vec<_>>());
+    let second = FormId(second);
+    let base = g.world.peek(second).unwrap().base;
+    let first = g.world.created().find(|(id, s)| *id != second && s.base == base).map(|(id, _)| id).expect("the first placement");
+    assert_eq!(g.world.temporary_scene_placement(first).unwrap().model_override.as_deref(), Some("owned\\book.nif"));
+    assert_eq!(g.world.temporary_scene_placement(second).unwrap().model_override.as_deref(), Some("owned\\grenade.nif"));
+    assert_eq!(g.world.temporary_scene_placement(second).unwrap().original, FormId(0xD20));
+    assert_eq!(g.world.temporary_scene_base(base).unwrap().model_override.as_deref(), Some("owned\\grenade.nif"), "the next placement draws the latest model");
+    assert!(!g.events.iter().any(|e| matches!(e.kind, fnv_game::trace::EventKind::CallFailed { .. })));
 }
 
 #[test]
@@ -207,13 +228,13 @@ fn an_inherited_original_model_override_is_frozen_at_placement_including_empty()
         assert_ne!(id, 0);
         let placed = FormId(id);
         let base = g.world.peek(placed).unwrap().base;
-        let read = fnv_game::nvse::call(&mut g, &Default::default(), "getmodelpath", Some(placed), &[]).unwrap().unwrap();
+        let read = fnv_extender::nvse::call(&mut g, &Default::default(), "getmodelpath", Some(placed), &[]).unwrap().unwrap();
         assert_eq!(read, XVal::Str(path.into()));
         assert_eq!(g.world.temporary_scene_base(base).unwrap().model_override.as_deref(), Some(path), "the model shared by drawing and physics must match the effective getter");
-        let later = fnv_game::nvse::call(&mut g, &Default::default(), "setmodelpath", None, &[XVal::Str("owned\\late.nif".into()), XVal::Ref(0xD10)]).unwrap();
+        let later = fnv_extender::nvse::call(&mut g, &Default::default(), "setmodelpath", None, &[XVal::Str("owned\\late.nif".into()), XVal::Ref(0xD10)]).unwrap();
         assert!(later.is_err(), "original mutations cannot silently diverge from its placed aliases");
-        assert_eq!(fnv_game::nvse::call(&mut g, &Default::default(), "getmodelpath", Some(placed), &[]).unwrap().unwrap(), read);
-        assert!(fnv_game::nvse::call(&mut g, &Default::default(), "setmodelpath", None, &[XVal::Str("owned\\unrelated.nif".into()), XVal::Ref(0xD13)]).unwrap().is_ok());
+        assert_eq!(fnv_extender::nvse::call(&mut g, &Default::default(), "getmodelpath", Some(placed), &[]).unwrap().unwrap(), read);
+        assert!(fnv_extender::nvse::call(&mut g, &Default::default(), "setmodelpath", None, &[XVal::Str("owned\\unrelated.nif".into()), XVal::Ref(0xD13)]).unwrap().is_ok());
     }
 }
 
@@ -349,11 +370,11 @@ fn late_script_changes_to_a_placed_alias_or_original_are_refused() {
     let placed = place(&mut g, true);
     let base = g.world.peek(placed).unwrap().base;
     for target in [base, FormId(0xD10)] {
-        let result = fnv_game::nvse::call(&mut g, &Default::default(), "setscript", None, &[XVal::Ref(0xD12), XVal::Ref(target.0)]).unwrap();
+        let result = fnv_extender::nvse::call(&mut g, &Default::default(), "setscript", None, &[XVal::Ref(0xD12), XVal::Ref(target.0)]).unwrap();
         assert!(result.is_err(), "a late attachment must not silently change script behavior");
         assert_eq!(g.base_script(target), None);
     }
-    assert!(fnv_game::nvse::call(&mut g, &Default::default(), "setscript", None, &[XVal::Ref(0xD12), XVal::Ref(0xD13)]).unwrap().is_ok());
+    assert!(fnv_extender::nvse::call(&mut g, &Default::default(), "setscript", None, &[XVal::Ref(0xD12), XVal::Ref(0xD13)]).unwrap().is_ok());
     assert_eq!(g.base_script(FormId(0xD13)), Some(FormId(0xD12)));
 }
 
@@ -375,7 +396,7 @@ fn retire_scene(g: &mut Game, local: bool, model: &str) -> (FormId, FormId) {
 fn restore_scene<'a>(f: &'a Fixture, value: &serde_json::Value) -> Result<Game<'a>, String> {
     let snapshot: fnv_game::game::GameSnapshot = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
     let world = World::restore(&f.forms, &f.refs, &snapshot.sim)?;
-    Game::restore(&f.data, world, GameConfig { strict: true, ..Default::default() }, &snapshot)
+    fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..Default::default() }, &snapshot)
 }
 
 #[test]
@@ -504,9 +525,9 @@ fn retired_scene_sequence_reservation_and_exhaustion_do_not_reuse_old_ids() {
     assert_eq!(back.unclone(FormId(later_unused)), FormId(later_unused), "unused temporary clones must not be resurrected");
     let XVal::Ref(next) = retired_query(&mut back, "SetFunctionValue (TempCloneForm OwnedSceneBase 1)") else { panic!("next clone") };
     assert!(next > later_unused && later_unused > alias.0);
-    json["clone_sequence_floor"] = (fnv_game::game::COMPILED_BASE - fnv_game::nvse_data::CLONE_BASE - 1).into();
+    json["clone_sequence_floor"] = (fnv_game::game::COMPILED_BASE - fnv_extender::nvse_data::CLONE_BASE - 1).into();
     let mut exhausted = restore_scene(&f, &json).unwrap();
-    let result = fnv_game::nvse::call(&mut exhausted, &Default::default(), "tempcloneform", None, &[XVal::Ref(0xD10), XVal::Num(0.0)]).unwrap();
+    let result = fnv_extender::nvse::call(&mut exhausted, &Default::default(), "tempcloneform", None, &[XVal::Ref(0xD10), XVal::Num(0.0)]).unwrap();
     assert!(result.unwrap_err().contains("identity space exhausted"));
     assert_eq!(serde_json::to_value(exhausted.checked_snapshot().unwrap()).unwrap()["retired_scene_bases"], json["retired_scene_bases"]);
 }

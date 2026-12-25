@@ -2,6 +2,7 @@
 //! (15..=20), revision/instance-id isolation, and `SetNumericGameSetting` /
 //! `SetStringSetting` live GMST readback (docs/spec-notes/world.md §6).
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -117,7 +118,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game<'_>, body: &str) -> XVal {
@@ -216,7 +217,7 @@ fn imagespace_and_weather_fog_tokens_track_live_edits_and_isolate_instances() {
     // while preserving saved SetCellImageSpace.
     let snap = g.snapshot();
     let world2 = World::new(&f.forms, &f.refs, SimConfig::default());
-    let g2 = Game::restore(&f.data, world2, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
+    let g2 = fnv_extender::restore(&f.data, world2, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
     assert_ne!(g2.image_space_sync_token().0, id0, "new/restored Game must have distinct instance_id");
     assert_eq!(g2.image_space_sync_token().1, 0);
     assert!(g2.image_space_trait_overrides(FormId(IMGS_A)).is_empty());
@@ -437,7 +438,7 @@ fn weather_visual_and_worldspace_imagespace_tokens_track_live_edits_and_isolate_
 
     // Game::restore gets a distinct instance_id and clears session-only weather visual overrides.
     let snap = g.snapshot();
-    let g2 = Game::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
+    let g2 = fnv_extender::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
     assert_ne!(g2.weather_visual_sync_token().0, id0);
     assert_eq!(g2.weather_visual_sync_token().1, 0);
     assert!(g2.weather_color_overrides().is_empty());

@@ -1,0 +1,21 @@
+[[scenario]]
+name = "orbit-camera-steep-hill"
+source = "#6043 (engine/nvf-play/src/control.rs place_camera; docs/spec-notes/controls.md §3.1): on the 46 degree hillside where the original was measured, the camera circled straight uphill with a level view keeps about 100 of its 126 units, nearer when tilted low, and never comes to the player's head"
+note = "The hillside near Goodsprings of the captures p53h/p53j, facing uphill (332). The wheel's distance is set to 126, the original's with Toggle POV held. Circled to the uphill side at 6 s level, then tilted lower at 7, 8, 9 and 10 s (20, 44, 60, 80 degrees); let go and run uphill at 12 s; each `camera` line says how far the camera is from the point the original's turns around (117.7 above the feet) and how far from the slope, square to it. The original, one run each: about 100 level, 85 at the nearest tilted low, 9.5 to 12 off the slope while the hill holds it in (controls.md §3.1); ours on 2026-12-24: 109 level, 79 at the nearest, 5.7 to 8.0 off the slope. Shots: orbit_hill_level.png at 6.7 s, orbit_hill_low.png at 8.7 s"
+areas = ["controls"]
+paths = ["engine/nvf-play/src/control.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_LOOK = "4:332:0", NVF_PLAY_TEST_CONTROL = "5:view,5.2:zoom=126,6:orbit=180:0,6.8:camera,7:orbit=180:20,7.8:camera,8:orbit=180:44,8.8:camera,9:orbit=180:60,9.8:camera,10:orbit=180:80,10.8:camera,11:release,13:camera,14:camera", NVF_PLAY_TEST_MOVE = "12:1:0,14.5:0:0", NVF_PLAY_TEST_SHOTS = "6.7:orbit_hill_level.png,8.7:orbit_hill_low.png" }
+args = ["--world", "WastelandNV", "--pos", "-78361,1413,8613", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 17
+order = [[
+  { re = 'test aid: control Orbit\(3\.14\d*, 0\.0\)', label = "circled straight uphill, level" },
+  { re = 'test aid: camera (\d+) units from', range = [90, 110], label = "level, straight uphill: about 100 units, as the original" },
+]]
+expect = [
+  { re = 'test aid: camera (\d+) units from', count = 7, label = "every place is measured" },
+  { re = 'test aid: camera (\d+) units from', range = [60, 140], all = true, label = "never at the player's head" },
+]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(CONTROL|MOVE|LOOK): ', label = "every step is understood" },
+  { re = 'panicked', label = "nothing panics" },
+]

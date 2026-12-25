@@ -15,7 +15,7 @@
 //!     `PhysicalIblState::diffuse_toward`, the rebuild's own `convolve_diffuse` toward the direction,
 //!     before the f16 rounding and before the GPU cloud pass, which may rewrite the cube outdoors;
 //!     physical units (linear light, at the world camera's intensity: `light_unit()` times the visual
-//!     preset's scale as physical_ibl.rs `view_ibl_intensity` bounds it; the line also gives the
+//!     preset's scale as environment_light.rs `view_ibl_intensity` bounds it; the line also gives the
 //!     preset's raw scale, before that bound);
 //!   - the sky's specular cube, level 0 (the sharpest), through [`cosine_mean`]: what the same sky
 //!     gives as radiance, with the sun's aureole and disc and without the diffuse cube's 0.85;
@@ -56,7 +56,7 @@ pub(crate) fn install(app: &mut App, scene: bool) {
     if enabled() {
         app.insert_resource(EnvLightLog { scene, last: None })
             .add_systems(Startup, || info!("env light log: on ({SWITCH}=1): one line per change of the world camera's environment sources"))
-            .add_systems(PostUpdate, log.after(reflection_cube::attach_lights));
+            .add_systems(PostUpdate, log.after(crate::environment_light::EnvironmentLightSystems::Write));
     }
 }
 
@@ -155,7 +155,7 @@ struct Line {
     light_unit: f32,
     /// The visual preset's raw scale on the sky's light (`sky × ambient` outdoors, `ambient`
     /// indoors; physical_ibl.rs `preset_scale`, up to 4), before the view's own bound: what is
-    /// applied is `intensity` (a scale above 1 is held at 1, physical_ibl.rs
+    /// applied is `intensity` (a scale above 1 is held at 1, environment_light.rs
     /// `view_ibl_intensity`), so the line names it raw.
     preset_scale: Option<f32>,
     sky_diffuse: Source,

@@ -32,6 +32,9 @@ pub struct UiRequests {
     /// SetTagSkills: how many skills the next tag-skill menu has tagged in all, and
     /// whether the skills tagged before show (`crate::chargen::TagSheet::for_menu`).
     pub set_tags: Option<(usize, bool)>,
+    /// The unit whose SetGlobalTimeMultiplier set it last (for the log, so a slow-motion
+    /// that never ends names the script that asked, from forever-sunset 7b8d4d0a8).
+    pub time_multiplier_by: String,
     /// SetGlobalTimeMultiplier: the game's speed (`None`: never set, 1). The engine
     /// applies it to its clock while no menu holds the game.
     pub time_multiplier: Option<f64>,
@@ -63,10 +66,10 @@ pub struct UiRequests {
     /// after the frame's scripts (`nvf_play::script`).
     pub loading_menu: bool,
     /// TriggerHitShader calls not taken yet: each one's strength (`super::fo3`). Nothing
-    /// draws them yet.
+    /// draws them yet; the newest [`crate::bounded_queue::MAX_QUEUED`] are kept.
     pub hit_shaders: Vec<f32>,
     /// FadeSFX calls not taken yet: each one's seconds (`super::fo3`). Nothing plays by
-    /// them yet.
+    /// them yet; the newest [`crate::bounded_queue::MAX_QUEUED`] are kept.
     pub sfx_fades: Vec<f32>,
     /// DisableAllMines calls so far: the engine disables the mines of the player's cell
     /// on each new count (`nvf_play::mines`).

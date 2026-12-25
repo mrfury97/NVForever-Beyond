@@ -1,7 +1,7 @@
 //! The Pip-Boy raised and lowered for the scripts (issue #5713).
 //!
 //! JohnnyGuitar's TogglePipBoy opens the Pip-Boy's menu code at once, so `MenuMode` and
-//! `GetPipBoyMode` read it in the same frame (`fnv_game::nvse_jg7`), and asks the engine
+//! `GetPipBoyMode` read it in the same frame (`fnv_extender::nvse_jg7`), and asks the engine
 //! for the real Pip-Boy (`Game::pipboy_requests`). [`scripts_toggle`] raises it on the
 //! page asked for, as Tab does (`crate::menu::OpenInventory`), or lowers it.
 //!

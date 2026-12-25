@@ -22,7 +22,7 @@ fn inventory(app:&mut App) {
     use fnv_sim::{FormId,forms::{ActorBase,BaseData,BaseForm,Item,ItemKind}};
     let mut forms=fnv_sim::FormStore::default();
     for i in 0..24 {
-        let id=FormId(0xFA700+i);let item=Item {kind:ItemKind::Aid,value:Some(1),money:None,weight:Some(0.5),slots:None,projectile:None,health:None,
+        let id=FormId(0xFA700+i);let item=Item {kind:ItemKind::Aid,value:Some(1),money:None,auto_worth:None,weight:Some(0.5),slots:None,projectile:None,health:None,
             non_playable:false,cant_drop:false,armor_class:default(),power_armor:false,armor_dr:None,armor_dt:None,weapon_damage:None,weight_mods:[0.;3],drawable:false,
             not_for_npcs:false,thrown:false,quest_item:false,icon:None,placed_count:None,teaches:None,cant_be_taken:false,modulates_voice:false,weapon_traits:None};
         forms.sigs.insert(id,*b"ALCH");forms.bases.insert(id,BaseForm {id,sig:*b"ALCH",edid:None,name:Some(format!("Authored aid{i:02}")),script:None,prompt:None,voice_filter:false,data:BaseData::Item(item)});

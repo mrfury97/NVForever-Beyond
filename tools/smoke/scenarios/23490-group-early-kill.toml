@@ -1,0 +1,22 @@
+[[scenario]]
+name = "group-early-kill"
+source = "issue #9443 (docs/spec-notes/combat-groups.md §5): the first of three enemies to fight the sneaking player killed before the others join leaves them out of the fight [observed in the original, 2026-12-24: killed after 0.4 s and 1.4 s]"
+note = "The Searchlight Airport runway of detection-combat-target-sneak, cleared by killall. Three LvlFiendGun are placed 700 to 860 units north of the sneaking player, who is invisible (Invisibility 100) until 6 s, so nobody fights while they are placed and turned to face it. NVF_PLAY_TEST_KILL_FIRST=0.5 kills whichever of the three goes into Combat first (the aid passes over the cell's own actors), 0.5 s after its fight began. Must show: [DANGER], the kill, then only [DETECTED] or [HIDDEN], and no other Fiend searching or fighting in the seconds after. The run ends about 9 s after the kill: later one may attack again, as in the original. Passes in the game (2026-12-24, 0e020242e, twice, #9856)"
+areas = ["combat-groups", "alert", "detection"]
+paths = ["crates/fnv-game/src/joining.rs", "crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/combat_group.rs", "engine/nvforever/src/detection.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close", NVF_PLAY_TEST_CONTROL = "2:sneak", NVF_PLAY_TEST_KILL_FIRST = "0.5", NVF_PLAY_TEST_SCRIPT = "2:set_av:player:Invisibility:100,3:call:player:PlaceAtMe:LvlFiendGun:1:700:0,3.1:call:player:PlaceAtMe:LvlFiendGun:1:700:0,3.2:call:player:PlaceAtMe:LvlFiendGun:1:700:0,4:moveto:0xFF000000:player:0:700:0,4:moveto:0xFF000001:player:-300:800:0,4:moveto:0xFF000002:player:300:800:0,5.8:call:0xFF000000:SetAngle:z:180,5.8:call:0xFF000001:SetAngle:z:180,5.8:call:0xFF000002:SetAngle:z:180,6:set_av:player:Invisibility:0" }
+args = ["--cell", "Goodsprings", "--pos=39511,-116487,6180", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+order = [[
+  { re = 'alert: .*FF00000[0-2] \S+ → Combat: detects the player', label = "one Fiend fights the player" },
+  { re = 'hud: sneak \[DANGER\]' },
+  { re = 'test aid: the player killed .*, the first to fight, (?P<n>[\d.]+) s after its fight began', label = "it is killed at once" },
+  { re = 'hud: sneak \[(DETECTED|HIDDEN)\]', label = "the word falls to DETECTED or HIDDEN" },
+]]
+expect = [
+  { re = 'the first to fight, (?P<n>[\d.]+) s after its fight began', range = [0.5, 1.3], label = "killed before the others join" },
+]
+forbid = [
+  { re = 'hud: sneak \[(CAUTION|DANGER)\]', after = 'test aid: the player killed', label = "CAUTION or DANGER after the kill" },
+  { re = 'alert: .*FF00000[0-2] \S+ → (Alert|Combat)', after = 'test aid: the player killed', label = "another Fiend searches or fights after the kill" },
+]

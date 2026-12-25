@@ -10,6 +10,7 @@ on screen).
 ## 1. What the data and the documentation say
 
 - **`SetRestrained 1` blocks `StartCombat` and sets `GetLifeState` 5** [observed: 2026-11-25, Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730) + JohnnyGuitarNVSE 528 + ShowOffNVSE 184, 10 official base masters, GSDocMitchellHouse (0x00103DF9), isolated clean-room staging (read-only PrintToConsole; zero writes to game install or Saves), committed catalog `tools/capture/nvse/catalogs/wave6d8_ai_crime_followers_pickpocket.json`, `w6d8_09_set_restrained_lifestate_and_combat`: `PROBE|w6d8_09_set_restrained_lifestate_and_combat|r0=0 ls0=0 r1=1 ls1=5 cmb=0 ai=0 pr=0 r2=0 ls2=0 plrR=1 plrLs=5`; no DLL, PDB, or third-party source consulted]: both NPCs and the Player report `GetLifeState == 5` while restrained, and calling `StartCombat` on a restrained NPC leaves `IsInCombat == 0`.
+- **`SetUnconscious 1` blocks `StartCombat` (#7048)** [documented: GECK wiki `SetUnconscious`, "Actors that are unconscious will not use AI behavior and will not play idle sounds"]: an unconscious actor takes no AI combat target. [hypothesis] `Game::begin_combat` therefore rejects SetUnconscious's own flag (`e.unconscious`) the way it rejects a restrained actor, so `StartCombat` on it leaves `IsInCombat == 0`; the original has not been seen to do this (`StartCombat` then `SetUnconscious 1`, read `IsInCombat` — an open observer question, #7048). The check does not cover a knockout: a knocked-out actor keeps its fight (§3 rule 7), and a forced combat target on a fatigue-knocked actor still starts (`nvse_itr2` `fake_hits_combat_targets_ammo_aid_and_resurrection`). The Bevy-side fight and weapon gates (`npc_combat`, `use_weapon`) skip `out_cold()` actors (SetUnconscious or knocked out); `SetUnconscious 1` alone does not insert the `Dying` component a knockout does (§5.1-5.2), so without those gates an unconscious-but-standing actor would still fight and fire.
 
 - **Essential** is an NPC_/CREA ACBS flag [documented: xEdit flag name]; a script sets
   it on a base (SetEssential) or a reference (SetActorRefEssential) [documented:
@@ -125,7 +126,7 @@ on screen).
      [observed 2026-11-15, `fnvtool script decompile`].
    - Yet each companion has an OnDeath block for when it does die: Cass's (SCPT
      0x0013408C) lowers VNPCFollowers' follower count, clears `bCassHired`, shows
-     FollowerMessageDeadCass ("Cass has died.", MESG 0x00151D08), takes away her perk and
+     FollowerMessageDeadCass (MESG 0x00151D08), takes away her perk and
      sets `bCassDead` [observed: same decompile]. Its OnCombatEnd block resets her health
      and limbs while she is a teammate. None of this tests IsHardcore.
    - No GMST or global of FalloutNV.esm names teammates and essential or Hardcore
@@ -365,6 +366,26 @@ Code: `crates/fnv-game/src/unconscious.rs` (`Game::push_actor_away`, `Game::knoc
    knockdown gets up, whatever its time; once cleared, it gets up at its next frame if its
    time is past [hypothesis: the fake-death thugs, §5.1]. SetUnconscious alone lays nobody
    down (pods, sleepers) [hypothesis, same scripts].
+6a. **Unconscious on load, beside its bed** (#9541). DLC03's Sarah Lyons (`DLC03SarahREF`)
+   is placed about 45 units from a bed marker (FURN `FloorSleepL`, placed as
+   `DLC03SarahComaMarker`), 60 units below it; her package `DLC03SarahComa` is a Sleep near
+   that marker, radius 0; and her script's OnLoad block makes her unconscious [observed:
+   TTW `BrokenSteel.esm` and FalloutNV.esm records, issue #9541]. An unconscious actor runs
+   no package, so she stood beside the bed. Now an actor that its **own OnLoad block** made
+   unconscious (`RefExtra::unconscious_on_load`, saved; `Game::onload_of` while the block
+   runs), whose current package is a Sleep, and which has both the package's place and the
+   furniture the package gives it within 256 units (`RESTRAINED_REACH`, a restrained
+   actor's reach) [design], is on that furniture without a walk or a getting-on clip
+   (`Ai::lay_unconscious`), when the AI first finds it so, behind a loading screen too, and
+   again after a load [hypothesis: the data means her to lie there; whether the original
+   takes up the package's furniture before OnLoad or in spite of it is not known, observer
+   check 9541-unconscious-sleeper-on-load]. The AI looks once, not again when the package
+   changes while the actor is unconscious; a script's MoveTo has it look once more
+   [design]. Conscious again it sleeps on until its package changes. An actor made
+   unconscious in any other way (another block, another reference's script, a result
+   script) stays where it is, as before, and so do the robots in their pods, whose
+   packages are no Sleep (§5.1). A save made before this rule has no such note: the actor
+   lies down once its OnLoad block runs again.
 7. **Searching**: activating an actor that lies pushed down opens its inventory, as a
    corpse's does, until it begins to get up [documented: §5.1].
 

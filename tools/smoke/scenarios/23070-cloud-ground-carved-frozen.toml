@@ -1,0 +1,23 @@
+[[scenario]]
+name = "cloud-ground-carved-frozen"
+source = "[design, round 2 of the carved ground map, 2026-12-15] docs/design/cloud-ground-carve.md: as cloud-ground-carved, with the clouds' scroll clock frozen (NVF_PLAY_DEBUG_CLOUD_PHASE=1000, as every still script runs): the atmosphere snaps on every frame then, which dropped each carved composition before it landed (carved 0 composed); the carved map is composed and published under the frozen clock too, so before/after stills at one phase show it"
+note = "Written 2026-12-15 (round 2)."
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/cloud_ground_carve.rs", "engine/nvforever/src/cloud_shadows.rs", "engine/nvforever/src/cloud_archetypes.rs"]
+env = { NVF_PLAY_DEBUG_CLOUD_PHASE = "1000" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVWastelandClear", "--graphics-only", "physical-pbr,volumetric-clouds,cloud-shadows"]
+run_seconds = 30
+expect = [
+  { text = "clouds: scroll clock frozen at 1000 s (NVF_PLAY_DEBUG_CLOUD_PHASE)", label = "the clock frozen" },
+]
+order = [[
+  { text = "volumetric clouds: drawn by the archetype march", label = "the archetype march draws the clouds" },
+  { re = 'cloud shadows: first ground map composed in \d+\.\d ms \(the envelope, 512x512\)', label = "the envelope first, composed at once, its time logged" },
+  { re = 'cloud shadows: first carved ground map composed in \d+\.\d ms on [1-4] workers \(1024x1024, region 512x512, (8|9|1[0-6]) samples a column, depth scale 1\.00, ', label = "then the carved map, its time and workers logged, at the march's own depth" },
+  { text = "cloud shadows: the ground map carved by the clouds' shape noise near the camera", label = "the carved map published" },
+  { re = 'cloud shadows: ground map summary: envelope [1-9]\d* composed, mean \d+\.\d ms, worst \d+\.\d ms; carved [1-9]\d* composed \(\d+\.\d a minute over \d+ s\)', label = "the exit summary counts both kinds, the carved maps' rate a minute" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+  { text = "panicked", label = "a panic (a composition on the compute pool among them)" },
+]

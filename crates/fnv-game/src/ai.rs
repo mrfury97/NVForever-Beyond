@@ -29,6 +29,9 @@ use std::collections::BTreeSet;
 /// window].
 pub const SCRIPT_HOUR_JUMP: f32 = 1.0;
 
+/// `GetRandomPercent`'s index in a condition (schemas/script/functions.json).
+const GET_RANDOM_PERCENT: u16 = 77;
+
 /// How long, in seconds of [`Game::time`] (the clock GetSecondsPassed reads), a script
 /// package whose goal was met stays the actor's current package (reading DONE) before a
 /// choice lets it go: 14.4 s, 0.12 game hours at TimeScale 30 [observed: packages.md §4,
@@ -213,7 +216,9 @@ impl<'a> Game<'a> {
             }
         }
         let target = self.package_target(actor, def);
-        let pass = self.conditions_pass(&def.conditions, Some(actor), target, &format!("PACK {package}"));
+        // A list a script changed (One111's SetConditionFormOne…, `crate::nvse_one111`).
+        let conds = self.condition_list(crate::ext_state::nvse_one111::ListKey::One(package), &def.conditions);
+        let pass = self.conditions_pass(&conds, Some(actor), target, &format!("PACK {package}"));
         // 6. A Dialogue package whose conversation is over is not chosen again while its
         // conditions hold; once they fail it may be taken up afresh later
         // ([`Game::let_go_talked_package`], #6807).
@@ -234,7 +239,8 @@ impl<'a> Game<'a> {
     pub fn package_conditions_pass(&mut self, actor: FormId, package: FormId) -> bool {
         let Some(def) = self.package_def(&package) else { return false };
         let target = self.package_target(actor, def);
-        self.conditions_pass(&def.conditions, Some(actor), target, &format!("PACK {package}"))
+        let conds = self.condition_list(crate::ext_state::nvse_one111::ListKey::One(package), &def.conditions);
+        self.conditions_pass(&conds, Some(actor), target, &format!("PACK {package}"))
     }
 
     /// The package an actor runs when it evaluates its packages.
@@ -259,6 +265,12 @@ impl<'a> Game<'a> {
     ///   no package of his list applies, and Lucas Simms' script (Fallout 3's and TTW's
     ///   alike) has Burke shoot him only once Burke's GetSitting reads 0; issue #2235].
     pub fn select_package(&mut self, actor: FormId) -> Option<FormId> {
+        self.select_package_with_refusals(actor).0
+    }
+
+    /// [`Game::select_package`], and the packages of the list it turned down before the
+    /// chosen one, with why.
+    fn select_package_with_refusals(&mut self, actor: FormId) -> (Option<FormId>, Vec<(FormId, PackageCheck)>) {
         let now = self.world.calendar().map(|c| c.days_passed as f64).unwrap_or(0.0);
         let clock = self.time;
         if let Some(e) = self.extra.get_mut(&actor) {
@@ -282,13 +294,20 @@ impl<'a> Game<'a> {
             }
         }
         if let Some(p) = self.extra.get(&actor).and_then(|e| e.script_package) {
-            return Some(p);
+            return (Some(p), Vec::new());
         }
         let list = self.package_list(actor);
         // The conditions may ask for the actor's current package (GetIsCurrentPackage):
         // `current_package` answers with the one it had rather than choosing again.
         self.choosing_package.push(actor);
-        let valid = list.iter().copied().find(|&p| self.check_package(actor, p) == PackageCheck::Valid);
+        let mut refused = Vec::new();
+        let valid = list.iter().copied().find(|&p| {
+            let check = self.check_package(actor, p);
+            if check != PackageCheck::Valid {
+                refused.push((p, check));
+            }
+            check == PackageCheck::Valid
+        });
         let kept = match valid {
             Some(_) => None,
             // Keep the current list package when no other applies and its conditions
@@ -313,7 +332,26 @@ impl<'a> Game<'a> {
             }
         };
         self.choosing_package.pop();
-        valid.or(kept)
+        (valid.or(kept), refused)
+    }
+
+    /// Keep for the engine's log why a choice left `actor` without a package: `refused`,
+    /// each package of its list with the reason ([`Game::package_none_notes`]); `None`
+    /// when it chose one. Only for a choice that is carried out, not for one that asks
+    /// what would be chosen ([`Game::would_choose`]). Noted again only once the reasons are others (#9863).
+    fn note_no_package(&mut self, actor: FormId, refused: Option<Vec<(FormId, PackageCheck)>>) {
+        match refused.filter(|r| !r.is_empty()) {
+            Some(refused) => {
+                if self.package_refusals.get(&actor) != Some(&refused) {
+                    self.package_none_notes.insert(actor);
+                    self.package_refusals.insert(actor, refused);
+                }
+            }
+            None => {
+                self.package_refusals.remove(&actor);
+                self.package_none_notes.remove(&actor);
+            }
+        }
     }
 
     /// Whether the AI runs packages itself (their begin, end and change scripts and the
@@ -332,7 +370,7 @@ impl<'a> Game<'a> {
     /// Day, nothing else ends it) has only its change script set the cake stage CG02 16
     /// the birthday party waits for; issue #2221. Most of the 99 packages of the TTW
     /// load order with both scripts give them the same lines].
-    pub(crate) fn set_package(&mut self, actor: FormId, package: Option<FormId>) {
+    pub fn set_package(&mut self, actor: FormId, package: Option<FormId>) {
         let e = self.extra.entry(actor).or_default();
         let old = e.current_package;
         if old == package {
@@ -358,6 +396,17 @@ impl<'a> Game<'a> {
                         self.restart_package_or_hold(actor, p);
                     }
                 }
+            } else if let Some(p) = package.filter(|&p| self.use_weapon_fires_again(actor, p)) {
+                // A list Use Weapon package whose volleys are spent, chosen again: it fires
+                // again, begun afresh (`Game::use_weapon_fires_again`, #5449).
+                if let Some(e) = self.extra.get_mut(&actor) {
+                    e.package_goal_met = false;
+                    e.package_relocated = false;
+                    e.package_reached = false;
+                    e.ai_reset = true;
+                }
+                tracing::info!("use weapon: {} {actor} takes up {} again, its volleys spent", self.data.name(actor), self.data.name(p));
+                self.restart_package_or_hold(actor, p);
             }
             return;
         }
@@ -373,6 +422,7 @@ impl<'a> Game<'a> {
         e.package_goal_met = false;
         e.package_relocated = false;
         e.package_reached = false;
+        e.package_begun_past = false;
         e.continuing_pc_near = false;
         if let Some(p) = package.filter(|p| self.package_def(p).is_some_and(|d| d.has(flags::ONCE_PER_DAY))) {
             let now = self.world.calendar().map(|c| c.days_passed).unwrap_or(0.0);
@@ -401,7 +451,7 @@ impl<'a> Game<'a> {
             // already switch the actor to another package.
             if let Some(p) = package {
                 if self.extra.get(&actor).and_then(|e| e.current_package) == package {
-                    self.run_package_event(actor, p, 0);
+                    self.begin_package(actor, p);
                 }
             }
         }
@@ -424,8 +474,41 @@ impl<'a> Game<'a> {
         if self.runs_packages() {
             self.package_doors(actor, package, flags::LOCK_DOORS_AT_START, flags::UNLOCK_DOORS_AT_START);
             self.package_location_doors(actor, package);
-            self.run_package_event(actor, package, 0);
+            self.begin_package(actor, package);
         }
+    }
+
+    /// The begin script of `package`, `actor`'s current one, and OnPackageStart run; noted is
+    /// whether the package's own conditions fail because of them
+    /// (`RefExtra::package_begun_past`, #9863). Not looked at where nothing asks: without a
+    /// begin script, for a type without a done state (nothing would end the hold), or with
+    /// a random roll among the conditions, which would be drawn once more [design].
+    fn begin_package(&mut self, actor: FormId, package: FormId) {
+        self.run_package_event(actor, package, 0);
+        let scripted = self.data.packages.get(&package).is_some_and(|p| p[0].is_some());
+        let rolls = self.package_def(&package).is_some_and(|d| d.conditions.iter().any(|c| c.function == GET_RANDOM_PERCENT));
+        let current = |g: &Game| g.extra.get(&actor).and_then(|e| e.current_package) == Some(package);
+        let past = scripted && !rolls && current(self) && self.package_has_done_state(package) && !self.package_conditions_pass(actor, package);
+        if let Some(e) = self.extra.get_mut(&actor).filter(|e| e.current_package == Some(package)) {
+            e.package_begun_past = past;
+        }
+    }
+
+    /// The periodic choice's own rule for a package under way whose begin script made its
+    /// conditions fail: with nothing else valid it goes on until its goal is met, whatever
+    /// its schedule says then. FalloutNV.esm's VChupacabraNightkinMoveToPen (0x000B9A27) is
+    /// one: taken up at the start of its hour by an actor already loaded, it is walked to
+    /// its end 19 game minutes later [observed: capture p53z_duration_zero_edges_9863].
+    /// [hypothesis: that this holds for every such package, and that the periodic choice
+    /// alone spares it. Taken up 32 and 54 minutes into the hour, just after the actor was
+    /// enabled, the same package was dropped at once; here it is walked then too, as what
+    /// tells the cases apart is not known.] Conditions that fail for another reason drop
+    /// the package as before (Mister Burke, #2235), and so do EvaluatePackage and a script
+    /// that moved the actor.
+    fn begun_past_its_conditions(&self, actor: FormId) -> Option<FormId> {
+        let e = self.extra.get(&actor)?;
+        let p = e.current_package.filter(|_| e.package_begun_past && !e.package_goal_met && !e.package_relocated && e.script_package.is_none())?;
+        self.package_list(actor).contains(&p).then_some(p)
     }
 
     /// [`Game::restart_package`], or, for a speaker a co-op conversation holds, once the
@@ -532,7 +615,8 @@ impl<'a> Game<'a> {
     /// [`crate::game::GameConfig::package_interval`] the package is not started (its
     /// begin result script, OnPackageStart); the runner's `package` input stands in.
     pub fn evaluate_package(&mut self, actor: FormId) -> Option<FormId> {
-        let p = self.select_package(actor);
+        let (p, refused) = self.select_package_with_refusals(actor);
+        self.note_no_package(actor, p.is_none().then_some(refused));
         self.set_package(actor, p);
         self.extra.get(&actor).and_then(|e| e.current_package)
     }
@@ -551,6 +635,15 @@ impl<'a> Game<'a> {
     /// Dialogue package greet again; SunnyRef ran another package after her
     /// conversation, packages.md §3] (#6807: four players held in Camp McCarran). A
     /// script package (AddScriptPackage) is left to its own rule (`select_package`).
+    ///
+    /// Running anything else, it makes its periodic choice now ([`Game::update_package`], so a
+    /// Must Complete package still holds it) rather than up to an interval later
+    /// [hypothesis, from the data: Doctor Lesko's line (Fallout 3's INFO 0x000C21CA) sets the
+    /// variable that makes MS04DoctorLeskoInjects valid and calls no EvaluatePackage, and the
+    /// quest script's timer leaves room for the injection only if he starts as the talk
+    /// ends; he walked off for 6 s first (#9605)]. With no package valid it keeps the one it
+    /// runs until that periodic choice, so a Find on its way to a greeting ends by its own rule
+    /// (`fnv-ai`'s talk tests) [design].
     pub(crate) fn let_go_talked_package(&mut self, actor: FormId) {
         if !self.runs_packages() || self.is_dead(actor) {
             return;
@@ -558,6 +651,9 @@ impl<'a> Game<'a> {
         let Some(e) = self.extra.get(&actor) else { return };
         let Some(p) = e.current_package.filter(|p| e.script_package != Some(*p)) else { return };
         if !self.package_def(&p).is_some_and(|d| d.ty == crate::package::PackageType::Dialogue) {
+            if self.present(actor) && !self.ai_off(actor) && self.would_choose(actor).is_some() {
+                self.update_package(actor);
+            }
             return;
         }
         self.package_goal_met(actor);
@@ -614,6 +710,39 @@ impl<'a> Game<'a> {
         }
         let who = self.talker(actor).0;
         self.dialogue.as_ref().is_some_and(|c| self.talker(c.actor).0 == who) || self.in_another_players_talk(actor)
+    }
+
+    /// Whether `trigger`'s OnTrigger block for the player waits for a co-op conversation to
+    /// close, the player still standing in it. In single player no trigger block runs behind
+    /// a conversation, the game standing still; in co-op the world runs on
+    /// ([`Game::world_runs_in_menu`]), so what stands still then is
+    /// - every trigger's per-frame block for the player while this player talks; and
+    /// - while another player talks, the block of a trigger whose script names that speaker.
+    ///
+    /// [design: co-op only; observed: a co-op host's log, 0.10.0, issue #6807: Angela
+    /// Williams's greeting (INFO 0x000F1B05) gave the controls back, and 18 ms later, the
+    /// conversation still open, V22AngelaWilliamsTalkTrigger (SCPT 0x0017B776) took them
+    /// again, her Dialogue package being current until the conversation closes
+    /// ([`Game::let_go_talked_package`]); nothing gave them back after it.] The player
+    /// entering or leaving a trigger still runs its blocks.
+    pub fn trigger_waits_for_talk(&self, trigger: FormId) -> bool {
+        if !self.coop_game {
+            return false;
+        }
+        if self.dialogue.is_some() && self.party.guest.is_none() {
+            return true;
+        }
+        if self.coop_talking.is_empty() && !self.party_talks_open() {
+            return false;
+        }
+        let Some(unit) = self.ref_script(trigger).and_then(|s| self.data.enabled_script(s)) else { return false };
+        unit.unit.refs.iter().any(|slot| match slot {
+            fnv_script::unit::RefSlot::Form(f) => {
+                let f = FormId(*f);
+                f != FormId::PLAYER_REF && (self.in_player_conversation(f) || self.party_talks_with(f))
+            }
+            _ => false,
+        })
     }
 
     /// A package change asked of `actor` while a co-op conversation holds it: noted, to be
@@ -776,7 +905,10 @@ impl<'a> Game<'a> {
             if let Some(e) = self.extra.get_mut(&a) {
                 e.package_blocked.clear();
             }
-            self.evaluate_package(a);
+            // One in a package's talk chooses after it (`Game::in_package_talk`, #9508).
+            if !self.in_package_talk(a) {
+                self.evaluate_package(a);
+            }
         }
         actors
     }
@@ -842,7 +974,10 @@ impl<'a> Game<'a> {
     /// [`Game::select_package`]], as a package it never left: no end doors, change script
     /// or OnPackageChange (#7046); its goal is forgotten and the AI works it again
     /// (`ai_reset`) [design]. A package changed in the meantime drops the timer.
+    /// A package whose talk with another actor still goes on ends after it
+    /// ([`Game::in_package_talk`], #9508).
     pub fn end_timed_packages(&mut self) {
+        self.finish_package_talks();
         self.extra.refresh_index();
         if self.extra.index.package_ends.is_empty() {
             return;
@@ -868,6 +1003,9 @@ impl<'a> Game<'a> {
         for a in due {
             if self.extra.get(&a).is_some_and(|e| e.dead) || self.ai_off(a) {
                 self.extra.entry(a).or_default().package_ends = None;
+                continue;
+            }
+            if self.in_package_talk(a) {
                 continue;
             }
             if self.extra.get(&a).is_some_and(|e| e.package_ends_by_schedule) {
@@ -958,6 +1096,8 @@ impl<'a> Game<'a> {
         }
         if reference != FormId::PLAYER_REF {
             self.teleported.insert(reference);
+            // Moved away by a script: no talk keeps either side in its package.
+            self.package_talks.retain(|a, t| *a != reference && t.target != reference);
             // A script relocating an actor running a Must Complete / Must Reach Location
             // package lets the next choice drop it if it is no longer valid (issue #3041:
             // VERStalkersSouth01 moves the night stalkers to their holding interior and
@@ -1020,8 +1160,13 @@ impl<'a> Game<'a> {
     /// The periodic choice the game makes for an actor (about every 10 seconds
     /// [documented: "seem to be", GECK wiki; observed: actors switched 0.4 to 26 real
     /// seconds after a schedule boundary]): choose again unless the current package is
-    /// held ([`Game::package_held`]).
+    /// held ([`Game::package_held`]) or a Dialogue package's talk with another actor
+    /// holds it ([`Game::in_package_talk`]).
     pub fn update_package(&mut self, actor: FormId) -> Option<FormId> {
+        self.finish_package_talks();
+        if self.in_package_talk(actor) {
+            return self.extra.get(&actor).and_then(|e| e.current_package);
+        }
         match self.package_held(actor) {
             Some("continue if PC near") => {
                 // Whether the choice wanted another package is what
@@ -1036,23 +1181,38 @@ impl<'a> Game<'a> {
                 if let Some(e) = self.extra.get_mut(&actor) {
                     e.continuing_pc_near = false;
                 }
-                return self.evaluate_package(actor);
+                let (chosen, refused) = self.select_package_with_refusals(actor);
+                if chosen.is_some() {
+                    // Its conditions pass again (or it is replaced): failing later is not
+                    // its begin script's doing.
+                    if let Some(e) = self.extra.get_mut(&actor) {
+                        e.package_begun_past = false;
+                    }
+                }
+                let package = chosen.or_else(|| self.begun_past_its_conditions(actor));
+                self.note_no_package(actor, package.is_none().then_some(refused));
+                self.set_package(actor, package);
             }
         }
         self.extra.get(&actor).and_then(|e| e.current_package)
     }
 
-    /// Whether the package choice ([`Game::select_package`]) would now give `actor` a
-    /// package other than its current one, without making the choice: the script
-    /// package a finished choice would remove is kept.
+    /// Whether the package choice would now give `actor` a package other than its current
+    /// one ([`Game::would_choose`]).
     fn would_choose_another(&mut self, actor: FormId) -> bool {
         let Some(current) = self.extra.get(&actor).and_then(|e| e.current_package) else { return false };
+        self.would_choose(actor) != Some(current)
+    }
+
+    /// What the package choice ([`Game::select_package`]) would now give `actor`, without
+    /// making the choice: the script package a finished choice would remove is kept.
+    fn would_choose(&mut self, actor: FormId) -> Option<FormId> {
         let script = self.extra.get(&actor).and_then(|e| e.script_package);
         let chosen = self.select_package(actor);
         if let Some(e) = self.extra.get_mut(&actor) {
             e.script_package = script;
         }
-        chosen != Some(current)
+        chosen
     }
 
     /// `IsContinuingPackagePCNear`: the actor wants another package but its current
@@ -1081,7 +1241,7 @@ impl<'a> Game<'a> {
     /// Processing [hypothesis: the game goes on choosing for
     /// actors it has started; observed: actors in unloaded interiors changed package at
     /// their schedule, together, ai-observer.md §7].
-    pub(crate) fn package_actors(&self) -> BTreeSet<FormId> {
+    pub fn package_actors(&self) -> BTreeSet<FormId> {
         let placed = self.world.placed;
         let is_actor = |r: &FormId| placed.get(*r).is_some_and(|p| matches!(&p.sig, b"ACHR" | b"ACRE"));
         let mut out: BTreeSet<FormId> = BTreeSet::new();
@@ -1123,6 +1283,31 @@ impl<'a> Game<'a> {
         } else {
             self.extra.iter().filter(|(r, e)| e.current_package.is_some() && is_actor(r)).map(|(r, _)| *r).collect()
         }
+    }
+
+    /// What bears on `actor`'s package choice besides its packages, in words for a log
+    /// (#9863): what keeps it from choosing or from carrying its package out, and when the
+    /// periodic choice has it next (a time past means that the choice passes it over).
+    pub fn package_choice_state(&self, actor: FormId) -> String {
+        let e = self.extra.get(&actor);
+        let mut out: Vec<String> = [
+            (!self.present(actor), "disabled or deleted"),
+            (self.is_dead(actor), "dead"),
+            (self.ai_off(actor), "its AI off"),
+            (e.is_some_and(|e| e.out_cold()), "unconscious"),
+            (e.is_some_and(|e| e.restrained), "restrained"),
+            (self.awareness.state(actor).in_combat(), "in combat"),
+            (!self.cell_of(actor).is_some_and(|c| self.loaded_cells.contains(&c)), "its cell not loaded"),
+        ]
+        .into_iter()
+        .filter(|w| w.0)
+        .map(|w| w.1.to_string())
+        .collect();
+        out.push(match e.and_then(|e| e.package_due) {
+            Some(due) => format!("next choice in {:.0} s", due - self.time),
+            None => "no periodic choice yet".into(),
+        });
+        out.join(", ")
     }
 
     /// Every actor the periodic choice covers chooses now, as at its turn

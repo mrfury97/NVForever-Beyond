@@ -28,7 +28,10 @@ aid items' (`crate::aid`, aid-items.md §3); the look is the effect shader's
   variants (`VCrTier4CazadorMed` 0x0014F3FE, `VCrTier1RadscorpionSmall` 0x0014F482) carry
   the same EITM and EAMT themselves, with the template flag "Actor Effect List" set.
 - Ammunition: no AMEF of the masters holds a damage over time; `.50 MG, Incendiary` and
-  `40mm Grenade, Incendiary` carry no effects [observed]; not covered here.
+  `40mm Grenade, Incendiary` carry no AMEF effects [observed]. `.50 MG, Incendiary`
+  instead carries an Impact Script (`AMMO` `SCRI`) that casts a flamer enchantment on the
+  struck actor; impact scripts run in `Game::hit` (combat-rules.md, "Ammo impact scripts
+  (#8295)").
 
 Rules here:
 
@@ -78,6 +81,20 @@ lasts at least the item's duration from this hit; its magnitude does not add up)
 flamer hits eight times a second; the rule ingestibles follow (a second use lengthens the
 effect by its duration, aid-items.md §6) would burn for minutes. Whether the original
 stacks poisons (separate effects adding up) is not documented; owner review.
+
+**A Script effect keeps its time** [hypothesis, #9071]: a hit with an item whose Script
+effect (MGEF archetype 1) is still active on the target neither starts a second one nor
+starts its time again; the effect finishes its duration after the hit that started it, and
+a hit after that starts a new one. `MS03MoleRatRepellantScript` (the Repellent Stick's
+`MS03MoleRatRepellantEnch`) kills the mole rat with its head blown off in
+ScriptEffectFinish [observed: its SCTX, Fallout3.esm (TTW)]; under the refresh above a
+player who kept hitting never saw it (player report R-59YUGU4F: the head exploded 5 s
+after the *last* of five hits). The script keeps per-instance state and guards on
+`MS03b1HitID`, which suggests the original runs one instance per hit, the first finishing
+5 s after the first hit [hypothesis]; either way the first finish comes then. The
+flamer's burn (a Value Modifier) still refreshes; its `FlamerMagicEffect` (smoke) runs out
+5 s after the first hit and the next hit starts it again. Open question for the original:
+`docs/handoff/observer-checks/9071-repeated-hit-script-effect.md`.
 
 ## 3. Resistances
 

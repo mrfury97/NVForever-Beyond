@@ -537,17 +537,18 @@ pub fn keys(
             Some(BookCommand::Take) => {
                 if let Some(rt) = script.rt.as_mut() {
                     let result = match sim.as_deref_mut() {
-                        Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_open_book()),
-                        None => rt.game.take_open_book(),
+                        Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_open_book_result()),
+                        None => rt.game.take_open_book_result(),
                     };
                     match result {
-                        Ok(true) => {
+                        Ok(fnv_game::game::TakeOpenBook::Taken) => {
                             info!(
                                 "book menu: took {:?} ({}, ref {:?}) ({how})",
                                 open.title, open.book, open.reference
                             );
                         }
-                        Ok(false) => {
+                        Ok(fnv_game::game::TakeOpenBook::Vetoed) => {}
+                        Ok(fnv_game::game::TakeOpenBook::Refused) => {
                             if script.answer(None, how) {
                                 info!("book menu: closed ({how}) {:?} ({})", open.title, open.book);
                             }
@@ -966,6 +967,66 @@ fn spawn_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn take_input_finishes_answer_only_for_non_veto() {
+        use fnv_esm::raw::{write_subrecords, Subrecord};
+        use fnv_sim::FormId;
+        fn sub(sig: &[u8; 4], data: impl Into<Vec<u8>>) -> Subrecord {
+            Subrecord { sig: *sig, data: data.into(), extended: false }
+        }
+        fn record(sig: &[u8; 4], id: u32, flags: u32, subs: &[Subrecord]) -> Vec<u8> {
+            let body = write_subrecords(subs);
+            [&sig[..], &(body.len() as u32).to_le_bytes(), &flags.to_le_bytes(), &id.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &body].concat()
+        }
+        fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
+            [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), sig, &[0; 4], &[0; 8], body].concat()
+        }
+        fn finish(mut script: ResMut<ScriptState>) {
+            script.rt.as_mut().unwrap().finish_answer();
+        }
+        let header = [1.34f32.to_le_bytes(), 0u32.to_le_bytes(), 0x1000u32.to_le_bytes()].concat();
+        let book_data = [vec![0, 255], 10i32.to_le_bytes().to_vec(), 1f32.to_le_bytes().to_vec()].concat();
+        let bytes = [
+            record(b"TES4", 0, 1, &[sub(b"HEDR", header)]),
+            top(b"NPC_", &record(b"NPC_", 7, 0, &[sub(b"EDID", b"Player\0")])),
+            top(b"BOOK", &record(b"BOOK", 0x800, 0, &[sub(b"EDID", b"TestBook\0"), sub(b"FULL", b"Book\0"), sub(b"DESC", b"Text\0"), sub(b"DATA", book_data)])),
+        ].concat();
+        for case in ["veto", "success", "refusal", "close"] {
+            let plugin = fnv_esm::Plugin::parse(&bytes, "BookTest.esm".into()).unwrap();
+            let mut state = ScriptState::over_plugins(&[plugin]);
+            let game = &mut state.rt.as_mut().unwrap().game;
+            let book = FormId(0x800);
+            let reference = FormId(0xff00_0201);
+            game.world.place_as(reference, book, None, [0.0; 3], [0.0; 3]).unwrap();
+            game.menu = Some(menus::BOOK);
+            game.open_book = Some(Arc::new(OpenBook {
+                serial: 1, book, reference: (case != "refusal").then_some(reference),
+                can_take: true, is_scroll: false, title: "Book".into(), text: "Text".into(),
+            }));
+            if case == "veto" {
+                game.run_source(r#"SetEventHandler "ITR:OnPrePickUp" (Begin Function {}
+SetFunctionValue 0
+End)"#, Default::default()).unwrap();
+            }
+            let mut app = App::new();
+            app.init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<BookView>()
+                .insert_resource(state)
+                .add_message::<MouseWheel>()
+                .add_systems(Update, (keys, finish).chain());
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(
+                if case == "close" { KeyCode::Escape } else { KeyCode::KeyE }
+            );
+            app.update();
+            let mut state = app.world_mut().resource_mut::<ScriptState>();
+            let game = &mut state.rt.as_mut().unwrap().game;
+            assert_eq!(game.menu, (case == "veto").then_some(menus::BOOK), "{case}");
+            assert_eq!(game.open_book.as_ref().and_then(|b| b.reference), (case == "veto").then_some(reference), "{case}");
+            assert_eq!(game.world.item_count(FormId::PLAYER_REF, book).unwrap(), i32::from(case == "success"), "{case}");
+            assert_eq!(game.world.get(reference).unwrap().deleted(), case == "success", "{case}");
+        }
+    }
 
     #[test]
     fn parse_book_text_strips_gamebryo_markup_and_keeps_breaks() {

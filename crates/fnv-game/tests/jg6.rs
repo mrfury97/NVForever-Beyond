@@ -117,7 +117,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -266,7 +266,7 @@ fn radios_prompts_primitives_shaders() {
     assert_eq!(s(&mut g, "TestPlainRef.GetRefActivationPromptOverride"), "");
     q(&mut g, "TestPlainRef.SetRefActivationPromptOverride \"Go\"");
     assert_eq!(s(&mut g, "TestPlainRef.GetRefActivationPromptOverride"), "Go");
-    assert_eq!(fnv_game::nvse_jg6::activation_prompt(&g, FormId(REF_PLAIN)).as_deref(), Some("Go"));
+    assert_eq!(fnv_extender::nvse_jg6::activation_prompt(&g, FormId(REF_PLAIN)).as_deref(), Some("Go"));
     // [documented: GetPrimitiveType 1 box; RemovePrimitive 1 on success].
     assert_eq!(n(&mut g, "TestBoxRef.GetPrimitiveType"), 1.0);
     assert_eq!(n(&mut g, "TestPlainRef.GetPrimitiveType"), 0.0);

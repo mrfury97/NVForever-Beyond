@@ -1638,7 +1638,7 @@ pub fn whole_pixel_size(spawned: (Val, Val), texels: UVec2, view: DecorView) -> 
     };
     let (w, h) = (px(spawned.0)?, px(spawned.1)?);
     let (tw, th) = (texels.x as f32, texels.y as f32);
-    ((w - tw).abs() <= 1.0 && (h - th).abs() <= 1.0 && view.scale_factor > 0.0).then(|| (Val::Px(tw / view.scale_factor), Val::Px(th / view.scale_factor)))
+    ((w - tw).abs() <= 1.0 && (h - th).abs() <= 1.0 && view.scale_factor > 0.0).then_some((Val::Px(tw / view.scale_factor), Val::Px(th / view.scale_factor)))
 }
 
 /// A node drawn only while Sharp (a shape with no picture to swap: the condition bar's) or

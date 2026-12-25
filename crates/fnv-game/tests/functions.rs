@@ -249,7 +249,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g
 }
@@ -925,7 +925,7 @@ fn get_starting_angle_on_dynamic_place_at_me_returns_creation_heading() {
     assert_eq!(call(&mut g, 0x100B, Some(PLAYER), &[ArgValue::Axis('Z')]), 0.0);
     // Dynamic starting angle survives snapshot save/restore.
     let snap = g.snapshot();
-    let mut restored = Game::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), GameConfig::default(), &snap).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), GameConfig::default(), &snap).unwrap();
     let z2 = call(&mut restored, 0x100B, Some(dyn_ref), &[ArgValue::Axis('Z')]);
     assert!((z2 - 270.0).abs() < 1e-3, "starting angle survives save/restore, got {z2}");
     // Older saves without `made_rot` still deserialize cleanly and default to 0.0.
@@ -933,7 +933,7 @@ fn get_starting_angle_on_dynamic_place_at_me_returns_creation_heading() {
     let entry = legacy["refs"].as_object_mut().unwrap().get_mut(&format!("{}", FormId(dyn_ref))).unwrap();
     assert!(entry.as_object_mut().unwrap().remove("made_rot").is_some());
     let legacy_sim: fnv_sim::world::Snapshot = serde_json::from_value(legacy).unwrap();
-    let mut legacy_game = Game::restore(&f.data, World::restore(&f.forms, &f.refs, &legacy_sim).unwrap(), GameConfig::default(), &snap).unwrap();
+    let mut legacy_game = fnv_extender::restore(&f.data, World::restore(&f.forms, &f.refs, &legacy_sim).unwrap(), GameConfig::default(), &snap).unwrap();
     assert_eq!(call(&mut legacy_game, 0x100B, Some(dyn_ref), &[ArgValue::Axis('Z')]), 0.0);
 }
 
@@ -981,8 +981,8 @@ fn crimes_against_a_factions_people_add_infamy() {
     use fnv_game::functions::{crime_infamy, reputations_of};
     let f = fixture();
     let mut g = game(&f);
-    assert_eq!(reputations_of(&g, FormId(F1)), vec![FormId(REP)]);
-    assert_eq!(reputations_of(&g, FormId(CHILD_REF)), vec![FormId(REP)]);
+    assert_eq!(reputations_of(&g, FormId(F1)), vec![(FormId(REP), 1)]);
+    assert_eq!(reputations_of(&g, FormId(CHILD_REF)), vec![(FormId(REP), 1)]);
     assert!(reputations_of(&g, FormId(ADULT_REF)).is_empty());
     assert!(crime_infamy(&mut g, Kind::Theft, FormId(F1), false).is_empty());
     assert_eq!(crime_infamy(&mut g, Kind::Theft, FormId(F1), true), vec![(FormId(REP), 0.0, 2.0)]);
@@ -1143,7 +1143,7 @@ fn destruction_roundtrip<'a>(f: &'a Fixture, g: &Game<'_>) -> Game<'a> {
     let saved = serde_json::to_string(&g.snapshot()).unwrap();
     let back = serde_json::from_str::<fnv_game::game::GameSnapshot>(&saved).unwrap();
     let world = World::restore(&f.forms, &f.refs, &back.sim).unwrap();
-    Game::restore(&f.data, world, g.cfg, &back).unwrap()
+    fnv_extender::restore(&f.data, world, g.cfg, &back).unwrap()
 }
 
 #[test]
@@ -1362,6 +1362,30 @@ fn destroyed_activator_refuses_activation() {
     call(&mut g, 0x10CC, Some(ACTI_REF), &[n(0.0)]);
     g.activate(FormId(PLAYER), acti, ActMode::Hand).unwrap();
     assert_eq!(activations(&g), 2);
+}
+
+/// A co-op guest's copy of an activator the host destroyed refuses activation as the host's
+/// does, though its own scripts never destroyed it, and works again when the host's world
+/// has it whole.
+#[test]
+fn a_guest_follows_the_hosts_destroyed_activator() {
+    use fnv_game::game::ActMode;
+    let f = fixture();
+    let mut g = game(&f);
+    let acti = FormId(ACTI_REF);
+    let activations = |g: &Game| g.events.iter().filter(|e| matches!(e.kind, EventKind::Activated { reference, .. } if reference == acti)).count();
+    assert!(g.destroyed_refs().is_empty());
+    assert!(g.follow_host_destroyed(acti, true));
+    assert!(!g.follow_host_destroyed(acti, true), "told twice: nothing changes");
+    assert!(g.activation_refused(acti));
+    assert!(g.destroyed_refs().contains(&acti));
+    let v = g.activate(FormId(PLAYER), acti, ActMode::Hand).unwrap();
+    assert_eq!(v["result"], "destroyed");
+    assert_eq!(activations(&g), 0);
+    assert!(g.follow_host_destroyed(acti, false));
+    assert!(g.destroyed_refs().is_empty());
+    g.activate(FormId(PLAYER), acti, ActMode::Hand).unwrap();
+    assert_eq!(activations(&g), 1);
 }
 
 /// Image space modifiers (docs/spec-notes/image-modifiers.md §3): an animatable one
@@ -2279,6 +2303,15 @@ fn animation_state_told_by_the_engine() {
     assert_eq!(call(&mut g, 0x1070, Some(ADULT_REF), &[]), 0.0);
     g.set_furniture_use(adult, Some(FurnitureUse { reference: FormId(CONT_REF), marker_id: 11, state: 3 }));
     assert_eq!(call(&mut g, 0x1070, Some(ADULT_REF), &[]), 1.0);
+    // On a work spot (marker 22), GetSitting reads 4, as Gomorrah's bartenders did on
+    // their BarKeep spots (#5550); getting on still reads 2, and a seat 3.
+    assert_eq!(call(&mut g, 0x109F, Some(ADULT_REF), &[]), 3.0);
+    g.set_furniture_use(adult, Some(FurnitureUse { reference: FormId(CONT_REF), marker_id: 22, state: 2 }));
+    assert_eq!(call(&mut g, 0x109F, Some(ADULT_REF), &[]), 2.0);
+    g.set_furniture_use(adult, Some(FurnitureUse { reference: FormId(CONT_REF), marker_id: 22, state: 3 }));
+    assert_eq!(call(&mut g, 0x109F, Some(ADULT_REF), &[]), 4.0);
+    assert_eq!(call(&mut g, 0x10A0, Some(ADULT_REF), &[]), 22.0);
+    assert_eq!(call(&mut g, 0x1031, Some(ADULT_REF), &[]), 0.0);
     // An idle the engine reports playing is the SpecialIdle group (#7636: Montgomery's
     // vent jump in Operation Anchorage); the body's own group still answers for itself.
     g.set_furniture_use(adult, None);
@@ -2381,7 +2414,7 @@ fn ignored_parameters_are_honoured() {
     assert_eq!(held.fading_out, [acti].into());
     assert!(held.sim.refs.get(&acti).is_none_or(|r| r.enabled()), "still enabled in the save itself");
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&held).unwrap()).unwrap();
-    let mut h = Game::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default(), &back).unwrap();
+    let mut h = fnv_extender::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default(), &back).unwrap();
     assert_eq!(call(&mut h, 0x1023, Some(ACTI_REF), &[]), 1.0, "disabled after the load");
     call(&mut g, 0x1021, Some(ACTI_REF), &[n(0.0)]);
 
@@ -2576,7 +2609,7 @@ fn move_to_marker_with_fade_waits_for_the_fade() {
     let json = serde_json::to_string(&snap).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&json).unwrap();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let h = Game::restore(&f.data, world, GameConfig::default(), &back).unwrap();
+    let h = fnv_extender::restore(&f.data, world, GameConfig::default(), &back).unwrap();
     assert_eq!(h.world.peek(on).unwrap().pos, [100.0, 0.0, 0.0]);
 }
 
@@ -2590,7 +2623,7 @@ fn securitron_expression_survives_a_load() {
     let json = serde_json::to_string(&snap).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&json).unwrap();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let h = Game::restore(&f.data, world, GameConfig::default(), &back).unwrap();
+    let h = fnv_extender::restore(&f.data, world, GameConfig::default(), &back).unwrap();
     assert_eq!(
         h.texture_swaps.by_ref[&FormId(ADULT_REF)],
         vec![("screen01:0".to_string(), r"textures\creatures\securitron\victor_alert.dds".to_string())]
@@ -2622,7 +2655,7 @@ fn a_load_clears_every_actors_furniture_use() {
     let json = serde_json::to_string(&snap).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&json).unwrap();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut h = Game::restore(&f.data, world, GameConfig::default(), &back).unwrap();
+    let mut h = fnv_extender::restore(&f.data, world, GameConfig::default(), &back).unwrap();
     assert_eq!(h.furniture_use(npc), None, "the NPC stands after the load");
     assert_eq!(h.furniture_use(FormId::PLAYER_REF), None, "and the player too");
     assert_eq!(call(&mut h, 0x109F, Some(ADULT_REF), &[]), 0.0, "GetSitting after the load");
@@ -2662,6 +2695,30 @@ fn kill_challenges_count_the_players_kills() {
     assert_eq!(g.misc_stat(fnv_game::misc_stats::CHALLENGES_COMPLETED), 1.0);
     g.challenge_step(FormId(CHAL_ROBOTS), 1.0);
     assert_eq!(g.player.challenges[&FormId(CHAL_ROBOTS)].progress, 2);
+}
+
+/// #8448: a "hit an enemy" challenge with an SNAM counts only hits on that form, the
+/// reference itself or its base (as a kill of a specific form does); one without counts
+/// every enemy hit. Made-up challenges on the fixture's actors.
+#[test]
+fn hit_challenges_with_a_victim_count_only_hits_on_it() {
+    use fnv_game::challenges::{kind, ChallengeDef, HIT_ANY};
+    use fnv_game::combat::HitInfo;
+    let (by_base, by_ref, any) = (FormId(0x9C0), FormId(0x9C1), FormId(0x9C2));
+    let mut f = fixture();
+    for (c, form1) in [(by_base, Some(FormId(NPC_ADULT))), (by_ref, Some(FormId(ADULT_REF))), (any, None)] {
+        let def = ChallengeDef { form: c, kind: kind::HIT_ENEMY, threshold: 100, flags: 0, interval: 0, value1: 0, value2: HIT_ANY, value3: 0, form1, form2: None, name: None, description: None };
+        f.data.challenge_defs.insert(c, def);
+    }
+    let mut g = game(&f);
+    let by_player = || HitInfo { attacker: Some(FormId::PLAYER_REF), ..HitInfo::default() };
+    let progress = |g: &Game, c: FormId| g.player.challenges.get(&c).map_or(0, |s| s.progress);
+    // Another actor (the fixture's creature): only the challenge without a victim moves.
+    assert!(g.hit(FormId(CREA_REF), 1.0, by_player()).dealt > 0.0);
+    assert_eq!((progress(&g, by_base), progress(&g, by_ref), progress(&g, any)), (0, 0, 1));
+    // The named one: by its base and by the reference itself.
+    assert!(g.hit(FormId(ADULT_REF), 1.0, by_player()).dealt > 0.0);
+    assert_eq!((progress(&g, by_base), progress(&g, by_ref), progress(&g, any)), (1, 1, 2));
 }
 
 /// The last stubs (script-stubs.md §4): GetForceHitReaction from the engine's body state,
@@ -2821,6 +2878,14 @@ fn fallout_3_functions_cells_screen_and_faces() {
     call(&mut g, 0x1205, None, &[n(10.0)]);
     assert_eq!(g.ui.hit_shaders, [1.0, 4.0]);
     assert_eq!(g.ui.sfx_fades, [4.0]);
+    // Both queues keep only the newest calls when nothing takes them (#9206).
+    for i in 0..1000 {
+        call(&mut g, 0x1144, None, &[n(i as f64)]);
+        call(&mut g, 0x1227, None, &[n(i as f64)]);
+    }
+    let newest: Vec<f32> = (1000 - fnv_game::bounded_queue::MAX_QUEUED..1000).map(|i| i as f32).collect();
+    assert_eq!(g.ui.hit_shaders, newest);
+    assert_eq!(g.ui.sfx_fades, newest);
     assert_eq!(g.ui.splatter.triggers.iter().map(|t| t.count).collect::<Vec<_>>(), [10]);
     // GetLastPlayerAction: nothing done.
     assert_eq!(call(&mut g, 0x116F, None, &[]), 0.0);
@@ -2846,7 +2911,7 @@ fn fallout_3_functions_cells_screen_and_faces() {
 }
 
 /// A grenade placed in a child's pocket does not go live: it stays an ordinary item
-/// [documented: Fallout Wiki, Fallout 3 Pickpocket; hypothesis for New Vegas]
+/// [hypothesis: observer check 98]
 /// (docs/spec-notes/pickpocket.md §5).
 #[test]
 fn a_planted_explosive_stays_an_item_on_a_child() {
@@ -3010,7 +3075,7 @@ fn is_actor_detected_restore_is_cold_until_actual_remeasurement() {
     assert_actor_detected_query(&mut g, ADULT_REF, 1.0);
     let snapshot = g.checked_snapshot().unwrap();
     let world = World::restore(&f.forms, &f.refs, &snapshot.sim).unwrap();
-    let mut restored = Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &snapshot).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &snapshot).unwrap();
     assert!(restored.detection.pairs.is_empty());
     assert_actor_detected_query(&mut restored, ADULT_REF, 0.0);
     actor_detected_seen(&mut restored, CHILD_REF, ADULT_REF);

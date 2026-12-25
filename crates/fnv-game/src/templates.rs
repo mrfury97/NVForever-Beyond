@@ -44,6 +44,11 @@ pub fn leveled_pool_at(list: &LeveledActorDef, at: LevelAt) -> Vec<FormId> {
     eligible.filter(|e| Some(e.0) == top).map(|e| e.1).collect()
 }
 
+/// Pinned leveled-list picks for one actor seed: each leveled actor list FormID met along
+/// the actor's base / `TPLT` chain mapped to its resolved entry (`None` when the list was
+/// empty or rolled Chance none).
+pub type ActorPicks = std::collections::BTreeMap<FormId, Option<FormId>>;
+
 /// The leveled choices of one placed actor: uniform from [`leveled_pool`] at the
 /// reference's level, from a random stream seeded by the reference's FormID, each list
 /// picked once [hypothesis: an NVForever choice, not the game's roll; the same seed,
@@ -55,7 +60,7 @@ pub struct Picks {
     /// Seeded at the first list: most chains meet none.
     rng: Option<ChaCha8Rng>,
     picked: Vec<(FormId, FormId)>,
-    /// Lists whose Chance none came up: they stand for no actor.
+    /// Lists whose pool was empty or whose Chance none came up: they stand for no actor.
     none: Vec<FormId>,
 }
 
@@ -74,6 +79,34 @@ impl Picks {
         &self.picked
     }
 
+    /// Consume the recorded picks (including empty / Chance-none outcomes as `None`) into
+    /// a pinned-pick map. Empty when no leveled list was met.
+    pub fn into_map(self) -> ActorPicks {
+        let mut out = ActorPicks::new();
+        for (list, pick) in self.picked {
+            out.insert(list, Some(pick));
+        }
+        for list in self.none {
+            out.entry(list).or_insert(None);
+        }
+        out
+    }
+
+    fn pick_pinned(&mut self, id: FormId, pinned: Option<&ActorPicks>) -> Option<Option<FormId>> {
+        if let Some(&(_, p)) = self.picked.iter().find(|p| p.0 == id) {
+            return Some(Some(p));
+        }
+        if self.none.contains(&id) {
+            return Some(None);
+        }
+        let &p = pinned?.get(&id)?;
+        match p {
+            Some(entry) => self.picked.push((id, entry)),
+            None => self.none.push(id),
+        }
+        Some(p)
+    }
+
     fn pick(&mut self, id: FormId, list: &LeveledActorDef) -> Option<FormId> {
         if let Some(&(_, p)) = self.picked.iter().find(|p| p.0 == id) {
             return Some(p);
@@ -83,6 +116,7 @@ impl Picks {
         }
         let pool = leveled_pool_at(list, self.at);
         if pool.is_empty() {
+            self.none.push(id);
             return None;
         }
         let rng = self.rng.get_or_insert_with(|| ChaCha8Rng::seed_from_u64(u64::from(self.reference.0)));
@@ -115,10 +149,25 @@ impl GameData {
     }
 
     /// Existing selection with optional runtime actor-list definitions.
-    pub fn actor_base_with(&self, mut id: FormId, picks: &mut Picks, lists: &impl Fn(FormId) -> Option<LeveledActorDef>) -> Option<FormId> {
+    pub fn actor_base_with(&self, id: FormId, picks: &mut Picks, lists: &impl Fn(FormId) -> Option<LeveledActorDef>) -> Option<FormId> {
+        self.actor_base_with_pinned(id, picks, lists, None)
+    }
+
+    /// Existing selection with optional runtime actor-list definitions and pinned picks.
+    pub fn actor_base_with_pinned(
+        &self,
+        mut id: FormId,
+        picks: &mut Picks,
+        lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
+        pinned: Option<&ActorPicks>,
+    ) -> Option<FormId> {
         for _ in 0..MAX_DEPTH {
             if self.actors.contains_key(&id) || self.runtime_actor(id).is_some() {
                 return Some(id);
+            }
+            if let Some(resolved) = picks.pick_pinned(id, pinned) {
+                id = resolved?;
+                continue;
             }
             let edited = lists(id);
             let runtime_entries = self.runtime_leveled_actor_entries(id);
@@ -135,6 +184,39 @@ impl GameData {
             }
         }
         None
+    }
+
+    /// Walk `base`'s linear `TPLT` chain at `at` (preserving any existing `pinned` picks)
+    /// and record every leveled actor list pick encountered. Non-leveled actors whose
+    /// `TPLT` chain hits no leveled list return an empty map on the fast path.
+    pub fn record_actor_picks_at_with(
+        &self,
+        base: FormId,
+        reference: FormId,
+        at: LevelAt,
+        lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
+        pinned: Option<&ActorPicks>,
+    ) -> ActorPicks {
+        let mut picks = Picks::at(reference, at);
+        let Some(mut id) = self.actor_base_with_pinned(base, &mut picks, lists, pinned) else {
+            return picks.into_map();
+        };
+        for _ in 0..MAX_DEPTH {
+            let Some(def) = self.actor_def_cow(id) else {
+                break;
+            };
+            let Some(t) = def.template else {
+                break;
+            };
+            let Some(next) = self.actor_base_with_pinned(t, &mut picks, lists, pinned) else {
+                break;
+            };
+            if next == id {
+                break;
+            }
+            id = next;
+        }
+        picks.into_map()
     }
 
     /// The actor base that supplies a group of the data of `reference`, placed with
@@ -168,13 +250,14 @@ impl GameData {
         at: LevelAt,
         step: impl Fn(&ActorDef) -> Option<FormId>,
         lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
+        pinned: Option<&ActorPicks>,
     ) -> Option<TemplateWalk<'a>> {
         let mut picks = Picks::at(reference, at);
-        let mut id = self.actor_base_with(base, &mut picks, lists)?;
+        let mut id = self.actor_base_with_pinned(base, &mut picks, lists, pinned)?;
         let mut def = self.actor_def_cow(id)?;
         let mut last_static = self.actors.get(&id).map(|d| (id, d));
         for _ in 0..MAX_DEPTH {
-            let Some(next) = step(&def).and_then(|t| self.actor_base_with(t, &mut picks, lists)) else {
+            let Some(next) = step(&def).and_then(|t| self.actor_base_with_pinned(t, &mut picks, lists, pinned)) else {
                 break;
             };
             let Some(next_def) = self.actor_def_cow(next) else {
@@ -198,12 +281,26 @@ impl GameData {
         from_template: fn(&ActorDef) -> bool,
         lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
     ) -> Option<(FormId, std::borrow::Cow<'_, ActorDef>)> {
+        self.template_source_resolved_at_with_pinned(base, reference, at, from_template, lists, None)
+    }
+
+    /// Resolve `base` along its flagged `TPLT` chain with optional pinned leveled picks.
+    pub(crate) fn template_source_resolved_at_with_pinned(
+        &self,
+        base: FormId,
+        reference: FormId,
+        at: LevelAt,
+        from_template: fn(&ActorDef) -> bool,
+        lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
+        pinned: Option<&ActorPicks>,
+    ) -> Option<(FormId, std::borrow::Cow<'_, ActorDef>)> {
         self.walk_template_chain(
             base,
             reference,
             at,
             |d| d.template.filter(|_| from_template(d)),
             lists,
+            pinned,
         )
         .map(|walk| (walk.id, walk.def))
     }
@@ -218,24 +315,51 @@ impl GameData {
         from_template: fn(&ActorDef) -> bool,
         lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
     ) -> Option<FormId> {
-        self.template_source_resolved_at_with(base, reference, at, from_template, lists)
+        self.template_source_id_at_with_pinned(base, reference, at, from_template, lists, None)
+    }
+
+    /// Like [`GameData::template_source_id_at_with`], consulting `pinned` before live lists.
+    pub fn template_source_id_at_with_pinned(
+        &self,
+        base: FormId,
+        reference: FormId,
+        at: LevelAt,
+        from_template: fn(&ActorDef) -> bool,
+        lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
+        pinned: Option<&ActorPicks>,
+    ) -> Option<FormId> {
+        self.template_source_resolved_at_with_pinned(base, reference, at, from_template, lists, pinned)
             .map(|(id, _)| id)
     }
 
     /// Runtime variant of template selection; actor definitions remain borrowed
     /// from the load order, while list edits affect the existing seeded choices.
     pub fn template_source_at_with(&self, base: FormId, reference: FormId, at: LevelAt, from_template: fn(&ActorDef) -> bool, lists: &impl Fn(FormId) -> Option<LeveledActorDef>) -> Option<(FormId, &ActorDef)> {
+        self.template_source_at_with_pinned(base, reference, at, from_template, lists, None)
+    }
+
+    /// Like [`GameData::template_source_at_with`], consulting `pinned` before live lists.
+    pub fn template_source_at_with_pinned(
+        &self,
+        base: FormId,
+        reference: FormId,
+        at: LevelAt,
+        from_template: fn(&ActorDef) -> bool,
+        lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
+        pinned: Option<&ActorPicks>,
+    ) -> Option<(FormId, &ActorDef)> {
         self.walk_template_chain(
             base,
             reference,
             at,
             |d| d.template.filter(|_| from_template(d)),
             lists,
+            pinned,
         )
         .and_then(|walk| walk.last_static)
     }
 
-    /// The creature whose own Is Ghost and Invulnerable flags `reference` (placed with
+    /// The creature whose own Is Ghost, Invulnerable and Immobile flags `reference` (placed with
     /// `base`) has: an actor template's Base Data does not supply them, but a leveled
     /// list's pick stands for the actor, so `TPLT` is followed only while it names a
     /// list and the Base Data flag is set (a spawn base whose list picked the
@@ -243,12 +367,25 @@ impl GameData {
     /// Invulnerable over `VMQTopsYesMan`) [hypothesis for the list case; observed for the
     /// actor case: docs/spec-notes/actor-flags.md §3, #6518].
     pub fn own_flags_source_at_with(&self, base: FormId, reference: FormId, at: LevelAt, lists: &impl Fn(FormId) -> Option<LeveledActorDef>) -> Option<(FormId, &ActorDef)> {
+        self.own_flags_source_at_with_pinned(base, reference, at, lists, None)
+    }
+
+    /// Like [`GameData::own_flags_source_at_with`], consulting `pinned` before live lists.
+    pub fn own_flags_source_at_with_pinned(
+        &self,
+        base: FormId,
+        reference: FormId,
+        at: LevelAt,
+        lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
+        pinned: Option<&ActorPicks>,
+    ) -> Option<(FormId, &ActorDef)> {
         self.walk_template_chain(
             base,
             reference,
             at,
             |d| d.template.filter(|t| d.template_base && !self.is_defined_actor(*t)),
             lists,
+            pinned,
         )
         .and_then(|walk| walk.last_static)
     }

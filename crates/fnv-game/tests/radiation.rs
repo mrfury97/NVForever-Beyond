@@ -6,6 +6,8 @@ use crate::common;
 
 #[path = "radiation/threshold_reeval.rs"]
 mod threshold_reeval;
+#[path = "radiation/open_water.rs"]
+mod open_water;
 
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
@@ -33,6 +35,12 @@ const DIRTY: u32 = 0x401;
 const WATER: u32 = 0x402;
 const SICK: u32 = 0x403;
 const STAGE: u32 = 0x404;
+/// A placeable water of WATER (a trough's), placed; one of a water with no actor effect.
+const PWAT: u32 = 0x405;
+const PWAT_REF: u32 = 0x315;
+const PLAIN_WATER: u32 = 0x406;
+const PLAIN_PWAT: u32 = 0x407;
+const PLAIN_PWAT_REF: u32 = 0x316;
 
 const P: FormId = FormId::PLAYER_REF;
 const RAD_RESIST: u16 = 20;
@@ -58,6 +66,11 @@ fn plugin_bytes() -> Vec<u8> {
     let stage = record(b"RADS", 0, STAGE, &[sub(b"EDID", z("Rad1")), sub(b"DATA", u32s(&[200, SICK]))]);
     let gmst = |fid: u32, name: &str, v: f32| record(b"GMST", 0, fid, &[sub(b"EDID", z(name)), sub(b"DATA", f32b(v))]);
     let settings = [gmst(0x8A0, "fRadiationAccumulationRate", 1.0), gmst(0x8A1, "fSwimRadiationDamageMult", 0.1), gmst(0x8A2, "fWadeRadiationDamageMult", 0.1)].concat();
+    // A water with no actor effect and a leftover test name (#8372).
+    let watr = [watr, record(b"WATR", 0, PLAIN_WATER, &[sub(b"EDID", z("PlainWater")), sub(b"FULL", z("TestGrantWater"))])].concat();
+    // PWAT DNAM: flags, then the water type.
+    let pwat = |fid: u32, edid: &str, water: u32| record(b"PWAT", 0, fid, &[sub(b"EDID", z(edid)), sub(b"DNAM", u32s(&[0, water]))]);
+    let pwats = [pwat(PWAT, "TroughWater", WATER), pwat(PLAIN_PWAT, "PlainPlacedWater", PLAIN_WATER)].concat();
     let stat = record(b"STAT", 0, MARKER_BASE, &[sub(b"EDID", z("RadiationMarker"))]);
     // The marker: 10 rads a second within 500 units of (1000, 0, 0).
     let pos_at = |x: f32| [f32b(x), f32b(0.0), f32b(0.0), vec![0; 12]].concat();
@@ -87,7 +100,9 @@ fn plugin_bytes() -> Vec<u8> {
         &[sub(b"NAME", BYSTANDER.to_le_bytes().to_vec()), sub(b"DATA", pos_at(1700.0))],
     );
     let unloaded_children = group(UNLOADED_CELL.to_le_bytes(), 6, &group(UNLOADED_CELL.to_le_bytes(), 9, &relocated_bystander));
-    let refs = [marker, plain, bystander_ref, leveled_bystander_ref].concat();
+    let placed_water = |fid: u32, base: u32, x: f32| record(b"REFR", 0, fid, &[sub(b"NAME", base.to_le_bytes().to_vec()), sub(b"DATA", pos_at(x))]);
+    let waters = [placed_water(PWAT_REF, PWAT, 5000.0), placed_water(PLAIN_PWAT_REF, PLAIN_PWAT, 5200.0)].concat();
+    let refs = [marker, plain, bystander_ref, leveled_bystander_ref, waters].concat();
     let children = group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &refs));
     [
         tes4(),
@@ -98,6 +113,7 @@ fn plugin_bytes() -> Vec<u8> {
         top(b"SPEL", &spels),
         top(b"RADS", &stage),
         top(b"WATR", &watr),
+        top(b"PWAT", &pwats),
         top(b"STAT", &stat),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children, unloaded_cell, unloaded_children].concat()))),
     ]
@@ -126,7 +142,7 @@ fn fixture() -> Fixture {
 /// The player in the test cell at `x`, with Rad Resistance `resist` and no rads.
 fn game(f: &Fixture, x: f32, resist: f64) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, frame_seconds: 1.0, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, frame_seconds: 1.0, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     let s = g.world.get(P).unwrap();
     s.cell = Some(FormId(CELL));
@@ -236,7 +252,7 @@ fn run_stmt(g: &mut Game, stmt: &str) {
 
 fn restore<'a>(f: &'a Fixture, snap: &fnv_game::game::GameSnapshot) -> Game<'a> {
     let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    Game::restore(&f.data, world, GameConfig { strict: true, frame_seconds: 1.0, ..GameConfig::default() }, snap).unwrap()
+    fnv_extender::restore(&f.data, world, GameConfig { strict: true, frame_seconds: 1.0, ..GameConfig::default() }, snap).unwrap()
 }
 
 #[test]
@@ -321,4 +337,38 @@ fn set_radius_and_radiation_extra_data_drive_all_consumers_and_session_transfer(
     assert!(same_run.radiation_markers_in(FormId(CELL)).is_empty());
     same_run.tick();
     assert_eq!(same_run.radiation().level, 0.0);
+}
+
+#[test]
+fn character_radiation_builds_each_spaces_edited_markers_once_a_frame() {
+    // #9318: with a script's edit present, the actors of one space share one marker list.
+    let f = fixture();
+    let mut g = game(&f, 5000.0, 0.0);
+    let actors = [(BYSTANDER_REF, 1700.0f32, 3.0f64), (LEVELED_BYSTANDER_REF, 1800.0, 2.0), (RELOCATED_BYSTANDER_REF, 1200.0, 8.0)];
+    for &(a, x, _) in &actors {
+        let s = g.world.get(FormId(a)).unwrap();
+        s.cell = Some(FormId(CELL));
+        s.pos = [x, 0.0, 0.0];
+        set_actor_value_current(&mut g, FormId(a), RAD_LEVEL, 0.0).unwrap();
+        set_actor_value_current(&mut g, FormId(a), RAD_RESIST, 0.0).unwrap();
+        g.awareness.actors.insert(FormId(a), Default::default());
+    }
+    g.tweaks.character_radiation = true;
+    run_stmt(&mut g, "RadMarkerRef.SetRadius 1000");
+
+    // What each actor would take from the list `radiation_markers_in` builds for it alone.
+    let list = g.radiation_markers_in(FormId(CELL)).into_owned();
+    for &(a, x, want) in &actors {
+        let (level, _) = fnv_game::radiation::marker_level(&list, [x, 0.0, 0.0], |_| true);
+        assert!((level - want).abs() < 1e-6, "{a:#x}: {level}");
+    }
+
+    let before = fnv_game::radiation::edited_marker_builds();
+    g.tick();
+    // One build for the player's exposure, one for the three actors' space.
+    assert_eq!(fnv_game::radiation::edited_marker_builds() - before, 2);
+    for &(a, _, want) in &actors {
+        let rads = actor_value(&mut g, FormId(a), RAD_LEVEL).unwrap();
+        assert!((rads - want).abs() < 1e-6, "{a:#x}: {rads}");
+    }
 }

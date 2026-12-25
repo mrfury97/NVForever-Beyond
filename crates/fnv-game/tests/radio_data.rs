@@ -3,7 +3,7 @@
 //! game's `Data` folder. Without it each test prints why it was skipped and passes.
 
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::game::{Game, GameConfig};
+use fnv_game::game::GameConfig;
 use fnv_game::GameData;
 use fnv_script::FunctionTable;
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
@@ -38,7 +38,7 @@ fn load(dir: &Path) -> Loaded {
 fn programme(l: &Loaded, station: &str, n: usize) -> Vec<(FormId, FormId)> {
     let (data, refs) = (&l.data, &l.refs);
     let world = World::new(&l.forms, refs, SimConfig::default());
-    let mut g = Game::new(data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(data, world, GameConfig::default());
     g.new_game();
     let base = data.by_edid(station).expect("station");
     let station = refs.refs.iter().find(|(_, p)| p.base == base).map(|(id, _)| *id).expect("a placed station");
@@ -142,7 +142,7 @@ fn black_mountain_radio_plays_its_segments(l: &Loaded) {
 fn script_started_conversations(l: &Loaded) {
     let (data, refs) = (&l.data, &l.refs);
     let world = World::new(&l.forms, refs, SimConfig::default());
-    let mut g = Game::new(data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(data, world, GameConfig::default());
     g.new_game();
     let placed = |edid: &str| {
         let base = data.by_edid(edid).expect("station");

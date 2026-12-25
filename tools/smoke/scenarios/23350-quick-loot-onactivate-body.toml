@@ -1,0 +1,18 @@
+[[scenario]]
+name = "quick-loot-onactivate-body"
+source = "[design] #9700 (player report), docs/design/quick-loot.md §2: Quick Loot lists a body whose OnActivate block passes the activation on (PrimmResidentScript, SCPT 0x000E4490: notes the citizen, then a bare Activate); the block runs at the first take, and its own Activate opens no menu"
+note = "the Vikki and Vance casino, the player beside Johnson Nash (000E2882, NEAR), who is killed by script at 3 s; Quick Loot turned on through the settings page (pause at 6 s, the row flipped at 6.5 s, resumed at 8 s); the start already looks down at where he stood and the body comes to rest there; E at 13 s takes the selected stack"
+areas = ["activate", "menus", "scripts"]
+paths = ["engine/nvf-play/src/quick_loot.rs", "engine/nvf-play/src/script.rs", "crates/fnv-game/src/data.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "000E2882", NVF_PLAY_TEST_SCRIPT = "3:call:PrimmJohnsonNashRef:KillActor", NVF_PLAY_TEST_PAUSE = "6:8", NVF_PLAY_TEST_SETTINGS = "6.5:quick-loot", NVF_PLAY_TEST_SHOTS = "12:quick_loot_onactivate_body.png", NVF_PLAY_TEST_KEYS = "13:e" }
+args = ["--cell", "VikkiAndVance", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 18
+order = [[
+  "settings: quick-loot on",
+  { re = 'quick loot: shown on 0x000E2882 ".*" \(Body', label = "the list shows on Johnson Nash's body, whose script has an OnActivate block" },
+  { re = 'quick loot: the OnActivate block of 0x000E2882 ".*" ran before the take, once for this list', label = "the first take runs the block" },
+  { re = 'quick loot: Stack on 0x000E2882 ".*": Took', label = "E takes from the body" },
+]]
+forbid = [
+  { re = 'menu: open Container\(0x000E2882\)', label = "the block's own Activate opened the full menu over the list" },
+]

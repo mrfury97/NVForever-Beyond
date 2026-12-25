@@ -420,6 +420,10 @@ pub fn apply_modular_tweaks_to_game(overrides: &StewieIniMap, tweaks: &mut Tweak
     bool_tweak!("Tweaks", "bPlantingLiveGrenadesRequiresWeaponSkill", planting_needs_skill);
     bool_tweak!("Tweaks", "bFastTravelCostsSpecialNukaBottles", travel_costs_bottle);
     bool_tweak!("Tweaks", "bAllowUnsafeFastTravel", unsafe_fast_travel);
+    bool_tweak!("Tweaks", "bDisableFastTravel", disable_fast_travel);
+    bool_tweak!("Tweaks", "bMidairFastTravel", midair_fast_travel);
+    bool_tweak!("Tweaks", "bFastTravelWithEnemiesNearby", fast_travel_enemies_nearby);
+    bool_tweak!("Tweaks", "bFastTravelOverencumbered", fast_travel_overencumbered);
     bool_tweak!("Tweaks", "bArmorCausesSinking", armor_sinks);
     bool_tweak!("Tweaks", "bRememberBobbyPinHealth", remember_pin_health);
     bool_tweak!("Tweaks", "bForceLockpickNoBreakLock", force_spares_lock);

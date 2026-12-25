@@ -122,7 +122,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.new_game();
     g.player_entered(Some(FormId(CELL_A)));
     g
@@ -177,7 +177,7 @@ fn reload<'a>(f: &'a Fixture, g: &Game) -> Game<'a> {
 fn from_json<'a>(f: &'a Fixture, g: &Game, v: Json) -> Game<'a> {
     let s: GameSnapshot = serde_json::from_value(v).unwrap();
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    Game::restore(&f.data, world, g.cfg, &s).unwrap()
+    fnv_extender::restore(&f.data, world, g.cfg, &s).unwrap()
 }
 
 fn set_state(g: &mut Game, actor: FormId, state: State) {
@@ -284,7 +284,7 @@ fn fighters_follow_a_remapped_load_order_and_a_gone_plugin_takes_its_own() {
     assert_eq!(s.fighting, Some([GUARD_REF].into_iter().collect()));
     assert_eq!(s.awareness.keys().copied().collect::<Vec<_>>(), [GUARD_REF]);
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    let mut h = Game::restore(&f.data, world, g.cfg, &s).unwrap();
+    let mut h = fnv_extender::restore(&f.data, world, g.cfg, &s).unwrap();
     h.tick();
     assert_eq!(counts(&h), (1.0, 1.0, 0.0));
 }
@@ -348,7 +348,7 @@ fn knockouts_causes_of_death_armour_shots_and_styles() {
     assert_eq!(ask(&mut g, FormId::PLAYER_REF, GET_ARMOR_RATING, &[]), 0.0);
     // FireWeapon asks the engine for a shot.
     ask(&mut g, GUARD_REF, FIRE_WEAPON, &[form(FormId(0x123))]);
-    assert_eq!(g.combat_requests, vec![CombatRequest::Fire { from: GUARD_REF, weapon: FormId(0x123), muzzle: None }]);
+    assert_eq!(g.combat_requests, vec![CombatRequest::Fire { from: GUARD_REF, weapon: FormId(0x123), muzzle: None, aim: None }]);
     // SetCombatStyle refuses a form that is not a combat style.
     ask(&mut g, RAIDER_REF, SET_COMBAT_STYLE, &[form(FormId(SCRIPT))]);
     assert!(g.extra.get(&RAIDER_REF).is_none_or(|e| e.combat_style.is_none()));

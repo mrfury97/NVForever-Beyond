@@ -179,7 +179,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig::default())
+    fnv_extender::new_game(&f.data, world, GameConfig::default())
 }
 
 fn dead(g: &Game, bases: &[u32]) -> Vec<u32> {
@@ -299,6 +299,7 @@ fn a_respawned_actor_keeps_no_effect_fight_or_script_order_of_the_dead_one() {
         usage: 0.0,
         worn: None,
         inactive: false,
+        aid_state: Default::default(),
     };
     let base = g.next_effect;
     g.effects.push(effect(base, fiend, false));
@@ -488,7 +489,7 @@ fn set_container_respawns_reaches_cell_reset_reset_interior_and_merchant_restock
     // 4a. Fresh-run restore (without WorldSession transfer) resets session-only overrides to authored CONT flags.
     let snap: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.checked_snapshot().unwrap()).unwrap()).unwrap();
     let fresh_world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let mut fresh = Game::restore(&f.data, fresh_world, GameConfig::default(), &snap).unwrap();
+    let mut fresh = fnv_extender::restore(&f.data, fresh_world, GameConfig::default(), &snap).unwrap();
     assert_eq!(num(&mut fresh, "GetContainerRespawns RespawnChest"), 1.0);
     assert_eq!(num(&mut fresh, "GetContainerRespawns SafeChest"), 0.0);
 
@@ -498,7 +499,7 @@ fn set_container_respawns_reaches_cell_reset_reset_interior_and_merchant_restock
     let game_session = g.take_session();
     let mut same_run_world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
     same_run_world.put_session(world_session);
-    let mut same_run = Game::restore(&f.data, same_run_world, GameConfig::default(), &snap).unwrap();
+    let mut same_run = fnv_extender::restore(&f.data, same_run_world, GameConfig::default(), &snap).unwrap();
     same_run.put_session(game_session);
     assert_eq!(num(&mut same_run, "GetContainerRespawns RespawnChest"), 0.0);
     assert_eq!(num(&mut same_run, "GetContainerRespawns SafeChest"), 1.0);

@@ -10,6 +10,7 @@ import package::{
         mesh_bindings::mesh,
         mesh_view_bindings::view,
         parallax_mapping::{parallaxed_uv, parallaxed_uv_from_shift, parallax_full_shift},
+        view_transformations::{uv_to_ndc, position_ndc_to_view, direction_view_to_world},
     },
     prepass::utils as prepass_utils,
     lightmap::lightmap,
@@ -29,6 +30,28 @@ import package::render::forward_io::VertexOutput;
 
 @if(BINDLESS)
 import package::render::pbr_bindings::material_indices;
+
+// NVForever parallax Jacobian precision (#8261): the fragment's position relative to the
+// camera, on world axes, rebuilt from its frag coord and depth. `in.world_position` is
+// absolute f32 with no render origin: at x ~ 70,000 one f32 step is 0.0078 units against a
+// few hundredths of a unit per pixel close up, so its per-quad differences can be off by tens
+// of percent; the serrated close-up relief edges since #8233 went away with this rebuild
+// [observed 2026-12-15, vendor/README.md]. The rebuild has no large number in it: the frag
+// coord and depth are rasterizer interpolants of the triangle's plane, `view_from_clip` is
+// the inverse of the same (jittered, if TAA/DLSS/FSR jitter) `clip_from_view` the vertex
+// stage projected with (bevy_render view/mod.rs), perspective (reverse-Z infinite) or
+// orthographic alike, and the view-to-world step is the linear part of `world_from_view`
+// (w = 0, no translation): a rotation for an ordinary camera, a reflection for the mirrored
+// water reflection camera, either way the map from view-space to world-space offsets. The
+// frag coord is read against `main_pass_viewport` (the upscalers' render size, else the
+// viewport, as clustered_forward.wesl does), not `viewport`. About 40 ALU ops per fragment
+// of a mesh with tangents and UVs (2 sub + 2 div for uv, 4 for uv_to_ndc, 16 for the mat4
+// times vec4, 4 for the divide by w, 9 for the 3x3 linear part); no texture read.
+// nvf-shader-tests parallax_jacobian.rs mirrors these lines on the CPU.
+fn parallax_camera_relative_position(frag_coord: vec4<f32>) -> vec3<f32> {
+    let uv = (frag_coord.xy - view.main_pass_viewport.xy) / view.main_pass_viewport.zw;
+    return direction_view_to_world(position_ndc_to_view(vec3(uv_to_ndc(uv), frag_coord.z)));
+}
 
 /// prepare a basic PbrInput from the vertex stage output, mesh binding and view binding
 fn pbr_input_from_vertex_output(
@@ -138,10 +161,32 @@ pbr_input.material.uv_transform = uv_transform;
 
 // NVForever parallax UV Jacobian derivatives (#8229): captured in uniform control flow
 // before the per-material DEPTH_MAP_BIT branch so screen-space derivatives stay valid.
+// The position's derivatives are of the camera-relative rebuild (#8261, `parallax_camera_relative_position`):
+// world-axis change per pixel as before, without the absolute f32 position's steps. Two
+// cases keep `in.world_position`: a forward decal (pbr.wesl moved it onto the surface
+// behind the decal's box, which the frag coord is not on) and a pass that clamps the
+// rasterized depth (UNCLIPPED_DEPTH_ORTHO_EMULATION, the directional shadow casters;
+// none reaches this function today).
+// A third case (#8437): a shader with the ray-traced lighting compiled in (NVF_RT_SHADOWS, the
+// lamp shadows and contact rays; NVF_RTGI_VOLUME, the bounce light) keeps `in.world_position`
+// too. [observed, 16 December 2026] On a Radeon 780M under AMD's own Vulkan driver the game
+// lost the device seconds after a room loaded with the bounce light on, in 15 of 15 runs of
+// builds with the rebuild in those shaders (frames of about 1 s, then DeviceLost), in 0 of 6
+// runs of builds without it, and in 0 of 4 with this case. [hypothesis] the driver's compiler
+// fails on the material shader that holds both the rebuild and the ray-traced lighting's code
+// (the runs' shaders read the traced visibility and contact textures and the bounce light's
+// volume; with the Pronounced look's half-resolution contact they held no ray query); which part
+// is not known. The cost: with those rows on, the relief far from the origin has the
+// serration of #8233 again. The rebuild must not come back into these shaders without a run
+// on that driver.
+@if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS && !FORWARD_DECAL && !UNCLIPPED_DEPTH_ORTHO_EMULATION && !NVF_RT_SHADOWS && !NVF_RTGI_VOLUME)
+    let parallax_p = parallax_camera_relative_position(in.position);
+@if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS && (FORWARD_DECAL || UNCLIPPED_DEPTH_ORTHO_EMULATION || NVF_RT_SHADOWS || NVF_RTGI_VOLUME))
+    let parallax_p = in.world_position.xyz;
 @if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS)
-    let parallax_dp_dx = dpdx(in.world_position.xyz);
+    let parallax_dp_dx = dpdx(parallax_p);
 @if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS)
-    let parallax_dp_dy = dpdy(in.world_position.xyz);
+    let parallax_dp_dy = dpdy(parallax_p);
 @if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS)
     let parallax_duv_dx = dpdx(uv);
 @if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS)

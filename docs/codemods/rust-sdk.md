@@ -27,6 +27,14 @@ and API `0.1`, `0.2`, `0.3`, or `0.3.1`.
    console to try the result. `watch --once` performs one build and check.
 7. Run `fnvtool codemod package .` to write `../my-mod.zip`, or pass
    `--out <path-outside-project>`. Install the ZIP in Mod Organizer 2.
+   It makes no ZIP when a packed file is one of the game's own: every file is
+   compared by content with the official game and add-on archives, the files in
+   them, and the game's own loose music, radio songs, shaders, intro film and
+   masters. Files under 128 bytes are not compared. The game is
+   found from `--data`, then `NVFOREVER_DATA`, then `NVForever.ini`; without one
+   it reports `game files not checked`. Edited or converted copies are not
+   recognised. `codemod check --game-files` does the same over a whole folder:
+   run it before committing to a public repository.
    Run `fnvtool codemod list --home <NVForever-home>` to inspect load order
    and disabled reasons.
 

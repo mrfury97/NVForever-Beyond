@@ -83,9 +83,11 @@ impl<'a> DialogueView<'a> {
         self.recs.linked_from.get(&topic).or_else(|| self.data.linked_from.get(&topic)).map(Vec::as_slice).unwrap_or_default()
     }
 
-    /// Whether some line names `info` as a follow-up (no script adds one, §2).
-    pub fn is_follow_up(&self, info: &FormId) -> bool {
-        self.data.follow_up_targets.contains(info)
+    /// Whether `info` carries on a chain inside `topic`: it is stored under `topic` and a
+    /// line stored there too names it as a follow-up ([`GameData::chain_continuations`];
+    /// no script adds a follow-up or moves a line, §2).
+    pub fn continues_chain_in(&self, topic: FormId, info: &FormId) -> bool {
+        self.data.chain_continuations.contains(info) && self.info(info).is_some_and(|d| d.topic == Some(topic))
     }
 
     /// The text the player sees for a topic whose line would be `info`: the line's
@@ -158,7 +160,7 @@ impl<'a> Game<'a> {
     }
 
     /// Change a line for the session; false when `info` is no line.
-    pub(crate) fn edit_info(&mut self, info: FormId, f: impl FnOnce(&mut InfoDef)) -> bool {
+    pub fn edit_info(&mut self, info: FormId, f: impl FnOnce(&mut InfoDef)) -> bool {
         let data = self.data;
         let recs = Arc::make_mut(&mut self.dialogue_edits.recs);
         let Some(def) = recs.infos.get_mut(&info) else {
@@ -174,7 +176,7 @@ impl<'a> Game<'a> {
 
     /// Change a topic for the session; false when `topic` is no topic. A change of its
     /// flags or priority orders the top-level list again.
-    pub(crate) fn edit_topic(&mut self, topic: FormId, f: impl FnOnce(&mut TopicDef)) -> bool {
+    pub fn edit_topic(&mut self, topic: FormId, f: impl FnOnce(&mut TopicDef)) -> bool {
         let data = self.data;
         let recs = Arc::make_mut(&mut self.dialogue_edits.recs);
         let def = match recs.topics.entry(topic) {
@@ -203,7 +205,7 @@ impl<'a> Game<'a> {
     /// became 12 with the topic first]. Link From also offers the line's topic after
     /// `item` ([`GameData::linked_from`]). Nothing goes into Follow Ups [observed: sup2
     /// related.add.followinfo and …followtopic, neither a line nor a topic was added].
-    pub(crate) fn add_related(&mut self, info: FormId, item: FormId, kind: Related, position: f64, allow_end: bool) -> bool {
+    pub fn add_related(&mut self, info: FormId, item: FormId, kind: Related, position: f64, allow_end: bool) -> bool {
         let Some(len) = self.dialogue_view().info(&info).map(|d| kind.list(d).len()) else { return false };
         let Some(at) = insert_at_mode(len, position, allow_end).filter(|_| kind != Related::FollowUps) else { return true };
         let ok = self.edit_info(info, |d| match kind {
@@ -230,7 +232,7 @@ impl<'a> Game<'a> {
     /// TopicInfoReplaceChoice; observed: 2026-11-25, FNV 1.4.0.525 + SUP NVSE 855,
     /// w6d9p2_16_replace_choice_neg_multi: n(10->10)|neg(chg0=1,chgLast=0)|rest=1;
     /// design: non-finite positions (NaN/inf) are rejected as no-ops].
-    pub(crate) fn replace_choice(&mut self, info: FormId, topic: FormId, position: f64) -> bool {
+    pub fn replace_choice(&mut self, info: FormId, topic: FormId, position: f64) -> bool {
         if !position.is_finite() {
             return false;
         }
@@ -240,7 +242,7 @@ impl<'a> Game<'a> {
     }
 
     /// Write a line's DATA flags and the two rules read from them (Say Once, Goodbye).
-    pub(crate) fn set_info_flags(&mut self, info: FormId, flags: u16) -> bool {
+    pub fn set_info_flags(&mut self, info: FormId, flags: u16) -> bool {
         self.edit_info(info, |d| {
             d.flags = flags;
             d.say_once = d.has(crate::data::info_flag::SAY_ONCE);
@@ -257,7 +259,7 @@ impl<'a> Game<'a> {
     /// Set the line's said-once value: `bake` writes it into the said lines the save
     /// keeps (no actor's, `FormId(0)`), else it holds for the session only [documented:
     /// SetSaidOnce `saveBake`; SUP: not saved].
-    pub(crate) fn set_said_once(&mut self, info: FormId, said: bool, bake: bool) {
+    pub fn set_said_once(&mut self, info: FormId, said: bool, bake: bool) {
         if bake {
             self.dialogue_edits.said_once.remove(&info);
             if said {

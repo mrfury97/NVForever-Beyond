@@ -162,7 +162,7 @@ The aid's arm `NVF_PLAY_DEBUG_RT_SHADOWS=hard` (with the bounce light's kept roo
   held against their material's cutoff from the room's own alpha (vertex alpha times the colour
   level's alpha, bilinear; the bounce kernel's rule in plain floats). Writes each slot's visibility
   (RGBA8, 1 lit) and the texel's view distance (R32F) to its own textures (bindings 60, 61).
-- **The lamp loop** (`rt_shadows/hook.rs`, `rt_shadows.wesl`), only NIF surfaces' main passes
+- **The lamp loop** (`NVF_LIGHTS_RT_SHADOWS` then `NVF_RT_SHADOWS` in the vendored `pbr_functions.wesl`, #6219; `rt_shadows.wesl`), only NIF surfaces' main passes
   (`NVF_RT_SHADOWS`, nif_material.rs `rt_defs`): the visibility read once a fragment, upsampled from
   the four texels around it (texel i holds pixel 2i, centre 2i + 0.5: the fragment at r reads at
   (r - 0.5) / 2), weighted bilinearly, only those whose own distance agrees with the fragment's (2 %
@@ -258,7 +258,10 @@ worker (`rt_shadows/split.rs`).
   CMNY CCRD); and **later**, any reference repositioned after the capture (nvf_play moved.rs re-bakes
   its drawn root, `Baked`, for a script's or the console's move or physics): the structure is made
   again with its shapes placed on their own (`rt shadows: <visit>: references repositioned since the
-  capture (...): the effects' structure made again ...`). A shape marked as a light fixture
+  capture (...): the effects' structure made again ... once the GPU is done with the last one`; it is
+  built in a later frame, once the queue is past the last structure and its bytes left the budget,
+  so the two are never counted at once and a refusal is not latched for the visit, #8341; its lamps
+  go back to ALC in between). A shape marked as a light fixture
   (light_shadows.rs `LightFixture`) that does not move is a fixture's; a small unmarked shape whose box
   lies within 16 units of a lamp of the room (ALC's per-lamp rule, `fixture_gap`) is a **housing**. The
   records (items, DOOR) are asked and the meshes' boxes found only with the aid's hard arm
@@ -473,7 +476,7 @@ is set (`rt_shadows.rs` `arm`), so every scenario with it runs as before. Withou
   shown (`rt_shadow_pass`: `frame_mode == Off && !half_visible` is the only early way out), with
   an empty lamp list, so no direct ray is traced (render.rs `direct_lamps`); the view's uniform
   carries mode 0, so `nvf_rt_slot_of` gives no slot and the lamp loop and the ambient occlusion's
-  lamp factors read as without the hook (rt_shadows/hook.rs, the `nvf_rt_slot < 4u` terms); the
+  lamp factors read as without the hook (the `NVF_RT_SHADOWS` hooks in the vendored `pbr_functions.wesl`, the `nvf_rt_slot < 4u` terms); the
   pass is not available to the slots (`available`), so ALC keeps every lamp. What it costs over
   the faithful look is the structure's build and upkeep and the contact pass; the patched lamp
   loop's visibility read stays.

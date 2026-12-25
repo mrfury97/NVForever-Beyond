@@ -357,7 +357,18 @@ pub fn build(
             continue;
         }
         let Some(mut mesh) = meshes.get_mut(&b.mesh) else { continue };
+        let started = counts.is_some().then(std::time::Instant::now);
         let g = squares(b, basis);
+        if let (Some(c), Some(t)) = (counts.as_deref_mut(), started) {
+            // The build's time alone, before the profile's own count of unseen squares.
+            let secs = t.elapsed().as_secs_f64();
+            // Fresh buffers each frame: 4 vertices of position, normal, uv and colour and 6
+            // indices a square (#7556).
+            let n = b.particles.len();
+            let bytes = n * 4 * (12 + 12 + 8 + 16) + n * 6 * 4;
+            let unseen = b.particles.iter().filter(|q| !frame.may_see(particle_box(b, q), b.entity, &views)).count();
+            c.built(crate::profile::ParticleKind::Effect, n, bytes, secs, unseen);
+        }
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, g.normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, g.positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, g.uvs);
@@ -398,6 +409,13 @@ fn squares(b: &Burst, [right, up, back]: [Vec3; 3]) -> Squares {
         indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
     }
     Squares { positions, normals: vec![back.to_array(); n * 4], uvs, colors, indices }
+}
+
+/// One particle's own box, as [`burst_bounds`] takes it (the profile's unseen-square
+/// count, #7556).
+fn particle_box(b: &Burst, q: &Particle) -> Option<Aabb> {
+    let half = 0.5 * b.def.scale((q.age / q.life).clamp(0.0, 1.0)).max(0.0);
+    crate::particles::sphere_bounds([(q.pos, half * std::f32::consts::SQRT_2)])
 }
 
 /// A game-space box holding every corner [`squares`] makes of the burst, whatever the

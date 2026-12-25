@@ -20,10 +20,10 @@
 // C of the outdoor sun light, chosen and compared as Bevy's own lighting does
 // for a surface at that view depth (vendored bevy_pbr shadows.wesl
 // `fetch_directional_shadow`); the terrain's visibility T from the terrain shadow map
-// and the clouds' transmittance K, each read exactly as sun_visibility.wesl
-// reads it for surfaces (`nvf_terrain_visibility`, `nvf_cloud_transmittance`: they read their
-// own bindings, so they are mirrored here, constants and all); the occluders' code picks which
-// parts count. K is the Cloud shadows image's or, in the variant
+// and the clouds' transmittance K, each read with the surfaces' own lookups
+// (sun_visibility_lookup.wesl, which sun_visibility.wesl's `nvf_terrain_visibility` and
+// `nvf_cloud_transmittance` call too, handed this pass's bindings; #6219); the occluders' code
+// picks which parts count. K is the Cloud shadows image's or, in the variant
 // AIR_LIGHT_VOLUME, the volumetric clouds' light volume through the surfaces' own reader
 // (light_volume_reader.wesl, whose header is the contract), with the image where it has no
 // data; the CPU binds that variant only in a frame whose surfaces read the volume
@@ -37,6 +37,7 @@
 
 import bevy_pbr::render::mesh_view_types::{Lights, DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, DIRECTIONAL_LIGHT_FLAGS_NVF_OUTDOOR_SUN_BIT};
 @if(AIR_LIGHT_VOLUME) import nvforever::light_volume_reader::{LightVolumeWindow, lvr_optical_depth};
+import nvforever::sun_visibility_lookup::{nvf_cloud_image_transmittance, nvf_cloud_volume_transmittance, nvf_terrain_map_visibility};
 
 struct AirUniform {
     // The camera's world-from-view transform (unjittered).
@@ -69,7 +70,8 @@ struct AirUniform {
     // x: 1 when the map is valid for the current light (else T is 1); y: the dot of its light
     // with the current one; z: its texel size (world units); w: its side (texels).
     terrain: vec4<f32>,
-    // xyz: the light the map was computed for (towards the light); w unused.
+    // xyz: the light the map was computed for (towards the light); w: the map's height
+    // baseline base_y, subtracted from P.y (#8249).
     terrain_light: vec4<f32>,
     // The Cloud shadows image: world xz to uv, xy scale, zw offset (uv = hit.xz x scale +
     // offset, the sampler repeats).
@@ -210,93 +212,25 @@ fn air_cascades(world: vec3<f32>, z: f32, found: i32) -> f32 {
     return c;
 }
 
-// The terrain receiver's constants, sun_visibility.wesl's `NVF_TERRAIN_*` word for word
-// (sun_visibility.rs `TERRAIN_*`): the penumbra per unit of caster distance, its least height
-// in texels, the texels of S's fall added along the light, the most tan(elevation) that term
-// takes, the receiver's bias (relief times, plus a constant), the texels of the edge fade.
-const AIR_TERRAIN_PENUMBRA: f32 = 0.01;
-const AIR_TERRAIN_SOFT_MIN: f32 = 0.25;
-const AIR_TERRAIN_SOFT_TEXELS: f32 = 0.5;
-const AIR_TERRAIN_TAN_MAX: f32 = 1.0;
-const AIR_TERRAIN_BIAS_RELIEF: f32 = 2.0;
-const AIR_TERRAIN_BIAS_MIN: f32 = 16.0;
-const AIR_TERRAIN_EDGE_TEXELS: f32 = 4.0;
-const AIR_TERRAIN_DIST_SCALE: f32 = 32.0;
-const AIR_TERRAIN_NO_SHADOW_CUTOFF: f32 = -60000.0;
-
-// How lit a point at relative height y (P.y - base_y + bias) is against one texel s of the
-// map (sun_visibility.wesl `nvf_terrain_lit`).
-fn air_terrain_lit(s: vec4<f32>, y: f32, extra: f32, texel: f32) -> f32 {
-    if s.r <= AIR_TERRAIN_NO_SHADOW_CUTOFF {
-        return 1.0;
-    }
-    let band = max(s.g * (AIR_TERRAIN_DIST_SCALE * AIR_TERRAIN_PENUMBRA), AIR_TERRAIN_SOFT_MIN * texel) + extra;
-    let t = saturate((y - s.r) / band + 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-
 // T, the terrain's visibility of the light at P, the light from L (unit, towards the light),
-// as sun_visibility.wesl `nvf_terrain_visibility` reads it for a surface: the four texels
-// around P (indices held inside the map), P lifted by 16 + 2 x the bilinear relief, the four
-// smooth comparisons combined bilinearly, lit fading in over the last four texels at the
-// map's edge, 1 outside it; 1 when the map is not valid for this light.
+// as the surfaces read it (sun_visibility_lookup.wesl `nvf_terrain_map_visibility`, shared with
+// sun_visibility.wesl); 1 when the map is not valid for this light.
 fn air_terrain(P: vec3<f32>, L: vec3<f32>) -> f32 {
     if air.terrain.x < 0.5 {
         return 1.0;
     }
-    let texel = air.terrain.z;
-    let side = air.terrain.w;
-    let x = (P.xz * air.terrain_uv.xy + air.terrain_uv.zw) * side;
-    let inside = min(min(x.x, side - x.x), min(x.y, side - x.y));
-    let e = saturate(inside / AIR_TERRAIN_EDGE_TEXELS);
-    let edge = e * e * (3.0 - 2.0 * e);
-    if edge <= 0.0 {
-        return 1.0;
-    }
-    let c = x - vec2<f32>(0.5, 0.5);
-    let base = floor(c);
-    let f = c - base;
-    let last = vec2<i32>(i32(side) - 1, i32(side) - 1);
-    let i0 = clamp(vec2<i32>(base), vec2<i32>(0, 0), last);
-    let i1 = clamp(vec2<i32>(base) + vec2<i32>(1, 1), vec2<i32>(0, 0), last);
-    let t00 = textureLoad(terrain_map, i0, 0);
-    let t10 = textureLoad(terrain_map, vec2<i32>(i1.x, i0.y), 0);
-    let t01 = textureLoad(terrain_map, vec2<i32>(i0.x, i1.y), 0);
-    let t11 = textureLoad(terrain_map, i1, 0);
-    let w00 = (1.0 - f.x) * (1.0 - f.y);
-    let w10 = f.x * (1.0 - f.y);
-    let w01 = (1.0 - f.x) * f.y;
-    let w11 = f.x * f.y;
-    let relief = w00 * t00.b + w10 * t10.b + w01 * t01.b + w11 * t11.b;
-    let y = (P.y - air.terrain_light.w) + AIR_TERRAIN_BIAS_MIN + AIR_TERRAIN_BIAS_RELIEF * relief;
-    let tan_e = clamp(L.y / max(length(L.xz), 1.0e-4), 0.0, AIR_TERRAIN_TAN_MAX);
-    let extra = AIR_TERRAIN_SOFT_TEXELS * texel * tan_e;
-    let lit = w00 * air_terrain_lit(t00, y, extra, texel)
-        + w10 * air_terrain_lit(t10, y, extra, texel)
-        + w01 * air_terrain_lit(t01, y, extra, texel)
-        + w11 * air_terrain_lit(t11, y, extra, texel);
-    return mix(1.0, lit, edge);
+    return nvf_terrain_map_visibility(terrain_map, air.terrain_uv, air.terrain.z, air.terrain.w, air.terrain_light.w, P, L);
 }
 
 // K from the Cloud shadows image: the share of the light the flat layers let through to P, the
-// light from L (unit, towards the light), as sun_visibility.wesl `nvf_cloud_weather` reads it
-// for a surface: the ray from P along L meets the cloud plane; the image there, weakened by the
-// strength, is K; at or above the plane, or with the light too low (its elevation's sine at most
-// cloud.z), 1; fading in between cloud.z and cloud.w. 1 when nothing is published.
+// light from L (unit, towards the light), as the surfaces read it (sun_visibility_lookup.wesl
+// `nvf_cloud_image_transmittance`, shared with sun_visibility.wesl `nvf_cloud_weather`). 1 when
+// nothing is published.
 fn air_cloud_weather(P: vec3<f32>, L: vec3<f32>) -> f32 {
     if air.cloud_mode.x < 0.5 {
         return 1.0;
     }
-    let height = air.cloud.x;
-    let up = L.y;
-    if up <= air.cloud.z || P.y >= height {
-        return 1.0;
-    }
-    let hit = P.xz + L.xz * ((height - P.y) / up);
-    let uv = hit * air.cloud_uv.xy + air.cloud_uv.zw;
-    let transmittance = textureSampleLevel(cloud_map, cloud_sampler, uv, 0.0).r;
-    let k = saturate(1.0 - air.cloud.y * (1.0 - transmittance));
-    return mix(1.0, k, smoothstep(air.cloud.z, air.cloud.w, up));
+    return nvf_cloud_image_transmittance(cloud_map, cloud_sampler, air.cloud_uv, air.cloud, P, L);
 }
 
 // K without the light volume: the image's.
@@ -326,8 +260,7 @@ fn air_clouds(P: vec3<f32>, L: vec3<f32>) -> f32 {
     if r.y <= 0.0 {
         return other;
     }
-    let k = saturate(1.0 - air_volume.cloud.x * (1.0 - exp(-r.x)));
-    let faded = mix(1.0, k, smoothstep(air_volume.cloud.y, air_volume.cloud.z, up));
+    let faded = nvf_cloud_volume_transmittance(r.x, air_volume.cloud.x, air_volume.cloud.y, air_volume.cloud.z, up);
     return mix(other, faded, r.y);
 }
 
@@ -595,8 +528,7 @@ fn air_volume_part(P: vec3<f32>, L: vec3<f32>) -> vec3<f32> {
     if r.y <= 0.0 {
         return vec3<f32>(0.0, 1.0, 0.0);
     }
-    let k = saturate(1.0 - air_volume.cloud.x * (1.0 - exp(-r.x)));
-    let faded = mix(1.0, k, smoothstep(air_volume.cloud.y, air_volume.cloud.z, up));
+    let faded = nvf_cloud_volume_transmittance(r.x, air_volume.cloud.x, air_volume.cloud.y, air_volume.cloud.z, up);
     return vec3<f32>(r.y * faded, 1.0 - r.y, r.y * exp(-r.x));
 }
 

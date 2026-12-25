@@ -256,7 +256,7 @@ fn with_control(mut script: ScriptState, feet: [f32; 3], mesh: Option<fnv_nav::r
         nav: Some(&nav), world: &world, doors: &nvf_play::doors::Doors::default(), in_menu: false,
         wait_menu: &nvf_play::wait::WaitMenu::default(), wait_open: &mut wait_open, wait_input: &mut wait_input,
         terminal: &nvf_play::terminal::TerminalScreen::default(), terminal_input: &mut terminal_input,
-        travel: &mut travel, activated: &mut activated, combat: None, object_hits: None, dt: 1.0 / 60.0,
+        travel: &mut travel, activated: &mut activated, combat: None, object_hits: None, hud: None, next_state: None, dt: 1.0 / 60.0,
     };
     let mut pilot = Pilot::new(vec![], None, false);
     let mut route = walk_to(Place { space, pos: [4000.0, 0.0, 0.0] }, Some(FormId(DOOR)), NEAR_TARGET, pilot.now, feet);

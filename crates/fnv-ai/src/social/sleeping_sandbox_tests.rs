@@ -93,7 +93,7 @@ fn with_sandboxers(second: bool, test: impl FnOnce(&mut Ai, &mut Game)) {
     data.package_defs.insert(PACKAGE, def.clone());
     let mut forms = FormStore::build(&order, &schema);
     forms.settings.insert("faisocialchanceforconversationinterior".into(), Setting::Float(100.0));
-    let mut game = Game::new(&data, World::new(&forms, &refs, Default::default()), GameConfig::default());
+    let mut game = fnv_extender::new_game(&data, World::new(&forms, &refs, Default::default()), GameConfig::default());
     game.set_actor_place(FormId::PLAYER_REF, Some(CELL), PLAYER.pos, 0.0).unwrap();
     let mut ai = Ai::new(Default::default());
     for actor in [FIRST, SECOND].into_iter().take(if second { 2 } else { 1 }) {
@@ -174,6 +174,27 @@ fn only_awake_sandboxers_comment_on_player_actions_and_combat() {
             ai.social.observed.insert(FIRST, f64::INFINITY);
             ai.observe_combat(game, &NavGraph::default(), PLAYER, &mut Vec::new());
             assert_eq!(ai.events.iter().any(|e| e.actor == FIRST && matches!(e.event, AiEvent::SpectatorFlee { fighter: SECOND, .. })), sleep.awake());
+        });
+    }
+}
+
+#[test]
+fn an_actor_someone_is_fighting_makes_no_comment_on_the_fight() {
+    // #9602: a fighter back on its package said "none of my business" with a super mutant
+    // shooting at it.
+    use fnv_game::awareness::Timers;
+    use fnv_game::detection::{Band, Detection};
+    for (target, comments) in [(FIRST, false), (FormId::PLAYER_REF, true)] {
+        with_sandboxers(true, |ai, game| {
+            ai.agents.get_mut(&SECOND).unwrap().walker.feet[0] = 900.0;
+            let (now, t) = (game.time, Timers::default());
+            let a = game.awareness.actors.entry(SECOND).or_default();
+            a.observe(target, &Detection { value: 5.0, band: Band::Detected, ..Default::default() }, [0.0; 3], now, &t);
+            a.settle(SECOND, now, &t, true);
+            assert_eq!(game.combat_target_of(SECOND), Some(target));
+            let mut events = Vec::new();
+            ai.observe_combat(game, &NavGraph::default(), PLAYER, &mut events);
+            assert_eq!(events.iter().any(|(actor, e)| *actor == FIRST && matches!(e, AiEvent::ObserveCombat { .. })), comments, "the fighter fights {target}");
         });
     }
 }

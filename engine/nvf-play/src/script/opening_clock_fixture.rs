@@ -106,7 +106,7 @@ pub fn opening_clock_app(clock: Option<NewGameClock>, packages: bool) -> App {
 
     let mut state = ScriptState::over_plugins(&[]);
     let rt = state.rt.as_mut().unwrap();
-    rt.game = Game::new(&DATA, World::new(&FORMS, &REFS, default()), default());
+    rt.game = fnv_extender::new_game(&DATA, World::new(&FORMS, &REFS, default()), default());
     rt.opening_pending = true;
     let mut app = App::new();
     app.insert_resource(state)

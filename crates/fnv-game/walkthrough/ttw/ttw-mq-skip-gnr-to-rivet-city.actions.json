@@ -1,0 +1,51 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "Headless TTW Main Quest sequence break: skip GNR (MQ02) straight to Doctor Li in Rivet City (MQ03 stage 30, MQ01 auto-skipped at stage 210)",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "quest", "quest": "MQ01", "running": true, "completed": false, "stage": 10, "done": [10]}
+  ],
+  "actions": [
+    {"op": "note", "text": "Sequence break: starting right after Vault 101 (CG04 200, MQ01 10) without visiting Megaton/Moriarty or Three Dog/GNR (MQ02 untouched), board Rivet City and speak directly with DoctorLiRef to advance MQ03 to stage 30 and trigger MQ01 stage 210 cleanup."},
+    {"op": "move_player", "to": "RCBridgeIntercomRef"},
+    {"op": "talk", "actor": "RCBridgeIntercomRef", "label": "bridge intercom"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "advance_seconds", "seconds": 17},
+    {"op": "move_player", "to": "RCGuardPostBridgeMarker"},
+    {"op": "move_player", "to": "DoctorLiRef"},
+    {"op": "talk", "actor": "DoctorLiRef", "label": "doctor li direct"},
+    {"op": "choose", "topic": "MQ03LiGreetKnowMyFather"},
+    {"op": "choose", "topic": "MQ03LiTLLookingforFather"},
+    {"op": "choose", "topic": "MQ03LiDemandLeftVault"},
+    {"op": "choose", "topic": "MQ03LiWhereFatherGoneApology"},
+    {"op": "choose", "topic": "MQ03LiOldLabLocation"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "advance_seconds", "seconds": 2},
+    {"op": "get_quest", "quest": "MQ03", "fields": ["running", "stage", "done.30", "objective.30.displayed"], "label": "final: MQ03 at 30"},
+    {"op": "get_quest", "quest": "MQ01", "fields": ["running", "completed", "stage", "done.210"], "label": "final: MQ01 skipped/completed at 210"},
+    {"op": "get_quest", "quest": "MQ02", "fields": ["running", "stage", "done.10"], "label": "final: MQ02 untouched"}
+  ]
+}

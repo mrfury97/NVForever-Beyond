@@ -4,7 +4,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy::tasks::{futures::check_ready, Task};
+use bevy::tasks::{Task, futures::check_ready};
+use bevy::text::{Font, FontSource};
 use fnv_font::Glyph;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -115,7 +116,12 @@ fn system_paths() -> Vec<PathBuf> {
 }
 
 struct FontFile {
-    bytes: Vec<u8>,
+    /// The file's bytes, shared with Bevy's text once it draws with them ([`FallbackText`]).
+    font: Font,
+    /// Its asset, held here so that switching the fallback off lets it go.
+    asset: Option<Handle<Font>>,
+    /// The first face's family, as Bevy's text registers it.
+    family: Option<String>,
     // Preserve Swash's cache keys between glyphs. A TTC stores its faces in one file.
     faces: Vec<(u32, CacheKey)>,
 }
@@ -149,27 +155,60 @@ impl FontFile {
             })
             .collect();
         faces.sort_by_key(|(other, _)| *other);
-        (!faces.is_empty()).then(|| Self {
-            bytes,
+        let &(_, (offset, key)) = faces.first()?;
+        let family = family(FontRef {
+            data: &bytes,
+            offset,
+            key,
+        });
+        Some(Self {
+            font: Font::from_bytes(bytes),
+            asset: None,
+            family,
             faces: faces.into_iter().map(|(_, face)| face).collect(),
         })
     }
 
-    fn raster(&self, key: GlyphKey, context: &mut ScaleContext) -> Option<Raster> {
-        self.faces.iter().find_map(|&(offset, font_key)| {
-            let font = FontRef {
-                data: &self.bytes,
-                offset,
-                key: font_key,
-            };
-            raster(font, key, context)
+    fn faces(&self) -> impl Iterator<Item = FontRef<'_>> {
+        self.faces.iter().map(|&(offset, key)| FontRef {
+            data: self.font.data.as_ref(),
+            offset,
+            key,
         })
     }
+
+    fn has(&self, ch: char) -> bool {
+        self.faces().any(|font| font.charmap().map(ch) != 0)
+    }
+
+    fn raster(&self, key: GlyphKey, context: &mut ScaleContext) -> Option<Raster> {
+        self.faces().find_map(|font| raster(font, key, context))
+    }
+}
+
+/// A face's family name: the typographic one before the plain one, English before the
+/// first listed.
+fn family(font: FontRef<'_>) -> Option<String> {
+    let names = font.localized_strings();
+    [StringId::TypographicFamily, StringId::Family]
+        .into_iter()
+        .find_map(|id| {
+            names
+                .find_by_id(id, Some("en"))
+                .or_else(|| names.find_by_id(id, None))
+        })
+        .map(|name| name.chars().collect())
 }
 
 // Two texels per interface unit let the same masks serve scaled and sharp menus.
 const DENSITY: f32 = 2.0;
 const PAGE: u32 = 512;
+// A one-texel core, a quieter outer texel and a two-texel blur, at ink density.
+const HALO_PAD: u32 = 4;
+
+pub(crate) fn halo_padding() -> f32 {
+    HALO_PAD as f32 / DENSITY
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GlyphKey(char, u16);
@@ -313,13 +352,43 @@ impl Fallback {
             .iter()
             .find_map(|font| font.raster(key, &mut self.context))
             .map(Arc::new);
-        if glyph.is_none() && self.loading.is_none() {
+        if glyph.is_none() {
+            self.read_next();
+        }
+        self.glyphs.insert(key, glyph.clone());
+        glyph
+    }
+
+    /// Queue the next candidate file, unless one is being read.
+    fn read_next(&mut self) {
+        if self.loading.is_none() {
             if let Some(paths) = self.next.take() {
                 self.start(move || paths.load());
             }
         }
-        self.glyphs.insert(key, glyph.clone());
-        glyph
+    }
+
+    /// The fonts read so far, for Bevy's text. A CJK letter none of them has queues the
+    /// next file.
+    fn sources(&mut self, text: &str, assets: &mut Assets<Font>) -> Vec<FontSource> {
+        let missing = |ch| fnv_font::is_cjk(ch) && !self.fonts.iter().any(|font| font.has(ch));
+        if text.chars().any(missing) {
+            self.read_next();
+        }
+        let mut sources = Vec::new();
+        for file in &mut self.fonts {
+            let handle = match &file.asset {
+                Some(handle) if assets.contains(handle) => handle.clone(),
+                _ => file.asset.insert(assets.add(file.font.clone())).clone(),
+            };
+            // The asset alone stands for every face of a collection, the first region's
+            // first; the family is the face the raster fallback prefers.
+            if file.faces.len() > 1 {
+                sources.extend(file.family.as_deref().map(|name| FontSource::Family(name.into())));
+            }
+            sources.push(FontSource::Handle(handle));
+        }
+        sources
     }
 }
 
@@ -338,19 +407,68 @@ fn with_fallback<T>(f: impl FnOnce(&OnceLock<Mutex<Option<Fallback>>>) -> T) -> 
 /// and keeps using the primary face's question mark until the next published result.
 pub fn lookup(ch: char, line: f32) -> Option<(GlyphKey, Arc<Raster>)> {
     lookup_when_enabled(enabled(), ch, line, |key| {
-        with_fallback(|fallback| {
-            let mut slot = fallback.get_or_init(Mutex::default).lock().unwrap();
-            let fallback = slot.get_or_insert_with(|| {
-                let paths = PATH
-                    .get()
-                    .and_then(Option::as_ref)
-                    .cloned()
-                    .map_or(SourcePaths::System, SourcePaths::Explicit);
-                Fallback::new(Some(paths))
-            });
-            fallback.get(key)
-        })
+        with_started(|fallback| fallback.get(key))
     })
+}
+
+/// The fallback, set up on its first use.
+fn with_started<T>(f: impl FnOnce(&mut Fallback) -> T) -> T {
+    with_fallback(|fallback| {
+        let mut slot = fallback.get_or_init(Mutex::default).lock().unwrap();
+        f(slot.get_or_insert_with(|| {
+            let paths = PATH
+                .get()
+                .and_then(Option::as_ref)
+                .cloned()
+                .map_or(SourcePaths::System, SourcePaths::Explicit);
+            Fallback::new(Some(paths))
+        }))
+    })
+}
+
+/// A Bevy text (or span) in the menus' sharp font whose CJK letters come from this
+/// fallback (fonts.md §2.3): its `TextFont` names the sharp font, then the fonts read so far.
+#[derive(Component, Clone, Copy, Default)]
+pub struct FallbackText;
+
+type NewText = Or<(Added<FallbackText>, Changed<Text>, Changed<TextSpan>)>;
+type TextOrSpan = AnyOf<(&'static Text, &'static TextSpan)>;
+
+/// Give each [`FallbackText`] its fonts when it is new or changed, and all of them when a
+/// font was read or the fallback went on or off. Before Bevy's text takes in new fonts.
+pub(crate) fn fallback_text(
+    mut seen: Local<u32>,
+    fonts: Option<ResMut<Assets<Font>>>,
+    new: Query<Entity, (With<FallbackText>, NewText)>,
+    mut texts: Query<(Entity, TextOrSpan, &mut TextFont), With<FallbackText>>,
+) {
+    let Some(mut fonts) = fonts else { return };
+    let revision = revision();
+    let all = std::mem::replace(&mut *seen, revision) != revision;
+    if !all && new.is_empty() {
+        return;
+    }
+    let sharp = FontSource::Handle(crate::vector_font::FONT_HANDLE);
+    for (entity, (text, span), mut font) in &mut texts {
+        if !all && !new.contains(entity) {
+            continue;
+        }
+        let text = text.map(|t| t.0.as_str()).or(span.map(|s| s.0.as_str()));
+        let mut sources = if enabled() {
+            with_started(|fallback| fallback.sources(text.unwrap_or_default(), &mut fonts))
+        } else {
+            Vec::new()
+        };
+        let source = if sources.is_empty() {
+            sharp.clone()
+        } else {
+            sources.insert(0, sharp.clone());
+            FontSource::List(sources)
+        };
+        if font.font != source {
+            font.font = source;
+        }
+    }
 }
 
 fn lookup_when_enabled(
@@ -402,6 +520,12 @@ pub(crate) fn update(world: &mut World, mut was_enabled: Local<bool>) {
 
 #[derive(Resource, Default)]
 struct Atlas {
+    ink: MaskAtlas,
+    halo: MaskAtlas,
+}
+
+#[derive(Default)]
+struct MaskAtlas {
     pages: Vec<Page>,
     glyphs: HashMap<GlyphKey, (Handle<Image>, Rect)>,
 }
@@ -436,8 +560,17 @@ impl Page {
         }
     }
 
-    fn put(&mut self, glyph: &Raster, images: &mut Assets<Image>) -> Option<(Handle<Image>, Rect)> {
-        let (w, h) = (glyph.width + 2, glyph.height + 2);
+    fn put(
+        &mut self,
+        width: u32,
+        height: u32,
+        mask: &[u8],
+        images: &mut Assets<Image>,
+    ) -> Option<(Handle<Image>, Rect)> {
+        let (w, h) = (width + 2, height + 2);
+        if width == 0 || height == 0 || w > PAGE || h > PAGE {
+            return None;
+        }
         if self.x + w > PAGE {
             self.x = 0;
             self.y += self.row;
@@ -450,7 +583,7 @@ impl Page {
         let (x, y) = (self.x + 1, self.y + 1);
         let mut image = images.get_mut(&self.image)?;
         let data = image.data.as_mut()?;
-        for (row, mask) in glyph.mask.chunks_exact(glyph.width as usize).enumerate() {
+        for (row, mask) in mask.chunks_exact(width as usize).enumerate() {
             let at = 4 * ((y as usize + row) * PAGE as usize + x as usize);
             let dst = &mut data[at..at + 4 * mask.len()];
             for (pixel, alpha) in dst.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
@@ -461,14 +594,120 @@ impl Page {
         self.row = self.row.max(h);
         Some((
             self.image.clone(),
-            Rect::new(
-                x as f32,
-                y as f32,
-                (x + glyph.width) as f32,
-                (y + glyph.height) as f32,
-            ),
+            Rect::new(x as f32, y as f32, (x + width) as f32, (y + height) as f32),
         ))
     }
+}
+
+/// An even halo, independently sized from the real glyph. Dilate in a 3x3
+/// neighbourhood, then blur with a separable binomial kernel.
+fn halo_mask(glyph: &Raster) -> Option<(u32, u32, Vec<u8>)> {
+    let w = glyph.width + 2 * HALO_PAD;
+    let h = glyph.height + 2 * HALO_PAD;
+    if glyph.width == 0 || glyph.height == 0 || w + 2 > PAGE || h + 2 > PAGE {
+        return None;
+    }
+    let (w, h) = (w as usize, h as usize);
+    let mut dilated = vec![0; w * h];
+    let pad = HALO_PAD as usize;
+    for (y, row) in glyph.mask.chunks_exact(glyph.width as usize).enumerate() {
+        for (x, &alpha) in row.iter().enumerate().filter(|&(_, &a)| a != 0) {
+            for dy in 0..5 {
+                for dx in 0..5 {
+                    let coverage = if dx == 0 || dx == 4 || dy == 0 || dy == 4 {
+                        (u16::from(alpha) * 3 / 8) as u8
+                    } else {
+                        alpha
+                    };
+                    let at = (y + pad + dy - 2) * w + x + pad + dx - 2;
+                    dilated[at] = dilated[at].max(coverage);
+                }
+            }
+        }
+    }
+    let taps = [1u32, 4, 6, 4, 1];
+    let mut horizontal = vec![0; w * h];
+    let mut blurred = vec![0; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            horizontal[y * w + x] = taps
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| (2..w + 2).contains(&(x + i)))
+                .map(|(i, k)| u32::from(dilated[y * w + x + i - 2]) * k)
+                .sum::<u32>();
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let sum = taps
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| (2..h + 2).contains(&(y + i)))
+                .map(|(i, k)| horizontal[(y + i - 2) * w + x] * k)
+                .sum::<u32>();
+            let blurred_alpha = (sum + 128) / 256;
+            // Strengthen just the one-texel dilated core; leave the soft outer edge alone.
+            let core = u32::from(dilated[y * w + x]);
+            blurred[y * w + x] = (blurred_alpha + core.saturating_sub(blurred_alpha) / 3) as u8;
+        }
+    }
+    Some((w as u32, h as u32, blurred))
+}
+
+impl MaskAtlas {
+    fn insert(
+        &mut self,
+        key: GlyphKey,
+        w: u32,
+        h: u32,
+        mask: &[u8],
+        images: &mut Assets<Image>,
+    ) -> Option<(Handle<Image>, Rect)> {
+        let entry = self
+            .pages
+            .last_mut()
+            .and_then(|page| page.put(w, h, mask, images))
+            .or_else(|| {
+                self.pages.push(Page::new(images));
+                self.pages.last_mut()?.put(w, h, mask, images)
+            })?;
+        self.glyphs.insert(key, entry.clone());
+        Some(entry)
+    }
+}
+
+fn mask_node(
+    world: &mut World,
+    key: GlyphKey,
+    glyph: &Raster,
+    color: Color,
+    halo: bool,
+) -> Option<ImageNode> {
+    world.get_resource_or_insert_with(Atlas::default);
+    let (image, rect) = world.try_resource_scope(|world, mut atlas: Mut<Atlas>| {
+        let atlas = if halo {
+            &mut atlas.halo
+        } else {
+            &mut atlas.ink
+        };
+        if let Some(entry) = atlas.glyphs.get(&key) {
+            return Some(entry.clone());
+        }
+        let mut images = world.get_resource_mut::<Assets<Image>>()?;
+        if halo {
+            let (w, h, mask) = halo_mask(glyph)?;
+            atlas.insert(key, w, h, &mask, &mut images)
+        } else {
+            atlas.insert(key, glyph.width, glyph.height, &glyph.mask, &mut images)
+        }
+    })??;
+    Some(ImageNode {
+        rect: Some(rect),
+        color,
+        image_mode: NodeImageMode::Stretch,
+        ..ImageNode::new(image)
+    })
 }
 
 /// Called by a deferred draw command, where the current world's image assets are available.
@@ -478,29 +717,16 @@ pub fn image_node(
     glyph: &Raster,
     color: Color,
 ) -> Option<ImageNode> {
-    world.get_resource_or_insert_with(Atlas::default);
-    let (image, rect) = world.try_resource_scope(|world, mut atlas: Mut<Atlas>| {
-        let Atlas { pages, glyphs } = &mut *atlas;
-        if let Some(entry) = glyphs.get(&key) {
-            return Some(entry.clone());
-        }
-        let mut images = world.get_resource_mut::<Assets<Image>>()?;
-        let entry = pages
-            .last_mut()
-            .and_then(|page| page.put(glyph, &mut images))
-            .or_else(|| {
-                pages.push(Page::new(&mut images));
-                pages.last_mut()?.put(glyph, &mut images)
-            })?;
-        glyphs.insert(key, entry.clone());
-        Some(entry)
-    })??;
-    Some(ImageNode {
-        rect: Some(rect),
-        color,
-        image_mode: NodeImageMode::Stretch,
-        ..ImageNode::new(image)
-    })
+    mask_node(world, key, glyph, color, false)
+}
+
+pub(crate) fn halo_node(
+    world: &mut World,
+    key: GlyphKey,
+    glyph: &Raster,
+    color: Color,
+) -> Option<ImageNode> {
+    mask_node(world, key, glyph, color, true)
 }
 
 #[cfg(test)]
@@ -512,19 +738,16 @@ mod tests {
         let calls = |page, language, path, ch| {
             let mut calls = 0;
             let active = enabled_for(page, language, path);
-            assert!(lookup_when_enabled(active, ch, 24.0, |_| {
-                calls += 1;
-                None
-            })
-            .is_none());
+            assert!(
+                lookup_when_enabled(active, ch, 24.0, |_| {
+                    calls += 1;
+                    None
+                })
+                .is_none()
+            );
             calls
         };
-        for (page, language) in [
-            (1252, "en"),
-            (1251, "ru"),
-            (1250, "pl"),
-            (1252, "ja"),
-        ] {
+        for (page, language) in [(1252, "en"), (1251, "ru"), (1250, "pl"), (1252, "ja")] {
             assert_eq!(calls(page, language, None, '中'), 0);
             assert_eq!(calls(page, language, Some(Path::new("")), '中'), 0);
         }
@@ -532,7 +755,10 @@ mod tests {
         assert_eq!(calls(936, "en", None, '中'), 1);
         assert_eq!(calls(1252, "zh", None, '中'), 1);
         assert_eq!(calls(1252, "ko", None, '한'), 1);
-        assert_eq!(calls(1252, "en", Some(Path::new("custom-font.otf")), '中'), 1);
+        assert_eq!(
+            calls(1252, "en", Some(Path::new("custom-font.otf")), '中'),
+            1
+        );
     }
 
     /// Make one synthetic CJK mapping in the already bundled OFL test font.
@@ -595,8 +821,11 @@ mod tests {
     }
 
     #[test]
-    fn pending_font_keeps_the_question_mark_then_redraws_the_visible_line() {
-        use crate::interface::{original_units, plain_font, set_marked, u, Face};
+    fn pending_font_keeps_the_question_mark_then_redraws_the_visible_line_with_a_halo() {
+        use crate::interface::{
+            Face, FallbackHalo, fallback_halo_follows_ink, original_units, plain_font,
+            set_marked_with_fallback_halo, u,
+        };
         use std::sync::mpsc;
         use std::time::{Duration, Instant};
 
@@ -608,6 +837,15 @@ mod tests {
             let mut app = App::new();
             app.init_resource::<Assets<Image>>();
             app.add_systems(First, update);
+            app.add_systems(PostUpdate, fallback_halo_follows_ink);
+            let halos = |app: &mut App| {
+                let world = app.world_mut();
+                world
+                    .query_filtered::<(Entity, &ImageNode), With<FallbackHalo>>()
+                    .iter(world)
+                    .map(|(e, image)| (e, image.color))
+                    .collect::<Vec<_>>()
+            };
             app.update();
             let bitmap = app
                 .world_mut()
@@ -638,9 +876,11 @@ mod tests {
             {
                 let mut fallback = Fallback::new(None);
                 fallback.start(move || {
-                    assert!(std::thread::current()
-                        .name()
-                        .is_some_and(|name| name.starts_with("NVF Read Pool")));
+                    assert!(
+                        std::thread::current()
+                            .name()
+                            .is_some_and(|name| name.starts_with("NVF Read Pool"))
+                    );
                     started.send(()).unwrap();
                     pending.recv_timeout(wait).unwrap();
                     Some(LoadedFont {
@@ -662,7 +902,9 @@ mod tests {
                 .world_mut()
                 .commands()
                 .spawn(Node::default())
-                .with_children(|p| set_marked(p, &face, &line, 0.0, 20.0, Color::WHITE, Mark))
+                .with_children(|p| {
+                    set_marked_with_fallback_halo(p, &face, &line, 0.0, 20.0, Color::WHITE, Mark)
+                })
                 .id();
             app.world_mut().flush();
 
@@ -676,6 +918,10 @@ mod tests {
             app.update();
             let before = drawn(app.world_mut());
             assert_eq!(before.len(), 2);
+            assert!(
+                halos(&mut app).is_empty(),
+                "no outline for a pending replacement or a primary glyph"
+            );
             assert!(before.contains(&(
                 u(0.0),
                 bitmap.clone(),
@@ -718,11 +964,48 @@ mod tests {
             )));
             assert!(app.world().get_entity(root).is_ok());
 
+            let [(halo, full)] = halos(&mut app).try_into().ok().unwrap();
+            assert_eq!(full, Color::BLACK.with_alpha(0.8));
+            let world = app.world_mut();
+            let ink = world
+                .query_filtered::<(Entity, &ImageNode), With<Mark>>()
+                .iter(world)
+                .find(|(_, image)| image.image != bitmap)
+                .unwrap()
+                .0;
+            let ink_parent = world.get::<ChildOf>(ink).unwrap().parent();
+            let halo_layer = world.get::<ChildOf>(halo).unwrap().parent();
+            assert_eq!(
+                world.get::<ChildOf>(halo_layer).unwrap().parent(),
+                ink_parent
+            );
+            assert_eq!(
+                world.get::<Children>(ink_parent).unwrap().first().copied(),
+                Some(halo_layer)
+            );
+            for (color, alpha) in [
+                (Color::WHITE.with_alpha(0.5), 0.4),
+                (Color::BLACK, 0.0),
+                (Color::WHITE.with_alpha(0.0), 0.0),
+            ] {
+                app.world_mut().get_mut::<ImageNode>(ink).unwrap().color = color;
+                app.update();
+                assert_eq!(
+                    app.world().get::<ImageNode>(halo).unwrap().color,
+                    Color::BLACK.with_alpha(alpha)
+                );
+                assert_eq!(app.world().get::<ImageNode>(ink).unwrap().color, color);
+            }
+
             TEST_ENABLED.set(false);
             app.update();
             let restored = drawn(app.world_mut());
             assert_eq!(restored.len(), before.len());
             assert!(before.iter().all(|glyph| restored.contains(glyph)));
+            assert!(
+                halos(&mut app).is_empty(),
+                "a fallback redraw must not leave the old halo behind"
+            );
             assert!(!app.world().contains_resource::<Atlas>());
             assert!(with_fallback(|fallback| fallback
                 .get()
@@ -731,6 +1014,48 @@ mod tests {
                 .unwrap()
                 .is_none()));
         });
+    }
+
+    #[test]
+    fn a_halo_is_even_soft_and_padded_without_touching_glyph_metrics() {
+        let glyph = Raster {
+            metrics: Glyph {
+                width: 0.5,
+                height: 0.5,
+                before: 2.0,
+                ascent: 6.0,
+                after: 3.0,
+                ..default()
+            },
+            width: 1,
+            height: 1,
+            mask: vec![255],
+        };
+        let (w, h, mask) = halo_mask(&glyph).unwrap();
+        assert_eq!((w, h), (9, 9));
+        let alpha = |x: u32, y: u32| mask[(y * w + x) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                assert_eq!(alpha(x, y), alpha(w - 1 - x, y));
+                assert_eq!(alpha(x, y), alpha(x, h - 1 - y));
+                assert_eq!(alpha(x, y), alpha(y, x));
+            }
+        }
+        assert_eq!(alpha(4, 3), 208, "retain the stronger inner edge");
+        assert_eq!(alpha(4, 2), 109, "quieter shoulder beyond the core");
+        assert_eq!(alpha(4, 1), 38, "the shoulder softens outward");
+        assert_eq!(alpha(4, 0), 6, "soft coverage in the added outer texel");
+        let mut world = World::new();
+        world.init_resource::<Assets<Image>>();
+        let key = GlyphKey('中', 48);
+        let ink = image_node(&mut world, key, &glyph, Color::WHITE).unwrap();
+        let first = halo_node(&mut world, key, &glyph, Color::BLACK).unwrap();
+        let second = halo_node(&mut world, key, &glyph, Color::NONE).unwrap();
+        assert_ne!(ink.image, first.image);
+        assert_eq!((first.image, first.rect), (second.image, second.rect));
+        assert_eq!(ink.rect.unwrap().width(), 1.0);
+        assert_eq!(first.rect.unwrap().width(), 9.0);
+        assert_eq!(glyph.metrics.advance(), 5.5);
     }
 
     #[test]
@@ -763,6 +1088,136 @@ mod tests {
         .unwrap();
         assert_eq!(latin.image, other.image);
         assert_ne!(latin.rect, other.rect);
+    }
+
+    /// Read `file` on the pool as the next font, as a lookup would, and publish it.
+    fn read_in(app: &mut App, file: FontFile) {
+        with_started(|fallback| {
+            assert!(fallback.loading.is_none());
+            fallback.next = None;
+            fallback.start(move || {
+                Some(LoadedFont {
+                    font: file,
+                    rest: None,
+                })
+            });
+        });
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while with_started(|fallback| !fallback.loading.as_ref().unwrap().is_finished()) {
+            assert!(std::time::Instant::now() < until, "font loader did not finish");
+            std::thread::yield_now();
+        }
+        app.update();
+    }
+
+    /// Bevy's own text layout, with no window and no GPU.
+    fn text_app() -> App {
+        use bevy::ui::widget::{measure_text_system, text_system};
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+            bevy::text::TextPlugin,
+        ))
+        .add_systems(First, update)
+        .add_systems(
+            PostUpdate,
+            (
+                fallback_text.before(bevy::text::load_font_assets_into_font_collection),
+                (measure_text_system, text_system)
+                    .chain()
+                    .after(bevy::text::detect_text_needs_rerender),
+            ),
+        );
+        // The test's switch and fallback are this thread's own.
+        app.edit_schedule(PostUpdate, |schedule| {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        });
+        crate::vector_font::ensure_font(&mut app.world_mut().resource_mut::<Assets<Font>>());
+        app
+    }
+
+    /// The glyphs a text was laid out with: each one's font (its bytes' id) and number.
+    fn laid_out(app: &App, text: Entity) -> Vec<(u64, u32)> {
+        let block = app
+            .world()
+            .get::<bevy::text::ComputedTextBlock>(text)
+            .unwrap();
+        let mut glyphs = Vec::new();
+        for line in block.buffer().lines() {
+            for run in line.runs() {
+                for cluster in run.clusters() {
+                    glyphs.extend(cluster.glyphs().map(|g| (run.font().data.id(), g.id)));
+                }
+            }
+        }
+        glyphs
+    }
+
+    #[test]
+    fn a_bevy_text_takes_its_cjk_letters_from_the_fallback_and_the_rest_from_the_sharp_font() {
+        with_enabled_for_test(|| {
+            let mut app = text_app();
+            with_fallback(|state| {
+                *state.get_or_init(Mutex::default).lock().unwrap() = Some(Fallback::new(None));
+            });
+            let sharp_font =
+                TextFont::default().with_font(crate::vector_font::FONT_HANDLE.clone());
+            let layout = TextLayout::no_wrap();
+            let text = app
+                .world_mut()
+                .spawn((Text::new("A"), sharp_font.clone(), layout, FallbackText))
+                .with_child((TextSpan::new("中Ж"), sharp_font.clone(), FallbackText))
+                .id();
+            let plain = app
+                .world_mut()
+                .spawn((Text::new("中"), sharp_font, layout))
+                .id();
+            app.update();
+            let sharp = app
+                .world()
+                .resource::<Assets<Font>>()
+                .get(&crate::vector_font::FONT_HANDLE)
+                .unwrap()
+                .data
+                .id();
+            let before = laid_out(&app, text);
+            assert_eq!(before.len(), 3);
+            assert!(before.iter().all(|(font, _)| *font == sharp));
+            assert_eq!(before[1].1, 0, "no letter while the font is being read");
+
+            let file = test_font();
+            let cjk = file.font.data.id();
+            read_in(&mut app, file);
+            let after = laid_out(&app, text);
+            assert_eq!(after.len(), 3);
+            assert_eq!((after[0], after[2]), (before[0], before[2]));
+            assert_eq!(after[1].0, cjk);
+            assert_ne!(after[1].1, 0, "the letter is drawn");
+            assert_eq!(laid_out(&app, plain), [(sharp, 0)], "only a marked text");
+
+            // Off again: the sharp font alone, and the font's asset let go.
+            TEST_ENABLED.set(false);
+            app.update();
+            assert_eq!(laid_out(&app, text), before);
+            app.update();
+            let fonts = app.world().resource::<Assets<Font>>();
+            assert!(fonts.iter().all(|(_, font)| font.data.id() != cjk));
+        });
+    }
+
+    #[test]
+    fn a_bevy_text_queues_a_file_only_for_a_cjk_letter_no_font_has() {
+        let mut assets = Assets::<Font>::default();
+        let mut fallback = Fallback::new(Some(SourcePaths::Remaining(Vec::new().into_iter())));
+        fallback.fonts.push(test_font());
+        assert_eq!(fallback.sources("Aß中", &mut assets).len(), 1);
+        assert_eq!(fallback.sources("中", &mut assets).len(), 1);
+        assert_eq!(assets.len(), 1, "one asset however often it is asked for");
+        assert!(fallback.next.is_some() && fallback.loading.is_none());
+        fallback.sources("한", &mut assets);
+        assert!(fallback.next.is_none() && fallback.loading.is_some());
     }
 
     #[test]

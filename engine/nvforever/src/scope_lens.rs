@@ -21,6 +21,9 @@ pub struct Eyepiece {
     pub centre: Vec3,
     /// The disc's radius (a little inside the tube's).
     pub radius: f32,
+    /// Extra measured anchors are available to custom optics without
+    /// changing which models use the optional built-in 3D scope.
+    pub custom_only: bool,
 }
 
 /// The entity at a first-person weapon's eyepiece that the 3D scope's lens is drawn
@@ -70,7 +73,17 @@ const TABLE: &[(&str, [f32; 3], f32)] = &[
 /// The eyepiece of the model at game path `path`, if the table has it.
 pub fn eyepiece(path: &str) -> Option<Eyepiece> {
     let name = path.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
-    TABLE.iter().find(|(n, _, _)| *n == name).map(|(_, c, r)| Eyepiece { centre: Vec3::from_array(*c), radius: r * INSIDE })
+    // [observed: fnvtool nif decode, Fallout - Meshes.bsa, 2handrifle,
+    // 2026-12-15] Rear rings in the merged AntiMaterialRifle:0 and
+    // GaussRifle:0 shapes, after their local transforms. The disc sits
+    // just ahead of the glass toward the viewer [design].
+    let custom = match name.as_str() {
+        "antimaterialrifle.nif" => Some(([-0.14, 10.344, 0.0], 1.08)),
+        "gaussrifle.nif" | "1stpersongaussrifleunique.nif" => Some(([2.84, 13.439, -0.386], 1.37)),
+        _ => None,
+    };
+    let (centre, radius) = custom.or_else(|| TABLE.iter().find(|(n, _, _)| *n == name).map(|(_, c, r)| (*c, *r)))?;
+    Some(Eyepiece { centre: Vec3::from_array(centre), radius: radius * INSIDE, custom_only: custom.is_some() })
 }
 
 /// The point that goes on the eye: behind the eyepiece along the barrel (+X).
@@ -88,7 +101,17 @@ mod tests {
         assert_eq!(e.centre, Vec3::new(-1.45, 11.84, 0.0));
         assert!((e.radius - 1.37 * INSIDE).abs() < 1e-6);
         assert!(eyepiece("meshes/weapons/2handrifle/huntingriflescope.nif").is_some());
-        assert!(eyepiece("meshes\\weapons\\2handrifle\\antimaterialrifle.nif").is_none());
+        assert!(!e.custom_only);
+        assert!(eyepiece("unknown.nif").is_none());
+    }
+
+    #[test]
+    fn merged_glass_has_a_custom_mount_without_enabling_native_scopes() {
+        for name in ["AntiMaterialRifle.NIF", "gaussrifle.nif", "1stPersonGaussRifleUnique.nif"] {
+            let e = eyepiece(name).unwrap();
+            assert!(e.custom_only && e.radius > 1.0);
+            assert!((e.centre - eye_point(&e) - Vec3::X * EYE_RELIEF).length() < 1e-5);
+        }
     }
 
     #[test]

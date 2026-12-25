@@ -1,0 +1,13 @@
+[[scenario]]
+name = "texture-streaming-default"
+source = "#8266 (owner 2026-12-15: Texture streaming on by default; engine/nvforever/src/texture_streaming.rs): with no test aid and no saved row (a home of its own that nothing writes), the start's line says streaming is on by its default, and world textures seen big reload sharper, as texture-streaming-on's aid run does"
+areas = ["graphics", "streaming", "settings"]
+paths = ["engine/nvforever/src/texture_streaming.rs", "engine/nvforever/src/main.rs"]
+env = { NVFOREVER_HOME = "texture-streaming-default-home", NVF_PLAY_TEST_LOOK = "12:0:0,16:90:0,20:180:0,24:270:0" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 30
+expect = [
+  { re = 'texture streaming: on \(default\)', count = 1, label = "on by default, and the line says the default decided" },
+  { re = 'texture streaming: [1-9]\d* promoted, \d+ demoted, 0 failed', label = "textures seen big reload sharper, and none fails" },
+]
+forbid = [{ text = "texture streaming: off", label = "off with no aid and no saved row" }, { text = "Caught rendering error", label = "a rendering (validation) error" }]

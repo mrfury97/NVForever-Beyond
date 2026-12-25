@@ -1,0 +1,23 @@
+[[scenario]]
+name = "console-coc-exterior-centre"
+source = "issue #9268: `coc novac` failed with \"novac has no marker or door to arrive at\": the exterior cell Novac (0x0008434B, WastelandNV (5, -9)) has no COCMarkerHeading, XMarker or door into it [observed: FalloutNV.esm]. coc there now goes to the cell's centre on the land or water, as cow does; NovacHotel (5, -8), by name and by FormID, still goes to NovacCOCMarkerREF (21836, -31072). Written without a run of the game (no game data in that session): run it once and fix or mark what fails"
+areas = ["console"]
+paths = ["engine/nvf-play/src/console.rs", "engine/nvf-play/src/player/safe.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "2.5", NVF_PLAY_TEST_CONSOLE = "12:coc novac;22:player.getpos x;22.3:player.getpos y;22.6:coc NovacHotel;32:player.getpos x;32.3:player.getpos y;32.6:coc GSProspectorSaloonInterior;42:coc 00084348;52:player.getpos x;52.3:player.getpos y;52.6:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 56
+forbid = ["has no marker or door to arrive at"]
+order = [[
+  "console: Travelling to novac",
+  { re = 'loading screen up: .* for worldspace 000DA726 \(5, -9\)', label = "travel into Novac's square" },
+  { re = 'console: GetPos on player >> 225\d\d\.\d\d', label = "x at Novac's centre (22528)" },
+  { re = 'console: GetPos on player >> -348\d\d\.\d\d', label = "y at Novac's centre (-34816)" },
+  "console: Travelling to NovacHotel",
+  { re = 'console: GetPos on player >> 218\d\d\.\d\d', label = "x at NovacCOCMarkerREF (21836)" },
+  { re = 'console: GetPos on player >> -310\d\d\.\d\d', label = "y at NovacCOCMarkerREF (-31072)" },
+  { re = 'loading screen up: .* for interior', label = "into the saloon" },
+  "console: Travelling to 00084348",
+  { re = 'loading screen up: .* for worldspace 000DA726', label = "out to NovacHotel by FormID" },
+  { re = 'console: GetPos on player >> 218\d\d\.\d\d', label = "x at NovacCOCMarkerREF again" },
+  { re = 'console: GetPos on player >> -310\d\d\.\d\d', label = "y at NovacCOCMarkerREF again" },
+]]

@@ -1,0 +1,21 @@
+[[scenario]]
+name = "novac-nightkin-brahmin"
+source = "#9863 (report R-XHJSRNCV): at night Novac's nightkin goes to the brahmin pen and shoots a brahmin; in the original it reached the pen at about 0:19 and was going home by 0:21 [observed: captures p53y_duration_zero_9863, p53z_duration_zero_edges_9863, 2026-12-24]"
+note = "Starts a few game minutes before midnight, the side quest of VFreeformNovac put at its stage and the nightkin, placed initially disabled, enabled by the test aid (the one dialogue line that starts the side quest, INFO 0x000B8DA4, does both), so the nightkin chooses the pen package itself: turned down on its hour before midnight, taken up in the hour after it. The package's begin script changes a variable its own conditions read; the walk goes on all the same. Its end hands out the attack. Passed on 2026-12-24 (38701a1ab merged with main 8f47eb34a)"
+areas = ["ai", "use-weapon"]
+paths = ["crates/fnv-game/src/package.rs", "crates/fnv-game/src/ai.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/use_weapon.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "2:var:VFreeformNovac:nChupacabraStage:10,2.1:call:LvlChupacabraNightkinREF:Enable,3:moveto:player:LvlChupacabraNightkinREF:0:600:50" }
+args = ["--cell", "Novac", "--play", "--hour", "23.85", "--no-voice", "--no-messages", "--npc-packages", "all,LvlChupacabraNightkinREF"]
+run_seconds = 120
+expect = [
+  { re = 'ai \[23:\d\d\] LvlChupacabraNightkinREF: no package of its list applies: .*VChupacabraNightkinMoveToPen \(outside its schedule\)', label = "before midnight: turned down on its hour" },
+  { re = 'ai \[00:\d\d\] LvlChupacabraNightkinREF: package VChupacabraNightkinMoveToPen', count = 1, label = "takes up the pen package after midnight, once" },
+  { re = 'LvlChupacabraNightkinREF: arrived after', after = 'LvlChupacabraNightkinREF: package VChupacabraNightkinMoveToPen', label = "reaches the pen" },
+  { re = 'LvlChupacabraNightkinREF: package VChupacabraNightkinShootBrahmin[123]', after = 'LvlChupacabraNightkinREF: package VChupacabraNightkinMoveToPen', label = "is handed an attack on a brahmin" },
+  { re = 'use weapon: .* \(its package VChupacabraNightkinShootBrahmin[123]\)', label = "attacks the brahmin" },
+]
+forbid = [
+  { re = 'ai: LvlChupacabraNightkinREF cannot move', label = "it is rooted, so no package is carried out" },
+  { re = 'ai \[23:\d\d\] LvlChupacabraNightkinREF: package VChupacabraNightkinMoveToPen', label = "the pen package before midnight" },
+  { re = 'LvlChupacabraNightkinREF: no package', after = 'LvlChupacabraNightkinREF: package VChupacabraNightkinMoveToPen', until = 'LvlChupacabraNightkinREF: (arrived after|package VChupacabraNightkinShootBrahmin)', label = "the walk given up once its condition changed" },
+]

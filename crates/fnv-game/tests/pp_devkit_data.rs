@@ -80,7 +80,7 @@ fn load_devkit_from_data_runs_on_game_new() {
 
     // Game::new calls load_devkit_from_data directly.
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut g = Game::new(&data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, world, GameConfig::default());
     assert!(g.pp.slots.contains("slotb"));
     assert_eq!(val(&mut g, "GetFormTrait 0 Gun \"TestPair\""), XVal::Num(4.0));
     // Slot defined on base form but nothing attached yet -> HasExtendedMods returns 0.

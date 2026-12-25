@@ -23,6 +23,9 @@ pub(super) const HOLD: u32 = 3;
 /// Seconds between two lights accepted for their numbers at the least: what changes slowly but
 /// without end (a colour cycling over seconds) is a round every half second at the most.
 pub(super) const GAP: f32 = 0.5;
+/// [design, #8342] Switches of one lamp taken within [`GAP`]: a switch off and back on both at
+/// once; a lamp that keeps flipping waits for the gap after them.
+pub(super) const FLIPS: u32 = 2;
 /// Game hours that one frame may move the clock before it is a jump (a wait, a time set): normal play
 /// moves it about a ten-thousandth an hour a frame [observed: TimeScale 30, sky.rs].
 const JUMP: f32 = 0.25;
@@ -85,10 +88,17 @@ impl Torch {
 /// it is a light at once (a quarter of a grid step; a sliver of its cone).
 pub(super) const TORCH_MOVED: f32 = 16.0;
 pub(super) const TORCH_TURNED_DEG: f32 = 2.0;
-/// Still from frame to frame: under this many units and degrees.
+/// Still: within this many units and degrees of the pose the rest began at (its anchor, not the last
+/// frame's: a slow pan or a sway that adds up leaves it, #8342).
 const TORCH_STILL: f32 = 0.5;
 const TORCH_STILL_DEG: f32 = 0.1;
-/// Seconds still before a resting pose (off the accepted one by more than [`PART`]) counts.
+/// [design, #8342] Units and degrees a resting pose has to be off the accepted one before it counts:
+/// wider than the stillness itself, so a pose that rests within a sway of the accepted one is not
+/// taken again and again.
+pub(super) const TORCH_REST_MOVED: f32 = 2.0 * TORCH_STILL;
+pub(super) const TORCH_REST_DEG: f32 = 2.5 * TORCH_STILL_DEG;
+/// Seconds still before a resting pose (off the accepted one by [`TORCH_REST_MOVED`] or
+/// [`TORCH_REST_DEG`]) counts.
 pub(super) const TORCH_SETTLE: f32 = 0.1;
 /// A part of its brightest channel its power changes by before it counts, held [`HOLD`] frames.
 pub(super) const TORCH_POWER: f32 = 0.1;
@@ -122,6 +132,8 @@ fn degrees(a: Option<[f32; 3]>, b: Option<[f32; 3]>) -> f32 {
 #[derive(Clone, Debug, Default)]
 pub(super) struct TorchWatch {
     accepted: Option<LampSeen>,
+    /// The pose the present stillness began at (its anchor): still while within [`TORCH_STILL`]
+    /// and [`TORCH_STILL_DEG`] of it.
     last: Option<LampSeen>,
     still: f32,
     /// Consecutive frames the power has been off the accepted one by [`TORCH_POWER`] and more.
@@ -192,21 +204,29 @@ impl TorchWatch {
                 return Some(Torch::Came);
             }
         }
-        let last = std::mem::replace(&mut self.last, now);
         let (now, was) = match (now, self.accepted) {
-            (None, None) => return None,
+            (None, None) => {
+                self.last = None;
+                return None;
+            }
             (Some(_), None) => {
-                (self.still, self.power_held, self.accepted) = (0.0, 0, now);
+                (self.last, self.still, self.power_held, self.accepted) = (now, 0.0, 0, now);
                 return Some(Torch::Came);
             }
             (None, Some(_)) => {
-                (self.still, self.power_held, self.accepted) = (0.0, 0, None);
+                (self.last, self.still, self.power_held, self.accepted) = (None, 0.0, 0, None);
                 return Some(Torch::Went);
             }
             (Some(n), Some(w)) => (n, w),
         };
-        let still = last.is_some_and(|l| distance(&l.position, &now.position) < TORCH_STILL && degrees(l.cone.map(|c| c.0), now.cone.map(|c| c.0)) < TORCH_STILL_DEG);
-        self.still = if still { self.still + dt.max(0.0) } else { 0.0 };
+        // Still against the anchor of this rest, not the last frame: what creeps away from it
+        // (a slow pan, a sway that adds up) starts its rest again from where it is (#8342).
+        let still = self.last.is_some_and(|l| distance(&l.position, &now.position) < TORCH_STILL && degrees(l.cone.map(|c| c.0), now.cone.map(|c| c.0)) < TORCH_STILL_DEG);
+        if still {
+            self.still += dt.max(0.0);
+        } else {
+            (self.last, self.still) = (Some(now), 0.0);
+        }
         let facing = |l: &LampSeen| l.cone.map(|c| c.0);
         // Its power first: a change has to hold, whatever the pose does meanwhile.
         // Consecutive frames off the accepted power by a tenth and more.
@@ -217,7 +237,7 @@ impl TorchWatch {
             Some(Torch::Moved)
         } else if degrees(facing(&now), facing(&was)) >= TORCH_TURNED_DEG {
             Some(Torch::Turned)
-        } else if Pose::of(&now).moved(&Pose::of(&was), now.range) && self.still >= TORCH_SETTLE {
+        } else if self.still >= TORCH_SETTLE && (distance(&now.position, &was.position) >= TORCH_REST_MOVED || degrees(facing(&now), facing(&was)) >= TORCH_REST_DEG) {
             Some(Torch::Rested)
         } else {
             None
@@ -316,6 +336,11 @@ fn same_lamp(a: &LampSeen, b: &LampSeen) -> bool {
     cone && same_display(&a.display, &b.display) && (a.range - b.range).abs() <= PART * range && apart(&a.position, &b.position) <= PART * range.max(1.0)
 }
 
+/// A lamp went dark or bright, or became a spot or a point ([`Change::Switched`]).
+fn switched(a: &LampSeen, b: &LampSeen) -> bool {
+    dark(&a.display) != dark(&b.display) || a.cone.is_some() != b.cone.is_some()
+}
+
 fn same_directional(a: &Directional, b: &Directional) -> bool {
     same_display(&a.display.0, &b.display.0) && apart(&a.to_source.0, &b.to_source.0) <= PART
 }
@@ -328,7 +353,7 @@ pub(super) fn differs(now: &LightSeen, was: &LightSeen) -> Option<Change> {
     }
     let pairs = || now.lamps.iter().zip(&was.lamps).map(|(a, b)| (&a.lamp, &b.lamp));
     let directionals = || now.directionals.iter().zip(&was.directionals);
-    if pairs().any(|(a, b)| dark(&a.display) != dark(&b.display) || a.cone.is_some() != b.cone.is_some()) || directionals().any(|(a, b)| dark(&a.display.0) != dark(&b.display.0)) {
+    if pairs().any(|(a, b)| switched(a, b)) || directionals().any(|(a, b)| dark(&a.display.0) != dark(&b.display.0)) {
         return Some(Change::Switched);
     }
     let same = same_display(&now.ambient, &was.ambient) && pairs().all(|(a, b)| same_lamp(a, b)) && directionals().all(|(a, b)| same_directional(a, b));
@@ -359,6 +384,11 @@ pub(super) struct Watch {
     /// The emittance factors, as taken in `epoch`.
     clock: HashMap<Entity, [f32; 3]>,
     epoch: u64,
+    /// Each lamp's switches (dark or bright, spot or point) accepted: seconds since the first of
+    /// its window, and how many in it. One that keeps flipping (a light driven by its model's
+    /// loop) is [`FLIPS`] rounds every [`GAP`] at the most (#8342); a switch off and back on is
+    /// both taken at once.
+    flipped: HashMap<Entity, (f32, u32)>,
 }
 
 impl Watch {
@@ -369,7 +399,7 @@ impl Watch {
         let entry = ordered(entry);
         let clock = entry.lamps.iter().filter_map(|r| Some((r.entity, r.emitted?.factor))).collect();
         let rest = entry.lamps.iter().map(|r| (r.entity, Rest { at: Pose::of(&r.lamp), still: REST })).collect();
-        Watch { accepted: entry.clone(), entry, lamps_held: HashMap::new(), ambient_held: None, directionals_held: Vec::new(), since: GAP, rest, clock, epoch }
+        Watch { accepted: entry.clone(), entry, lamps_held: HashMap::new(), ambient_held: None, directionals_held: Vec::new(), since: GAP, rest, clock, epoch, flipped: HashMap::new() }
     }
 
     pub(super) fn accepted(&self) -> &LightSeen {
@@ -392,6 +422,10 @@ impl Watch {
         }
         let present: Vec<Entity> = now.lamps.iter().map(|r| r.entity).collect();
         self.rest.retain(|e, _| present.binary_search(e).is_ok());
+        self.flipped.retain(|e, _| present.binary_search(e).is_ok());
+        for (t, _) in self.flipped.values_mut() {
+            *t += dt.max(0.0);
+        }
         for row in &mut now.lamps {
             // Its power, visibility and the exposure as they are; the source's factor as taken.
             if let Some(e) = row.emitted {
@@ -405,6 +439,20 @@ impl Watch {
             self.forget_held();
             return None;
         };
+        if change == Change::Switched {
+            // The lamps that switched; where each of them has had its [`FLIPS`] in the present
+            // [`GAP`] (no directional among them), it waits: taken once the gap has passed, as it
+            // then stands.
+            let switched: Vec<Entity> = now.lamps.iter().zip(&self.accepted.lamps).filter(|(a, b)| switched(&a.lamp, &b.lamp)).map(|(a, _)| a.entity).collect();
+            let directional = now.directionals.iter().zip(&self.accepted.directionals).any(|(a, b)| dark(&a.display.0) != dark(&b.display.0));
+            if !directional && !switched.is_empty() && switched.iter().all(|e| self.flipped.get(e).is_some_and(|(t, n)| *t < GAP && *n >= FLIPS)) {
+                return None;
+            }
+            for e in switched {
+                let f = self.flipped.entry(e).or_insert((0.0, 0));
+                *f = if f.0 < GAP && f.1 > 0 { (f.0, f.1 + 1) } else { (0.0, 1) };
+            }
+        }
         if change != Change::Values {
             self.forget_held();
             self.accepted = now;

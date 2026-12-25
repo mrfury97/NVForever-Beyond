@@ -3,7 +3,7 @@
 Alternate textures, armour FaceGen model flags and icons, worldspace map textures and
 encounter zones, region map names and the location name, camera shots, body part strings,
 explosion and projectile sounds, equip types, recipe and weapon mod lookups, actor effect
-types, the time played and GetRGBColor, in `crates/fnv-game/src/nvse_jg5.rs`. Sources: the
+types, the time played and GetRGBColor, in `crates/fnv-extender/src/nvse_jg5.rs`. Sources: the
 GECK wiki export [documented: the page named]; the record layouts from `schemas/fnv`
 (xEdit wbDefinitionsFNV.pas); the base game's records read with `fnvtool esm decode`
 [observed]; probe set `jg5` (`tools/capture/jip_probes.py`, run by the observer session on

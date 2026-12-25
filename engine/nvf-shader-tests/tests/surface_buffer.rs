@@ -13,7 +13,10 @@
 //!   validator here), and never for skin,
 //!   eyes, hair or a first-person shape; nvforever's passes over the buffer compose and validate;
 //! - a `FragmentOutput` local that sets no `nvf_surface_<n>` writes zero on SPIR-V, HLSL and MSL:
-//!   Naga's back ends zero-initialise a local declared without a value (plan of #6151, risk 1).
+//!   Naga's back ends zero-initialise a local declared without a value (plan of #6151, risk 1);
+//! - (#8634 slice a) every opaque material's general writer stores both targets from values it
+//!   computes, with its kind (solid, or foliage for grass and trees), before the NIF reflection
+//!   writer, which passes the kind through; never for a first-person shape.
 
 mod support;
 use support::{Compiled, Compiler};
@@ -79,6 +82,51 @@ fn without_the_buffer(source: &str) -> String {
     out
 }
 
+/// Every world material's Phase G2 full G-buffer writer: the shader, its file under the
+/// engine folder and the material flag constant it sets.
+const GENERAL_WRITERS: &[(&str, &str, &str)] = &[
+    (NIF, "nvf-assets/src/nif_material.wesl", "FLAG_VALID"),
+    ("nvforever/terrain.wesl", "nvforever/src/terrain.wesl", "FLAG_TERRAIN"),
+    ("nvforever/grass.wesl", "nvforever/src/grass.wesl", "FLAG_FOLIAGE"),
+    ("nvforever/tree.wesl", "nvforever/src/tree.wesl", "FLAG_FOLIAGE"),
+    ("nvforever/codemod_pbr.wesl", "nvforever/src/codemod_pbr.wesl", "FLAG_VALID"),
+    (FORWARD_PBR, "vendor/bevy_pbr/src/render/pbr.wesl", "FLAG_VALID"),
+];
+
+const FORWARD_PBR: &str = "bevy_pbr/render/pbr.wesl";
+
+/// A material's file as it was before Phase G2's G-buffer writer: its `surface_buffer` import
+/// and its `@if(... NVF_SURFACE_BUFFER ...)` write block taken out.
+fn without_the_general_writer(source: &str) -> String {
+    let mut out = source.to_string();
+    for line in [
+        "// NVForever surface buffer, the general writer's encoding (#8634).\n",
+        "        // [design, #8634] NVForever surface buffer, the general writer (nvf_assets\n        // surface_buffer.wesl): the normal and perceptual roughness the call above lit with, mark\n        // 0, W 0; solid (tree trunks, the code mods' stock content; engine/vendor/README.md).\n        // Unlit: no data.\n",
+    ] {
+        if out.contains(line) {
+            cut(&mut out, line);
+        }
+    }
+    // Strip the `surface_buffer` import statement (single-line or multi-line).
+    let import_at = out.find("nvf_assets::surface_buffer::").expect("surface_buffer import");
+    let import_start = out[..import_at].rfind('\n').map_or(0, |n| n + 1);
+    let import_start = if out[..import_start].ends_with("@if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE)\n") {
+        import_start - "@if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE)\n".len()
+    } else {
+        import_start
+    };
+    let import_end = import_at + out[import_at..].find(";\n").expect("import end") + 2;
+    out.replace_range(import_start..import_end, "");
+    // Strip the `@if(... NVF_SURFACE_BUFFER ...)` write block.
+    let block_at = out.find("NVF_SURFACE_BUFFER").expect("NVF_SURFACE_BUFFER block");
+    let block_start = out[..block_at].rfind('\n').map_or(0, |n| n + 1);
+    let block_end = block_at + out[block_at..].find("out.nvf_surface_2").expect("nvf_surface_2 write");
+    let block_end = block_end + out[block_end..].find("}\n").expect("block close") + 2;
+    out.replace_range(block_start..block_end, "");
+    assert!(!out.contains(DEF) && !out.contains("nvf_surface"), "every line of the G-buffer writer found");
+    out
+}
+
 /// The condition of every line of the NIF writer (nif_material.wesl).
 const WRITER: &str = "@if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE && !FIRST_PERSON_DEPTH && NVF_PBR_REFLECT && ENVIRONMENT_MAP && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY)";
 
@@ -96,7 +144,7 @@ fn nif_without_the_buffer(source: &str) -> String {
     cut(&mut out, "    @if(!NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z));\n    @if(NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z), out.nvf_surface_0, out.nvf_surface_1, out.nvf_surface_2);\n");
     out = out.replacen("    let out = nif_fragment(in, is_front);\n", "    let out = nif_fragment(in, is_front);\n    return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z));\n", 1);
     cut_span(&mut out, "        // [design, #6151] The thin surface buffer (nvf_assets surface_buffer.wesl), where the\n", "            out.nvf_surface_1 = vec4(nvf_surface_cube_weight(");
-    cut(&mut out, "pbr_input.material.base_color.rgb, pbr_input.material.metallic, pbr_input.material.reflectance, pbr_input.material.perceptual_roughness, pbr_input.N, pbr_input.V, pbr_input.specular_occlusion), 0.0);\n        }\n");
+    cut(&mut out, "pbr_input.material.base_color.rgb, pbr_input.material.metallic, pbr_input.material.reflectance, pbr_input.material.perceptual_roughness, pbr_input.N, pbr_input.V, pbr_input.specular_occlusion), out.nvf_surface_1.a);\n        }\n");
     cut_span(&mut out, "    // [design, Phase G2] Full G-buffer targets for every opaque main-pass NIF", "        out.nvf_surface_1 = vec4(sqrt(saturate(out.nvf_surface_1.rgb * (1.0 - holes_band) * nvf_surface_fog_share(nvf_fog_white, nvf_fog_black))), out.nvf_surface_1.a);\n    }\n");
     assert!(!out.contains(DEF) && !out.contains("nvf_surface") && !out.contains("6151"), "every line of the buffer found");
     out
@@ -165,6 +213,9 @@ fn no_def_composes_as_main() {
         let mut then = compiler();
         then.register(FORWARD_IO, before.clone());
         then.register(NIF, nif_before.clone());
+        for (other, path, _) in GENERAL_WRITERS.iter().filter(|(name, ..)| *name != NIF) {
+            then.register(other, without_the_general_writer(&source(path)));
+        }
         let then = then.compile(shader, &extra).wgsl.clone();
         assert!(!now.contains("nvf_surface_"), "{shader} {extra:?}: a member of the buffer composed without the def");
         assert_eq!(now.len(), then.len(), "{shader} {extra:?}: the composed text's length differs without the def");
@@ -218,6 +269,7 @@ fn all_opaque_world_shaders_write_gbuffer_under_def() {
         ("nvforever/grass.wesl", &[][..]),
         ("nvforever/tree.wesl", &["TREE_LEAVES"][..]),
         ("nvforever/codemod_pbr.wesl", &[][..]),
+        (FORWARD_PBR, &[][..]),
     ] {
         let mut defs = extra.to_vec();
         defs.push(DEF);
@@ -225,6 +277,110 @@ fn all_opaque_world_shaders_write_gbuffer_under_def() {
         assert!(has_function(&compiled, "nvf_surface_0"), "{shader} {defs:?}: missing nvf_surface_0 call");
         assert!(has_function(&compiled, "nvf_surface_2"), "{shader} {defs:?}: missing nvf_surface_2 call");
     }
+}
+
+/// Whether `value` is a constant expression of `function` (a literal, a module constant, a zero
+/// value, or a vector made of them).
+fn constant(function: &naga::Function, value: naga::Handle<naga::Expression>) -> bool {
+    match &function.expressions[value] {
+        naga::Expression::Literal(_) | naga::Expression::Constant(_) | naga::Expression::ZeroValue(_) => true,
+        naga::Expression::Compose { components, .. } => components.iter().all(|c| constant(function, *c)),
+        naga::Expression::Splat { value, .. } => constant(function, *value),
+        _ => false,
+    }
+}
+
+/// Whether `function` stores, anywhere in its body, a value that is not a constant into member
+/// `member` of its local `local`.
+fn stores_into_member(function: &naga::Function, local: naga::Handle<naga::LocalVariable>, member: u32) -> bool {
+    fn walk(block: &naga::Block, f: &naga::Function, local: naga::Handle<naga::LocalVariable>, member: u32) -> bool {
+        block.iter().any(|s| match s {
+            naga::Statement::Store { pointer, value } => {
+                let into = matches!(f.expressions[*pointer], naga::Expression::AccessIndex { base, index }
+                    if index == member && matches!(f.expressions[base], naga::Expression::LocalVariable(l) if l == local));
+                into && !constant(f, *value)
+            }
+            naga::Statement::Block(b) => walk(b, f, local, member),
+            naga::Statement::If { accept, reject, .. } => walk(accept, f, local, member) || walk(reject, f, local, member),
+            naga::Statement::Switch { cases, .. } => cases.iter().any(|c| walk(&c.body, f, local, member)),
+            naga::Statement::Loop { body, continuing, .. } => walk(body, f, local, member) || walk(continuing, f, local, member),
+            _ => false,
+        })
+    }
+    walk(&function.body, function, local, member)
+}
+
+/// The buffer's members of the forward `FragmentOutput` that some function of `compiled` stores
+/// a computed (not constant) value into, in a local of that type.
+fn stored_members(compiled: &Compiled) -> Vec<String> {
+    let module = &compiled.module;
+    let output = module.types.iter().find_map(|(handle, t)| match &t.inner {
+        naga::TypeInner::Struct { members, .. }
+            if t.name.as_deref().is_some_and(|n| n.contains("FragmentOutput"))
+                && members.iter().any(|m| m.name.as_deref().is_some_and(|n| n.contains("nvf_surface_0"))) =>
+        {
+            Some((handle, members))
+        }
+        _ => None,
+    });
+    let Some((output, members)) = output else { return Vec::new() };
+    let mut stored = Vec::new();
+    for function in module.functions.iter().map(|(_, f)| f).chain(module.entry_points.iter().map(|e| &e.function)) {
+        for (local, _) in function.local_variables.iter().filter(|(_, l)| l.ty == output) {
+            for (index, member) in members.iter().enumerate() {
+                let name = member.name.clone().unwrap_or_default();
+                if name.contains("nvf_surface_") && !stored.contains(&name) && stores_into_member(function, local, index as u32) {
+                    stored.push(name);
+                }
+            }
+        }
+    }
+    stored.sort();
+    stored
+}
+
+/// Phase G2 + #8634: every opaque material's general writer, under the def, stores all three
+/// G-buffer targets from computed values and tags its 8-bit material flag (`FLAG_VALID`,
+/// `FLAG_TERRAIN`, `FLAG_FOLIAGE`, etc.). Without the def no variant stores into them.
+#[test]
+fn every_opaque_material_writes_both_targets_with_its_kind() {
+    let mut compiler = Compiler::with_ambient_occlusion_hook();
+    for (shader, extra) in MATERIALS {
+        let mut defs = extra.to_vec();
+        defs.push(DEF);
+        let on = compiler.compile(shader, &defs);
+        let stored = stored_members(&on);
+        assert!(
+            stored.contains(&"nvf_surface_0".to_string()) && stored.contains(&"nvf_surface_2".to_string()),
+            "{shader} {defs:?}: expected G-buffer target stores, got {stored:?}"
+        );
+        let (_, path, flag) = GENERAL_WRITERS.iter().find(|(name, ..)| name == shader).unwrap_or_else(|| panic!("{shader}: no general writer listed"));
+        assert!(source(path).contains(flag), "{path}: expected {flag}");
+        assert!(stored_members(&compiler.compile(shader, extra)).is_empty(), "{shader} {extra:?} without the def");
+    }
+    for (name, ..) in GENERAL_WRITERS {
+        assert!(MATERIALS.iter().any(|(shader, _)| shader == name), "{name}: compiled above");
+    }
+}
+
+/// The NIF material writes the reflection cube's normal/roughness/mark/weight on reflective
+/// authored surfaces, then sets target 1's 8-bit flags and target 2's albedo/metallic for every
+/// opaque NIF, and preserves target 1's flags through the reflection fog-share encode.
+#[test]
+fn the_nif_general_writer_comes_before_the_reflection_writer() {
+    let nif = nif_source();
+    let reflection = nif.find("        // [design, #6151] The thin surface buffer (nvf_assets surface_buffer.wesl), where the\n").unwrap();
+    let general = nif.find("    // [design, Phase G2] Full G-buffer targets for every opaque main-pass NIF").unwrap();
+    let fog_share = nif.find("    // [design: approximate, #6151] The surface buffer's weight:").unwrap();
+    assert!(reflection < general && general < fog_share, "reflection writer, Phase G2 G-buffer fill, then fog-share encode");
+    assert!(nif.contains("out.nvf_surface_1.a = nvf_surface_encode_flags(nvf_flags);\n"), "Phase G2 writes 8-bit flags");
+    assert!(nif.contains("nvf_surface_fog_share(nvf_fog_white, nvf_fog_black))), out.nvf_surface_1.a);\n"), "fog-share preserves target 1 alpha flags");
+    let mut compiler = Compiler::with_reflection_gate();
+    let both = compiler.compile(NIF, &["ENVIRONMENT_MAP", "NVF_PBR_REFLECT", DEF]);
+    assert!(writes(&both), "the reflection writer with the cube");
+    assert_eq!(stored_members(&both), ["nvf_surface_0", "nvf_surface_1", "nvf_surface_2"]);
+    let first_person = compiler.compile(NIF, &["FIRST_PERSON_DEPTH", DEF]);
+    assert!(has_function(&first_person, "nvf_surface_0") && has_function(&first_person, "nvf_surface_2"));
 }
 
 /// Whether the composed module has a function whose name holds `name`.
@@ -323,13 +479,15 @@ fn names(function: &naga::Function, global: naga::Handle<naga::GlobalVariable>) 
 /// global and the writer's factor is 1.
 #[test]
 fn the_writers_occlusion_is_the_lightings() {
-    use support::production_ambient_occlusion_hook as hook;
-    // The text: each loop sets the factor once, to the value it multiplies the cube's light by.
-    assert!(hook::ENV_LIGHT_HOOKED.contains("        environment_light.specular *= nvf_ao_spec;\n        nvf_cube_spec_ao = nvf_ao_spec;\n"));
-    assert!(hook::PHYSICAL_IBL_AO_HOOKED.contains("    nvf_cube_spec_ao = nvf_specular_ao(NdotV, nvf_ao_ambient * nvf_ibl_sky_factor, roughness);\n    @if(NVF_AMBIENT_OCCLUSION)\n    let nvf_ibl_spec_ao = specular_occlusion * nvf_cube_spec_ao;\n"));
-    for edits in [&hook::HOOK_EDITS[..], &hook::PHYSICAL_HOOK_EDITS[..]] {
-        let sets: usize = edits.iter().map(|(_, text, _)| text.matches("nvf_cube_spec_ao = ").count()).sum();
-        assert_eq!(sets, 1, "one place sets the factor in each loop");
+    use support::production_hook_resolve::{resolve, vendored};
+    // The text of the vendored pbr_functions.wesl's hooks (#6219), resolved for each loop:
+    // each loop sets the factor once, to the value it multiplies the cube's light by.
+    let display = resolve(&vendored(), &["NVF_LIGHTS_DISPLAY"]);
+    let physical = resolve(&vendored(), &["NVF_LIGHTS_PHYSICAL"]);
+    assert!(display.contains("        environment_light.specular *= nvf_ao_spec;\n        nvf_cube_spec_ao = nvf_ao_spec;\n"));
+    assert!(physical.contains("    nvf_cube_spec_ao = nvf_specular_ao(NdotV, nvf_ao_ambient * nvf_ibl_sky_factor, roughness);\n    @if(NVF_AMBIENT_OCCLUSION)\n    let nvf_ibl_spec_ao = specular_occlusion * nvf_cube_spec_ao;\n"));
+    for run in [&display, &physical] {
+        assert_eq!(run.matches("nvf_cube_spec_ao = ").count(), 1, "one place sets the factor in each loop");
     }
     let nif = nif_source();
     assert!(nif.contains("* specular_occlusion * nvf_surface_cube_ao();\n}"), "W takes the factor");
@@ -359,7 +517,8 @@ fn the_writers_occlusion_is_the_lightings() {
 }
 
 /// nvforever's passes over the buffer: the first-sample resolve, the developer view in each of
-/// its channels and the count.
+/// its channels (the bounce light's kind, #8634, among them) and the count, which binds both
+/// targets.
 #[test]
 fn the_buffer_passes_compose() {
     let mut compiler = Compiler::with_ambient_occlusion_hook();
@@ -373,12 +532,15 @@ fn the_buffer_passes_compose() {
         "VIEW_ALBEDO",
         "VIEW_METALLIC",
         "VIEW_FLAGS",
+        "VIEW_BOUNCE",
     ] {
         let view = compiler.compile("nvforever/surface_buffer_view.wesl", &[def]);
         assert!(view.module.entry_points.iter().any(|e| e.name == "view" && e.stage == naga::ShaderStage::Fragment), "{def}");
     }
     let count = compiler.compile("nvforever/surface_buffer_count.wesl", &[]);
     assert!(count.module.entry_points.iter().any(|e| e.name == "count" && e.stage == naga::ShaderStage::Compute));
+    let textures = count.module.global_variables.iter().filter(|(_, v)| matches!(count.module.types[v.ty].inner, naga::TypeInner::Image { .. })).count();
+    assert_eq!(textures, 2, "the count reads target 0 and target 1");
 }
 
 /// The buffer's reader (slice S3): the screen-space reflection pass on a single-sample view and
@@ -440,14 +602,32 @@ fn the_reflection_pass_composes() {
     for defs in [&[][..], &["FILTER"][..], &["MULTISAMPLED"][..], &["MULTISAMPLED", "FILTER"][..]] {
         let pass = compiler.compile("nvforever/surface_reflections.wesl", defs);
         assert!(!has_mask(&pass, "trace_view"), "{defs:?}: the view's trace writes one sample");
+        assert!(has_function(&pass, "opaque_picture"), "{defs:?}: opaque_picture composed");
     }
     let view = compiler.compile("nvforever/surface_reflections_view.wesl", &[]);
     assert!(view.module.entry_points.iter().any(|e| e.name == "view" && e.stage == naga::ShaderStage::Fragment));
     assert!(view.module.entry_points.iter().any(|e| e.name == "count" && e.stage == naga::ShaderStage::Compute));
+    let view_src = source("nvforever/src/surface_reflections_view.wesl");
+    assert!(view_src.contains("textureLoad(shown, rect.zw + xy, 0)"), "developer view applies viewport origin");
+    assert!(view_src.contains("textureLoad(shown, rect.zw + id.xy, 0)"), "developer view count applies viewport origin");
     let check = compiler.compile("nvforever/surface_reflections_check.wesl", &[]);
     assert!(check.module.entry_points.iter().any(|e| e.name == "check" && e.stage == naga::ShaderStage::Compute));
+    let check_params = check.module.global_variables.iter().find_map(|(_, g)| match &check.module.types[g.ty].inner {
+        naga::TypeInner::Struct { members, span } if g.space == naga::AddressSpace::Uniform => Some((members.len(), *span)),
+        _ => None,
+    });
+    assert_eq!(check_params, Some((2, 32)), "CheckParams uniform matches 32-byte layout (rect + origin)");
     let downsample = compiler.compile("nvforever/surface_reflections_downsample.wesl", &[]);
     assert!(downsample.module.entry_points.iter().any(|e| e.name == "downsample" && e.stage == naga::ShaderStage::Fragment));
+    assert!(has_function(&downsample, "axis_weights"), "odd-aware downsample helper composed");
+    assert_eq!(sampled_2d(&downsample), 1, "downsample keeps its source texture binding");
+    let downsample_samplers = downsample
+        .module
+        .global_variables
+        .iter()
+        .filter(|(_, v)| matches!(downsample.module.types[v.ty].inner, naga::TypeInner::Sampler { .. }))
+        .count();
+    assert_eq!(downsample_samplers, 1, "downsample keeps its sampler binding for the even fast path");
 }
 
 /// The production local is a plain `var out: FragmentOutput;`: no value of its own, so each

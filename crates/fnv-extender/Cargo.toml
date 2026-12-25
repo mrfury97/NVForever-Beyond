@@ -1,0 +1,31 @@
+[package]
+name = "fnv-extender"
+description = "The script extender functions (xNVSE, JIP LN, JohnnyGuitar and others) over the Layer 5 game rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The unit tests of these files are built and run with fnv-game's (its lib.rs says why):
+# `cargo test -p fnv-game --lib nvse_jip2`.
+[lib]
+test = false
+bench = false
+doctest = false
+
+[dependencies]
+fnv-esm = { path = "../fnv-esm" }
+fnv-game = { path = "../fnv-game" }
+fnv-nav = { path = "../fnv-nav" }
+fnv-script = { path = "../fnv-script" }
+fnv-sim = { path = "../fnv-sim" }
+fnv-ui = { path = "../fnv-ui" }
+fnv-util = { path = "../fnv-util" }
+fnv-vfs = { path = "../fnv-vfs" }
+fnv-world = { path = "../fnv-world" }
+fnv-install = { path = "../fnv-install" }
+serde.workspace = true
+serde_json.workspace = true
+rand_core = "0.9"
+rand_chacha = "0.9"
+tracing = "0.1"
+jiff = "1"

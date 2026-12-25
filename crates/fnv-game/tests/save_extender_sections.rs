@@ -5,7 +5,7 @@ use crate::common;
 
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::game::{Game, GameConfig, GameSnapshot, SavedLambda, EXTENDER_SECTIONS, LAMBDA_BASE};
+use fnv_game::game::{GameConfig, GameSnapshot, SavedLambda, EXTENDER_SECTIONS, LAMBDA_BASE};
 use fnv_game::GameData;
 use fnv_script::FunctionTable;
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
@@ -36,14 +36,14 @@ fn fixture() -> Fixture {
 /// save marks it.
 fn filled(f: &Fixture) -> GameSnapshot {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     let mut s = g.snapshot();
     assert_eq!(s.extender_saved, Some(Vec::new()), "a fresh game saves no extender state, and says so");
     let p = FormId::PLAYER_REF;
     s.ext.new_string("kept with the save".into());
     s.lambdas.push(SavedLambda { handle: Some(LAMBDA_BASE), unit: "test".into(), lambda: fnv_script::ir::XExpr::Num { value: 7.0, text: "7".into() }, inst: None });
-    s.nx.0.entry(p).or_default().fl.insert("mymod:count".into(), fnv_game::nvse_nx::NxVar { key: "MyMod:Count".into(), value: 3.0 });
-    s.aux_timers.push(fnv_game::nvse_jip2::SavedAuxTimer { owner: p, name: "cooldown".into(), remaining: 4.0, countdown: 10.0, flags: 7, paused: false, plugin: "mymod.esp".into() });
+    s.nx.0.entry(p).or_default().fl.insert("mymod:count".into(), fnv_extender::nvse_nx::NxVar { key: "MyMod:Count".into(), value: 3.0 });
+    s.aux_timers.push(fnv_extender::nvse_jip2::SavedAuxTimer { owner: p, name: "cooldown".into(), remaining: 4.0, countdown: 10.0, flags: 7, paused: false, plugin: "mymod.esp".into() });
     s.jip10.added_vars.insert(p, vec!["fAdded".into()]);
     s.mark_extender_saved();
     s

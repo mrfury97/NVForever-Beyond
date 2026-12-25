@@ -139,7 +139,7 @@ fn get_race_hairs_and_eyes_respect_merge_and_playable_sharing_tweaks() {
     let refs = RefTable::build(&lo, &schema);
     let forms = FormStore::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &funcs, &refs);
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
 
     let ra = "RaceA";
     let rb = "RaceB";

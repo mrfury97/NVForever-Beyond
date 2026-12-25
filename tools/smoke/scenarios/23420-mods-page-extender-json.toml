@@ -1,0 +1,16 @@
+[[scenario]]
+name = "mods-page-extender-json"
+source = "issue #7901, the cause of #5900 (docs/spec-notes/mcm.md 6): a menu an extender adds (a temporary clone in MCM's list, mod index 255) fills its page: its menu-mode main-loop callback runs under the Mods page"
+note = "needs no mod in Data: the plugins, menu files and UIO list are the fixture home (its README.md). Run on 2026-12-24; engine/nvf-play/src/pause/mods_page_smoke_fixture.rs plays the same mod and clicks headless"
+areas = ["ui", "menus", "scripts"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/mods_page_smoke_fixture.rs", "engine/nvf-play/src/script.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-game/src/ui_functions.rs", "crates/fnv-ui/src/**", "tools/smoke/fixtures/mods-page-home/**", "tools/smoke/smoke/esp.py"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/mods-page-home", NVF_PLAY_TEST_MOD_LOG = "1", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PAUSE = "16:30", NVF_PLAY_TEST_PAUSE_MENU = "17:mods,25:shot,27:back", NVF_PLAY_TEST_POINTER = "19:340:258,19.5:340:258:click,24:900:900" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "NVFModsPage.esp", "NVFModsPageMod.esp", "NVFModsPageExt.esp"]
+run_seconds = 32
+expect = [
+  { text = "tiles: MCM's window is open on the Mods page", count = 1, label = "MCM's window opens" },
+  { re = "MCM's list: .*Mod2 \"Smoke JSON Menu\"", label = "the extender's menu is the second row" },
+  { text = "tiles: clicked StartMenu/MCM/MCM_ModList/Mod2", label = "the pointer clicks it" },
+  { re = '_ActiveMod 255,.*1 rows on: Option1 "JSON option"', label = "its page is filled in" },
+  { text = "MCM's window did not open", count = 0, label = "no click is lost" },
+]

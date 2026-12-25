@@ -70,6 +70,20 @@ are not built.
   through a door (npc-behaviour-compare.md §13), so the rule is no longer "only those
   following"]. It is a MoveTo for the AI (`Game::teleported`): the walker starts
   again there. Fast travel brings them too.
+- **Room for its body beside the player** [design, #5860, #9224]. The place 160 units to
+  the side is taken only when it is on the navmesh within a straight walk of the player;
+  otherwise the first such place around the player is (160, 112, then 64 units out, eight
+  ways). The navmesh does not know what stands on it, so the body is tried too, as soon as
+  the collision around the player is loaded (the game moves the followers before the far
+  side of a loading-screen door is): the first of those places it could walk to from the
+  player, tested every half radius (`PhysWorld::character_way`), else the first with room
+  for it, else the navmesh under where it was put. It stands on the ground found there, not
+  at the door marker's height. Waking Cloud was put into the cliff beside Morning Glory
+  Cave's mouth at the marker's height, 33 units over the navmesh [observed: player report
+  R-RB2MGN7Z; hypothesis: that the rock stood at that spot]. A fighter that followed the
+  player through the door keeps the door's place (combat-door-pursuit.md). Code:
+  nvforever `residents.rs`, `BroughtAlong`. Log: `followers: … brought along to (…), <why>:
+  put at (…) instead`.
 - **Followers that are not teammates come along too.** An actor whose current package is
   a Follow or Accompany package with the player as its target (`Game::follows_player`),
   standing in the cell the player left (indoors) or within 4,096 units of the player's

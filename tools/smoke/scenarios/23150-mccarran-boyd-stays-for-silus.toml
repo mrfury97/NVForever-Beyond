@@ -1,0 +1,16 @@
+[[scenario]]
+name = "mccarran-boyd-stays-for-silus"
+source = "issue #8281 (owner's playtest 2026-12-15): after the first round of the Silus interrogation, Silus calls Lt. Boyd back (INFO 0x000F2DDE) and she walked back out of the room while she was still talking to him. Her trigger in the room (VFreeformMcCarran2BoydInterrogationTriggerSCRIPT, SCPT 0x000FA740) clears bBoydEnter and calls ResetAI as she starts the POW2Int SayTo exchange, so any other package of hers still valid takes her away. Here bBoydObserve is set, as a hit on Silus sets it (SCPT 0x000F9B9F OnHit): VFreeformMcCarran2BoydPatrolObserve walks to XMarker 0x000FB4E2 (332, 1322), outside the room by its window. A SayTo line between two actors holds both where they stand (fnv_game Game::in_say_to_between_actors), so she stays until her last line, 'Carry on.' (INFO 0x000F9B6B), whose end script sets bBoydExit; then VFreeformMcCarran2BoydPatrolExit, before the observe patrol in her list, walks her to BoydExitREF (325, 719)"
+note = "the staging of mccarran-boyd-one-body with bBoydObserve set at 7 s, before Silus's call at 8 s; the player stands in the interrogation room. The exchange runs from about 14 s to 'Carry on.' at about 52 s (main, 2026-12-14); bBoydObserve is cleared again at 56 s, before she reaches her exit trigger, whose ResetAI would otherwise send her to the window afterwards, as the data has her do once the scene is over"
+areas = ["ai", "dialogue"]
+paths = ["engine/nvforever/src/residents.rs", "crates/fnv-game/src/dialogue.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:info:0x000F1873:SilusREF,7:var:VFreeformMcCarran2:bBoydObserve:1,8:info:0x000F2DDE:SilusREF,56:var:VFreeformMcCarran2:bBoydObserve:0" }
+args = ["--cell", "CampMCTermInt02", "--pos=340,1690,18690", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 90
+expect = [
+  { re = 'LieutenantBoydREF says 0x000F9B60', label = "Boyd starts the exchange with Silus" },
+  { re = 'LieutenantBoydREF says 0x000F9B6B', label = "Boyd reaches her last line, 'Carry on.'" },
+  { re = 'LieutenantBoydREF line 0x000F9B6A response 1 at (?P<n>\d+) units', range = [0, 200], label = "she says her second-last line where she stood, about 100 units from the player in the room (by the window, 332, 1322, she would be about 370 away); her planned walk is logged while she is held" },
+  { re = 'LieutenantBoydREF line 0x000F9B6B response 1 at (?P<n>\d+) units', range = [0, 200], label = "and 'Carry on.' there too" },
+  { re = 'LieutenantBoydREF: walks to \(325, 719, \d+\)', after = 'LieutenantBoydREF says 0x000F9B6B', label = "after it she walks out to BoydExitREF" },
+]

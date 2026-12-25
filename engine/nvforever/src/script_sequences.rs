@@ -1,11 +1,12 @@
 //! Script-requested player animation layers. Separate from cinematic IDLE slots:
 //! an animated wrist display must leave walking and mouse input with the player.
 
+use fnv_extender::traits::*;
 use bevy::prelude::*;
 use fnv_actor::idle::meshes_path;
 use fnv_actor::idle_play::IdleKeys;
-use fnv_game::nvse_anim::ScriptSequence;
-use fnv_game::nvse_knvse::SequenceInfo;
+use fnv_extender::nvse_anim::ScriptSequence;
+use fnv_extender::nvse_knvse::SequenceInfo;
 use fnv_sim::FormId;
 use nvf_assets::actor::{ActorCtx, ActorParts};
 use nvf_assets::anim_blend::AdditivePose;

@@ -353,3 +353,62 @@ fn actor_shot_without_script_runtime_still_creates_unregistered_flight() {
     assert_ne!(c.flying[0].p.pos, before);
     assert!(a.world().resource::<ShotVisuals>().flying.iter().any(|v| v.id == id));
 }
+
+/// The live created references of the fixture's EXPL.
+fn live_blasts(a: &App) -> usize {
+    a.world().resource::<SimState>().world.created().filter(|(_, s)| s.base == BLAST && !s.deleted()).count()
+}
+
+fn script_tick(a: &mut App) {
+    a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
+        let mut sim = world.resource_mut::<SimState>();
+        with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| rt.game.tick());
+    });
+}
+
+/// #9550: a script that places an EXPL every frame. Each blast goes off on the reference
+/// PlaceAtMe returned, and the reference goes with it.
+#[test]
+fn explosions_placed_every_frame_go_with_their_blasts() {
+    let mut a = lifecycle_app(0, 1, 5000.0);
+    let created = |a: &App| a.world().resource::<SimState>().world.created().count();
+    let start = created(&a);
+    const FRAMES: usize = 120;
+    for _ in 0..FRAMES {
+        query(&mut a, "Player.PlaceAtMe OwnedExplosion 1");
+        step(&mut a, 1.0 / 60.0);
+        script_tick(&mut a);
+        assert!(live_blasts(&a) <= 2, "{} live", live_blasts(&a));
+    }
+    script_tick(&mut a);
+    assert_eq!(a.world().resource::<CombatStats>().explosions as usize, FRAMES);
+    assert_eq!(live_blasts(&a), 0);
+    assert_eq!(created(&a) - start, FRAMES, "one reference for each blast, not two");
+}
+
+/// #9550: a blast still queued when a crossing drops it leaves no reference behind.
+#[test]
+fn a_crossing_takes_a_queued_placed_explosions_reference() {
+    let mut a = lifecycle_app(0, 1, 5000.0);
+    query(&mut a, "Player.PlaceAtMe OwnedExplosion 1");
+    let placed = a.world().resource::<SimState>().world.created().find(|(_, s)| s.base == BLAST).map(|(id, _)| id).unwrap();
+    a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
+        script.rt.as_mut().unwrap().game.combat_requests.clear();
+        world.resource_mut::<Combat>().boom.push(QueuedBlast { id: BLAST, at: [0.0; 3], cause: None, normal: None, source: None, emitter: None, placed: Some(placed) });
+    });
+    a.world_mut().resource_mut::<Messages<crate::Travel>>().write(crate::Travel { world: None, interior: Some(CELL.0), feet: [0.0; 3], heading_deg: 0.0, pitch_deg: None });
+    a.world_mut().run_system_cached(leave_space_shots).unwrap();
+    assert!(a.world().resource::<Combat>().boom.is_empty());
+    assert_eq!(live_blasts(&a), 0);
+}
+
+/// #9550: an EXPL the combat data does not hold sets nothing off; its reference goes too.
+#[test]
+fn an_explosion_without_data_leaves_no_reference() {
+    let mut a = lifecycle_app(0, 1, 5000.0);
+    a.world_mut().resource_mut::<Combat>().forms.explosions.remove(&BLAST);
+    query(&mut a, "Player.PlaceAtMe OwnedExplosion 1");
+    assert_eq!(live_blasts(&a), 1);
+    step(&mut a, 1.0 / 60.0);
+    assert_eq!(live_blasts(&a), 0);
+}

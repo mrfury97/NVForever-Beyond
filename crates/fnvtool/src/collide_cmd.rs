@@ -370,6 +370,7 @@ fn ragdolls(sources: &[std::path::PathBuf], schema: &Schema, filter: Option<&str
                 JointKind::Ragdoll { .. } => "ragdoll",
                 JointKind::Hinge { limits: Some(_), .. } => "limited_hinge",
                 JointKind::Hinge { .. } => "hinge",
+                JointKind::Prismatic { .. } => "prismatic",
                 JointKind::Ball => "ball_and_socket",
                 JointKind::Spring { .. } => "stiff_spring",
                 JointKind::Other { .. } => "other",

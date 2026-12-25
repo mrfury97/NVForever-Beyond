@@ -9,15 +9,12 @@ program. The game files it cites are the ones the player provides in their own g
 A new game's start quest, when `sCharGenQuest` is not set to something else, is form
 `00102037`.
 
-- [documented: Fallout Wiki, "Fallout: New Vegas quest IDs"] The row `00102037` is named
-  "Welcome To Fabulous New Vegas". The stage table lists the same id with GECK ID `VCG00`,
-  including the opening stages (hood removed, pistol whip).
-- [documented: Fallout Wiki, "VCG00ScriptNV"] The script's editor ID starts quest `VCG00`.
-  The script's own form id is `00102035`, which is not the quest.
+- [observed: `fnvtool esm decode` and `fnvtool script decompile` of FalloutNV.esm] It is the
+  quest `VCG00`, and its stage scripts are those of the opening (crates/fnv-game/tests/showoff_quest_imod_events.rs).
 - [documented: GECK Wiki, "INI Settings"] `SCharGenQuest` default value is `00102037`.
 - [documented: `Fallout_default.ini` in the player's game folder] `SCharGenQuest=00102037`.
-- [documented: Fallout Wiki quest list] `00104C1C` is "Ain't That a Kick in the Head"
-  (`VCG01`), the quest after the opening, not the opening itself.
+- [observed: `fnvtool script decompile`] `00104C1C` is `VCG01`, the quest after the opening, not the
+  opening itself.
 - [observed: `fnvtool esm decode` of FalloutNV.esm] It has no form `001FFFF8`, the start
   quest Tale of Two Wastelands' install guide gives (`TTW_QUEST` in
   `crates/nvf-launcher/src/start.rs`). The observation is recorded at `not_a_quest` in
@@ -30,8 +27,8 @@ A new game's start quest, when `sCharGenQuest` is not set to something else, is 
 The intro a new game plays is `Data\Video\FNVIntro.bik`. It is the base game's own file,
 in the game folder the player provides, not a mod's; NVForever ships no film.
 
-- [documented: Fallout Wiki, "Fallout: New Vegas intro"] The opening cinematic plays before
-  the first playable part. That page does not name the file.
+- [hypothesis: observer check 9672-console-tcg-and-opening-film] The film plays before the
+  first playable part.
 - [observed: a Steam install's `Data\Video`, 2026-11-23] The folder holds `FNVIntro.bik` and
   no other file. It was written with the game's own files (with `FalloutNV.esm`, seconds
   apart), not by a mod.
@@ -67,3 +64,14 @@ so the written lines match a fresh game (code: `GameStart::parse` in
 - #3229 asked the launcher to clear or flag those lines. The card flags them
   (`start::ttw_missing` in `crates/nvf-launcher/src/start.rs`), and TTW off clears them in
   one step: it writes the base game's two values above over TTW's.
+
+## A co-op guest's game (#9353)
+
+- A co-op guest's game, or one the host is welcoming, never starts the start quest, whatever
+  `sCharGenQuest` names [design: a guest plays the host's world with a character of its own].
+  The NewGame event still runs (code: `opening_starts` in `engine/nvf-play/src/script.rs`).
+- Why it matters: split screen's player 2 opens on its main menu over a held new game, joins
+  the host's lobby there, and gets a copy of the host's `NVForever.ini`. Its scripts run under
+  that menu while the host plays. With TTW's `001FFFF8`, TTW's start quest moved player 2 to
+  TTW's start and opened its message boxes over the character picker [observed:
+  TaleOfTwoWastelands.esm with the TTW masters, player 2's run log, 2026-12-21].

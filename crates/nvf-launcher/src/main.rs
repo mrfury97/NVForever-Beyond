@@ -30,6 +30,10 @@ fn main() -> eframe::Result {
     if nvf_launcher::hand_over_to_wanted_channel() {
         return Ok(());
     }
+    let inbox = match nvf_launcher::protocol::start() {
+        nvf_launcher::protocol::Startup::Open(inbox) => inbox,
+        nvf_launcher::protocol::Startup::Forwarded => return Ok(()),
+    };
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("NVForever Launcher")
         .with_inner_size([1180.0, 760.0])
@@ -39,5 +43,5 @@ fn main() -> eframe::Result {
         viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native("NVForever Launcher", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("NVForever Launcher", options, Box::new(move |cc| Ok(Box::new(App::new(cc).with_inbox(inbox)))))
 }

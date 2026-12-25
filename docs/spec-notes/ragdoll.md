@@ -106,11 +106,22 @@ and a `pivot`; `min_angle`, `max_angle`, `max_friction`. `perp2` is axis × `per
   skeleton's (knees 1.22 in −0.87..1.52, elbows −0.07 in −2.27..0) only with this one].
 - A plain hinge has no limits.
 
+### Prismatic (bhkPrismaticConstraint)
+
+Fields [documented: nif.xml bhkPrismaticConstraintCInfo]: per body a `sliding`, `rotation`
+and `plane` axis and a `pivot`; `min_distance`, `max_distance` (stored Havok units, scaled
+to game units like pivots and spring lengths), and `friction` (read into `max_friction`
+when `max_friction` is absent). The three axes form a right-handed basis `(sliding,
+rotation, plane)` [documented: Havok prismatic constraint convention]; when `rotation` is
+missing or collinear with `sliding`, `plane × sliding` supplies it [design].
+
+- Body `a` slides along body `b`'s `sliding` axis without rotating relative to body `b`,
+  with `(pivot_a − pivot_b) · sliding_b` kept within `[min_distance, max_distance]`
+  [documented: nif.xml field names; design for sign convention].
+
 ### Others
 
-- Ball and socket: two pivots. Stiff spring: two pivots and a length. Prismatic: read,
-  not converted (held as a ball joint); none is on a body an actor's ragdoll uses except
-  the Protectron's two [observed].
+- Ball and socket: two pivots. Stiff spring: two pivots and a length.
 - `max_friction` on skeleton constraints is 100 (590), 20 (164), 40, 2, 5, … [observed].
   Its unit is not known [hypothesis: a torque in kg·(Havok unit)²/s², so 100 on the human
   skeleton is 1 N·m; §4 holds it as joint friction, #2083].
@@ -128,6 +139,26 @@ until the ground is there, then its ragdoll starts from that pose. Skeletons wit
 ragdoll keep the earlier presentation. [hypothesis: the original also drops placed
 corpses when their cell loads.]
 
+**Killed out where physics does not reach** (#9144). Outdoors physics is loaded in the
+player's square and one ring around it (`nvf_play::phys::cells::RADIUS`, an engineering
+choice), while actors are drawn and shot in the wider loaded grid. A corpse the death
+handling left to its ragdoll (its ground read as loaded) that `ragdoll::start` then finds
+with no physics under its first body is laid down while it waits
+(`ragdoll::waits_unloaded`) [design, #9144]: its death pose from its first frame, or on its
+back about its feet, as a corpse without a ragdoll is shown (below). Once physics loads
+there its ragdoll is built from that pose, as for any corpse the death handling laid out.
+One its ragdoll already posed (set aside where it lay) or that has a resting pose to be put
+back in is left as it is. Logged once as `ragdoll: actor <id>: no physics under it at (x, y,
+z) yet; shown dead without its ragdoll until it loads: <how>`, counted at exit (`ragdolls:
+<n> fresh corpse(s) laid down while they waited for physics under them`). Before, such a
+corpse kept the pose it died in, standing, until the player came within a square of it
+[observed: player report R-GUZKVBD6, 0.10.0: a sentry bot killed 6,942 units off had no
+`ragdoll:` line and stood]. Why the death handling read that corpse's ground as loaded is
+not confirmed [hypothesis: `deaths.rs` asks about the cell under the actor's root, `start`
+about the cell under the ragdoll's first body, a few units apart, and a square kept loaded
+by the hysteresis can drop in between]. What the original does with a corpse killed this
+far off: observer check 9144-far-kill-falls.
+
 **Bodies** (`PhysWorld::add_ragdoll`). One dynamic body per ragdoll body with the stored
 shape (scaled by the actor's scale), mass, inertia tensor (§2; actors' ragdolls, since
 2026-11-13, below; a Ragdoll Template's mass scales it; without a usable one rapier's from
@@ -139,7 +170,8 @@ world. Blasts reach the corpse by its ragdoll's bounds and bodies instead
 (`PhysWorld::ragdoll_bounds`, `ragdoll_body_centers`; combat-rules.md §11, #2346) [design].
 
 **Joints.** Body 1 is the constraint's b, body 2 its a; the joint frames are
-(twist, plane, twist × plane) or (axis, perp1, axis × perp1) at the pivots.
+(twist, plane, twist × plane), (axis, perp1, axis × perp1) or (sliding, rotation,
+sliding × rotation) at the pivots.
 
 - Ragdoll → a ball joint limited about x to the twist range, and two more joints between
   the same bodies, no axis locked, each limiting one angle between two axes with rapier's
@@ -148,6 +180,16 @@ world. Blasts reach the corpse by its ragdoll's bounds and bodies instead
   twist axis from b's plane axis, π/2 − `plane_max` to π/2 − `plane_min`), §3's readings
   in every direction (`fnv_phys::ragdoll::cone_joints`, since 2026-11-13).
 - Limited hinge → a revolute joint with the angle range; hinge → without.
+- Prismatic → a prismatic joint along x (`LOCKED_PRISMATIC_AXES`: all three rotations and
+  both transverse translations locked) limited on `LinX` to `[min_distance, max_distance]`
+  with velocity damping (`JOINT_DAMPING`) on the free sliding axis; the stored `friction`
+  is decoded but not applied: its unit is not known, and read as a force the way the
+  angular friction below is read as a torque it holds a light slider still [design]; the
+  limits are scaled by body `b`'s unit, the frame they are
+  measured in [hypothesis: the unit of a pair of unequal scales is not documented]; when
+  `max_distance − min_distance < 1e-4` (zero-width or inverted limits), all six axes are
+  locked (`LOCKED_FIXED_AXES`) at the midpoint offset along body `b`'s sliding axis;
+  degenerate axes fall back to a ball joint [design].
 - A range of zero width locks the axis (the human neck's twist). Twist and hinge limits
   are kept within ±3 radians (none of the human skeleton's comes near).
 - **Why the stored inertia and the cone joints** [observed 2026-11-13; the owner's hand
@@ -258,6 +300,25 @@ velocities [design, 2026-10-21]:
   breaking each calm spell at up to 9.7 rad/s while the trunk lay still; with the window
   rule it rested 4.4 to 7.7 s of game time after the death in 6 of 6 runs (3 of each
   scenario) [observed 2026-10-21].
+- **A short bone may turn faster** [design, #9261]. A bone that turns faster than 0.6
+  radians per second is still calm while no point of its shape moves 12 units per second:
+  its speed plus its spin times its reach, the distance from the bone to its shapes'
+  farthest point (`PhysWorld::ragdoll_reach`). 0.6 radians per second is 12 units per
+  second at the end of a bone reaching 20 units and 3 at one reaching 5, so the flat limit
+  held a small creature to a quarter of the motion a person is allowed. [observed: smoke
+  `mantis-egg-spawn`, #9261] mantis nymphs' calm spells were ended by antennae and arms
+  turning at 0.7-1.5 radians per second while they moved a unit per second. `CALM_QUIET`
+  below scales with the reach in the same way.
+- **Going nowhere** [design, #9261, #8921]. A corpse is calm at once when for 1.5 s no
+  point of it has been 8 units (`NOWHERE`) or more from where it is now, at the ends of the
+  windows, however fast it shivered there and back. The calm rule lets a bone drift 18
+  units in that time.
+- Measured on a made-up insect of 18 small bodies (`crates/fnv-phys/tests/ragdoll.rs`,
+  `a_small_insects_corpse_comes_to_rest_whatever_its_antennae_do`): of 96 drops 8 were
+  never calm within 8 s by the flat limits; with both rules all were, 95 within 4 s and one
+  after 6.25 s.
+- The rule is code of its own (`crates/fnv-phys/src/ragdoll/calm.rs`), so the tests on
+  made-up corpses are judged by what the game runs. A car wreck keeps the flat limits.
 - A ragdoll still moving at exit logs its fastest bone's speed and spin over the last
   window, the longest it stayed calm, and the bones that ended its calm spells (how
   often, and how fast).
@@ -284,7 +345,7 @@ whole slow motion and settles once the clock is back [design: the owner, 2026-11
 | The same, beyond those 4 (`MAX_AWAKE_CROWDED`) | 3 s | 0.75 s |
 | A hit's shove on a corpse at rest (`MAX_AWAKE_SHOVED`) | 1 s | 0.5 s |
 | In water (`MAX_AWAKE_IN_WATER`) | 30 s | 2 s |
-| Calm for 1.5 s (above) | then | 0.5 s; none when its fastest bone moved under 3 units/s and 0.15 rad/s over the last window (`CALM_QUIET`) |
+| Calm for 1.5 s (above) | then | 0.5 s; none when its bones all stayed under a quarter of the calm limits, 3 units/s and 0.15 rad/s, over the last window (`CALM_QUIET`) |
 
 While it **settles** (`PhysWorld::settle_ragdoll`) its bodies' damping rises from their
 own to 15 a second more (`SETTLE_DAMPING`), on linear and angular velocity, along the
@@ -312,6 +373,38 @@ Why 4 and 3 s: a heap of corpses that never calms costs the solver for as long a
 moves (mantis nymphs at the player's feet, frame-rate-audit.md §2), and at the battle's
 peak 6-7 ragdolls moved at once; the youngest 4 are most likely the ones just killed in
 view [engineering choice].
+
+**Limbs held off their joints (#8921).** A person killed against a shelf can have an arm
+or the head on the other side of a thin board from the body it is jointed to: the pose it
+died in is partly in the furniture, or the fall drives it there. The joint draws the two
+together, the board pushes them apart, and the corpse shakes for as long as it moves.
+Reproduced on a made-up person and shelf, both on a floor that is a reference as the shelf
+is (`a_corpse_against_a_shelf_comes_to_rest`, 200 deaths against or partly in it): with the
+game's calm rule 176 were calm within 8 s. In some of the others joints stood parted by up
+to 25 units and the head turned by up to a few tenths of a radian from frame to frame
+[synthetic measurement; that this is what the player's report shows is a hypothesis: no
+raider at a shelf has been run].
+
+So, each calm window, a joint parted by more than 4 units (`PARTED`) at two windows' ends in
+a row frees bodies of the fixed references that touch either of its two
+(`PhysWorld::free_parted_limbs`) [design]: the one farther from the trunk, and the one
+touched, pass through that reference from then on. A reference that only holds a body up
+(it pushes within 60 degrees of straight up, `SQUARELY`) stays solid, so a limb does not
+sink into the floor it lies on, unless it pushes the body away from the other one or lies
+between the joint's two pivots (a shelf's board). The trunk (the ragdoll's first body) never
+passes through anything, so a corpse cannot fall through a floor; terrain and loose objects
+stop a freed limb as before. With it 193 of the 200 were calm, none was freed of the floor,
+and 2 ended under its 2 units thick box, as 2 did with no limb freed (the fall drives them
+through). An arm behind a wall, on the floor like the rest of the body, comes back through
+the wall and stays on the floor
+(`an_arm_behind_a_wall_is_freed_of_the_wall_and_not_the_floor`). The log line is
+`ragdoll: actor <id>: N bodies held off their joints by fixed references pass through them
+now`; N counts each body once per reference.
+
+Not covered: a trunk that itself starts inside a thin board (a living actor's capsule keeps
+it out of furniture), or a corpse that starts half through a floor, which shake to their
+time limit as before; and one reference that is wall and floor in one: a limb freed of its
+wall is freed of its floor too.
 
 **Corpses in a crowd (#2083).** A lone figure dropped in a test comes to rest by
 about 1.2 s, but in the 50-a-side battle (upstream main 1790ab94a, 180 s) 65 of 101 rests

@@ -1,7 +1,7 @@
 # Spec note: optional quantity-select shortcuts (`quantity-select-short-keys`, #3799)
 
 Covers the optional, off-by-default NVForever setting `quantity-select-short-keys`
-(`Gameplay › Menus`), implementing the player-facing Shift/Ctrl quantity-select shortcuts
+(`Display › Interface`), implementing the player-facing Shift/Ctrl quantity-select shortcuts
 and weightless container quantity prompt per the 2026-11-24 owner ruling on `#3607`
 (`docs/design/extender-compat.md` §2 and §8: JIP LN `[GamePatches]` are not read from
 `jip_nvse.ini`; wanted patches become individual named NVForever options, off by default).
@@ -28,7 +28,7 @@ from JIP LN's plugin) or unobserved edge cases (`[hypothesis]`):
 - **[design] Setting identity, placement, and default:** named NVForever switch
   `quantity-select-short-keys` (`Quantity select shortcuts`), registered in
   `engine/nvf-play/src/menu.rs` (`QuantitySelectShortKeys` resource), placed under
-  `Gameplay › Menus` in `crates/nvf-settings-layout/src/lib.rs`, persisted in
+  `Display › Interface` in `crates/nvf-settings-layout/src/lib.rs`, persisted in
   `NVForever.ini` `[Settings]`, and **off by default** (`false`).
 - **[design] Shift-over-Ctrl precedence:** when both Shift and Ctrl are held at the same
   time while the option is enabled, Shift takes precedence (full stack) over Ctrl (single

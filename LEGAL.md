@@ -38,6 +38,12 @@ NVForever's logo (the "NVF" gear and padlock: `engine/nvforever/assets/icon.png`
 with Google Gemini (owner, 2026-11-18, #3006). It uses no Fallout or Bethesda mark, art or
 game asset.
 
+The Classic dialogue frame (`engine/nvf-play/assets/dialogue/classic.png`) is a picture a
+contributor made with ChatGPT's image generation and contributed under the project's
+licence; it is not extracted or derived from any game file or mod
+([its README](engine/nvf-play/assets/dialogue/README.md)). The maintainer accepted it on
+2026-12-22 (#9668).
+
 These names are used only to say what NVForever is compatible with and which file formats
 and behaviours it describes. Their use does not imply any affiliation or endorsement, and
 the project claims no rights in them. The name "NVForever" refers to this project only.
@@ -64,6 +70,12 @@ Testing does need material derived from the game: reference outputs ("goldens"),
 captures from the running game and reference screenshots. These are produced by each
 developer from their own copy and stay private, in a folder outside the repository. They
 are never committed or published.
+
+The probes that ask the running game a question are committed, in the catalogs of
+`tools/capture`, and a probe may state beside its script the short result it expects or
+that the original printed. That is the evidence an `[observed]` claim names
+([CONTRIBUTING.md](CONTRIBUTING.md)), not a golden (maintainer's decision, 2026-12-22,
+#9668).
 
 What the repository does contain is our own description of the game's file formats and
 behaviour (`docs/spec-notes/`, `schemas/`) and the tools that read your copy of the data.
@@ -92,7 +104,11 @@ wording instead.
 What is never used is text read out of the program itself: string tables or text pulled
 from `FalloutNV.exe` or any other game binary with a strings tool, hex editor,
 disassembler, debugger or memory dump, and bulk dumps of the built-in game-setting
-values. The game's own dialogue, quest text, messages, names, notes and menu layouts are read at run
+values. A built-in value that the engine needs may be taken one setting at a time from the
+G.E.C.K. wiki, the page cited beside it, or read one setting at a time in the running game
+(maintainer's decision, 2026-12-22, #9668;
+[docs/spec-notes/builtin-gmst-defaults.md](docs/spec-notes/builtin-gmst-defaults.md)).
+The game's own dialogue, quest text, messages, names, notes and menu layouts are read at run
 time from your game's files and are not in this repository.
 
 ## How we learnt the game's behaviour and recreated it
@@ -141,6 +157,19 @@ NVForever follows a clean-room process, in the spirit of OpenMW.
   data. No code or layout was taken from it, and that cross-check has since been
   replaced by the data alone: every animation file in the game and its add-ons decodes
   exactly and re-encodes byte for byte ([docs/design/layer2.md](docs/design/layer2.md)).
+- No source code of a script extender or of another plugin. For xNVSE only its public
+  plugin header is read, as interface documentation for `nvf_capture`. A sweep of
+  2026-12-22 (#9668) found that two of xNVSE's implementation files had also been read
+  for the capture plugin's event handlers, and one implementation file of xEdit for a
+  note on its exports. Nothing was copied. The citations were withdrawn, and the four
+  xNVSE statements stand as `[hypothesis]` until a capture or public documentation holds
+  them ([docs/spec-notes/xnvse-capture.md](docs/spec-notes/xnvse-capture.md) §1). The
+  same sweep found three notes that cited game-setting names to the executable's strings,
+  past the use described above; those citations were removed too.
+- Fan wikis (the Fallout Wiki on Fandom, fallout.wiki and the like) are not a source: their
+  formulas often have no stated origin. Facts that once cited one now have a source from
+  the list above (the data, the G.E.C.K. wiki or a capture) or are tagged `[hypothesis]`
+  until a capture answers them (maintainer's decision, 2026-12-22, #9668; #9672).
 
 **From notes to code**
 
@@ -179,6 +208,13 @@ public files (its scripts, menus, plugin and meshes), described first in plain l
 `docs/spec-notes/pool.md`, `darts.md` and `fillet.md`. No script text is copied, and no file
 of the mods is shipped: the player installs the mods from Nexus Mods, and the game plays
 with their records, models and sounds. The credit is in those notes.
+
+**Other mods' public files.** To run a mod as the original game with its extenders would,
+NVForever may describe and follow what the mod's own shipped files show: the layout of a
+menu file (the Mod Configuration Menu's tile tree, `crates/fnv-ui/src/mcm_virtual.rs`) or
+the keys and comments of an INI file, quoted briefly with the mod and version cited. No
+DLL or source of the mod is read and no file of the mod is shipped (maintainer's
+decision, 2026-12-22, #9668).
 
 ## Licence
 

@@ -92,7 +92,7 @@ fn physical(app: &mut App, input: Input, state: ButtonState) {
 fn call(app: &mut App, name: &str, arg: f64) -> XVal {
     let mut state = app.world_mut().resource_mut::<ScriptState>();
     let game = &mut state.rt.as_mut().unwrap().game;
-    fnv_game::nvse::call(game, &RunCtx::default(), name, None, &[XVal::Num(arg)])
+    fnv_extender::nvse::call(game, &RunCtx::default(), name, None, &[XVal::Num(arg)])
         .expect("published extender input API")
         .expect("valid input arguments")
 }

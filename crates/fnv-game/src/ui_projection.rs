@@ -109,7 +109,7 @@ impl Requests {
 
 /// Freshly source-compiled command routing only. No native opcode/parameter encoding is
 /// claimed by this module. The calling reference is supplied by normal nvse::call.
-pub(crate) fn call(game: &mut crate::Game<'_>, name: &str, subject: Option<FormId>, args: &[fnv_script::vm::XVal]) -> Option<Result<fnv_script::vm::XVal, String>> {
+pub fn call(game: &mut crate::Game<'_>, name: &str, subject: Option<FormId>, args: &[fnv_script::vm::XVal]) -> Option<Result<fnv_script::vm::XVal, String>> {
     use fnv_script::vm::XVal;
     if name != "projectuitile" { return None; }
     let [XVal::Str(source), XVal::Str(block), XVal::Num(x), XVal::Num(y), XVal::Num(width), XVal::Num(height)] = args else {

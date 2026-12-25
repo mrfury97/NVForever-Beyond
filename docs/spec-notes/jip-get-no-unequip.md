@@ -7,7 +7,7 @@
   equipped item and returns `1` if the item cannot be unequipped through normal
   means (locked via `EquipItem` `NoUnequipFlag` or `SetNoUnequip 1`), or `0`
   otherwise.
-- [observed: `data2` capture, `crates/fnv-game/src/nvse_plugins.rs`]
+- [observed: `data2` capture, `crates/fnv-extender/src/nvse_plugins.rs`]
   An unlocked pistol inventory reference returns `0`.
 
 ## NVForever mapping and open questions

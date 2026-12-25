@@ -17,8 +17,14 @@
 //!   links to is used whoever owns it, and seats and idle markers are not held to their
 //!   owner (docs/spec-notes/furniture.md §10).
 //!
+//! - **Not what its script keeps the actor off** (#8294): a piece whose own script has
+//!   an OnActivate block that never calls `Activate` for this actor
+//!   (`Game::furniture_script_refuses`, read without running it) is left out of sandbox
+//!   choices and of a Sleep or Eat package's search, with or without the facts below.
+//!   What a package names or links to is as before (docs/spec-notes/furniture.md §11).
+//!
 //! The facts come from the caller ([`Ai::set_furniture_facts`](crate::Ai::set_furniture_facts));
-//! without them, every answer is what it was before this rule. The filter draws no random
+//! without them the rules that need them (the first three) exclude nothing. The filter draws no random
 //! numbers: it only shortens the lists a choice is made from.
 
 use fnv_game::game::Game;
@@ -88,6 +94,7 @@ pub enum Decision {
 pub const REASON_CASUAL_MARKER: &str = "casual-marker-10";
 pub const REASON_NO_CLIPS: &str = "no-clips-for-skeleton";
 pub const REASON_NO_EVIDENCE: &str = "no-evidence";
+pub const REASON_SCRIPT: &str = "script-does-not-activate";
 
 /// The rule itself: both parts, in the order the log's reason gives them.
 pub fn decide(facts: &dyn FurnitureFacts, kind: ActorKind, skeleton: &str, base: FormId, context: Context) -> Decision {
@@ -138,13 +145,21 @@ impl Eligibility {
     /// facts, and when every piece is allowed.
     pub(crate) fn excluded_casual(&mut self, game: &Game, actor: FormId, references: impl Iterator<Item = FormId>) -> BTreeSet<FormId> {
         let mut out = BTreeSet::new();
-        let Some(facts) = self.facts.clone() else { return out };
+        let facts = self.facts.clone();
         // Read once a piece is around: an actor's record is decoded on first asking.
         let mut who = None;
         for r in references {
             let Some(base) = game.world.placed.get(r).map(|p| p.base).filter(|b| game.data.furniture.contains_key(b)) else { continue };
+            // Its own script's OnActivate block never activates it for this actor
+            // (furniture.md §11, #8294): asked with or without the assets' facts.
+            if game.furniture_script_refuses(actor, r) {
+                self.note(actor, r, Decision::Excluded(REASON_SCRIPT));
+                out.insert(r);
+                continue;
+            }
+            let Some(facts) = facts.as_ref() else { continue };
             let (kind, skeleton) = who.get_or_insert_with(|| Self::who(game, actor));
-            let d = decide(&*facts, *kind, skeleton, base, Context::Casual);
+            let d = decide(&**facts, *kind, skeleton, base, Context::Casual);
             self.note(actor, r, d);
             if matches!(d, Decision::Excluded(_)) {
                 out.insert(r);
@@ -163,12 +178,12 @@ impl Eligibility {
 
     /// What the actor is and the skeleton it has.
     fn who(game: &Game, actor: FormId) -> (ActorKind, String) {
-        let kind = match fnv_game::nvse_nx::is_creature(game, actor) {
+        let kind = match fnv_game::live_reads::is_creature(game, actor) {
             Some(true) => ActorKind::Creature,
             Some(false) => ActorKind::Person,
             None => ActorKind::Unresolved,
         };
-        (kind, fnv_game::nvse_nx::skeleton_model(game, actor))
+        (kind, fnv_game::live_reads::skeleton_model(game, actor))
     }
 
     /// Whether `actor` may be given `reference`, which its package names or looks for:

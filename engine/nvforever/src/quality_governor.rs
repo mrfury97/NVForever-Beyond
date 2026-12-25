@@ -45,6 +45,15 @@
 //! change is one log line (`adaptive quality: ...`) with the frame time that caused it.
 //! Turning the row Off restores everything at once.
 //!
+//! **Across a load** (#8572): every load is a new run (handoff.rs), which would start at the
+//! rows' full values and step down again only after [`SETTLE_SECS`] and 5 s of load, so the
+//! picture changed after each death or load. The old run gives the new one the step in force
+//! ([`carry_args`], `--adaptive-quality-step=<1|2>`) and the new run's governor starts at it
+//! ([`Governor::carried`]): the overrides are in force from its first frame (log:
+//! `adaptive quality: lowered to ... (carried over from the run before the load)`) and are
+//! raised again as after any other step, after 60 s of room. A new run whose row is Off, or
+//! Balanced given the second step, holds what its mode allows ([`Governor::frame`]).
+//!
 //! Test aids (smoke runs; the row and the INI are not changed):
 //! `NVF_PLAY_TEST_ADAPTIVE_QUALITY=balanced|aggressive` runs the governor in that mode whatever
 //! the row says; `NVF_PLAY_TEST_ADAPTIVE_QUALITY_TARGET=<fps>` (a whole number over 0) is the
@@ -62,7 +71,7 @@ use nvf_play::settings::{self, ChoiceList, Setting};
 /// settings-page.md §0 rule 7).
 pub const KEY: &str = "adaptive-quality";
 pub const LABEL: &str = "Adaptive quality";
-pub const NOTE: &str = "While the frame rate stays under target, lowers sun shadows, cloud quality and upscaling mode, then raises them when there is room. Aggressive lowers further. Saved choices stay.";
+pub const NOTE: &str = "Under the target frame rate, lowers sun shadows, clouds and upscaling, raising them when there is room. Aggressive lowers more. Saved choices stay.";
 
 /// The test aid that forces a mode (module notes).
 pub const TEST_ENV: &str = "NVF_PLAY_TEST_ADAPTIVE_QUALITY";
@@ -154,6 +163,9 @@ impl Mode {
 /// The row's choice (kept in `NVForever.ini` by name).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AdaptiveQuality(pub Mode);
+
+/// The command-line argument a load's new run is given the step in force with (module notes).
+pub const CARRY_ARG: &str = "--adaptive-quality-step";
 
 /// The test aid's mode, read once.
 static AID: std::sync::LazyLock<Option<Mode>> = std::sync::LazyLock::new(|| std::env::var(TEST_ENV).ok().and_then(|v| Mode::named(&v)));
@@ -366,9 +378,29 @@ pub struct Governor {
     /// Room is not counted before this (real milliseconds).
     hold_until_ms: u64,
     in_force: Overrides,
+    /// Started at a step carried over from the run before a load, not yet put in force.
+    carried: bool,
 }
 
 impl Governor {
+    /// A governor starting at `step` (0, 1 or 2; more is 2) carried over from the run before a
+    /// load (module notes): its first frame with the row on puts that step in force.
+    pub fn carried(step: u8) -> Governor {
+        let level = match step {
+            0 => Level::Manual,
+            1 => Level::Warm,
+            _ => Level::Hot,
+        };
+        let mut policy = Policy::default();
+        policy.level = level;
+        Governor { policy, carried: step > 0, ..Governor::default() }
+    }
+
+    /// The step in force: 0 (the player's settings), 1 or 2.
+    pub fn step(&self) -> u8 {
+        self.in_force.steps()
+    }
+
     /// The overrides in force.
     pub fn in_force(&self) -> Overrides {
         self.in_force
@@ -416,7 +448,12 @@ impl Governor {
             return None;
         }
         let from = std::mem::replace(&mut self.in_force, to);
-        Some(Change { from, to, why: why.unwrap_or_else(|| format!("{} chosen", mode.name())) })
+        let carried = std::mem::take(&mut self.carried);
+        Some(Change {
+            from,
+            to,
+            why: why.unwrap_or_else(|| if carried { "carried over from the run before the load".to_string() } else { format!("{} chosen", mode.name()) }),
+        })
     }
 
     /// Count one frame; at the end of a window, give the policy its reading. Returns the
@@ -471,6 +508,15 @@ impl Governor {
             }
             std::cmp::Ordering::Equal => {}
         }
+    }
+}
+
+/// The arguments that give a load's new run the step in force (module notes): none at the
+/// player's settings or without a governor.
+pub fn carry_args(governor: Option<&Governor>) -> Vec<String> {
+    match governor.map_or(0, Governor::step) {
+        0 => Vec::new(),
+        step => vec![format!("{CARRY_ARG}={step}")],
     }
 }
 
@@ -837,6 +883,48 @@ mod tests {
         assert_eq!(sun_shadow_choice(&world), 2, "the row reads Quality");
         govern_performance(&mut world, false);
         assert!(!world.resource::<PerformanceShadows>().0);
+    }
+
+    /// A load's new run starts at the step the run before held (#8572): in force from its
+    /// first frame, a loading screen's included, logged as carried over, and raised again
+    /// only after a minute of room like any other step.
+    #[test]
+    fn a_carried_step_is_in_force_from_the_new_runs_first_frame() {
+        let loading = FrameState { loading: true, ..PLAYING };
+        let mut g = Governor::carried(1);
+        let c = g.frame(16, Mode::Balanced, loading, 0.016, 0.0, SIXTY).expect("the step comes in force at once");
+        assert_eq!((c.from, c.to), (Overrides::NONE, Overrides::ONE));
+        assert_eq!(c.describe(), "lowered to sun shadows Performance, volumetric clouds 1 level(s) lower, upscaling mode 1 step(s) lower (carried over from the run before the load)");
+        assert_eq!(g.step(), 1);
+        assert_eq!(carry_args(Some(&g)), [format!("{CARRY_ARG}=1")]);
+        let mut now = 16;
+        // Still loading for 10 s, then 50 s of room: held.
+        for _ in 0..100 {
+            now += 100;
+            assert!(g.frame(now, Mode::Balanced, loading, 0.1, 0.0, SIXTY).is_none());
+        }
+        assert!(play(&mut g, &mut now, Mode::Balanced, 50, SIXTY, |_, _| 0.5).is_empty(), "held through the settling and 50 s of room");
+        let up = play(&mut g, &mut now, Mode::Balanced, 30, SIXTY, |_, _| 0.5);
+        assert_eq!(up.len(), 1, "{up:?}");
+        assert_eq!(up[0].1.to, Overrides::NONE);
+        assert!(carry_args(Some(&g)).is_empty(), "nothing to carry at the player's settings");
+    }
+
+    /// A carried step holds only what the new run's mode allows: Balanced one step, Off none.
+    #[test]
+    fn a_carried_step_follows_the_new_runs_mode() {
+        let mut g = Governor::carried(2);
+        assert_eq!(g.frame(16, Mode::Aggressive, PLAYING, 0.016, 0.0, SIXTY).map(|c| c.to), Some(Overrides::TWO));
+        assert_eq!(g.step(), 2);
+        let mut g = Governor::carried(2);
+        assert_eq!(g.frame(16, Mode::Balanced, PLAYING, 0.016, 0.0, SIXTY).map(|c| c.to), Some(Overrides::ONE));
+        let mut g = Governor::carried(1);
+        assert_eq!(g.frame(16, Mode::Off, PLAYING, 0.016, 0.0, SIXTY), None, "nothing was in force");
+        assert_eq!(g.step(), 0);
+        let mut g = Governor::carried(0);
+        assert_eq!(g.frame(16, Mode::Aggressive, PLAYING, 0.016, 0.0, SIXTY), None);
+        assert!(carry_args(None).is_empty());
+        assert!(carry_args(Some(&Governor::default())).is_empty());
     }
 
     #[test]

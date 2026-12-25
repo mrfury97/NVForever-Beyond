@@ -82,6 +82,7 @@ pub struct Flight {
     pub id: u64,
     pub proj: FormId,
     pub weapon: FormId,
+    pub shooter: FormId,
     p: Projectile,
     /// A beam stands where it was found at once: from, to, and what is left of its fade.
     beam: Option<(V3, V3)>,
@@ -89,6 +90,9 @@ pub struct Flight {
     fade: f32,
     age: f32,
     dir: V3,
+    /// Its shot was a trace in the game that fired it (the Hitscan flag): there it landed
+    /// once, on the first thing it met, so this copy stops at its first landing too.
+    once: bool,
 }
 
 impl Flight {
@@ -97,15 +101,19 @@ impl Flight {
     pub fn new(id: u64, r: &Remote, stats: &ProjectileStats, gravity: f32, tuning: &CombatTuning) -> Option<Flight> {
         // No explosion: its blast is its own item, and a flight that cannot explode cannot
         // hurt.
-        let shooter = Some(shooter_actor(r.shooter));
+        let shooter_id = shooter_actor(r.shooter);
+        let shooter = Some(shooter_id);
         let mut p = Projectile::spawn(stats, None, r.origin, r.dir, shooter, gravity, tuning);
+        let once = p.hitscan;
         // The flamer's PROJ is a Flame with the Hitscan flag: found at once it would leave
-        // no flight to draw, so it flies at its speed and stops where the trace would have.
+        // no flight to draw, so it flies at its speed and stops where the trace would have:
+        // at the first thing it meets, not on through the actors as a flying flame goes
+        // (`once`).
         if p.motion == Motion::Flame {
             p.hitscan = false;
         }
         let drawn = matches!(p.motion, Motion::Flame | Motion::Beam) || (p.motion == Motion::Missile && !p.hitscan);
-        (drawn && !p.mine).then(|| Flight { id, proj: r.projectile, weapon: r.weapon, dir: vec::normalize(r.dir), p, beam: None, left: stats.fade_duration, fade: stats.fade_duration, age: 0.0 })
+        (drawn && !p.mine).then(|| Flight { id, proj: r.projectile, weapon: r.weapon, shooter: FormId(shooter_id as u32), dir: vec::normalize(r.dir), p, beam: None, left: stats.fade_duration, fade: stats.fade_duration, age: 0.0, once })
     }
 
     /// Whether it is still to be drawn.
@@ -131,6 +139,10 @@ impl Flight {
                     out.push(Landed { actor, point, normal, dir, material });
                     if first && self.p.motion == Motion::Beam {
                         self.beam = Some((was, point));
+                    }
+                    if self.once {
+                        self.p.alive = false;
+                        break;
                     }
                 }
                 ProjEvent::Expired { point } if first && self.p.motion == Motion::Beam => self.beam = Some((was, point)),
@@ -340,6 +352,22 @@ mod tests {
         let landed = advance(&mut f, &room, 0.25);
         assert_eq!(landed.len(), 1, "{landed:?}");
         assert!((landed[0].point[0] - 300.0).abs() < 1e-3);
+    }
+
+    /// The host's flamer flame is a trace there: it lands once, on the first thing it meets
+    /// (`Projectile::step`'s instant traces), and that game shows that one impact. Its copy
+    /// here flies to be drawn, but stops at the same first landing: going on through the
+    /// actor to the wall showed a second impact the host never had (run n92i: guest 88
+    /// impact effects, host 60).
+    #[test]
+    fn the_flamer_flame_lands_once_as_the_hosts_trace_does() {
+        let hitscan = ProjectileStats { flags: vec!["Hitscan".to_string()], ..stats("Flame", 8000.0, 500.0) };
+        let mut f = Flight::new(1, &shot(1), &hitscan, 0.0, &CombatTuning::default()).unwrap();
+        let room = Room { wall: Some(300.0), actor: Some((9, 100.0)) };
+        let landed = advance(&mut f, &room, 0.25);
+        assert_eq!(landed.len(), 1, "{landed:?}");
+        assert_eq!(landed[0].actor, Some(9));
+        assert!(!f.alive(), "over once it landed");
     }
 
     #[test]

@@ -136,11 +136,32 @@ screen's height):
   0.0316 and has no exponent, so the page's default 1.5 is used [observed].
 - **Discount** [documented: GECK wiki ShowBarterMenu]: `ShowBarterMenu 50` makes the
   merchant sell at half and buy at one and a half of the normal prices; the parameter is
-  -100 to 100. It is applied after the limits [hypothesis].
+  -100 to 100. **The discount comes first, then the limits** [observed: capture job
+  `p53f_discount_prices_7355`, 2026-12-24, Chet's menu opened by script, prices read from
+  screenshots, #7355]: bought = value × max(1, (1.55 − 0.45 × skill / 100) × (1 − D / 100)),
+  sold = value × min(1, (0.45 + 0.45 × skill / 100) × (1 + D / 100)). A discount vendor so
+  never sells below an item's value nor buys above it, as a player had reported
+  (R-GKMZ93AD); a surcharge (D below 0) goes past the normal price. The prices
+  seen, as multiples of the item's value (whole caps on the screen), at Barter 87:
+
+  | Item | D 0 | D 50 | D -50 |
+  |---|---|---|---|
+  | bought: `ModNV357RevolverLongBarrel` | 1.16 | 1 | 1.74 |
+  | sold: `PreordArmorVault13Armored` | 0.84 | 1 | 0.41 |
+
+  At Barter 27 and D 20 the two were 1.14 and 0.69. JIP's `GetBarterPriceMult` returns the
+  multiplier without the discount [observed: the same job]. Ours does the same since
+  #9878 (`engine/nvf-play/src/menu/barter.rs`).
 - **The merchant's goods and caps** are its merchant container's (the XMRC of its
   reference) [observed: Chet's `VendorContainerChet` holds his stock and two vendor caps
   lists of 300; his own inventory holds a few items and pocket change]. The merchant's
-  own inventory is not offered [hypothesis]. Without a merchant container, the actor's
+  own inventory is not offered [hypothesis]. Its own **caps** count, though: the merchant
+  pays from its container's caps first, then its own, and caps it is paid go into its
+  container [hypothesis, #9033: the Sink CIU (Old World Blues, NPC_ 0x0100F061) carries
+  CNTO Caps001 × 10000 in its own inventory and its merchant container
+  `NVDLC03SinkVendorContainerREF` is a `Footlocker01Empty` with no CNTO, so it could never
+  pay; caravan already counts an actor's own caps and its container's (caravan.md §3).
+  Whether the original adds the two for every vendor: observer check 9033-merchant-own-caps]. Without a merchant container, the actor's
   own inventory is used [design], less what the actor has equipped (the weapon in its
   hands, the armour it wears; a stack with one unit equipped is left out whole)
   [design, #6941: the Traveling Merchant `VES09Merchant01REF` near Boulder City has no
@@ -257,6 +278,16 @@ screen's height):
   `fnvtool dialogue lines --schema schemas/fnv --speaker GnGFitz <Data folder>
   FalloutNV.esm`. A Goodbye line whose end script opens a menu still ends the conversation
   at once; only the menu stays up.
+- **A begin script's trade waits for its line** (#9764). Of the 90 lines of FalloutNV.esm
+  whose result script calls ShowBarterMenu, 86 call it as they end and four as they begin:
+  Cliff Briscoe's 0x0008D08B, Torres's 0x0015FD06 and the White Glove vendor's 0x001584C6
+  and 0x001584C7 [observed: the owner's FalloutNV.esm, 2026-12-23]. The menu opens when the
+  line is over, once (`Game::open_held_barter`) [design]. Opened as the line began, it held
+  the line, which was then said after the menu closed [observed: `fnvtool dialogue talk` on
+  Cliff's shop; player report, #9764]. The end script of a Run Immediately line runs as
+  the line begins, so its trade waits as well; no trade opens when the merchant has died or
+  another menu is up by then [design]. The original's order is observer check
+  9764-barter-from-a-begin-script.
 
 Not built: the BarterExit lines merchants say when the menu closes (GECK wiki Service Tab),
 the blur, the mods tile, the "Calculate Buy Price" perk entry point, repair at merchants. The
@@ -338,6 +369,34 @@ menus from their files: §8.
 - [hypothesis] The reach is the merchant's cell, as for owned loose items (§5.1).
   Whether a vanilla shop's other owned containers count, and whether one in another cell
   does, is observer check `docs/handoff/observer-checks/6167-allow-sell-containers.md`.
+
+### 5.3 A vendor without a merchant container (#9777)
+
+- 97 speakers in FalloutNV.esm have a line that calls ShowBarterMenu. Of those whose
+  placed reference has no XMRC, two own a container with the Respawns flag that is placed
+  in their cell [observed: a parse of the owner's FalloutNV.esm, 2026-12-23]:
+
+  | vendor | container it owns (XOWN) | base |
+  |---|---|---|
+  | `SupplyOfficerContrerasREF` 0x000E5517 | 0x000E5516 | CONT 0x000E5519 |
+  | `DoctorKempREF` 0x000F3BD5 | `DoctorKempStoreREF` 0x000F3BD6 | CONT 0x000F3BC9 |
+
+  Both bases carry the vendors' container script (SCPT 0x0007D4E3) and the vendors' caps
+  (LVLI 0x0005D7FE). Dead Money, Honest Hearts, Old World Blues, Lonesome Road and Gun
+  Runners' Arsenal have no such vendor.
+- Such a vendor trades from that container as from a merchant container
+  (`menu::model::owned_shop`, `menu::merchant_stock`): it sells the goods in it, pays from
+  its caps, and what the player sells goes into it [hypothesis: the data gives the goods no
+  other use; observer check 9777-vendor-without-merchant-container]. Before, the vendor
+  itself was the stock, and Contreras had next to nothing to sell [observed: player report,
+  #9777].
+- It respawns with its cell, not on the merchants' restock days, which go by XMRC
+  [hypothesis: the same observer check].
+- The rule asks for the owner the plugin gives, so Contreras's stash (`ContrerasStashREF`
+  0x000F2482), which INFO 0x000FCD55 gives him at the end of his quest, is not that
+  container.
+- A vendor with a merchant container (Blake) is not touched by this: his stand boxes stay
+  theft-only (§5.2).
 
 ## 6. Looking at one
 

@@ -199,6 +199,7 @@ pub(super) fn start(app: &mut App) {
     let from = match source {
         FolderSource::EnvDir => ENV_DIR,
         FolderSource::BesideProgram => "beside the program",
+        FolderSource::OtherChannel => "the other channel's install, none beside the program",
     };
     note(Level::INFO, format!("folder {} ({from})", folder.display()));
     let missing = missing_files(&folder);
@@ -1333,6 +1334,14 @@ mod tests {
     use super::*;
     use crate::dlss::ffi::PREFERENCE_DISABLE_CL_STATE_TRACKING;
 
+    /// Held by every test that calls `sl_log`: the waiting lines and the folds are the
+    /// process's own, so a line from a test beside it would be counted as the test's.
+    static SL_LOG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn sl_log_alone() -> std::sync::MutexGuard<'static, ()> {
+        SL_LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn preferences_for_the_spike() {
         let folder = wide(std::ffi::OsStr::new("C:\\nvf\\dlss"));
@@ -1377,6 +1386,7 @@ mod tests {
 
     #[test]
     fn log_callback_buffers_streamline_lines() {
+        let _alone = sl_log_alone();
         // SAFETY: a NUL-terminated message, as Streamline passes.
         unsafe { sl_log(LOG_TYPE_WARN, c"[sl] test line\n".as_ptr()) };
         // SAFETY: a null message is ignored.
@@ -1385,8 +1395,44 @@ mod tests {
         assert!(pending.iter().any(|(l, t)| *l == Level::WARN && t == "DLSS: sl: [sl] test line"));
     }
 
+    /// #8610: a Streamline line that repeats (ignoring its time stamps and numbers) is said
+    /// once and counted, so a per-frame warning stops flooding the log; the first occurrence
+    /// is pushed (the crash and report logs keep it), the repeats are not.
+    #[test]
+    fn repeated_streamline_lines_are_folded_to_the_first() {
+        let _alone = sl_log_alone();
+        let first = c"[16-36-15][sl][warn][tid:1][0s:0ms:0us]commonInterface.cpp:1[slEvaluateFeatureInternal] Exceeded VRAM budget, various performance issues including stuttering can be expected";
+        let second = c"[16-36-19][sl][warn][tid:1][0s:4ms:12us]commonInterface.cpp:1[slEvaluateFeatureInternal] Exceeded VRAM budget, various performance issues including stuttering can be expected";
+        let different = c"[16-36-19][sl][warn][tid:1][0s:4ms:12us]dlfgPresent.cpp:2[dlfgPresent] Out of order frame - will skip the present.";
+        let key = |line: &CStr| super::super::sl_key(line.to_str().unwrap());
+        assert_eq!(key(first), key(second), "only the time stamps differ");
+        assert_ne!(key(first), key(different));
+        super::super::SL_SAID.lock().unwrap().clear();
+        let pending_before = super::super::PENDING.lock().unwrap().len();
+        // SAFETY: NUL-terminated messages, as Streamline passes.
+        unsafe { sl_log(LOG_TYPE_WARN, first.as_ptr()) };
+        unsafe { sl_log(LOG_TYPE_WARN, second.as_ptr()) };
+        unsafe { sl_log(LOG_TYPE_WARN, different.as_ptr()) };
+        unsafe { sl_log(LOG_TYPE_WARN, different.as_ptr()) };
+        let pending = super::super::PENDING.lock().unwrap();
+        let sl: Vec<&String> = pending.iter().skip(pending_before).map(|(_, t)| t).filter(|t| t.starts_with("DLSS: sl: ")).collect();
+        assert_eq!(sl.len(), 2, "the repeats are not pushed: {sl:?}");
+        assert!(sl[0].contains("Exceeded VRAM budget") && sl[1].contains("Out of order frame"), "{sl:?}");
+        drop(pending);
+        let said = super::super::SL_SAID.lock().unwrap();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said.iter().any(|(_, count)| *count == 2), "the repeat is counted: {said:?}");
+        drop(said);
+        super::super::report_sl();
+        // `report_sl` takes the folds; a second call says nothing.
+        assert!(super::super::SL_SAID.lock().unwrap().is_empty());
+        super::super::report_sl();
+        super::super::SL_SAID.lock().unwrap().clear();
+    }
+
     #[test]
     fn an_ngx_evaluate_error_line_from_the_callback_is_latched() {
+        let _alone = sl_log_alone();
         // A line written here in the shape of `sl.common`'s format string
         // (`src/commonEntry.cpp:792`).
         let before = super::super::ngx_errors_total();

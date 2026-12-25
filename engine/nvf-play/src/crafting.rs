@@ -51,6 +51,7 @@
 //! prompt), `shot` (a screenshot `recipe_menu.png` in the working folder). Open the menu through a script, e.g. the console aid's `player.craft
 //! WorkbenchRecipes`.
 
+use fnv_extender::traits::*;
 use crate::interface::{amber, bc_supported, plain_font, u};
 use crate::menu::readability::Typeface as Face;
 use crate::menu::look::ROWS_BAR_W;
@@ -417,8 +418,8 @@ fn label(r: &RecipeDef) -> String {
 fn listed(rt: &mut crate::script::Runtime, category: FormId) -> Vec<std::borrow::Cow<'static, RecipeDef>> {
     let data: &'static fnv_game::data::GameData = rt.game.data;
     let mut out: Vec<std::borrow::Cow<'static, RecipeDef>> = data.recipes_in_category(category);
-    // The record's conditions and AddRecipeCondition's (`fnv_game::nvse_jip12`).
-    out.retain(|r| rt.game.conditions_pass(&r.conditions, Some(FormId::PLAYER_REF), None, "recipe") && rt.game.recipe_conditions_pass(r.form));
+    // The record's conditions (or a script's changed copy, One111) and AddRecipeCondition's.
+    out.retain(|r| rt.game.recipe_shown(r));
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.form.0.cmp(&b.form.0)));
     out
 }
@@ -545,7 +546,7 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
             Vec::new()
         };
         let item = chosen.and_then(|r| r.outputs.first()).and_then(|o| match forms.get(o.0).as_deref().map(|b| &b.data) {
-            Some(fnv_sim::forms::BaseData::Item(it)) => Some((it.weight, it.value, it.icon.clone())),
+            Some(fnv_sim::forms::BaseData::Item(it)) => Some((it.weight, it.value, rt.game.world.item_icon(o.0))),
             _ => None,
         });
         let (weight, value, icon) = item.map_or((None, None, None), |i| (i.0, i.1, i.2));
@@ -1012,7 +1013,7 @@ fn make_recipe(
                 info!("recipe menu: made {:?} ({what})", recipe.name);
             }
             sounds.write(UiSound { menu: UiMenu::Recipe, event: UiEvent::Picked });
-            // ToggleCraftingMessages 0 keeps them off (`fnv_game::nvse_jip6`).
+            // ToggleCraftingMessages 0 keeps them off (`fnv_extender::nvse_jip6`).
             if let Some(c) = corner.filter(|_| rt.game.crafting_messages_shown()) {
                 for (i, k) in added {
                     let name = crate::menu::model::display_name(&sim.world, i);
@@ -1372,8 +1373,8 @@ fn spawn(commands: &mut Commands, look: &RecipeLook, presentation:(&View,crate::
             let rx = RIGHT_AT.x;
             // The titles are the settings recipe_menu.xml names (`sMadeAt`,
             // `sSkillRequirement`, `sIngredients`; the list's `sRecipes`): the load order's
-            // text, else NVForever's own label [design, #4495: in place of the words read
-            // from the original's screen].
+            // text, else the string table's label, the words seen on the original's screen
+            // (`fnv_ui::strings`, #8362; `sIngredients` too).
             let [made_at, skill_needed, ingredients] =
                 ["sMadeAt", "sSkillRequirement", "sIngredients"].map(crate::pipboy::labels::built_in_label);
             if !sharp {
@@ -1558,7 +1559,7 @@ fn draw(
     let drawn_for=(text_size,crate::vector_menu::drawn_for());
     let resized=*previous_size!=drawn_for;*previous_size=drawn_for;
     if look.row.scale!=text_size {look.title.scale=text_size;look.value.scale=text_size;look.row.scale=text_size;}
-    // GetRecipeMenuCategory and GetRecipeMenuSelection (`fnv_game::nvse_jip12`), before
+    // GetRecipeMenuCategory and GetRecipeMenuSelection (`fnv_extender::nvse_jip12`), before
     // the tiled sheet may return.
     let mut shown = view(rt, &mut sim, open);
     rt.game.set_recipe_menu(Some((Some(open.category), shown.rows.get(shown.selected).map(|r| r.recipe))));
@@ -2621,8 +2622,8 @@ End
         assert!(!run(false, KeyCode::Space).0);
         assert_eq!(run(false, KeyCode::KeyD), (false, 0, 0));
         // The hint names the key that accepts: Space on the keyboard, X on a controller.
-        assert_eq!(crate::pad::hint_as(crate::pad::accept_keys(true), recipe_at, crate::pad::Labels::Keys), "[Space]");
+        assert_eq!(crate::pad::hint_as(crate::pad::accept_keys(true), recipe_at, crate::pad::Labels::Keys), "Space)");
         assert_eq!(crate::pad::hint_as(crate::pad::accept_keys(true), recipe_at, crate::pad::Labels::Xbox), crate::pad::hint_as(&[KeyCode::KeyA], recipe_at, crate::pad::Labels::Xbox));
-        assert_eq!(crate::pad::hint_as(crate::pad::accept_keys(false), recipe_at, crate::pad::Labels::Keys), "[A]");
+        assert_eq!(crate::pad::hint_as(crate::pad::accept_keys(false), recipe_at, crate::pad::Labels::Keys), "A)");
     }
 }

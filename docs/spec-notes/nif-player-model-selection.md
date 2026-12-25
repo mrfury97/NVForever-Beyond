@@ -32,10 +32,13 @@ Part of #2387. The initial contract preceded the provisional implementation.
   matching `pcModel=2` `-1` rather than `pcModel=1` `12`; `IsPC1stPerson=0` -> omitted
   `Player.GetChildBlocks "Bip01 Head"` returned `12`, matching `pcModel=1` `12`).
   NVForever resolves this through `Game::senses.first_person` (driven by
-  `Game::set_first_person`). Non-`pcModel` mirror callers (such as JohnnyGuitar/SUP
-  unselected queries and `ModelHasBlock`) keep the third-person mirror default when
-  separate player models are published, and legacy single-tree hosts continue using
-  `ModelView::Reference`.
+  `Game::set_first_person`). Unselected JohnnyGuitar/SUP mirror callers keep the
+  third-person mirror default when separate player models are published, and legacy
+  single-tree hosts continue using `ModelView::Reference`. `ModelHasBlock` on
+  `PLAYER_REF` also follows `Game::senses.first_person` when separate player models
+  are published (`[hypothesis]`: consistent with omitted-`pcModel` JIP queries;
+  scripts gating on `PC1st && ModelHasBlock Player "..."` after 1st-person renames
+  require the 1st-person model to be queried in 1st person).
 - [hypothesis] A missing explicitly selected rig returns the existing missing-node
   value; it must not fall back to the other player rig. On ordinary references,
   the player-only selector is ignored and the ordinary reference tree is used.
@@ -126,11 +129,13 @@ asset, smoke and native acceptance remain unqualified.
   above. Host `forget` removes a reference's model publication; `Game::restore`
   starts with an unpublished mirror. Saving leaves the running mirror intact.
   This adds no new persistent model state or independent deletion/unload policy.
-- [hypothesis] Native cold-query timing and player-view selection remain
-  unmeasured. The existing fallback scans file strings rather than parsing block
-  ownership; its false-positive boundaries are unchanged. JIP PP sparse paths,
-  base-form runtime attachments, and full installed armor/Pip-Boy execution are
-  outside this bounded change.
+- [hypothesis] Native cold-query timing remains unmeasured; for `PLAYER_REF` with
+  separate player models published, `ModelHasBlock` follows `Game::senses.first_person`
+  (`FirstPerson` in 1st person, `ThirdPerson` in 3rd person, matching omitted-`pcModel`
+  JIP queries observed in `w4d_43_nif_selector_and_ui_entities`). The existing fallback
+  scans file strings rather than parsing block ownership; its false-positive boundaries
+  are unchanged. JIP PP sparse paths, base-form runtime attachments, and full installed
+  armor/Pip-Boy execution are outside this bounded change.
 
 Authored source-VM fixtures cover reference-only and player names, exact case,
 same-base instance isolation, insert/rename/remove visibility, empty and invalid

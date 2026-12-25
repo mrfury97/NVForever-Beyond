@@ -7,26 +7,27 @@
 //!   Reflections on authored materials and Authored materials rows, nvforever main.rs; under
 //!   Physical lighting only where the mount has an authored set, since there the cube's
 //!   specular takes the place of the sky's specular cube on the world camera, paired with the
-//!   sky's diffuse cube: nvforever reflection_sky.rs `run_switch`, physical_ibl.rs). On,
+//!   sky's diffuse cube: nvforever reflection_sky.rs `run_switch`, environment_light.rs). On,
 //!   every NIF main-pass pipeline gets the opt-in def [`REFLECT_DEF`] (nif_material.rs) and
 //!   authored materials are built with metallic 1 (authored.rs `authored_metallic`);
 //!   nif_material.wesl holds metallic at 0 in a view without a cube, so such views shade as
 //!   with the row off. The world camera's cube and its content are nvforever
 //!   reflection_sky.rs; the PBR reflection field (pbr_field/reflect.rs) fills its own camera's.
-//! - The gate's state ([`gate_state`]): nvforever lights.rs patches bevy_pbr's
-//!   `pbr_functions` so the view's environment map light reaches opted-in fragments only
-//!   (nvforever `lights/reflection_gate.rs`). Until it is installed no cube is attached; if it
+//! - The gate's state ([`gate_state`]): nvforever lights.rs turns on the gate in bevy_pbr's
+//!   vendored `pbr_functions` (`NVF_LIGHTS_DISPLAY`, #6219) so the view's environment map
+//!   light reaches opted-in fragments only. Until it is installed no cube is attached; if it
 //!   fails, none ever is, since an ungated `pbr_functions` would give the cube to every lit
-//!   shader.
+//!   shader (nvforever environment_light.rs reads the state).
 //! - [`ReflectionCube`]: a component holding the cube pair (a specular cube, RGBA16F 32x32
 //!   with six levels, and a black 1x1 diffuse cube whose sampler, linear between levels, Bevy
 //!   uses for both) and the specular cube's content, written by [`ReflectionCube::fill`] from a
 //!   closure `(world direction, level) -> linear RGB`. The render world writes every face of
 //!   every level straight into the texture once the image exists, after each new fill
 //!   ([`ReflectionCubePlugin`]; the pattern of nvforever ripples.rs: no material or image is
-//!   prepared again). [`attach_lights`] puts Bevy's `EnvironmentMapLight` on the entity once
-//!   the first fill is on the GPU and the gate is installed, so a view never draws with an
-//!   empty cube.
+//!   prepared again). The component is the cube's publication: nvforever
+//!   environment_light.rs, the one writer of Bevy's `EnvironmentMapLight` (#6467 slice 1),
+//!   puts the pair on the entity once the first fill is on the GPU and the gate is installed,
+//!   so a view never draws with an empty cube.
 //! - **Refills fade** (#6954): a producer may hand a new fill to [`ReflectionCube::fade_to`]
 //!   instead of [`ReflectionCube::set_levels`]; the cube then blends from what it shows to the
 //!   new content over the given seconds of real time (smoothstep), writing the blend each
@@ -38,9 +39,10 @@
 //!   starts from the blend shown.
 //! - **On the GPU** ([`ReflectionCube::on_gpu`]): some fill is in the texture. The texture
 //!   keeps the previous fill until the render world writes the next, so a view that pairs the
-//!   cube (nvforever physical_ibl.rs) keeps it through a refill and a fade; [`ready`]
-//!   (the last fill is written) is for the first attachment only. Pairing on `ready` dropped
-//!   the cube for the frame of each refill, and authored surfaces flashed the sky's specular.
+//!   cube with the sky's diffuse light (nvforever environment_light.rs) keeps it through a
+//!   refill and a fade; [`ready`] (the last fill is written) is for the first attachment
+//!   only. Pairing on `ready` dropped the cube for the frame of each refill, and authored
+//!   surfaces flashed the sky's specular.
 //!
 //! [`ready`]: ReflectionCube::ready
 //!
@@ -51,7 +53,6 @@
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::light::EnvironmentMapLight;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{Extent3d, TexelCopyBufferLayout, TextureDimension, TextureFormat, TextureId, TextureUsages, TextureViewDescriptor, TextureViewDimension};
@@ -62,9 +63,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 
-/// The shader def by which a fragment takes the view's environment map light (nvforever
-/// `lights/reflection_gate.rs` writes it into `pbr_functions`; a test there checks the two
-/// agree).
+/// The shader def by which a fragment takes the view's environment map light (bevy_pbr's
+/// vendored `pbr_functions.wesl` gates on it under `NVF_LIGHTS_DISPLAY`; a test in nvforever
+/// lights.rs checks the two agree).
 pub const REFLECT_DEF: &str = "NVF_PBR_REFLECT";
 
 /// The run's state of reflections on authored materials ([`set_enabled`]).
@@ -182,7 +183,7 @@ pub fn specular_levels(colour: impl Fn(Vec3, u32) -> Vec3) -> Vec<Vec<u8>> {
                         let c = colour(world_direction(face, s, t), level);
                         for v in [c.x, c.y, c.z, 1.0] {
                             let v = if v.is_finite() { v.max(0.0) } else { 0.0 };
-                            bytes.extend_from_slice(&half::f16::from_f32(v).to_le_bytes());
+                            bytes.extend_from_slice(&half_bytes(v));
                         }
                     }
                 }
@@ -214,8 +215,8 @@ fn cube_view() -> Option<TextureViewDescriptor<'static>> {
 }
 
 /// A view's reflection cube pair and the specular cube's content (module notes). Put it on a
-/// 3D camera; [`attach_lights`] adds the `EnvironmentMapLight` when the content is on the
-/// GPU. Remove both together.
+/// 3D camera or a light probe; nvforever environment_light.rs adds the `EnvironmentMapLight`
+/// when the content is on the GPU and takes it off when the cube goes.
 ///
 /// Units [design, fork-notes design draft 2 item 4]: the texels are linear light and the
 /// light's intensity is [`light_unit`], so at the default exposure E (= 1 / light_unit)
@@ -249,6 +250,17 @@ struct Fade {
     seconds: f32,
 }
 
+/// The largest finite half float (IEEE 754 binary16).
+const HALF_MAX: f32 = 65504.0;
+
+/// `v`'s RGBA16F bytes, always a finite half: a value that is not finite is written as 0 and one
+/// past the half's range is held at its largest (#8336; `half` turns it into an infinity, which
+/// the trilinear reads and the cube's blend would carry into the picture).
+fn half_bytes(v: f32) -> [u8; 2] {
+    let v = if v.is_finite() { v.clamp(-HALF_MAX, HALF_MAX) } else { 0.0 };
+    half::f16::from_f32(v).to_le_bytes()
+}
+
 /// The RGBA16F bytes of every level as floats, in order.
 fn decode_levels(levels: &[Vec<u8>]) -> Vec<f32> {
     levels.iter().flat_map(|b| b.as_chunks::<2>().0.iter().map(|h| half::f16::from_le_bytes(*h).to_f32())).collect()
@@ -262,7 +274,7 @@ fn blend_levels(from: &[f32], to: &[f32], w: f32, shape: &[Vec<u8>]) -> Vec<Vec<
         .map(|level| {
             let mut bytes = Vec::with_capacity(level.len());
             for v in values.by_ref().take(level.len() / 2) {
-                bytes.extend_from_slice(&half::f16::from_f32(v).to_le_bytes());
+                bytes.extend_from_slice(&half_bytes(v));
             }
             bytes
         })
@@ -372,11 +384,6 @@ impl ReflectionCube {
     /// is written (module notes, "On the GPU"): what a view pairing the cube asks.
     pub fn on_gpu(&self) -> bool {
         self.uploaded.load(Ordering::Acquire) > 0
-    }
-
-    /// Bevy's component for the pair (module notes, "Units").
-    pub fn light(&self) -> EnvironmentMapLight {
-        EnvironmentMapLight { diffuse_map: self.diffuse.clone(), specular_map: self.specular.clone(), intensity: light_unit(), ..default() }
     }
 }
 
@@ -504,72 +511,6 @@ fn write_cubes(mut uploads: ResMut<CubeUploads>, images: Res<RenderAssets<GpuIma
     }
 }
 
-/// Put the `EnvironmentMapLight` of each [`ReflectionCube`] on its entity once its last fill
-/// is in the texture and the reflection gate is installed (module notes). With the gate
-/// failed, never (one log line). Under Physical lighting (#5367), when `PhysicalIblPlugin`
-/// already placed an `EnvironmentMapLight` on the camera, pair this cube's specular map with
-/// the existing physical diffuse irradiance map instead of overwriting `diffuse_map`, at the
-/// intensity [`light_unit`], which `update_physical_ibl` keeps on a paired view whatever the
-/// visual preset (nvforever physical_ibl.rs `view_ibl_intensity`). The
-/// camera's light is taken mutably only when it is written, so it is not marked changed on
-/// the frames that leave it as it is.
-pub fn attach_lights(
-    mut commands: Commands,
-    mut cubes: Query<(Entity, &ReflectionCube, Option<Mut<EnvironmentMapLight>>)>,
-    mut told: Local<bool>,
-) {
-    let gate = gate_state();
-    let physical = crate::authored::physical_pbr();
-    for (entity, cube, existing) in &mut cubes {
-        if !attach_one(entity, cube, existing, gate, physical, &mut commands, &mut told) {
-            return;
-        }
-    }
-}
-
-/// [`attach_lights`] for one cube; false when the gate is not installed (stop for this frame).
-pub(crate) fn attach_one(
-    entity: Entity,
-    cube: &ReflectionCube,
-    existing: Option<Mut<EnvironmentMapLight>>,
-    gate: GateState,
-    physical: bool,
-    commands: &mut Commands,
-    told: &mut bool,
-) -> bool {
-    match gate {
-        GateState::Pending => return false,
-        GateState::Failed => {
-            if !*told {
-                *told = true;
-                error!("reflection cube: the reflection gate is not installed; no cube is attached in this run");
-            }
-            return false;
-        }
-        GateState::Installed => {}
-    }
-    if !cube.ready() {
-        return true;
-    }
-    if let Some(mut env) = existing {
-        // The test reads through `Mut`'s shared deref; the writes below (`DerefMut`, which marks
-        // the light changed) happen only when the specular map differs.
-        if physical && env.specular_map != cube.specular {
-            env.specular_map = cube.specular.clone();
-            env.intensity = light_unit();
-            info!(
-                "reflection cube: attached to {entity} (generation {}, intensity {:.4}; paired with physical diffuse IBL)",
-                cube.generation(),
-                light_unit()
-            );
-        }
-    } else {
-        commands.entity(entity).insert(cube.light());
-        info!("reflection cube: attached to {entity} (generation {}, intensity {:.4})", cube.generation(), light_unit());
-    }
-    true
-}
-
 /// Move every cube's fade on by the frame's real time (module notes, "Refills fade"); a cube
 /// is taken mutably only while it fades.
 pub fn advance_fades(time: Res<Time<Real>>, mut cubes: Query<&mut ReflectionCube>) {
@@ -581,9 +522,8 @@ pub fn advance_fades(time: Res<Time<Real>>, mut cubes: Query<&mut ReflectionCube
     }
 }
 
-/// For tests in other crates (nvforever physical_ibl.rs), which have no render world and
-/// must not depend on the run's process-wide switches: the render world's write of a cube's
-/// fill, and [`attach_one`] with the gate and lighting mode given.
+/// For tests in other crates (nvforever environment_light.rs), which have no render world:
+/// the render world's write of a cube's fill.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod test_support {
@@ -593,27 +533,14 @@ pub mod test_support {
     pub fn mark_uploaded(cube: &ReflectionCube) {
         cube.uploaded.store(cube.generation, Ordering::Release);
     }
-
-    /// [`attach_one`](super::attach_one).
-    pub fn attach_one(
-        entity: Entity,
-        cube: &ReflectionCube,
-        existing: Option<Mut<EnvironmentMapLight>>,
-        gate: GateState,
-        physical: bool,
-        commands: &mut Commands,
-        told: &mut bool,
-    ) -> bool {
-        super::attach_one(entity, cube, existing, gate, physical, commands, told)
-    }
 }
 
-/// The cubes' render-world upload and the main world's attachment (module notes).
+/// The cubes' render-world upload and their fades (module notes).
 pub struct ReflectionCubePlugin;
 
 impl Plugin for ReflectionCubePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, (advance_fades, attach_lights).chain());
+        app.add_systems(PostUpdate, advance_fades);
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
                 .init_resource::<CubeUploads>()

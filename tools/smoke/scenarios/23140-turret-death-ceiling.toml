@@ -1,0 +1,18 @@
+[[scenario]]
+name = "turret-death-ceiling"
+source = "#8149 (owner's report 2026-12-14): a killed turret fell and ragdolled like a body; in the original it explodes with robot debris and disappears. #9129: the blast is the creature's own destruction stage (batch o46, docs/spec-notes/turret-death.md §2-3), set off by a hit"
+note = "HELIOSOneTower as helios-ceiling-turrets: VHeliosTurret2REF (0x00099DB8, LvlTurretCeiling2048Robot → a CrTurretCeiling) shot dead by the player at 10 s (the hit test aid, a knife, no Bloody Mess); its CREA's one 0 % stage: EyebotExplosion 0x0007078A, 3 RobotGoreBits01 0x000B8FF4, Disable [observed: FalloutNV.esm, batch o46]. That a hit sets it off is [hypothesis: observer check 8149 steps 1-4]; a script's kill does not (turret-death-scripted)"
+areas = ["combat", "creatures"]
+paths = ["crates/fnv-game/src/turret_death.rs", "engine/nvf-play/src/combat/turret_death.rs", "engine/nvf-play/src/dismember.rs", "engine/nvforever/src/dismember.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_HIT = "10:0x00099DB8:5000:WeapKnife" }
+args = ["--cell", "HELIOSOneTower", "--play", "--pos=-1651,678,7600", "--heading", "337", "--no-voice"]
+run_seconds = 16
+order = [[
+  { re = 'turret death: \S+ 0x00099DB8 blows up on death \(killed by a hit', label = "the ceiling turret shot dead sets off its destruction stage" },
+  { re = 'turret death: .+ 0x00099DB8 blew up: explosion 0x0007078A, 3 pieces of debris 0x000B8FF4 \(its destruction stage\); removed', label = "its stage's explosion and debris go off and its Disable removes it" },
+]]
+expect = [
+  { re = 'script: \S+ disabled', label = "removed as by a Disable" },
+  { re = 'turret death: 0x00099DB8 throws 3 debris pieces of 0x000B8FF4', label = "the robot debris flies" },
+]
+forbid = [{ re = 'ragdoll: actor 00099DB8', label = "no ragdoll for the turret" }]

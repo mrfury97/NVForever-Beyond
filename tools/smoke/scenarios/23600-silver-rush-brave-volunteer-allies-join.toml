@@ -1,0 +1,14 @@
+[[scenario]]
+name = "silver-rush-brave-volunteer-allies-join"
+source = "issue #9901 [observed: capture p55o, 2026-12-24, 2 runs, the player standing still]: the Silver Rush volunteer, made brave and given StartCombat on a player who did nothing, notices the player after 7.5 to 7.7 s; nobody joins before, the first 0.1 to 0.3 s after, and VMS29a goes to stage 200. As he is, cowardly, he does not notice the player in a fight of 5.7 s and nobody joins (p55p)"
+note = "VFSVanGraffVolunteerREF 0x00124122 kneels restrained (silver-rush-volunteer): SetRestrained 0 and Confidence 4 first, then the order, 8 s in; god mode. When ours detects the player is for the log ('detection: ... the player'), not checked against the original's 7.5 s. Written without game data"
+areas = ["combat", "quests", "ai"]
+paths = ["crates/fnv-game/src/provocation.rs", "crates/fnv-game/src/combat_group.rs", "crates/fnv-game/src/awareness.rs", "engine/nvforever/src/provoked.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "8:00124122.setrestrained 0;8.1:00124122.setav confidence 4;8.2:00124122.startcombat player;8.5:close" }
+args = ["--cell", "FreesideSilverRush", "--pos=2884,-3479,780", "--heading", "45", "--play", "--no-voice", "--no-messages", "--npc-packages", "all"]
+run_seconds = 35
+order = [[
+  { re = '(?i)console: StartCombat on ', label = "the order is given" },
+  { re = 'provocation: \S+ \S+ helps VFSVanGraffVolunteer|combat group: VFSVanGraffVolunteer.* alarms .* about the player', label = "an ally joins once he has detected the player" },
+  { re = 'script: VMS29a stage 200 set', label = "Jean-Baptiste's OnStartCombat fails Birds of a Feather, as in the original" },
+]]

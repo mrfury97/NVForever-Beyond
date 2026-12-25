@@ -40,8 +40,8 @@ settings (2026-11-08, #1891).
   the experience multiplier in `experience::award`, power armour training in the
   frame's `set_power_armor_training`. Not saved with a game: settings.
 - `nvf_play::tweaks::TweakSettings`: every value, with the game's part inside; the engine's
-  modules read the rest (the karma messages in `crime`, the fast-travel refusals in
-  `pipboy::data::travel`, the quest lines in `quest_messages::Hidden`, the XP meter).
+  modules read the rest (the karma messages in `crime`, the crippled-leg and bottle
+  travel refusals in `pipboy::data::travel`, the quest lines in `quest_messages::Hidden`, the XP meter).
   `sync` hands the game's part to the running game each frame, as the difficulty is
   handed over, and pushes the quest-line choices into `QuestMessages`.
 - Each tweak is a row of the Tweaks tab, kept in `NVForever.ini` `[Settings]` under a
@@ -68,10 +68,10 @@ settings (2026-11-08, #1891).
 | No Quest Failed Banner | `bNoQuestFailedPopup` | `QuestMessages::push` |
 | No Location Banner | `bNoLocationPopup` | `QuestMessages::push` (the place is still discovered and its XP given) |
 | No Objective List | `bRemoveQuestObjectiveAddedText` | `QuestMessages::push` |
-| No Fast Travel | `bDisableFastTravel` | `travel::tweak_checks`: refused with the script block's text |
-| Fast Travel in the Air | `bMidairFastTravel` | `travel::tweak_checks` |
-| Fast Travel Near Enemies | `bFastTravelWithEnemiesNearby` | `travel::tweak_checks` (combat itself still refuses) |
-| Fast Travel Encumbered | `bFastTravelOverencumbered` | `travel::tweak_checks` |
+| No Fast Travel | `bDisableFastTravel` | `fnv_game::fast_travel::Tweakable::apply`, for the map (`travel::tweak_checks`: refused with the script block's text) and GetPCCanFastTravel alike (#9232) |
+| Fast Travel in the Air | `bMidairFastTravel` | `Tweakable::apply` (map and GetPCCanFastTravel) |
+| Fast Travel Near Enemies | `bFastTravelWithEnemiesNearby` | `Tweakable::apply` (map and GetPCCanFastTravel; combat itself still refuses) |
+| Fast Travel Encumbered | `bFastTravelOverencumbered` | `Tweakable::apply` (map and GetPCCanFastTravel) |
 | Power Armor Without Training | `bPowerArmorNeedsNoTraining` | `Game` frame tick and `SetPCCanUsePowerArmor` |
 | No Red Crosshair | `bNoRedCrosshairOnEnemies` | `hud_target::aim` (`AimHostile`, read by both HUDs) |
 | No Enemies on the Compass | `bHideEnemyMarkers` | `compass::gather` |
@@ -134,7 +134,7 @@ option.
 | Row | INI key | Where |
 |---|---|---|
 | Perks per Level (1–5) | `iPerksPerLevel` | `PerkSheet::of_player` |
-| S.P.E.C.I.A.L. Points (30–70) | `bCustomSpecialPoints` | `SpecialSheet::for_menu` when no script set a total |
+| S.P.E.C.I.A.L. Points (30–70) | `bCustomSpecialPoints` | `SpecialSheet::for_menu` when no script set a total, or one asked for the default 40 [design] |
 | Pick Any Lock | `bPickLocksWithoutSkill` | `lockpick::opening` (the skill asked of `may_pick`) |
 | Hack Any Terminal | `bHackTerminalsWithoutSkill` | `terminal::opening` |
 | No Terminal Lockout | `bNoLockFailedTerminals` | `terminal::hacked` |
@@ -468,7 +468,7 @@ unless the player binds them, so nothing changes until then.
 | Console Key | `iConsoleKey` | a key binding, `bindings::Control::Console` (`` ` `` by default, rebound on Controls > Additional Features like any control) read by `console::toggle` [design: owner 2026-11-16] |
 | Tab Closes Terminals | `bTabClosesTerminals` | `terminal::keys` sends Exit on Tab |
 | Tab Goes Back in the Pause Menu | `bTabBackInStartMenu` | `pause::choose`: Tab is Back on the main page's question and the load list; Settings and Controls keep Tab for their tabs |
-| Fast Travel From Anywhere | `bAllowUnsafeFastTravel` | `pipboy::data::travel::tweak_checks` drops the place refusal (an interior, Can't Fast Travel), as does `Game::can_fast_travel` |
+| Fast Travel From Anywhere | `bAllowUnsafeFastTravel` | `fnv_game::fast_travel::Tweakable::apply` drops the place refusal (an interior, Can't Fast Travel) for the map and `Game::can_fast_travel` alike |
 | V.A.T.S. Burst Stops on a Kill | `bVATSStopBurstIfTargetDead` | `vats_mode`: a burst's later rounds are held once the mark's target is dead |
 | Repair Needs the Weapon's Skill | `bRepairRequiresWeaponSkill` | `pipboy::repair::keys` refuses to open the list for a weapon whose `skill_req` is above the player's Repair |
 | Date Format | `iDateFormat` | `wait::model::DATE_STYLES` (as the game, day first, month first, year first; ours), set from `tweaks::sync` and read by the wait menu and the Pip-Boy heading |
@@ -514,7 +514,7 @@ unless the player binds them, so nothing changes until then.
 | No Companion Item Damage | `bNoCompanionItemDamage` | `combat::wear_weapon` returns before any wear for a teammate (armour wears only on the player in NVForever) |
 | Weapon Mods Need the Skill | `bWeaponModdingSkillRequirement` | `pipboy::item_mod::keys` refuses to open the mod list when the player's skill (`WeaponStats::skill`) is under `skill_req` |
 | Planting Grenades Needs the Skill | `bPlantingLiveGrenadesRequiresWeaponSkill` | `pickpocket` (engine): under the explosive's skill requirement it is placed but does not go live |
-| Fast Travel Costs a Nuka-Cola | `bFastTravelCostsSpecialNukaBottles` | `pipboy::data::travel`: `Refusal::NoBottle` (our words) without one of `TRAVEL_BOTTLES` (`NukaColaQuantum`, `NukaColaQuartz`, `NukaColaVictory` [observed: FalloutNV.esm]); `go` takes one |
+| Fast Travel Costs a Bottle | `bFastTravelCostsSpecialNukaBottles` | `pipboy::data::travel`: `Refusal::NoBottle` (our words around the records' own names, `bottle_refusal`) without one of `TRAVEL_BOTTLES` (`MS05NukaColaQtm`, `NVNukaColaQuartz`, `NVNukaColaVictory`: `ALCH 000284F9`, `000E2F6D`, `000E2F6C` [observed: FalloutNV.esm, the ALCH records' EDID as #9264's scan of the official masters read them]); `go` takes one |
 | Jump Swims Upwards | `bJumpSwimsUpwards` | `player`: Jump held (`JUMP_HELD`) raises the swim velocity's upward part to the walking stroke's speed; `fSpeedScale` and `bSwimUpWhileAutowalking` not offered |
 | Armour Causes Sinking | `bArmorCausesSinking` | `combat::stat_speed` puts a sinking speed by `worn_armor_class` in `StatSpeed`'s third number (heavy 60, medium 25 units/s, ours); the swim step takes it off the upward part |
 | Remember Bobby Pin Wear | `bRememberBobbyPinHealth` | `fnv_game::game::RefExtra::pin_health` on the player (saved), written each lockpicking step and read by the next `Picking` |
@@ -616,7 +616,7 @@ unless the player binds them, so nothing changes until then.
 | Equip Broken Items, Keep Broken Items Equipped | `bEquipBrokenItems`, `bKeepBrokenItemsEquipped` | `fnv_sim::World::set_player_equips_broken` (set each frame by the game) lifts `SimError::Broken` for the player; `combat::set_broken_kept`: `equip_sync` leaves a broken weapon in the hand, `wear_weapon` keeps the player's on breaking without the message, and `broken_in_hand` holds the trigger (gun and melee) until it is repaired |
 | Hostiles Prioritize Player | `bHostilesPrioritizePlayer` | `Game::prefer_player` runs after each fighter's targets settle: when `Awareness::own_target` is a teammate and the player is detected at the threshold, one roll (start or mid chance, from the awareness module's own sequence) sets `Awareness::prefer_player`, which `combat_target` honours while the player is detected; cleared out of Combat |
 | Key Repeat Acceleration | `bKeyRepeatAcceleration` | `key_repeat`: in a menu a held arrow, W/A/S/D or Page key (the pad's too, through `pad::menu_keys`) is released and pressed again after `FIRST_DELAY` then every `INTERVAL`; `Acceleration` (set by `tweaks::sync`) divides the interval by its multipliers after its delays |
-| Scale Explosion Shake | `bScaleExplosionShake` | `shake`: each `ExplosionFx` within reach (`rumble::explosion`'s pulse) adds a fading shake that turns the camera after it is placed; `ShakeScale` (set by `tweaks::sync`, 1 with the switch off) multiplies it |
+| Scale Explosion Shake | `bScaleExplosionShake` | `shake`: each `ExplosionFx` within reach (`rumble::explosion`'s pulse) starts a fading shake that turns the camera after it is placed (overlapping shakes do not add up: the strongest leads, #9055); `ShakeScale` (set by `tweaks::sync`, 1 with the switch off) multiplies it |
 | Take All Confirmation | `bTakeAllConfirmation` | `menu::model::MenuModel::take_all_confirm` (set by `tweaks::sync`): `apply` turns the first Take All of enough listed units into a status question (`confirming_take_all`); the next acting command, Take All included, ends it |
 | Repair All Confirmation | `bRepairAllConfirmation` | `repair::Open::confirming`: in `keys` a Repair All at or over the price only asks (the button's text, `View::confirming`, the tiles' `button_text` too); the next Repair All pays, a row's repair or a move takes it back |
 | Exterior and Interior Door Icons | `bInteriorExteriorMapDoorIcon` | `pipboy::data::read::Door::outside` (the destination door stands in a worldspace cell); under the switch a door's `MapMark::outside` picks `iron_exterior_door.dds` / `iron_interior_door.dds`, and when those are not in the load order the plain door, an interior one at `INSIDE_DOOR_DIM` |
@@ -625,7 +625,7 @@ unless the player binds them, so nothing changes until then.
 | Companions on the World Map | `bNoMinCompanionMapDistance`, `bMapShowUnconsciousCompanions`, `bCompanionsUseLocationFontOnMap` | base: `pipboy::data::map_companions` lists the teammates in exterior cells of the map's family (materialized or placed), less those within `COMPANION_MIN_DISTANCE` of the player and the knocked out; `world_map` and the tile-drawn `MapMenu` (`tiles::map_menu::map_companion_pieces`) write their names in font 2 under the arrow. The switches drop the distance, keep the knocked out (red) and use font 1 |
 | Summon Companions from the Map | `bMapSelectableCompanions` | `pipboy::data::world_map` keeps the companions within `SUMMON_REACH` of the highlight box (`DataState::companions_under`); a map click on them sends `SummonCompanions` in place of a travel ask, and `summon_companions` calls `Game::summon_teammates`, which places them as `bring_teammates` does (`place_beside_player`) |
 | Weapon poisons, No Poison Confirmation, Show Weapon Poison Effects | `bNoPoisonConfirm`, `bShowWeaponPoisonEffects` | base: `fnv_game::weapon_poison` (`is_poison`, `use_poison`, `take_poison_hit`; `PlayerState::weapon_poisons`, saved); `aid::use_poison` from the script layer's item use gives a refused or asking poison back; `combat::hit_items` adds the poison to a landed player hit's items. The switches: `Tweaks::no_poison_confirm`, `pipboy::items` (the card's line) |
-| Grenade indicator, Hide Grenade Indicator, No Indicator for Harmless Blasts, Mark Objects About to Explode | `bDisableGrenadeIndicator`, `bHideGrenadeIndicatorForNoDamageExplosions`, `bExplodingDestructibleIndicator` | base: `grenade_indicator` draws the menu files' `template_explosive_indicator` for each live grenade (`Combat::live_grenades`) whose blast reaches the player, on the grenade or on the view's edge pointing at it (observer check 190). The switches: `TweakSettings::no_grenade_indicator`, `grenade_indicator_skip_harmless` (explosion damage 0), `grenade_indicator_destructibles` (`Game::burning_explosives`) |
+| Grenade indicator, Hide Grenade Indicator, No Indicator for Harmless Blasts, Mark Objects About to Explode | `bDisableGrenadeIndicator`, `bHideGrenadeIndicatorForNoDamageExplosions`, `bExplodingDestructibleIndicator` | base: `grenade_indicator` draws the menu files' `template_explosive_indicator` for each live grenade (`Combat::live_grenades`) whose blast reaches the player, fixed round the crosshair and turned to point at it (hud.md §15; its reach: observer check 190). The switches: `TweakSettings::no_grenade_indicator`, `grenade_indicator_skip_harmless` (explosion damage 0), `grenade_indicator_destructibles` (`Game::burning_explosives`) |
 | Repair Kits in the Repair List | `bUseWeaponRepairKitsInRepairMenu` | `fnv_game::repair` (`is_weapon_repair_kit`, `kit_condition`, the kit script's rule); `pipboy::repair::with_kits` adds the carried kits to a weapon's offer, `Session::after` gives a kit's result, Use takes one kit. The switch: `Tweaks::repair_kits_in_list` |
 | Idle vanity camera, Vanity Camera Returns to First Person | `bVanityCamReturnsToFirstPerson` | base: `vanity` starts the circling camera (`control::Orbit`) after `fVanityModeAutoDelay` (120) s without input and ends it at any input (observer check 191). The switch: `TweakSettings::vanity_returns_first`, read by `vanity::end_view` from `vanity` and from `control::read_controls`'s Toggle POV release. The vanity camera on a key (Gameplay › Camera, #6536; player-body.md §1.4) starts only in third person, so the switch has nothing to put back after it |
 | Target Projectiles in V.A.T.S., Mines Too, Your Own Projectiles, Ignores Non-Explosive | `bTargetProjectilesInVATS`, `bVATSTargetPlayerProjectiles`, `bVATSIgnoreNonExplosiveProjectiles` | `vats_mode::projectile_under` picks from `Combat::vats_projectiles` by `ProjectileRules`; `mark_projectile` marks it (target FormId 0, `Spot::projectile`), `follow` tracks it and drops it when it ends; a landed shot asks `Combat::shoot_down`. Mines lying armed are marked as objects (`Mines::is_live`) and set off by the shot as destructibles. The switches: `Tweaks::vats_target_projectiles`, `vats_target_mines`, `vats_target_own_projectiles`, `vats_ignore_non_explosive` |
@@ -667,7 +667,7 @@ unless the player binds them, so nothing changes until then.
 | Character Radiation | `bCharacterRadiation` | `Game::tick_actor_radiation` (after the player's `tick_radiation`) shifts each actor's Rads; `actor_radiation_stage` keeps its stage spell. The switches: `Tweaks::character_radiation`, `character_radiation_stages` |
 | Kill Camera Outside V.A.T.S., Focuses on the Hit Location | `bUseHitLocationInCinematicKillcams` | `combat::PLAYER_KILLS` (non-VATS player kills, `hit_actor`); `kill_cam::update` builds an outside-VATS shot with `VATS_ACTION_KILL_CAM` (18) so `pick_camera_path` routes to `*KC` paths via `GetVATSValue(6, 18)`, applying `fKillCameraCooldown` only when a camera actually plays [design: #6910]; `part_rise` sets `Show::focus`. The switches: `TweakSettings::kill_cam_outside_vats`, `kill_cam_hit_location` |
 | (already so) | `bReloadSoundsAffectedByTimescale` | `audio_out::SoundSpeed` (from `script::time_multiplier`) sets the speed of every slowed category's sound, the `Sound:` keys of reload clips among them (`anim_sounds::sound_heard`) |
-| Region Name on the HUD | `bHUDShowRegionNames` | `fnv_game::nvse_jg5::player_region_name` (the player's cell's XCLR regions, the first with an RDMP map name, outdoors); `hud::place_name` draws it over the compass, kept per cell. The switch: `TweakSettings::hud_region_names` |
+| Region Name on the HUD | `bHUDShowRegionNames` | `fnv_extender::nvse_jg5::player_region_name` (the player's cell's XCLR regions, the first with an RDMP map name, outdoors); `hud::place_name` draws it over the compass, kept per cell. The switch: `TweakSettings::hud_region_names` |
 | Move While the Pip-Boy Comes Up | `bMoveDuringOpenPipboyAnim` | `menu::open_menus` does not enter `PlayState::Menu` for the inventory; `menu::keep_menu_state` enters it once the Pip-Boy's phase is past Raising (at most 3 frames waiting for it to start). The switch: `TweakSettings::move_during_pipboy_raise` |
 | Reallocate Skill Points on Level-Up | `bReallocateSkillPointsOnLevelup` | `SkillSheet::earlier` from `PlayerState::skill_points`; `SkillSheet::can_lower` lets `spent` go below 0 within it; `apply` takes the negative gains off `skill_points`. The switch: `Tweaks::reallocate_skill_points` |
 | World Borders: Warning Only | `bDisableRegionBordersKeepMessage` | `RegionDef::border` (header flag 0x40); `Game::past_border`, `border_message` (`fnv_game::borders`); `nvf_play::borders::keep_inside` puts the player back or, with the switch, only warns. The switch: `TweakSettings::region_borders_message_only` |
@@ -736,7 +736,7 @@ may override NVForever tweak settings and load-order GMSTs at startup beneath
 | `bCripplingDoesntDisarm` | done |  |  | Crippling Never Disarms |
 | `bCritChanceIgnoresFireRate` | done |  |  | Automatic Criticals Not Cut by Fire Rate |
 | `bCustomArmorConditionPenalty` | done |  | 1 | Armour Condition Penalty (x0 to x2 on the penalty below half condition; the repair menus still show DT at x1) |
-| `bCustomSpecialPoints` | done |  | 1 | S.P.E.C.I.A.L. Points (30 to 70; a script's own total still wins) |
+| `bCustomSpecialPoints` | done |  | 1 | S.P.E.C.I.A.L. Points (30 to 70; a script's own total still wins, except the default 40, which the tweak replaces) |
 | `bDisableFastTravel` | done |  |  | No Fast Travel |
 | `bDisableReloadingNonEmptyClip` | done |  | 2 | Reload Only When Empty (the energy-only and looping options not built) |
 | `bDisarmRequiresSkill` | done |  | 2 | Disarming Needs Skill, with the two multipliers |
@@ -748,7 +748,7 @@ may override NVForever tweak settings and load-order GMSTs at startup beneath
 | `bExplosionsDontPushTakeableItems` | done |  |  | Explosions Leave Items Be |
 | `bExtendLockpickSpotRange` | done |  |  | already so: the sweet spot can sit anywhere on the half circle |
 | `bFallDeathsCauseDismemberment` | done |  |  | Deadly Falls Take the Legs (both legs, the part's own fate) |
-| `bFastTravelCostsSpecialNukaBottles` | done |  | 3 | Fast Travel Costs a Nuka-Cola (Quantum, Quartz or Victory by editor ID; our refusal words; the item messages not shown) |
+| `bFastTravelCostsSpecialNukaBottles` | done |  | 3 | Fast Travel Costs a Bottle (three ALCH records by editor ID; our refusal words around their names; the item messages not shown) |
 | `bFastTravelOverencumbered` | done |  |  | Fast Travel Encumbered |
 | `bForceLockpickNoBreakLock` | done |  | 3 | Forcing Breaks the Pin, Not the Lock (the sub-options not offered; our status words) |
 | `bFreeWildWasteland` | done |  |  | Free Wild Wasteland (editor ID WildWasteland, a trait on offer) |

@@ -35,7 +35,7 @@ fn a_crippled_head_takes_four_perception_and_gives_it_back() {
     let forms = FormStore::build(&lo, &schema);
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     g.new_game();
     let p = FormId::PLAYER_REF;
     let per = |g: &mut Game| actor_value(g, p, PERCEPTION).unwrap();

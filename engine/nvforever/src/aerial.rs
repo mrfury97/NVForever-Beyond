@@ -715,9 +715,9 @@ fn update_aerial(
     });
 
     // The weather's fog as the sky gave it to the fog uniform this frame (as haze.rs reads it).
-    let range = sky.fog_override.map(|(n, f)| (n, f, 1.0)).or_else(|| sky.fog());
+    let (range, power) = crate::fog::weather_parts(&sky);
     let (near, far, strength) = range.unwrap_or((0.0, 0.0, 0.0));
-    let weight = crate::haze::weight(near, far, sky.fog_power(), strength);
+    let weight = crate::haze::weight(near, far, power, strength);
     // The drawn dome's own weights at the two reference elevations, read again only for a new
     // dome mesh (a worldspace change spawns one; the fallback dome has weights of its own).
     if let Some((mesh, dome)) = domes.iter().next().filter(|(m, _)| state.dome.as_ref().is_none_or(|(id, _)| *id != m.0.id())) {

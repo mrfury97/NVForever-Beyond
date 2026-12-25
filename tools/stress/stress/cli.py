@@ -13,7 +13,7 @@ import math
 import os
 from pathlib import Path
 
-from . import battle, cells, comparison, lib, markers, soak, tour
+from . import battle, cells, comparison, lib, markers, scene, soak, tour
 from .metadata import collect_manifest
 
 TESTS = {
@@ -22,9 +22,13 @@ TESTS = {
     "tour": "laps of the Mojave, the engine's counts and the process's memory sampled for leaks",
     "battle": "NCR against the Legion in Goodsprings: frame time, memory, combat measures",
     "soak": "the tour's lap with containers, doors and fights mixed in: hitches put down to their cause",
+    "scene": "one named scenario of tools/profile/campaign.toml (stationary, interior, crowd, moving, combat)",
 }
 
-COMPARISON_TESTS = {"tour", "battle", "soak"}
+# The player's measured movement speeds, units a second
+# (engine/nvf-play/src/player.rs MoveSpeeds::OBSERVED).
+TOUR_SPEEDS = {"walk": 86.8, "run": 344.0}
+COMPARISON_TESTS = {"tour", "battle", "soak", "scene"}
 # Additional tests supply configure(parser) and run(args, context). The latter returns
 # the ordinary (results, report lines, failure count) tuple used by run_once.
 EXTRA_TESTS = {}
@@ -135,6 +139,9 @@ def configure_test(p, name):
         p.add_argument("--route", type=Path, default=None, help="a route file of your own (nvf-play stress.rs parse_route)")
         p.add_argument("--step", type=float, default=1024.0, help="units a step")
         p.add_argument("--dwell", type=float, default=1.0, help="seconds between steps")
+        p.add_argument("--move", choices=["walk", "run"], default=None,
+                       help="walk or run the route holding the movement keys (a continuous player movement) "
+                            "instead of stepping the player along it by relocation/teleport")
         p.add_argument("--every", type=float, default=5.0, help="seconds between samples")
         p.add_argument("--slice", default=None, metavar="START:END",
                        help="only waypoints START to END (1-based) of the ring, to go over one stretch again "
@@ -148,11 +155,20 @@ def configure_test(p, name):
         p.add_argument("--world", default="WastelandNV")
         p.add_argument("--towns", nargs="+", default=None, metavar="CELL", help="the towns of the lap (default: the tour's)")
         p.add_argument("--laps", type=int, default=1)
+        p.add_argument("--duration", type=float, default=None,
+                       help="run for this many game-clock seconds instead of a lap count (a fixed-duration "
+                            "long-session memory case; the engine's --run-seconds ends the run)")
         p.add_argument("--step", type=float, default=1024.0, help="units a step")
         p.add_argument("--dwell", type=float, default=1.0, help="seconds between steps")
         p.add_argument("--every", type=float, default=5.0, help="seconds between samples")
         p.add_argument("--event-every", type=float, default=20.0, help="seconds between events (container, door, fight in turn)")
         p.add_argument("--hang", type=float, default=180.0)
+        p.add_argument("--aid", action="append", default=[], metavar="NAME=VALUE",
+                       help="a further test aid for the game, e.g. NVF_PLAY_TEST_PROFILE=5 with a profile build (repeatable)")
+    elif name == "scene":
+        p.add_argument("--scene", required=True,
+                       help="a scenario of tools/profile/campaign.toml by name (e.g. goodsprings-noon, repconn-rocket-lab, novac-morning)")
+        p.add_argument("--seconds", type=seconds, default=None, help="run length (default: the scene's own)")
         p.add_argument("--aid", action="append", default=[], metavar="NAME=VALUE",
                        help="a further test aid for the game, e.g. NVF_PLAY_TEST_PROFILE=5 with a profile build (repeatable)")
     elif name == "battle":
@@ -237,6 +253,15 @@ def requested_config(a) -> dict:
     }
 
 
+def tour_time_limit(a, steps: float) -> float:
+    """Seconds a tour run is allowed. A stepped tour spends its dwell (plus a few seconds
+    to travel) on each step; a walked or run tour spends the step's length over the
+    engine's measured speed, whatever `--step` is."""
+    speed = TOUR_SPEEDS.get(getattr(a, "move", None))
+    pace = a.step / speed if speed else a.dwell + 3.0
+    return a.laps * steps * pace + 300
+
+
 def run_once(a, ctx: lib.Ctx) -> tuple[dict, list[str], int]:
     """Run one selected stress test and return its existing result/report pair."""
     manifest = None
@@ -296,11 +321,11 @@ def run_once(a, ctx: lib.Ctx) -> tuple[dict, list[str], int]:
                 pts = tour.ring_on_cells(nav, a.waypoints, a.inset)
             if a.slice:
                 pts = tour.slice_points(pts, a.slice)
-            route = tour.route_text(wid, pts, a.step, a.dwell, a.laps)
+            route = tour.route_text(wid, pts, a.step, a.dwell, a.laps, move=a.move)
             npts = len(pts)
             perimeter = sum(((pts[i][0] - pts[i - 1][0]) ** 2 + (pts[i][1] - pts[i - 1][1]) ** 2) ** 0.5 for i in range(len(pts)))
         steps = (perimeter / a.step if perimeter else npts * 20) + npts
-        est = a.laps * steps * (a.dwell + 3.0) + 300
+        est = tour_time_limit(a, steps)
         # Start outdoors in the tour's worldspace; the first step goes to the first waypoint.
         start = ["--cell", "Goodsprings", "--hour", f"{a.hour:g}"]
         print(f"tour: {npts} waypoints, about {steps:.0f} steps a lap, {a.laps} laps; run limit {est:.0f} s")
@@ -314,14 +339,28 @@ def run_once(a, ctx: lib.Ctx) -> tuple[dict, list[str], int]:
         wid, _, _ = tour.world_bounds(ctx, a.world)
         pts, stops = tour.town_route(tour.world_cells(ctx, a.world), tour.nav_cells(ctx, a.world), a.towns or tour.TOWNS)
         print("soak: through " + ", ".join(stops))
-        route = tour.route_text(wid, pts, a.step, a.dwell, a.laps)
         perimeter = sum(((pts[i][0] - pts[i - 1][0]) ** 2 + (pts[i][1] - pts[i - 1][1]) ** 2) ** 0.5 for i in range(len(pts)))
         steps = perimeter / a.step + len(pts)
-        tour_seconds = a.laps * steps * a.dwell
-        est = a.laps * steps * (a.dwell + 3.0) + 600
-        res = soak.run(ctx, route, pts, a.world, a.laps, a.every, a.hang, ["--cell", "Goodsprings", "--hour", "12"], est,
-                       tour_seconds, a.event_every, dict(kv.split("=", 1) for kv in a.aid))
+        if a.duration:
+            # Enough laps that the tour never ends the run before --run-seconds does; the
+            # estimate counts the lap's own seconds, and the run limit is the duration itself.
+            lap_seconds = max(steps * a.dwell, 1.0)
+            laps = int(a.duration // lap_seconds) + 2
+            route = tour.route_text(wid, pts, a.step, a.dwell, laps)
+            tour_seconds = a.duration
+            est = a.duration
+        else:
+            laps = a.laps
+            route = tour.route_text(wid, pts, a.step, a.dwell, laps)
+            tour_seconds = laps * steps * a.dwell
+            est = laps * steps * (a.dwell + 3.0) + 600
+        res = soak.run(ctx, route, pts, a.world, laps, a.every, a.hang, ["--cell", "Goodsprings", "--hour", "12"], est,
+                       tour_seconds, a.event_every, dict(kv.split("=", 1) for kv in a.aid), duration=a.duration)
         lines = soak.report(res)
+        bad = 0 if res["status"] == "ok" else 1
+    elif a.test == "scene":
+        res = scene.run(ctx, a.scene, a.seconds, dict(kv.split("=", 1) for kv in a.aid))
+        lines = scene.report(res)
         bad = 0 if res["status"] == "ok" else 1
     elif a.test == "battle":
         cx, cy = (float(v) for v in a.centre.split(","))
@@ -478,6 +517,8 @@ def main(argv=None) -> int:
         for aid in a.aid:
             if "=" not in aid or not aid.split("=", 1)[0]:
                 raise SystemExit("test aids must use NAME=VALUE")
+        if a.test == "scene":
+            scene.check(a.scene)
         a.exe = a.exe_base
         ctx = context(a, a.test)
         return comparison.run(a, ctx, run_once, comparison_quality)

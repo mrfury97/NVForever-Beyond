@@ -1,0 +1,19 @@
+[[scenario]]
+name = "enable-parent-collision-live"
+source = "issue #8300 (Point Lookout, Tale of Two Wastelands: Calvert Mansion's collision stayed after the blast disabled its enable parent; docs/spec-notes/physics.md, enable parents): the collision of an enable parent's children follows the parent while the cell is loaded. Stock data: the Northern Passage's cave mouth is plugged by rocks and a collision box, the children of the marker 0x0017B882 (placed enabled). The player is put on the rock NVNRockCanyon09 0x00157B16 (1407766) and on the box CollisionMarker 0x00157B18 (1407768) by a ray from above; the marker is disabled by the console, the same rays pass where they stood; enabled again, they stand on them again"
+areas = ["physics", "scripts"]
+paths = ["engine/nvf-play/src/phys.rs", "engine/nvf-play/src/phys/**", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/script_events.rs", "engine/nvf-play/src/sim.rs", "crates/fnv-sim/src/world.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "8:0017B882.disable;8.3:close;14:0017B882.enable;14.3:close", NVF_PLAY_TEST_GOTO = "5:-21711:133278:5600,6:-21491:132983:5700,10:-21711:133278:5600,11:-21491:132983:5700,16:-21711:133278:5600,17:-21491:132983:5700" }
+args = ["--cell", "NorthernPassage", "--play", "--no-voice", "--no-music", "--no-messages", "--hour", "12"]
+run_seconds = 21
+order = [[
+  { re = 'test aid: go to \(-21711, 133278, 5600\): feet \(.*\) on Some\(Ref \{ form_id: 1407766,', label = "as placed, the rock holds the player up" },
+  { re = 'test aid: go to \(-21491, 132983, 5700\): feet \(.*\) on Some\(Ref \{ form_id: 1407768,', label = "and so does the collision box" },
+  { re = 'test aid: go to \(-21711, 133278, 5600\): feet \(.*\) on (?!Some\(Ref \{ form_id: 140776[2-8],)', label = "the marker disabled: the ray passes where the rock stood" },
+  { re = 'test aid: go to \(-21491, 132983, 5700\): feet \(.*\) on (?!Some\(Ref \{ form_id: 140776[2-8],)', label = "and where the box stood" },
+  { re = 'test aid: go to \(-21711, 133278, 5600\): feet \(.*\) on Some\(Ref \{ form_id: 1407766,', label = "the marker enabled again: the rock is solid again" },
+  { re = 'test aid: go to \(-21491, 132983, 5700\): feet \(.*\) on Some\(Ref \{ form_id: 1407768,', label = "and the box" },
+]]
+expect = [
+  { re = 'test aid: go to \(-21\d+, 13\d+, 5\d00\): feet .* on Some\(Ref \{ form_id: 140776[68],', count = 4, label = "the children are stood on before the disable and after the enable only" },
+]

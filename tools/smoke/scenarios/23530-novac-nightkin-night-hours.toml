@@ -1,0 +1,11 @@
+[[scenario]]
+name = "novac-nightkin-night-hours"
+kind = "tool"
+source = "#9863 (report R-XHJSRNCV): the walk of Novac's nightkin to the brahmin pen, VChupacabraNightkinMoveToPen 0x000B9A27, has starting hour 0 and duration 0; in the original it is taken up during the whole hour after midnight and at no other [observed: captures p53y_duration_zero_9863, p53z_duration_zero_edges_9863, 2026-12-24]"
+note = "Passed on 2026-12-24. `ai day` plays the authored game with no quest started, so in its hour the package fails on its conditions (c) and every other hour is outside its schedule (.); before the fix all 24 read '.'"
+areas = ["ai"]
+paths = ["crates/fnv-game/src/package.rs", "crates/fnv-game/src/ai.rs", "crates/fnvtool/src/ai_choice.rs"]
+commands = [["ai", "day", "{data}", "{masters}", "--schema", "schemas/fnv", "--actor", "LvlChupacabraNightkinREF"]]
+expect = [
+  { json = "actors.*.packages.?package=VChupacabraNightkinMoveToPen.hours_0_to_23", schema = "fnv.ai.day/1", equals = "c.......................", label = "the pen package's hour is the one after midnight" },
+]

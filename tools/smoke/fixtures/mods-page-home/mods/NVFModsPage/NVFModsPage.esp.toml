@@ -1,0 +1,85 @@
+# NVFModsPage.esp, the stand-in for MCM's plugin (#7901): the text the smoke runner builds the
+# plugin from (tools/smoke/smoke/esp.py). [design] Our own quest, list and script, in the
+# shape docs/spec-notes/mcm.md and menu-xml.md 10 describe; nothing of MCM's is copied. The
+# quest and the list bear MCM's editor IDs, which are what the engine looks for.
+
+[[form]]
+type = "FLST"
+id = 0x801
+edid = "MCMMods"
+
+[[form]]
+type = "SCPT"
+id = 0x810
+edid = "NVFModsPageMenuScript"
+quest = true
+source = '''
+scn NVFModsPageMenuScript
+short iMenu
+short iCount
+short iMasked
+ref rItem
+
+Begin MenuMode 1013
+  if GetUIFloat "StartMenu/NOGLOW_BRANCH/main_container/childcount" != 8
+    return
+  endif
+  SetUIFloat "StartMenu/MCM/MCM_Trigger/visible" 1
+  if iMenu == 1 && GetUIFloat "StartMenu/MCM/_Menu" == 0
+    set iMenu to 0
+  endif
+  if iMenu == 0
+    SetUIFloat "StartMenu/MCM/_UnClick" 0
+    if GetUIFloat "StartMenu/MCM/MCM_Trigger/_clicked" == 1
+      set iCount to ListGetCount MCMMods
+      if iCount > 0
+        set iMenu to 1
+        SetUIFloat "StartMenu/MCM/_Menu" 1
+        SetUIFloat "StartMenu/MCM/visible" 1
+        SetUIFloat "StartMenu/MCM/_UnClick" 1
+        SetUIFloat "StartMenu/NOGLOW_BRANCH/main_container/_enabled" 0
+      endif
+    endif
+    return
+  endif
+  set iCount to ListGetCount MCMMods
+  if iCount >= 1
+    set rItem to ListGetNthForm MCMMods 0
+    SetMCMModList 1 1 (GetSourceModIndex rItem) 0 rItem
+  endif
+  if iCount >= 2
+    set rItem to ListGetNthForm MCMMods 1
+    SetMCMModList 2 1 (GetSourceModIndex rItem) 0 rItem
+  endif
+  if iCount >= 3
+    set rItem to ListGetNthForm MCMMods 2
+    SetMCMModList 3 1 (GetSourceModIndex rItem) 0 rItem
+  endif
+  if iMasked == 1
+    set iMasked to 0
+    return
+  endif
+  if GetUIFloat "StartMenu/MCM/MCM_ModList/Mod1/clicked" == 1
+    SetUIFloat "StartMenu/MCM/_ActiveMod" (GetUIFloat "StartMenu/MCM/MCM_ModList/Mod1/_modIndex")
+    SetUIFloat "StartMenu/MCM/_Reset" 1
+    set iMasked to 1
+  elseif GetUIFloat "StartMenu/MCM/MCM_ModList/Mod2/clicked" == 1
+    SetUIFloat "StartMenu/MCM/_ActiveMod" (GetUIFloat "StartMenu/MCM/MCM_ModList/Mod2/_modIndex")
+    SetUIFloat "StartMenu/MCM/_Reset" 1
+    set iMasked to 1
+  elseif GetUIFloat "StartMenu/MCM/MCM_Options/Option1/clicked" == 1
+    if GetUIFloat "StartMenu/MCM/_AltInput" == 0
+      SetUIFloat "StartMenu/MCM/_ActiveOption" 1
+      SetUIFloat "StartMenu/MCM/_Value" (1 - GetUIFloat "StartMenu/MCM/MCM_Options/Option1/_value")
+      SetUIFloat "StartMenu/MCM/_NewValue" 1
+      set iMasked to 1
+    endif
+  endif
+End
+'''
+
+[[form]]
+type = "QUST"
+id = 0x811
+edid = "MCM"
+script = 0x810

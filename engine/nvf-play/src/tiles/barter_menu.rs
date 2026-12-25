@@ -185,7 +185,7 @@ impl BarterTiles {
                         let painted=shown.common.lists[side as usize].rows.get(index)?;
                         let now=m.list(side).rows.get(index)?;
                         let price=now.price.map_or_else(||"--".into(),barter::price_text);
-                        if painted.text!=crate::menu::look::row_text(now)
+                        if painted.text!=crate::menu::look::row_text(now, m.quantity_suffix)
                             || shown.rows[side as usize].get(index)!=Some(&(price,now.bartered)) {return None}
                         (Target::Row(side,index),Some(side),self.view.row_tile(side, index)?.tile)
                     }
@@ -945,6 +945,7 @@ pub(crate) mod tests {
             mult_set: Default::default(),
             hidden: Default::default(),
             also_from: vec![also_from],
+            value_vectors: Default::default(),
         });
         m.lists = [
             Listing { rows: vec![make_row(gun, "Pistol", false, Some(also_from))], ..Default::default() },
@@ -1076,6 +1077,7 @@ pub(crate) mod tests {
             mult_set: Default::default(),
             hidden: Default::default(),
             also_from: Vec::new(),
+            value_vectors: Default::default(),
         });
         m.lists = [
             Listing { rows: vec![make_row(gun, "Pistol", Some(stock))], ..Default::default() },

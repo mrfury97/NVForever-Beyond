@@ -52,6 +52,8 @@ pub enum StoryEntry {
     /// is the host's from these.
     /// `seen`: when the host's quest list first showed it (0: not yet), for the guests' order.
     Quest { quest: u32, stage: i16, running: bool, ended: bool, done: Vec<i16>, failed: bool, objectives: Vec<(i16, bool)>, seen: u32 },
+    /// One host-evaluated target slot. A missing position clears the slot.
+    Target { quest: u32, slot: u32, objective: i32, target: u32, ignores_locks: bool, at: Option<(u32, [f32; 3])> },
     /// A variable of a quest's script, or of a placed reference's that another script
     /// reads (`SomeREF.var`): `quest` is then the reference (FormIDs of quests and
     /// references never meet).
@@ -68,7 +70,11 @@ pub enum StoryEntry {
 /// below a swap's (top bit set).
 const DEAD_KEY: u32 = 0x4000_0000;
 
-/// The second half of a swap's key: the top bit set (a quest's keys stay under 0x10001)
+const TARGET_KEY: u32 = 0x2_0000;
+/// Target slots fit between variable and death-count keys.
+pub const TARGET_SLOTS: u32 = DEAD_KEY - TARGET_KEY;
+
+/// The second half of a swap's key: the top bit set
 /// and the shape's FNV-1a hash below it.
 fn swap_key(shape: &str) -> u32 {
     let h = shape.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
@@ -89,6 +95,7 @@ impl StoryEntry {
     pub fn key(&self) -> (u32, u32) {
         match self {
             StoryEntry::Quest { quest, .. } => (*quest, 0),
+            StoryEntry::Target { quest, slot, .. } => (*quest, TARGET_KEY + *slot),
             StoryEntry::Var { quest, index, .. } => (*quest, 1 + u32::from(*index)),
             StoryEntry::Swap { reference, shape, .. } => (*reference, swap_key(shape)),
             StoryEntry::Dead { base, .. } => (*base, DEAD_KEY),
@@ -99,6 +106,7 @@ impl StoryEntry {
     pub fn wire_len(&self) -> usize {
         match self {
             StoryEntry::Quest { done, objectives, .. } => 1 + 4 + 2 + 1 + 1 + 2 * done.len().min(STAGES) + 1 + 3 * objectives.len().min(OBJECTIVES) + 4,
+            StoryEntry::Target { at, .. } => 19 + if at.is_some() { 16 } else { 0 },
             StoryEntry::Var { value: StoryValue::Num(_), .. } => 1 + 4 + 2 + 1 + 8,
             StoryEntry::Var { value: StoryValue::Ref(_), .. } => 1 + 4 + 2 + 1 + 4,
             StoryEntry::Swap { shape, texture, .. } => 1 + 4 + 1 + swap_text(shape).len() + 1 + swap_text(texture).len(),

@@ -103,10 +103,49 @@ public final class HandoffCoordinatorTest {
         check(s.blocking() && !s.reveal(s.ticket()), "cover commit is not decoded intro/native evidence");
         String intro = s.ticket(); s.nativeSubmitted(intro); check(s.reveal(intro), "matching intro/native evidence finishes the same-process episode");
     }
+    private static String repeatArgArray(int count, int paddingChars) {
+        StringBuilder sb = new StringBuilder("[");
+        String pad = "x".repeat(paddingChars);
+        for (int i = 0; i < count; i++) {
+            if (i > 0) sb.append(',');
+            sb.append('"').append(pad).append('"');
+        }
+        sb.append(']');
+        return sb.toString();
+    }
+    private static String exactLengthArgs(int totalChars) {
+        StringBuilder sb = new StringBuilder("[\"");
+        int fill = totalChars - 4;
+        for (int i = 0; i < fill; i++) sb.append('a');
+        sb.append("\"]");
+        return sb.toString();
+    }
+    private static void restartArgsBounds() {
+        String atCharLimit = exactLengthArgs(HandoffCoordinator.MAX_RESTART_ARGS_CHARS);
+        check(atCharLimit.length() == HandoffCoordinator.MAX_RESTART_ARGS_CHARS, "char-limit fixture exact length");
+        check(HandoffCoordinator.validateRestartArgs(atCharLimit) == null, "accepts exact MAX_RESTART_ARGS_CHARS");
+        new HandoffCoordinator(ID, atCharLimit, 42, 0);
+
+        String overCharLimit = exactLengthArgs(HandoffCoordinator.MAX_RESTART_ARGS_CHARS + 1);
+        check(HandoffCoordinator.validateRestartArgs(overCharLimit) != null, "rejects MAX_RESTART_ARGS_CHARS + 1");
+        boolean rejectedChars = false;
+        try { new HandoffCoordinator(ID, overCharLimit, 42, 0); } catch (IllegalArgumentException expected) { rejectedChars = true; }
+        check(rejectedChars, "coordinator rejects MAX_RESTART_ARGS_CHARS + 1");
+
+        String atCountLimit = repeatArgArray(HandoffCoordinator.MAX_RESTART_ARGS_COUNT, 0);
+        check(HandoffCoordinator.validateRestartArgs(atCountLimit) == null, "accepts exact MAX_RESTART_ARGS_COUNT");
+        new HandoffCoordinator(ID, atCountLimit, 42, 0);
+
+        String overCountLimit = repeatArgArray(HandoffCoordinator.MAX_RESTART_ARGS_COUNT + 1, 0);
+        check(HandoffCoordinator.validateRestartArgs(overCountLimit) != null, "rejects MAX_RESTART_ARGS_COUNT + 1");
+        boolean rejectedCount = false;
+        try { new HandoffCoordinator(ID, overCountLimit, 42, 0); } catch (IllegalArgumentException expected) { rejectedCount = true; }
+        check(rejectedCount, "coordinator rejects MAX_RESTART_ARGS_COUNT + 1");
+    }
     public static void main(String[] args) {
         coversBeforeStoppingAndLaunchesOnce(); backgroundAndEpochs(); failuresAndCancellation();
         loadingRequiresActualSubmissionAndItsOwnFrame(); loadingTimeoutDoesNotPretendSuccess();
-        sameProcessEpisodeRequiresANewCoverAndNativeEpoch();
+        sameProcessEpisodeRequiresANewCoverAndNativeEpoch(); restartArgsBounds();
         System.out.println("HandoffCoordinatorTest: PASS (" + checks + " checks; no rendering claim)");
     }
 }

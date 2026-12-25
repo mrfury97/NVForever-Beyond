@@ -181,8 +181,17 @@ impl Registry {
     }
 }
 
+/// How a runtime's error starts for a name none of its code mods has.
+pub const UNKNOWN_FUNCTION: &str = "unknown code-mod function ";
+
 /// An attached runtime services explicit name-only calls from the script VM.
 pub trait Runtime: Send + Sync {
+    /// Whether a code mod has a function of this name now; `true` when the runtime cannot
+    /// tell, so that nothing is reported on a guess.
+    fn knows(&self, _game: &Game<'_>, _name: &str) -> bool {
+        true
+    }
+
     fn gameplay_stage(&self, _game: &mut Game<'_>, _dt: Option<f32>) {}
 
     fn hook(&self, _game: &mut Game<'_>, _hook: crate::code_mod::Hook, value: f64) -> f64 {
@@ -207,6 +216,12 @@ impl Game<'_> {
         self.code_mod_runtime = runtime;
     }
 
+    /// Code mods are installed: one switched on during this game may answer a name that
+    /// nothing answers now, so a handler registered by such a name is kept (#9501).
+    pub fn expect_code_mods(&mut self) {
+        self.code_mods_may_attach = true;
+    }
+
     /// Dispatch extender gameplay operations through the audited in-memory
     /// handlers. The unrestricted legacy dispatcher also has disk and
     /// script-loading commands, so it is outside this API.
@@ -221,10 +236,12 @@ impl Game<'_> {
         if let Err(error) = validate_extender_numbers(&self.data.table, &name, args) {
             return Some(Err(error));
         }
-        crate::nvse_actor_queries::call(self, &name, subject, args)
-            .or_else(|| crate::nvse_faction_modifiers::call(self, &name, args))
-            .or_else(|| crate::nvse_refs::call(self, &name, subject, args))
-            .or_else(|| crate::nvse_leveled::call(self, &name, args))
+        // [design] Admit only the Pip-Boy toggle from this family. Its existing
+        // handler updates the menu and queues the engine request together.
+        if name == "togglepipboy" && !matches!(args, [] | [XVal::Num(_)]) {
+            return Some(Err("TogglePipBoy expects one optional numeric tab".into()));
+        }
+        (crate::ext_calls::EXTENDER.gameplay_call)(self, &name, subject, args)
     }
 
     pub fn invoke_named<E>(
@@ -477,7 +494,7 @@ fn script_arg(
         }
         (ParamEnc::Axis, XVal::Str(axis))
             if axis.len() == 1
-                && matches!(axis.as_bytes()[0].to_ascii_uppercase(), b'X' | b'Y' | b'Z') =>
+                && matches!(axis.as_bytes()[0].to_ascii_uppercase(), b'X'..=b'Z') =>
         {
             Ok(ArgValue::Axis(char::from(
                 axis.as_bytes()[0].to_ascii_uppercase(),

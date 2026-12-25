@@ -221,10 +221,21 @@ In the interface file [documented: `menus\sleep_wait_menu.xml` and the files it 
     stand still, the running game clock stops (only the waited hours are added), and
     scripts run their MenuMode blocks (code 1012), not their GameMode blocks. Whether the
     picture stands still as well is the menu pause switch (`--menu-pause`).
-    A script that counts real seconds across GameMode runs is stopped part-way by a
-    wait: the Strip's street-light show (VStreetLighting) waited through leaves its
-    beams on by day until the next night [observed: NVForever, #5766]; whether the
-    original does the same is observer check 5766-strip-lights-after-a-wait.
+    One exception, for quests: after each hour passes, the GameMode block of every
+    running quest's script runs once, and GetSecondsPassed in that run is the seconds
+    of play the hour stands for (3600 over TimeScale: 120 s at 30)
+    (`fnv_game::Game::run_quests_for_waited_hour`). The game clock is not moved for it:
+    object scripts, timers and the first GameMode run after the menu count no waited
+    time. Why: a quest that counts seconds of play across GameMode runs was stopped
+    part-way by a wait that ran MenuMode blocks only. The Strip's street-light show
+    (VStreetLighting) sets `LightsOn` only after its last stage, and by day turns the
+    lamps off only when `LightsOn` is 1, so a wait begun during the dusk show left the
+    beams on by day until the next night [observed: NVForever before the change, #5766].
+    Now the show's stages finish in the first waited hours of the night and the day
+    branch turns the lamps off [hypothesis: the original's wait runs quest scripts
+    during the waited hours; observer check 5766-strip-lights-after-a-wait settles it,
+    and if its beams stay on, this exception goes]. A save made with the beams stuck on
+    keeps them on until the next night's show ends, by the script's own rule.
   - The people (actors living by their packages, `--npc-packages`). They stand still
     while the menu is up, like everything else. For each hour that passes in it:
     1. every actor the periodic choice covers chooses its package for the new hour
@@ -234,15 +245,34 @@ In the interface file [documented: `menus\sleep_wait_menu.xml` and the files it 
        over the TimeScale global, two real minutes at 30. The walk is headless, on the
        navmesh, doors passed as if open (`fnv_ai::Ai::pass_time`); it ends as soon as
        nobody is on the way. An arrival runs the package's end script.
+    Before step 2, the actors' detection ages by the same seconds, with nothing measured
+    in between (`fnv_game::Game::pass_awareness_time`, #8958): an alarm older than its
+    time (20 s) has run out and the Alert it held ends; a fighter whose targets went
+    undetected goes Lost, and the Lost search gives up as one out of the loaded area
+    does, since the hour's walk carries out no search. Only what is still alert after
+    that searches during the walk (a wait shorter than the alarm's time). Why: the clock
+    that times alarms is the running game clock, which stands in the menu, so searchers
+    walked the whole hour to the spot they searched, the player's, still alert, and
+    fought on the first frame after the menu [observed: a player's log at Grayditch,
+    0.10.0, fire ants searching 4,000-7,900 units away detected the player at 63-259
+    units right after an hour's wait, #8958] [hypothesis: the original's detection
+    during a wait is not documented; observer check 8958-alert-through-a-wait]. A
+    script's StartCombat not measured since stays as it is.
     So after a wait the actors are where their schedules have them, or as far on the
     way as an hour took them, and scripts ran hour by hour in the order of play. Behind
     the menu they change place from one hour to the next (a sleep's screen is black).
     An actor that sat on furniture and is to be elsewhere is off it at once, without
     the getting-up animation.
+  - [design] During Wait the sandbox checks scheduled sleep and meals against the
+    advanced calendar. It releases furniture when a window expires, preserves an
+    active window, and uses the normal sandbox furniture selection and walking
+    rules when the new hour calls for a bed or a meal seat. An expired approach
+    releases its furniture reservation. Load-door crossings update the resident's
+    location and visual handoff without emitting door audio.
   - What does not happen during a wait: nobody starts a conversation or says a Say To
     line (a Dialogue package goes as far as its wait location and starts when the game
-    goes on); a sandboxing actor keeps what it was doing and a patrol stays at the
-    point it waits at (both count seconds of play, which stand still in a menu); a
+    goes on); casual sandbox choices and patrol pauses count seconds of play,
+    which stand still in a menu; a
     message box a script shows waits for the menu to close (the runtime's rule for any
     open menu).
   - When the menu closes, the game goes on at the new hour, the actors from where the
@@ -283,16 +313,25 @@ what the original shows while sleeping is not in any source read]. A wait does n
 fade. The fade is the image-space pass's fade to a colour (`nvf_play::wait::SleepFade`,
 `imagespace.rs`), over any fade a script has on the screen.
 
+**An owned bed** refuses at the press, before any lying down, and its prompt is red
+[observed: `o50m_bed_prompt_9607`, 2026-12-23, #9607; crime-karma.md §3.8].
+
 **Activating a bed.** The beds' script (SCPT 0x000B5431, on nine bed base objects)
 [observed]: when the player activates the bed it sets a variable to 1 and runs the
 bed's default activation; in any menu, if the variable is 1 and `IsPCSleeping` is 1, it
 sets it to 2; in game mode, if the variable is above 0, it casts the Well Rested spell
 on the player when it is 2, and sets it back to 0. A frame of play between the
 activation and the menu would clear the variable, so in the original the menu must
-come up with the activation [hypothesis: the default activation of a bed opens the
-Sleep menu at once; no capture].
+come up with the activation, and it does: on a bed the player may use (0x00176ACE, given to
+PlayerFaction) the Sleep menu (menu mode 1012) was up at the second sample after the press,
+4 frames later, the player still standing, `GetSleeping` 0 [observed: `o50m_bed_prompt_9607`,
+save nvftest, 2026-12-23].
 
-NVForever [engineering choice, put to the owner in docs/owner-review.md]: the player
+NVForever, with Lie down in beds off (the default, #7423): the Sleep menu opens with the
+activation, the player standing, as a sleep in that bed (§9's owner refusal; the bed's
+script is told again as below, since the menu comes a frame or two later).
+
+With it on [engineering choice, put to the owner in docs/owner-review.md]: the player
 lies down first [owner request 2026-10-10], and the Sleep menu opens by itself once
 they lie. Cancel leaves them lying; the Wait control opens the menu again; a movement
 control or Activate gets them up, as before. Because seconds of play pass between the
@@ -343,7 +382,7 @@ More from the sources, read 2026-10-11:
   attack each other" [documented: GECK wiki GetFactionCombatReaction].
 - Not found in any source read: the two distances' values; what "hostile" means to
   that check (in combat with the player, or would attack); the rule for an owned bed
-  (whose owner, whether the cell's owner counts); what "under water" is; what an alarm
+  (whether the cell's owner counts; the bed's own owner does, #9607); what "under water" is; what an alarm
   sounding is; whether each refusal applies to waiting, to sleeping or to both where the
   setting's name names only one.
 
@@ -368,9 +407,14 @@ screen instead of the menu, in this order [engineering choice: the order]:
    Aggressive and the player is an enemy of its factions; Very Aggressive and the
    player is not an ally or a friend of its factions [documented rule of who attacks
    whom, applied to the player as the one seen]; Frenzied [hypothesis: attacks
-   anyone]. Near is within 2048 units outdoors and 1024 indoors [engineering choice:
-   the two settings have no record and no source gives their values]; a plugin that
-   sets `fHostileActorExteriorDistance` or `fHostileActorInteriorDistance` is followed.
+   anyone]. Near is within `fHostileActorExteriorDistance` outdoors and
+   `fHostileActorInteriorDistance` indoors [documented: GECK wiki IsHostilesNearby]:
+   neither has a record in the masters, so their defaults hold, 3000 and 2000
+   [documented: GECK wiki "Complete List of GameSettings"; observed: probe w6d10_45,
+   builtin-gmst-defaults.md, Wave 6D-10] (#8957; NVForever used 2048 and 1024 before).
+   A plugin's record or a script's `SetNumericGameSetting` is followed
+   (`fnv_game::rest::hostile_distance`, also for fast travel, `GetPCCanFastTravel` and
+   `IsHostilesNearby`).
    NVForever's actors do not fight on their own yet, so this is "would attack", not "is
    attacking".
 6. **Trespassing** [owner request 2026-10-17]: the player is in an owned cell, not
@@ -398,12 +442,16 @@ tested (FiendVioletRef) came out neutral to the player by its factions. Such act
 refuse a wait only when Very Aggressive or Frenzied: two coyotes 300 units away
 (Aggressive) did not, the Fiend (Very Aggressive) did.
 
-Not built: `sNoWaitWhileAlarmSounding` (nothing says what the alarm is), the cells' own
-flag.
+Not built: `sNoWaitWhileAlarmSounding` (nothing says what the alarm is). The cells' own
+flag is built: a cell whose record header has the "Can't wait" flag (bit 19,
+[cells-refs](cells-refs.md) §1) refuses after rule 5, with the line a script's ban gives
+[hypothesis: that line] (`fnv_game::crime::CellDef::cant_wait`, `Game::cant_wait_here`;
+`nvf_play::wait::refusal`, `Refusal::Forbidden`).
 
 ## 10. Not built
 
-- Of the refusals (§9): in combat, an alarm sounding, the cells' own flag.
+- Of the refusals (§9): an alarm sounding. (In combat was removed on purpose, §9's
+  "Removed rule"; the cells' own flag is built, §9.)
 - (Built 2026-11-01, #1177.) **Healing by plain sleep.** No source read says that a bed
   without the Well Rested script heals: no game setting of FalloutNV.esm names sleep or
   rest healing [observed: its GMST records], and the wiki export has no page on it.
@@ -422,7 +470,8 @@ flag.
   the effects' timers and the needs, a slept hour takes 100 off sleep deprivation; the
   captures of the actor values over waited and slept hours (aid-items.md §9 item 7)
   would settle them.
-- The "Times Slept" statistic: the catalogue of statistic codes has no code for it.
+- (Built since.) The "Times Slept" statistic: code 23, counted as a sleep starts
+  (`fnv_game::misc_stats::TIMES_SLEPT`, `Game::begin_rest`; [misc-stats](misc-stats.md) §3).
 - Being woken (by an attack, by a script other than through `WakeUpPC`).
 - `GetPCSleepHours` as a script function (no opcode known, §5).
 - The perk's 10% more experience (§8).
@@ -495,7 +544,7 @@ Unattended runs (`NVF_PLAY_TEST_WAIT`, wait.rs), each expecting exit 0:
   …".
 - Enemies near: `NVF_PLAY_TEST_WAIT=20:open,22:open,24:open,26:open` with `--cell
   Goodsprings --play --pos -46700,64897,4600 --hour 12 --run-seconds 29` (beside the
-  Fiend Violet): "wait menu: refused (wait): FiendVioletRef is hostile and within 2048
+  Fiend Violet): "wait menu: refused (wait): FiendVioletRef is hostile and within 3000
   units (outdoors); on screen: …" with the text of FalloutNV.esm, and "refused (… enemies
   near)" in the wait summary.
 - The people through a wait: `NVF_PLAY_TEST_WAIT=30:open,31:hours=4,32:accept` with

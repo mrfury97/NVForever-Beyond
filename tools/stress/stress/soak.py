@@ -35,6 +35,8 @@ NEAR = 3 * tour.CELL
 # A hitch this soon after an event (seconds) is put down to it.
 WINDOW = 8.0
 CLOCK = re.compile(r"test aids: clock starts when the scripts first run")
+# The engine's --run-seconds summary: the seconds of the game clock the run lasted.
+RAN_FOR = re.compile(r"run finished after ([\d.]+)s")
 OUTCOMES = {
     "containers opened": re.compile(r"menu: open Container\("),
     "loads (doors, steps beyond the loaded ground)": re.compile(r"loading screen down after"),
@@ -146,7 +148,8 @@ def outcomes(lines: list[str]) -> dict[str, int]:
 
 
 def run(ctx: lib.Ctx, route: str, points: list[tuple[float, float]], world: str, laps: int, every: float, hang: float,
-        start_args: list[str], est_seconds: float, tour_seconds: float, event_every: float, aids: dict[str, str] | None = None) -> dict:
+        start_args: list[str], est_seconds: float, tour_seconds: float, event_every: float, aids: dict[str, str] | None = None,
+        duration: float | None = None) -> dict:
     refs = fnvtool_json(ctx, ["world", "refs", "--schema", "schemas/fnv", "--world", world])["refs"]
     doors = teleport_bases(fnvtool_json(ctx, ["sim", "door-models", "--schema", "schemas/fnv"]))
     cands = candidates(refs, doors, points)
@@ -163,12 +166,22 @@ def run(ctx: lib.Ctx, route: str, points: list[tuple[float, float]], world: str,
     res = tour.run(ctx, route, laps, every, hang, start_args, est_seconds, {**soak_aids, **(aids or {})})
     lines = Path(res["log"]).read_text(encoding="utf-8", errors="replace").splitlines()
     res.update({"test": "soak", "events": events, "outcomes": outcomes(lines), "by_cause": attribute(lines, events)})
+    if duration is not None:
+        # A fixed-duration soak: the engine's own --run-seconds ends the run; the
+        # game clock's seconds are the ones it reports as finished.
+        ran = next((float(m.group(1)) for ln in lines if (m := RAN_FOR.search(ln))), None)
+        res.update({"duration_asked": duration, "duration_seconds": ran})
     return res
 
 
 def report(res: dict) -> list[str]:
     out = tour.report(res)
     out[0] = "# Stress test: soak"
+    if res.get("duration_asked") is not None:
+        ran = res.get("duration_seconds")
+        out[2] = (f"Status {res['status']}: " + (f"{ran:g} of {res['duration_asked']:g} s asked" if ran is not None
+                   else f"asked for {res['duration_asked']:g} s") +
+                   f", {res['laps_done']} laps, {res['samples']} samples (samples.csv).")
     extra = ["", "## Events", "", f"{len(res['events'])} scheduled: "
              + ", ".join(f"{k} {sum(1 for e in res['events'] if e['kind'] == k)}" for k in KINDS) + "."]
     extra += [f"- {k}: {v}" for k, v in res["outcomes"].items()]

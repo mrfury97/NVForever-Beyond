@@ -521,12 +521,14 @@ fn save_and_load(g: &mut Game) -> Result<usize, String> {
     let body = serde_json::to_vec(&snap).map_err(|e| e.to_string())?;
     let bytes = fnv_save::encode(&fnv_save::SaveHeader::new(fnv_save::SaveKind::Quick), &[], &body);
     let file = fnv_save::decode(std::path::Path::new("runner save"), &bytes, true).map_err(|e| e.to_string())?;
-    let back: crate::game::GameSnapshot = serde_json::from_slice(&file.body).map_err(|e| e.to_string())?;
+    let mut back: crate::game::GameSnapshot = serde_json::from_slice(&file.body).map_err(|e| e.to_string())?;
+    back.drop_explosions(g.world.forms);
     let world = World::restore(g.world.forms, g.world.placed, &back.sim)?;
     let mut n = Game::restore(g.data, world, g.cfg, &back)?;
     n.world.put_session(g.world.take_session());
     n.put_session(g.take_session());
     n.set_code_mod_runtime(g.code_mod_runtime.take());
+    n.code_mods_may_attach = g.code_mods_may_attach;
     n.voice = g.voice.take();
     n.coverage = g.coverage.take();
     n.events = std::mem::take(&mut g.events);
@@ -641,7 +643,7 @@ fn quest(g: &Game, s: &str) -> Result<FormId, String> {
 /// A quest variable by name: (instance, index).
 fn quest_var(g: &Game, q: FormId, var: &str) -> Result<(InstKey, u16), String> {
     let def = &g.data.quests[&q];
-    let script = def.script.and_then(|s| g.data.script(s)).ok_or_else(|| format!("{} has no script", g.data.name(q)))?;
+    let script = def.script.and_then(|s| g.data.enabled_script(s)).ok_or_else(|| format!("{} has no script", g.data.name(q)))?;
     let i = script.var_index(var).ok_or_else(|| format!("{} declares no variable {var:?}", g.data.name(q)))?;
     Ok((InstKey::Quest { quest: q }, i))
 }
@@ -893,7 +895,8 @@ pub fn apply_given_entries(g: &mut Game, given: &[Json]) -> Vec<Json> {
 const GIVEN_WORLD_CALLS: [&str; 5] = ["Enable", "Disable", "Lock", "Unlock", "SetOpenState"];
 
 /// A given that marks stages done leaves the world as those stages left it: each stage's
-/// result script's top-level calls of [`GIVEN_WORLD_CALLS`] on a reference are run, in
+/// result script's top-level calls of [`GIVEN_WORLD_CALLS`] on a reference (and
+/// `EnablePlayerControls` against holds owned by `q`) are run, in
 /// stage order, where the entry's conditions pass. Nothing else of the script runs (no
 /// MoveTo, items, messages or stages), and nothing inside an `if` [design]. Tale of Two
 /// Wastelands' chains start after earlier quests: the Pitt's Hole and Downtown gates
@@ -903,6 +906,7 @@ fn given_stage_world(g: &mut Game, q: FormId, done: &[i32]) {
     let data = g.data;
     let Some(def) = data.quests.get(&q) else { return };
     let ops: Vec<u16> = GIVEN_WORLD_CALLS.iter().filter_map(|n| data.table.by_name(n)).collect();
+    let enable_controls_op = data.table.by_name("EnablePlayerControls");
     let mut stages: Vec<i32> = done.to_vec();
     stages.sort_unstable();
     stages.dedup();
@@ -916,12 +920,65 @@ fn given_stage_world(g: &mut Game, q: FormId, done: &[i32]) {
             }
             let top = &data.unit(u).program.top;
             for i in 0..top.len() {
-                if matches!(&top[i], Stmt::Call { call } if call.on.is_some() && ops.contains(&call.opcode)) {
-                    g.run_stmts(u, &top[i..=i], crate::game::RunCtx { quest: Some(q), ..Default::default() });
+                match &top[i] {
+                    Stmt::Call { call } if call.on.is_some() && ops.contains(&call.opcode) => {
+                        g.run_stmts(u, &top[i..=i], crate::game::RunCtx { quest: Some(q), ..Default::default() });
+                    }
+                    Stmt::Call { call } if call.on.is_none() && enable_controls_op == Some(call.opcode) => {
+                        replay_stage_enable_controls(g, q, u, &top[i]);
+                    }
+                    _ => {}
                 }
             }
         }
     }
+}
+
+/// Replay a done stage's `EnablePlayerControls` statement strictly against locks owned by `q`
+/// (or unowned locks when `controls_disabled_by` is `None`), leaving locks owned by other
+/// quests or object scripts (`quest: None`) and their `story_locked` / `controls_disabled_by`
+/// attribution intact [design].
+fn replay_stage_enable_controls<'a>(g: &mut Game<'a>, q: FormId, unit: crate::data::UnitId, stmt: &'a Stmt) {
+    if g.player.controls_holds.is_empty() {
+        match &g.player.controls_disabled_by {
+            None => {
+                g.run_stmts(unit, std::slice::from_ref(stmt), crate::game::RunCtx { quest: Some(q), ..Default::default() });
+                return;
+            }
+            Some(c) if c.quest != Some(q) => return,
+            Some(_) => {}
+        }
+    }
+
+    g.player.migrate_legacy_controls(&g.story_locked);
+    let before_holds = g.player.controls_holds.clone();
+    if before_holds.iter().all(|h| h.caller.as_ref().and_then(|c| c.quest) != Some(q)) {
+        return;
+    }
+
+    g.run_stmts(unit, std::slice::from_ref(stmt), crate::game::RunCtx { quest: Some(q), ..Default::default() });
+
+    let q_after: Vec<_> = g.player.controls_holds.iter().filter(|h| h.caller.as_ref().and_then(|c| c.quest) == Some(q)).cloned().collect();
+    let mut rebuilt = Vec::with_capacity(before_holds.len());
+    for h in before_holds {
+        if h.caller.as_ref().and_then(|c| c.quest) != Some(q) {
+            rebuilt.push(h);
+        } else if let Some(updated) = q_after.iter().find(|u| u.story == h.story && crate::game::PlayerState::same_hold_caller(&u.caller, &h.caller)) {
+            rebuilt.push(updated.clone());
+        }
+    }
+    g.player.controls_holds = rebuilt;
+    g.player.sync_controls_from_holds(&mut g.story_locked);
+}
+
+/// Release player control locks held by `q` when a `given` entry stops or completes it.
+///
+/// Stopping or completing an already-started quest (such as `sCharGenQuest` started on frame 0
+/// before `given` applies on frame 1) skips later stages or partial-flag unlocks (`EnablePlayerControls`
+/// leaving a subset of groups locked until a follow-up stage). Only clears groups and `story_locked`
+/// flags owned by `q`, leaving holds owned by other quests or object scripts intact [design].
+fn release_quest_controls(g: &mut Game, q: FormId) {
+    g.player.release_quest_holds(&mut g.story_locked, q);
 }
 
 fn apply_given(g: &mut Game, gv: &Given) -> Result<(), String> {
@@ -967,6 +1024,9 @@ fn apply_given(g: &mut Game, gv: &Given) -> Result<(), String> {
                 }
             }
             given_stage_world(g, q, done);
+            if *running == Some(false) || *completed == Some(true) {
+                release_quest_controls(g, q);
+            }
         }
         Given::Global { name, value } => {
             let id = resolve(g, name)?;
@@ -1415,8 +1475,8 @@ fn step(g: &mut Game, st: &mut RunState, a: &Action) -> Result<Observed, String>
             lab = l.clone();
         }
         Action::Query { script, label: l, text } => {
-            let step = crate::ext_probes::QueryStep { script: script.clone(), label: l.clone(), text: *text };
-            obs.extend(crate::ext_probes::run_step(g, &step));
+            let step = crate::ext_state::ext_probes::QueryStep { script: script.clone(), label: l.clone(), text: *text };
+            obs.extend((crate::ext_calls::EXTENDER.run_query_step)(g, &step));
             lab = Some(l.clone());
         }
         Action::CallUntil { line, max_frames, label: l } => {
@@ -1666,13 +1726,14 @@ fn step(g: &mut Game, st: &mut RunState, a: &Action) -> Result<Observed, String>
                 let dv = g.dialogue_view();
                 let def = dv.info(&i).ok_or_else(|| format!("{name} is not a dialogue line"))?;
                 let sp = s.or(def.speaker);
-                let pass = g.conditions_pass(&def.conditions, sp, Some(FormId::PLAYER_REF), &format!("INFO {i}"));
+                let conds = g.condition_list(crate::ext_state::nvse_one111::ListKey::One(i), &def.conditions);
+                let pass = g.conditions_pass(&conds, sp, Some(FormId::PLAYER_REF), &format!("INFO {i}"));
                 if pass {
                     g.run_info(i, s, true)?;
                     said = json!(i.to_string());
                     break;
                 }
-                why.push(format!("{i}: {}", g.explain_conditions(&def.conditions, sp, Some(FormId::PLAYER_REF)).join("; ")));
+                why.push(format!("{i}: {}", g.explain_conditions(&conds, sp, Some(FormId::PLAYER_REF)).join("; ")));
             }
             if said.is_null() {
                 return Err(format!("no line's conditions pass ({})", why.join(" | ")));
@@ -2740,3 +2801,460 @@ mod combat_style_save_tests {
     }
 }
 
+#[cfg(test)]
+mod given_control_lock_tests {
+    use super::apply_given_entries;
+    use crate::common::*;
+    use crate::game::{event, ControlsCaller, Game, GameConfig, RunCtx};
+    use crate::GameData;
+    use fnv_esm::{LoadOrder, Plugin, Schema};
+    use fnv_script::FunctionTable;
+    use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
+    use serde_json::{json, Value as Json};
+
+    const Q_A: u32 = 0x901;
+    const Q_B: u32 = 0x902;
+    const Q_A_SCRIPT: u32 = 0x910;
+    const OBJ_REF: u32 = 0x920;
+    const OBJ_REF_2: u32 = 0x921;
+
+    const SET_STAGE: u16 = 0x1039;
+    const ENABLE_PLAYER_CONTROLS: u16 = 0x1060;
+    const DISABLE_PLAYER_CONTROLS: u16 = 0x1061;
+
+    fn n(v: i32) -> Vec<u8> {
+        [vec![b'n'], v.to_le_bytes().to_vec()].concat()
+    }
+
+    fn call_op(op: u16, params: &[Vec<u8>]) -> Vec<u8> {
+        st(op, &[le16(params.len() as u16), params.concat()].concat())
+    }
+
+    struct Fixture {
+        data: GameData,
+        forms: FormStore,
+        refs: RefTable,
+    }
+
+    fn fixture() -> Fixture {
+        // QuestA MenuMode block: SetStage QuestA 0
+        let qa_script_bytes = script(&[(event::MENU_MODE, None, call_op(SET_STAGE, &[[vec![b'r'], le16(1)].concat(), n(0)]))]);
+        let qa_scpt = record(
+            b"SCPT",
+            0,
+            Q_A_SCRIPT,
+            &[vec![sub(b"EDID", z("QuestAScript"))], unit(0, &qa_script_bytes, &[], &[Q_A])].concat(),
+        );
+
+        // QuestA stage 0: DisablePlayerControls 1 1 ; DisablePlayerControls 0 0 0 0 1 0 0
+        let qa_s0 = [
+            call_op(DISABLE_PLAYER_CONTROLS, &[n(1), n(1)]),
+            call_op(DISABLE_PLAYER_CONTROLS, &[n(0), n(0), n(0), n(0), n(1), n(0), n(0)]),
+        ]
+        .concat();
+        // QuestA stage 100: EnablePlayerControls 1 1 1 1 0 1 1 (intentionally omits looking)
+        let qa_s100 = call_op(ENABLE_PLAYER_CONTROLS, &[n(1), n(1), n(1), n(1), n(0), n(1), n(1)]);
+        // QuestA stage 110: EnablePlayerControls (0 args -> all 7 groups)
+        let qa_s110 = call_op(ENABLE_PLAYER_CONTROLS, &[]);
+        // QuestA stage 120: DisablePlayerControls 0 0 0 0 1 0 0 (looking only)
+        let qa_s120 = call_op(DISABLE_PLAYER_CONTROLS, &[n(0), n(0), n(0), n(0), n(1), n(0), n(0)]);
+        // QuestA stage 130: DisablePlayerControls 1 0 0 0 1 0 0 (movement + looking)
+        let qa_s130 = call_op(DISABLE_PLAYER_CONTROLS, &[n(1), n(0), n(0), n(0), n(1), n(0), n(0)]);
+
+        let mut qa_subs = vec![
+            sub(b"EDID", z("QuestA")),
+            sub(b"SCRI", Q_A_SCRIPT.to_le_bytes().to_vec()),
+            sub(b"DATA", [vec![0u8, 0, 0, 0], 5.0f32.to_le_bytes().to_vec()].concat()),
+            sub(b"INDX", 0i16.to_le_bytes().to_vec()),
+            sub(b"QSDT", vec![0]),
+        ];
+        qa_subs.extend(unit(0, &qa_s0, &[], &[]));
+        qa_subs.extend([sub(b"INDX", 100i16.to_le_bytes().to_vec()), sub(b"QSDT", vec![1])]);
+        qa_subs.extend(unit(0, &qa_s100, &[], &[]));
+        qa_subs.extend([sub(b"INDX", 110i16.to_le_bytes().to_vec()), sub(b"QSDT", vec![0])]);
+        qa_subs.extend(unit(0, &qa_s110, &[], &[]));
+        qa_subs.extend([sub(b"INDX", 120i16.to_le_bytes().to_vec()), sub(b"QSDT", vec![0])]);
+        qa_subs.extend(unit(0, &qa_s120, &[], &[]));
+        qa_subs.extend([sub(b"INDX", 130i16.to_le_bytes().to_vec()), sub(b"QSDT", vec![0])]);
+        qa_subs.extend(unit(0, &qa_s130, &[], &[]));
+
+        // QuestB stage 0: DisablePlayerControls 1 0 0 0 0 0 0 (movement only)
+        let qb_s0 = call_op(DISABLE_PLAYER_CONTROLS, &[n(1), n(0), n(0), n(0), n(0), n(0), n(0)]);
+        // QuestB stage 100: EnablePlayerControls (all 7 groups)
+        let qb_s100 = call_op(ENABLE_PLAYER_CONTROLS, &[]);
+        let mut qb_subs = vec![
+            sub(b"EDID", z("QuestB")),
+            sub(b"DATA", [vec![0u8, 0, 0, 0], 5.0f32.to_le_bytes().to_vec()].concat()),
+            sub(b"INDX", 0i16.to_le_bytes().to_vec()),
+            sub(b"QSDT", vec![0]),
+        ];
+        qb_subs.extend(unit(0, &qb_s0, &[], &[]));
+        qb_subs.extend([sub(b"INDX", 100i16.to_le_bytes().to_vec()), sub(b"QSDT", vec![1])]);
+        qb_subs.extend(unit(0, &qb_s100, &[], &[]));
+
+        let qusts = [record(b"QUST", 0, Q_A, &qa_subs), record(b"QUST", 0, Q_B, &qb_subs)].concat();
+        let bytes = [tes4(), top(b"SCPT", &qa_scpt), top(b"QUST", &qusts)].concat();
+        let plugins = [Plugin::parse(&bytes, "GivenControls.esm".into()).unwrap()];
+        let lo = LoadOrder::new(&plugins).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+        let schema = Schema::load_dir(root.join("fnv")).unwrap();
+        let path = root.join("script/functions.json");
+        let catalogue: Json = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let forms = FormStore::build(&lo, &schema);
+        let refs = RefTable::build(&lo, &schema);
+        let data = GameData::build(&lo, &schema, FunctionTable::load(&path).unwrap(), &catalogue, &refs);
+        Fixture { data, forms, refs }
+    }
+
+    fn game(f: &Fixture) -> Game<'_> {
+        let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        assert!(g.start_chargen_quest(FormId(Q_A)));
+        assert_eq!(g.player.controls_disabled, [true, true, true, false, true, false, false]);
+        assert_eq!(g.story_locked, [true, true, true, false, true, false, false]);
+        assert_eq!(g.player.controls_disabled_by.as_ref().and_then(|c| c.quest), Some(FormId(Q_A)));
+        assert_eq!(g.controls_locked(), [true, true, true, false, true, false, false]);
+        g
+    }
+
+    #[test]
+    fn completing_and_stopping_holding_quest_with_partial_stage_unlock_clears_control_lock() {
+        let f = fixture();
+        let mut g = game(&f);
+
+        let errors = apply_given_entries(
+            &mut g,
+            &[json!({"kind": "quest", "quest": "QuestA", "running": false, "completed": true, "stage": 100, "done": [100]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g.player.controls_disabled, [false; 7]);
+        assert_eq!(g.story_locked, [false; 7]);
+        assert!(g.player.controls_disabled_by.is_none());
+        assert_eq!(g.controls_locked(), [false; 7]);
+    }
+
+    #[test]
+    fn stopping_or_completing_holding_quest_without_done_stages_clears_control_lock() {
+        let f = fixture();
+
+        let mut g_stopped = game(&f);
+        let errors = apply_given_entries(&mut g_stopped, &[json!({"kind": "quest", "quest": "QuestA", "running": false})]);
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g_stopped.player.controls_disabled, [false; 7]);
+        assert_eq!(g_stopped.story_locked, [false; 7]);
+        assert!(g_stopped.player.controls_disabled_by.is_none());
+
+        let mut g_completed = game(&f);
+        let errors = apply_given_entries(&mut g_completed, &[json!({"kind": "quest", "quest": "QuestA", "completed": true})]);
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g_completed.player.controls_disabled, [false; 7]);
+        assert_eq!(g_completed.story_locked, [false; 7]);
+        assert!(g_completed.player.controls_disabled_by.is_none());
+    }
+
+    #[test]
+    fn done_stage_replays_enable_player_controls_when_holding_quest_keeps_running() {
+        let f = fixture();
+        let mut g = game(&f);
+
+        // Stage 100 only enables [1, 1, 1, 1, 0, 1, 1]; QuestA remains running, so looking stays held.
+        let errors = apply_given_entries(&mut g, &[json!({"kind": "quest", "quest": "QuestA", "running": true, "stage": 100, "done": [100]})]);
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g.player.controls_disabled, [false, false, false, false, true, false, false]);
+        assert_eq!(g.story_locked, [false, false, false, false, true, false, false]);
+        assert_eq!(g.player.controls_disabled_by.as_ref().and_then(|c| c.quest), Some(FormId(Q_A)));
+
+        // Stage 110 enables all 7 groups, releasing the remaining looking lock and caller attribution.
+        let errors = apply_given_entries(&mut g, &[json!({"kind": "quest", "quest": "QuestA", "running": true, "stage": 110, "done": [110]})]);
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g.player.controls_disabled, [false; 7]);
+        assert_eq!(g.story_locked, [false; 7]);
+        assert!(g.player.controls_disabled_by.is_none());
+    }
+
+    #[test]
+    fn completing_unrelated_quest_preserves_other_quests_control_lock() {
+        let f = fixture();
+        let mut g = game(&f);
+
+        let errors = apply_given_entries(
+            &mut g,
+            &[json!({"kind": "quest", "quest": "QuestB", "running": false, "completed": true, "stage": 100, "done": [100]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g.player.controls_disabled, [true, true, true, false, true, false, false]);
+        assert_eq!(g.story_locked, [true, true, true, false, true, false, false]);
+        assert_eq!(g.player.controls_disabled_by.as_ref().and_then(|c| c.quest), Some(FormId(Q_A)));
+        assert_eq!(g.controls_locked(), [true, true, true, false, true, false, false]);
+    }
+
+    #[test]
+    fn completing_one_quest_preserves_different_groups_and_overlapping_locks_held_by_another_quest() {
+        let f = fixture();
+
+        // Disjoint groups: QuestB locks movement, then QuestA locks looking (overwriting controls_disabled_by).
+        let mut g_disjoint = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        assert!(g_disjoint.set_stage(FormId(Q_B), 0));
+        assert!(g_disjoint.set_stage(FormId(Q_A), 120));
+        assert_eq!(g_disjoint.player.controls_disabled, [true, false, false, false, true, false, false]);
+        assert_eq!(g_disjoint.story_locked, [true, false, false, false, true, false, false]);
+        assert_eq!(g_disjoint.player.controls_disabled_by.as_ref().and_then(|c| c.quest), Some(FormId(Q_A)));
+
+        let errors = apply_given_entries(
+            &mut g_disjoint,
+            &[json!({"kind": "quest", "quest": "QuestA", "running": false, "completed": true, "stage": 110, "done": [110]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g_disjoint.player.controls_disabled, [true, false, false, false, false, false, false]);
+        assert_eq!(g_disjoint.story_locked, [true, false, false, false, false, false, false]);
+        assert_eq!(g_disjoint.player.controls_disabled_by.as_ref().and_then(|c| c.quest), Some(FormId(Q_B)));
+        assert_eq!(g_disjoint.controls_locked(), [true, false, false, false, false, false, false]);
+
+        // Overlapping groups: QuestB locks movement, then QuestA locks movement + looking.
+        let mut g_overlap = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        assert!(g_overlap.set_stage(FormId(Q_B), 0));
+        assert!(g_overlap.set_stage(FormId(Q_A), 130));
+        assert_eq!(g_overlap.player.controls_disabled, [true, false, false, false, true, false, false]);
+        assert_eq!(g_overlap.player.controls_disabled_by.as_ref().and_then(|c| c.quest), Some(FormId(Q_A)));
+
+        let errors = apply_given_entries(
+            &mut g_overlap,
+            &[json!({"kind": "quest", "quest": "QuestA", "running": false, "completed": true})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g_overlap.player.controls_disabled, [true, false, false, false, false, false, false]);
+        assert_eq!(g_overlap.story_locked, [true, false, false, false, false, false, false]);
+        assert_eq!(g_overlap.player.controls_disabled_by.as_ref().and_then(|c| c.quest), Some(FormId(Q_B)));
+    }
+
+    #[test]
+    fn completing_quest_with_enable_controls_stage_preserves_object_owned_locks() {
+        let f = fixture();
+        let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+
+        // An object script (quest: None, reference: Some(OBJ_REF)) disables controls.
+        g.run_source("DisablePlayerControls", RunCtx { self_ref: Some(FormId(OBJ_REF)), ..Default::default() }).unwrap();
+        assert_eq!(g.player.controls_disabled, [true, true, true, false, false, false, false]);
+        assert_eq!(g.story_locked, [false; 7]);
+        let obj_caller = g.player.controls_disabled_by.clone().expect("object caller recorded");
+        assert_eq!(obj_caller.quest, None);
+        assert_eq!(obj_caller.reference, Some(FormId(OBJ_REF)));
+
+        let errors = apply_given_entries(
+            &mut g,
+            &[json!({"kind": "quest", "quest": "QuestB", "running": false, "completed": true, "stage": 100, "done": [100]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g.player.controls_disabled, [true, true, true, false, false, false, false]);
+        assert_eq!(g.story_locked, [false; 7]);
+        assert_eq!(g.player.controls_disabled_by.as_ref(), Some(&obj_caller));
+
+        // Legacy/snapshot path without controls_holds must also distinguish quest: None from None.
+        let mut g_legacy = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        g_legacy.player.controls_disabled = [true, true, true, false, false, false, false];
+        g_legacy.player.controls_disabled_by = Some(ControlsCaller { unit: "obj".into(), quest: None, reference: Some(FormId(OBJ_REF)) });
+        let errors = apply_given_entries(
+            &mut g_legacy,
+            &[json!({"kind": "quest", "quest": "QuestB", "running": false, "completed": true, "stage": 100, "done": [100]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g_legacy.player.controls_disabled, [true, true, true, false, false, false, false]);
+        assert_eq!(g_legacy.player.controls_disabled_by.as_ref().and_then(|c| c.reference), Some(FormId(OBJ_REF)));
+    }
+
+    #[test]
+    fn legacy_locks_survive_new_tracked_quest_hold_and_completion() {
+        let f = fixture();
+        let legacy_obj = ControlsCaller { unit: "obj".into(), quest: None, reference: Some(FormId(OBJ_REF)) };
+
+        // Overlapping: legacy object movement lock -> QuestA locks movement + looking -> QuestA completes.
+        let mut g_overlap = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        g_overlap.player.controls_disabled = [true, false, false, false, false, false, false];
+        g_overlap.player.controls_disabled_by = Some(legacy_obj.clone());
+        assert!(g_overlap.set_stage(FormId(Q_A), 130));
+        assert_eq!(g_overlap.player.controls_disabled, [true, false, false, false, true, false, false]);
+        assert_eq!(g_overlap.story_locked, [true, false, false, false, true, false, false]);
+
+        let errors = apply_given_entries(
+            &mut g_overlap,
+            &[json!({"kind": "quest", "quest": "QuestA", "running": false, "completed": true, "stage": 110, "done": [110]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g_overlap.player.controls_disabled, [true, false, false, false, false, false, false]);
+        assert_eq!(g_overlap.story_locked, [false; 7]);
+        assert_eq!(g_overlap.player.controls_disabled_by.as_ref(), Some(&legacy_obj));
+        assert_eq!(g_overlap.player.controls_holds.len(), 1);
+
+        // Disjoint: legacy object movement lock -> QuestA locks looking -> QuestA completes.
+        let mut g_disjoint = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        g_disjoint.player.controls_disabled = [true, false, false, false, false, false, false];
+        g_disjoint.player.controls_disabled_by = Some(legacy_obj.clone());
+        assert!(g_disjoint.set_stage(FormId(Q_A), 120));
+        assert_eq!(g_disjoint.player.controls_disabled, [true, false, false, false, true, false, false]);
+        assert_eq!(g_disjoint.story_locked, [false, false, false, false, true, false, false]);
+
+        let errors = apply_given_entries(
+            &mut g_disjoint,
+            &[json!({"kind": "quest", "quest": "QuestA", "running": false, "completed": true, "stage": 110, "done": [110]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g_disjoint.player.controls_disabled, [true, false, false, false, false, false, false]);
+        assert_eq!(g_disjoint.story_locked, [false; 7]);
+        assert_eq!(g_disjoint.player.controls_disabled_by.as_ref(), Some(&legacy_obj));
+        assert_eq!(g_disjoint.player.controls_holds.len(), 1);
+
+        // Unattributed legacy lock (controls_disabled_by == None) must survive and stay unattributed.
+        let mut g_unowned = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        g_unowned.player.controls_disabled = [true, false, false, false, false, false, false];
+        g_unowned.player.controls_disabled_by = None;
+        assert!(g_unowned.set_stage(FormId(Q_A), 130));
+        assert_eq!(g_unowned.player.controls_disabled_by.as_ref().and_then(|c| c.quest), Some(FormId(Q_A)));
+
+        let errors = apply_given_entries(
+            &mut g_unowned,
+            &[json!({"kind": "quest", "quest": "QuestA", "running": false, "completed": true, "stage": 110, "done": [110]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g_unowned.player.controls_disabled, [true, false, false, false, false, false, false]);
+        assert_eq!(g_unowned.story_locked, [false; 7]);
+        assert!(g_unowned.player.controls_disabled_by.is_none());
+        assert_eq!(g_unowned.player.controls_holds.len(), 1);
+        assert!(g_unowned.player.controls_holds[0].caller.is_none());
+    }
+
+    #[test]
+    fn release_controls_of_keeps_holds_synced_across_subsequent_quest_replay() {
+        let f = fixture();
+
+        // Two non-story object callers: releasing the latest must keep holds and aggregate flags
+        // synced so a subsequent quest replay never resurrects cleared controls.
+        let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        g.run_source("DisablePlayerControls 1 0 0 0 0 0 0", RunCtx { self_ref: Some(FormId(OBJ_REF)), ..Default::default() }).unwrap();
+        g.run_source("DisablePlayerControls 0 1 1 0 0 0 0", RunCtx { self_ref: Some(FormId(OBJ_REF_2)), ..Default::default() }).unwrap();
+        assert_eq!(g.player.controls_disabled, [true, true, true, false, false, false, false]);
+
+        let story = g.story_locked;
+        assert!(g.player.release_controls_of(FormId(OBJ_REF_2), &story));
+        assert_eq!(g.player.controls_disabled, [true, false, false, false, false, false, false]);
+        assert_eq!(g.player.controls_disabled_by.as_ref().and_then(|c| c.reference), Some(FormId(OBJ_REF)));
+
+        assert!(g.set_stage(FormId(Q_A), 120));
+        let errors = apply_given_entries(
+            &mut g,
+            &[json!({"kind": "quest", "quest": "QuestA", "running": false, "completed": true, "stage": 110, "done": [110]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g.player.controls_disabled, [true, false, false, false, false, false, false]);
+        assert_eq!(g.story_locked, [false; 7]);
+        assert_eq!(g.player.controls_disabled_by.as_ref().and_then(|c| c.reference), Some(FormId(OBJ_REF)));
+        assert_eq!(g.player.controls_holds.len(), 1);
+
+        // Overlapping story hold + two non-story object callers + quest replay and completion.
+        let mut g_story = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        assert!(g_story.set_stage(FormId(Q_B), 0));
+        g_story.run_source("DisablePlayerControls 0 1 0 0 0 0 0", RunCtx { self_ref: Some(FormId(OBJ_REF)), ..Default::default() }).unwrap();
+        g_story.run_source("DisablePlayerControls 1 0 1 0 0 0 0", RunCtx { self_ref: Some(FormId(OBJ_REF_2)), ..Default::default() }).unwrap();
+        let story = g_story.story_locked;
+        assert!(g_story.player.release_controls_of(FormId(OBJ_REF_2), &story));
+        assert_eq!(g_story.player.controls_disabled, [true, true, false, false, false, false, false]);
+        assert_eq!(g_story.story_locked, [true, false, false, false, false, false, false]);
+        assert_eq!(g_story.player.controls_disabled_by.as_ref().and_then(|c| c.reference), Some(FormId(OBJ_REF)));
+
+        assert!(g_story.set_stage(FormId(Q_A), 120));
+        let errors = apply_given_entries(
+            &mut g_story,
+            &[json!({"kind": "quest", "quest": "QuestA", "running": false, "completed": true, "stage": 110, "done": [110]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g_story.player.controls_disabled, [true, true, false, false, false, false, false]);
+        assert_eq!(g_story.story_locked, [true, false, false, false, false, false, false]);
+
+        let errors = apply_given_entries(
+            &mut g_story,
+            &[json!({"kind": "quest", "quest": "QuestB", "running": false, "completed": true, "stage": 100, "done": [100]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(g_story.player.controls_disabled, [false, true, false, false, false, false, false]);
+        assert_eq!(g_story.story_locked, [false; 7]);
+        assert_eq!(g_story.player.controls_disabled_by.as_ref().and_then(|c| c.reference), Some(FormId(OBJ_REF)));
+    }
+
+    #[test]
+fn snapshot_restore_reconstructs_story_locked_and_reconciles_control_holds() {
+        use crate::traits::*;
+        let f = fixture();
+        let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        assert!(g.set_stage(FormId(Q_B), 0));
+        g.run_source("DisablePlayerControls 1 1 1 0 0 0 0", RunCtx { self_ref: Some(FormId(OBJ_REF)), ..Default::default() }).unwrap();
+        assert_eq!(g.player.controls_disabled, [true, true, true, false, false, false, false]);
+        assert_eq!(g.story_locked, [true, false, false, false, false, false, false]);
+
+        let raw = serde_json::to_string(&g.snapshot()).unwrap();
+        let snap: crate::game::GameSnapshot = serde_json::from_str(&raw).unwrap();
+        let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
+        let mut restored = Game::restore(&f.data, world, GameConfig::default(), &snap).unwrap();
+
+        assert_eq!(restored.player.controls_disabled, [true, true, true, false, false, false, false]);
+        assert_eq!(restored.story_locked, [true, false, false, false, false, false, false]);
+        assert_eq!(restored.story_locks(), [true, false, false, false, false, false, false]);
+        assert_eq!(restored.player.controls_disabled_by.as_ref().and_then(|c| c.reference), Some(FormId(OBJ_REF)));
+        assert_eq!(restored.player.controls_holds.len(), 2);
+
+        let story = restored.story_locked;
+        assert!(restored.player.release_controls_of(FormId(OBJ_REF), &story));
+        assert_eq!(restored.player.controls_disabled, [true, false, false, false, false, false, false]);
+        assert_eq!(restored.player.controls_disabled_by.as_ref().and_then(|c| c.quest), Some(FormId(Q_B)));
+
+        let errors = apply_given_entries(
+            &mut restored,
+            &[json!({"kind": "quest", "quest": "QuestB", "running": false, "completed": true})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(restored.player.controls_disabled, [false; 7]);
+        assert_eq!(restored.story_locked, [false; 7]);
+        assert!(restored.player.controls_disabled_by.is_none());
+        assert!(restored.player.controls_holds.is_empty());
+
+        // Restoring a snapshot whose controls_disabled was cleared clears stale holds and attribution.
+        let mut cleared_snap = g.snapshot();
+        cleared_snap.player.controls_disabled = [false; 7];
+        let world = World::restore(&f.forms, &f.refs, &cleared_snap.sim).unwrap();
+        let restored_cleared = Game::restore(&f.data, world, GameConfig::default(), &cleared_snap).unwrap();
+        assert_eq!(restored_cleared.player.controls_disabled, [false; 7]);
+        assert_eq!(restored_cleared.story_locked, [false; 7]);
+        assert!(restored_cleared.player.controls_disabled_by.is_none());
+        assert!(restored_cleared.player.controls_holds.is_empty());
+    }
+
+    #[test]
+    fn snapshot_restore_pruning_all_stale_holds_drops_stale_attribution_and_preserves_untracked_group() {
+        let f = fixture();
+        let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        // QuestA holds movement only.
+        g.run_source("DisablePlayerControls 1 0 0 0 0 0 0", RunCtx { quest: Some(FormId(Q_A)), ..Default::default() }).unwrap();
+        assert_eq!(g.player.controls_disabled_by.as_ref().and_then(|c| c.quest), Some(FormId(Q_A)));
+
+        // Disjoint stale tracked hold: aggregate now disables only looking (group 4), while
+        // the saved tracked hold and controls_disabled_by still point to QuestA on movement.
+        let mut snap = g.snapshot();
+        snap.player.controls_disabled = [false, false, false, false, true, false, false];
+        let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
+        let mut restored = Game::restore(&f.data, world, GameConfig::default(), &snap).unwrap();
+
+        assert_eq!(restored.player.controls_disabled, [false, false, false, false, true, false, false]);
+        assert_eq!(restored.story_locked, [false; 7]);
+        assert!(restored.player.controls_disabled_by.is_none());
+        assert_eq!(restored.player.controls_holds.len(), 1);
+        assert!(restored.player.controls_holds[0].caller.is_none());
+        assert_eq!(restored.player.controls_holds[0].groups, [false, false, false, false, true, false, false]);
+
+        // Completing QuestA (with or without a done stage) must leave the unattributed looking lock intact.
+        let errors = apply_given_entries(
+            &mut restored,
+            &[json!({"kind": "quest", "quest": "QuestA", "running": false, "completed": true, "stage": 110, "done": [110]})],
+        );
+        assert!(errors.is_empty(), "unexpected given errors: {errors:?}");
+        assert_eq!(restored.player.controls_disabled, [false, false, false, false, true, false, false]);
+        assert_eq!(restored.story_locked, [false; 7]);
+        assert!(restored.player.controls_disabled_by.is_none());
+    }
+}

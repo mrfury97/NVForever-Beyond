@@ -385,15 +385,25 @@ the speaker is a drawn NPC with head parts:
   sound's start are not shown [hypothesis]; after the last frame the face is at rest;
 - when the response ends or is cut (another line, the speaker gone) the weights fade to
   rest over 0.15 s [engine choice] and the actor gets its ordinary mesh back;
-- normals are not recomputed [engine choice].
+- while a menu holds the line, the mouth, the lids, the eyes' own channels and the head
+  stand still with the sound, at the moment it was held [design]. A line whose begin
+  script opens the menu is held at its sound's very start; the clock's rounding is not
+  allowed to put it before that, where nothing is shown: the face jumped between the
+  first frame and rest while the menu was up (#9143, `voice::sound_position`). What the
+  original does with such a line is not known (observer check
+  9143-line-whose-begin-script-opens-barter);
+- normals are not recomputed [engine choice];
+- the face rig is made when the actor is drawn and follows its outfit (`outfits.rs`,
+  `lips::redressed`): a head that comes out of a closed helmet gets one, and head parts
+  taken off leave it (#9539) [engineering].
 
 One log line per response: `lip: animating <path> (<tracks> tracks, <applied> applied;
 <frames> frames, <seconds> s from <start> s) speaker <who>: <shapes> shapes, <morphs>
 morphs; head turn up to <degrees>° (pitch <p>, roll <r>, yaw <y>); emotion <type>
 <value>` (the emotion part only for a response that has one, `emotion <type> <value>
 (no morph)` when its face has no morph for it), or `lip: skipped <path>: <reason>` (no
-`.lip`, or the speaker has no face rig: a creature, a robot, a talking activator, or an
-actor not drawn), and `lip: cut <path> …` when a response is skipped or interrupted
+`.lip`, or the speaker has no face rig: a creature, a robot, a talking activator, an
+actor whose head a closed helmet covers, or one not drawn), and `lip: cut <path> …` when a response is skipped or interrupted
 before its sound is over. At the end of a run: `lip summary: <n> responses animated,
 <n> skipped, <n> cut; head turned on <n> (largest <degrees>°); emotions shown on <n>
 (<type> <count>, …)`. `--no-lip` turns all of it off, and the idle face (§5.3) with it.
@@ -434,7 +444,7 @@ weights (screenshots of single morphs; not a game behaviour); the expression nam
   [engine choice].
 - A response without a `.lip` shows no emotion either (the face is not moved at all).
 
-### 5.3 The face between lines (blinks and eyes) [design]
+### 5.3 The face between lines and while talking (blinks and eyes) [design]
 
 NVForever design, not captured: the original's blinks and eye movements outside speech
 were not measured. Every drawn living NPC with a face rig within 700 units of the camera
@@ -447,22 +457,38 @@ were not measured. Every drawn living NPC with a face rig within 700 units of th
 - **eyes**: when head tracking has the actor looking at someone and the head stops short
   of them (the turn limits, the easing), the eyes make up the difference, at the
   measured turn of the Look morphs per unit (§3.3: 22° to the side and down, 14° up),
-  at most weight 0.6 (about 13° to the side) [design]; on top of that a small glance
-  that changes every 0.6 to 2.5 s (within ±0.06 sideways, ±0.04 up and down, a third of
-  the time back to the middle) and moves in 0.05 s [design];
-- while the actor says a line the `.lip` file drives blinks and eyes instead, and the
-  idle face picks up again when the line has eased out; dead actors, actors whose head
-  tracking is switched off (scenes: `NoHeadLook`) and the test aid's held faces
-  are left alone;
+  at most weight 0.6 (about 13° to the side) [design]; on top of that a glance
+  that changes every 0.6 to 2.5 s (within ±0.15 sideways, about 3°, and ±0.12 up and
+  down, a third of the time back to the middle) and moves in 0.05 s [design: the first
+  sizes, ±0.06 and ±0.04 (about 1°), moved the iris a pixel or two in a dialogue
+  close-up and the eyes looked dead, owner report #8645 [observed]];
+- **while the actor talks** (says a line, or faces the player in a conversation:
+  `dialogue_look::Looks::turns_head`, which takes in the NPC listening while the player
+  picks a reply) the glances become jumps over the other's face (#8645) [design; the
+  original's eyes in dialogue were not measured, observer check
+  `docs/handoff/observer-checks/8645-talking-eyes.md`]: every 0.3 to 1.5 s the eyes
+  move in 0.05 s to one of the other's eyes (±0.12 sideways, about 2.6°) or, three
+  times in ten, its mouth (0.15 down, about 3.3°), and hold there; about one jump in
+  eight is a look away instead (0.22 to 0.45 to a side, up to ±0.15 up or down), held
+  0.4 to 1 s, and the next jump goes back to the face;
+- **during a line** the engine's eyes are added to the `.lip` file's Look channels (the
+  sum kept within weight 0.6, or the line's own look where that is wider), instead of
+  the line's being the only ones: the files' Look values reach 0.18 at most (§3.1,
+  about 4°) and mostly follow the head channels, so the eyes alone barely moved. The
+  idle blinks are scaled by 1 − the line's ease when the `.lip` blinks of its own
+  (nearly every file: §3.1) and added (within weight 1) when it does not [design];
+  dead actors, actors whose head tracking is switched off (scenes: `NoHeadLook`) and
+  the test aid's held faces are left alone;
 - the random draws come from a generator of each actor's own, seeded with its
   reference, so a run repeats and other systems' rolls are not shifted;
 - a face that rests (no blink, eyes in the middle) between moves keeps its mesh; the
   actor gets its own mesh back once it is beyond 840 units.
 
 Log: `face idle: <n> faces near the camera` when the count changes by 5 or more, and
-at the end `face idle summary: <n> actors had an idle face; <n> blinks, <n> glances,
-eyes followed a head-tracking target on <n> of them`. `--no-face-idle` switches only
-this part off.
+at the end `face idle summary: <n> actors had an idle face; <n> blinks, <n> glances
+(<n> while talking, <n> of them looking away), eyes followed a head-tracking target on
+<n> of them`. `--no-face-idle` switches only this part off (between lines and the
+engine's eyes during them; a line's own `.lip` eyes stay).
 
 Cost: a speaking actor rewrites about 1,500 to 2,500 vertex positions a frame; an
 idle face only while it blinks or its eyes move (weights that changed by less than
@@ -596,7 +622,7 @@ Screenshots are kept privately, outside the repository.
   completed at stage 200; 52 `voice: playing` lines (Doc Mitchell's 23 SayTo lines and
   the 29 responses of the two conversations) and 52 `lip: animating` lines, none
   skipped, none cut.
-- **Doc Mitchell's first line in close-up** ("You're awake. How about that.", 34 shots
+- **Doc Mitchell's first line in close-up** (34 shots
   0.1 s apart, each timed against the `lip: animating` log line): mouth a little open
   0.10 s in, open at 0.32 s ("You're"), rounded at 0.48 s (the w of "awake"), teeth
   showing at 0.78 s, closed from 1.0 to 1.3 s (the pause between the sentences), open

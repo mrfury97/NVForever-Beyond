@@ -1,26 +1,27 @@
 //! Procedural HDR sky/horizon/ground/interior cubemap IBL (the Physical lighting row).
 //!
 //! With Physical lighting on, Bevy's flat `ambient::ambient_light` is bypassed in
-//! world views in favour of [`EnvironmentMapLight`] cubemaps (`Rgba16Float`, `LayerMajor`)
+//! world views in favour of Bevy's `EnvironmentMapLight` cubemaps (`Rgba16Float`, `LayerMajor`)
 //! synthesized from [`SkyState`](crate::sky::SkyState):
 //! - Outdoors: normalized sky-dome zenith/lower/horizon irradiance + sunlit Mojave ground
 //!   bounce (for diffuse IBL) plus an HDR solar aureole and disc (for GGX specular IBL).
 //! - Indoors: cell ambient ceiling/floor bounce + directional room highlight lobe.
 //!
-//! Cubemap `Handle<Image>` assets are allocated once and kept bound on every world camera;
+//! Cubemap `Handle<Image>` assets are allocated once and published, with the visual preset's
+//! scale, to environment_light.rs (`SkyLight`), which puts them on the views (#6467 slice 1);
 //! subsequent updates stream all 6 faces and all mip levels directly into the existing GPU
 //! textures via [`RenderQueue::write_texture`] in `RenderSystems::PrepareResources` so
 //! `RenderAssets<GpuImage>` never drops the handles or skips mips on rebuild frames.
 
+use crate::environment_light::SkyLight;
 use crate::fly::FlyCam;
-use crate::reflection::ReflectionCamera;
-use crate::scope_view::LensCamera;
-use crate::sky::{AMBIENT_SHARE, INTERIOR_AMBIENT_SHARE, SkyState, interior_light_from, light_unit};
+use crate::sky::{AMBIENT_SHARE, INTERIOR_AMBIENT_SHARE, SkyState, interior_light_from};
+#[cfg(test)]
+use crate::sky::light_unit;
 use crate::world::game_to_bevy;
 use bevy::asset::{RenderAssetUsages, load_internal_asset, uuid_handle};
 use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::light::EnvironmentMapLight;
 use bevy::prelude::*;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_asset::RenderAssets;
@@ -40,6 +41,7 @@ use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
+use bevy::tasks::{ComputeTaskPool, ParallelSliceMut, TaskPool};
 use fnv_world::sky::{ColorType, smoothstep};
 use std::f32::consts::TAU;
 
@@ -81,7 +83,7 @@ impl Plugin for PhysicalIblPlugin {
         if !nvf_assets::authored::physical_pbr() {
             return;
         }
-        app.init_resource::<PhysicalIblState>().add_systems(
+        app.init_resource::<PhysicalIblState>().init_resource::<SkyLight>().add_systems(
             Update,
             update_physical_ibl
                 .after(crate::sky::update_sky)
@@ -128,8 +130,6 @@ pub(crate) struct PhysicalIblState {
     sent: u64,
     /// Incremented on every rebuild including initial creation (drives `base_sky_tex` upload).
     base_sent: u64,
-    /// The first camera given the sky's light was logged (once a run).
-    attached_logged: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,7 +191,7 @@ impl IblParams {
                 Self::Outdoors { zenith: z2, mid: m2, horizon: h2, ambient: a2, sun_color: sc2, sun_dir: sd2, flash: f2, clearness: c2, twilight: t2 },
             ) => {
                 let d = |x: Vec3, y: Vec3| (x - y).abs().max_element() > 0.008;
-                d(z1, z2) || d(m1, m2) || d(h1, h2) || d(a1, a2) || d(sc1, sc2) || d(f1, f2) || d(t1.horizon, t2.horizon) || d(t1.upper, t2.upper) || (c1 - c2).abs() > 0.02 || sd1.dot(sd2) < 0.9985
+                d(z1, z2) || d(m1, m2) || d(h1, h2) || d(a1, a2) || d(sc1, sc2) || d(f1, f2) || d(t1.horizon, t2.horizon) || d(t1.upper, t2.upper) || t1.gate_low != t2.gate_low || (c1 - c2).abs() > 0.02 || sd1.dot(sd2) < 0.9985
             }
             (
                 Self::Indoors { ambient: a1, dir_color: d1, dir_to_light: l1 },
@@ -542,45 +542,72 @@ fn radical_inverse_vdc(mut bits: u32) -> f32 {
     bits as f32 * 2.328_306_4e-10
 }
 
+/// How many directions [`convolve_diffuse`] averages for a texel.
+const DIFFUSE_SAMPLES: usize = 32;
+
+/// The sample directions of the two filters in a texel's own frame (tangent, bitangent,
+/// normal): the same for every texel of a map, so their sines, cosines and roots are worked
+/// out once, not for each of some 2,000 texels.
+struct FilterSamples {
+    diffuse: [Vec3; DIFFUSE_SAMPLES],
+    /// The half vectors of mip 1 and up.
+    specular: [Vec<Vec3>; SPECULAR_MIPS as usize - 1],
+}
+
+fn filter_samples() -> &'static FilterSamples {
+    static SAMPLES: std::sync::OnceLock<FilterSamples> = std::sync::OnceLock::new();
+    SAMPLES.get_or_init(|| FilterSamples {
+        diffuse: std::array::from_fn(|i| {
+            const GOLDEN_ANGLE: f32 = 2.399_963_2;
+            // Cosine-weighted Fibonacci hemisphere: p(w) = cos(theta)/pi, so average = irradiance.
+            let r2 = (i as f32 + 0.5) / DIFFUSE_SAMPLES as f32;
+            let sin_theta = r2.sqrt();
+            let cos_theta = (1.0 - r2).max(0.0).sqrt();
+            let phi = i as f32 * GOLDEN_ANGLE;
+            Vec3::new(sin_theta * phi.cos(), sin_theta * phi.sin(), cos_theta)
+        }),
+        specular: std::array::from_fn(|above| {
+            let mip = above as u32 + 1;
+            let sample_count: u32 = match mip {
+                1 => 32,
+                2 => 48,
+                _ => 64,
+            };
+            let pr = mip as f32 / (SPECULAR_MIPS - 1) as f32;
+            let alpha = (pr * pr).max(0.045 * 0.045);
+            let a2 = alpha * alpha;
+            let half = |i: u32| {
+                let u = i as f32 / sample_count as f32;
+                let v = radical_inverse_vdc(i);
+                let phi = TAU * u;
+                let cos_theta = ((1.0 - v) / (1.0 + (a2 - 1.0) * v)).max(0.0).sqrt();
+                let sin_theta = (1.0 - cos_theta * cos_theta).max(0.0).sqrt();
+                Vec3::new(sin_theta * phi.cos(), sin_theta * phi.sin(), cos_theta)
+            };
+            (0..sample_count).map(half).collect()
+        }),
+    })
+}
+
 fn convolve_diffuse(env: &CompiledEnvironment, n: Vec3) -> Vec3 {
-    const N: u32 = 32;
-    const GOLDEN_ANGLE: f32 = 2.399_963_2;
     let (t, b) = tangent_basis(n);
     let mut sum = Vec3::ZERO;
-    for i in 0..N {
-        // Cosine-weighted Fibonacci hemisphere: p(w) = cos(theta)/pi, so average = irradiance.
-        let r2 = (i as f32 + 0.5) / N as f32;
-        let sin_theta = r2.sqrt();
-        let cos_theta = (1.0 - r2).max(0.0).sqrt();
-        let phi = i as f32 * GOLDEN_ANGLE;
-        let l = (t * (sin_theta * phi.cos()) + b * (sin_theta * phi.sin()) + n * cos_theta).normalize();
+    for s in &filter_samples().diffuse {
+        let l = (t * s.x + b * s.y + n * s.z).normalize();
         sum += env.eval_diffuse_sky(l);
     }
-    sum / N as f32
+    sum / DIFFUSE_SAMPLES as f32
 }
 
 fn prefilter_specular(env: &CompiledEnvironment, n: Vec3, mip: u32) -> Vec3 {
     if mip == 0 {
         return env.eval_specular_sky(n);
     }
-    let sample_count: u32 = match mip {
-        1 => 32,
-        2 => 48,
-        _ => 64,
-    };
-    let pr = mip as f32 / (SPECULAR_MIPS - 1) as f32;
-    let alpha = (pr * pr).max(0.045 * 0.045);
-    let a2 = alpha * alpha;
     let (t, b) = tangent_basis(n);
     let mut sum = Vec3::ZERO;
     let mut weight = 0.0f32;
-    for i in 0..sample_count {
-        let u = i as f32 / sample_count as f32;
-        let v = radical_inverse_vdc(i);
-        let phi = TAU * u;
-        let cos_theta = ((1.0 - v) / (1.0 + (a2 - 1.0) * v)).max(0.0).sqrt();
-        let sin_theta = (1.0 - cos_theta * cos_theta).max(0.0).sqrt();
-        let h = t * (sin_theta * phi.cos()) + b * (sin_theta * phi.sin()) + n * cos_theta;
+    for s in &filter_samples().specular[mip as usize - 1] {
+        let h = t * s.x + b * s.y + n * s.z;
         let l = (2.0 * n.dot(h) * h - n).normalize();
         let ndl = n.dot(l).max(0.0);
         if ndl > 0.0 {
@@ -617,33 +644,88 @@ pub(crate) fn f32_to_f16_bits(v: f32) -> u16 {
     ((exp_h << 10) as u32 + (rounded_mant >> 13)).min(0x7bff) as u16
 }
 
-fn push_rgba16f(out: &mut Vec<u8>, c: Vec3) {
-    for v in [c.x, c.y, c.z, 1.0] {
-        out.extend_from_slice(&f32_to_f16_bits(v).to_le_bytes());
+fn rgba16f(c: Vec3) -> [u8; BYTES_PER_TEXEL as usize] {
+    let mut out = [0; BYTES_PER_TEXEL as usize];
+    for (to, v) in out.as_chunks_mut::<2>().0.iter_mut().zip([c.x, c.y, c.z, 1.0]) {
+        *to = f32_to_f16_bits(v).to_le_bytes();
+    }
+    out
+}
+
+/// Rows of a cube's faces a worker takes at once ([`fill_cubemap`]): the rows differ in cost
+/// (the width and the samples a texel takes by mip), so small shares keep the workers even.
+const FILL_ROWS: usize = 4;
+
+/// Fill `out` with a cube of `size` and `mips`, each texel `texel(direction, mip)`, in the
+/// layout of [`cubemap_subresources`]. The rows are shared over `pool`; each texel comes from
+/// its own direction alone, so the bytes are the same however they are shared.
+fn fill_cubemap(out: &mut Vec<u8>, size: u32, mips: u32, pool: Option<&TaskPool>, texel: impl Fn(Vec3, u32) -> Vec3 + Sync) {
+    out.resize(cubemap_total_bytes(size, mips), 0);
+    let mut rows = Vec::new();
+    let mut rest = out.as_mut_slice();
+    for sub in cubemap_subresources(size, mips) {
+        for y in 0..sub.side {
+            let (row, after) = rest.split_at_mut((sub.side * BYTES_PER_TEXEL) as usize);
+            rows.push((sub, y, row));
+            rest = after;
+        }
+    }
+    let fill = |rows: &mut [(CubemapSubresource, u32, &mut [u8])]| {
+        for (sub, y, row) in rows {
+            let inv = 1.0 / sub.side as f32;
+            let v = (*y as f32 + 0.5) * inv;
+            for (x, to) in row.as_chunks_mut::<{ BYTES_PER_TEXEL as usize }>().0.iter_mut().enumerate() {
+                let u = (x as f32 + 0.5) * inv;
+                *to = rgba16f(texel(cube_to_world(sample_cube_dir(u, v, sub.face)), sub.mip));
+            }
+        }
+    };
+    match pool {
+        Some(pool) => {
+            rows.par_chunk_map_mut(pool, FILL_ROWS, |_, rows| fill(rows));
+        }
+        None => fill(&mut rows),
     }
 }
 
 fn cubemap_image(size: u32, mips: u32, data: Vec<u8>, label: &'static str) -> Image {
-    debug_assert_eq!(data.len(), cubemap_total_bytes(size, mips));
+    let max_mips = u32::BITS - size.leading_zeros();
+    assert!(
+        (1..=max_mips).contains(&mips),
+        "invalid cubemap extent or mip count"
+    );
+    // Image::new checks only the base level. Validate the full chain before attaching it.
+    assert_eq!(
+        data.len(),
+        cubemap_total_bytes(size, mips),
+        "cubemap byte count must match the complete mip chain"
+    );
     let mut img = Image::new_uninit(
-        Extent3d { width: size, height: size, depth_or_array_layers: 6 },
+        Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 6,
+        },
         TextureDimension::D2,
         TextureFormat::Rgba16Float,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
     img.texture_descriptor.mip_level_count = mips;
-    img.data = Some(data);
     img.texture_descriptor.usage |=
         TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::STORAGE_BINDING;
     img.texture_descriptor.label = Some(label);
     img.data_order = TextureDataOrder::LayerMajor;
-    img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+    img.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::Cube),
+        ..default()
+    });
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,
         ..ImageSamplerDescriptor::linear()
     });
+    img.data = Some(data);
     img
 }
 
@@ -652,56 +734,16 @@ fn write_cubemap_bytes_with_base(
     diff_bytes: &mut Vec<u8>,
     spec_bytes: &mut Vec<u8>,
     base_sky_bytes: Option<&mut Vec<u8>>,
+    pool: Option<&TaskPool>,
 ) -> (Vec4, Vec4, bool) {
     let env = CompiledEnvironment::new(params);
     let diff_boost = if env.sky_lut.is_some() { 0.85 } else { 1.0 };
 
     if let Some(base_bytes) = base_sky_bytes {
-        base_bytes.clear();
-        base_bytes.reserve(cubemap_total_bytes(SPECULAR_SIZE, 1));
-        let inv = 1.0 / SPECULAR_SIZE as f32;
-        for face in 0..6 {
-            for y in 0..SPECULAR_SIZE {
-                let v = (y as f32 + 0.5) * inv;
-                for x in 0..SPECULAR_SIZE {
-                    let u = (x as f32 + 0.5) * inv;
-                    let dir = cube_to_world(sample_cube_dir(u, v, face));
-                    push_rgba16f(base_bytes, env.eval_sky_with_boost(dir, 1.0));
-                }
-            }
-        }
+        fill_cubemap(base_bytes, SPECULAR_SIZE, 1, pool, |dir, _| env.eval_sky_with_boost(dir, 1.0));
     }
-
-    diff_bytes.clear();
-    diff_bytes.reserve(cubemap_total_bytes(DIFFUSE_SIZE, 1));
-    for face in 0..6 {
-        let inv = 1.0 / DIFFUSE_SIZE as f32;
-        for y in 0..DIFFUSE_SIZE {
-            let v = (y as f32 + 0.5) * inv;
-            for x in 0..DIFFUSE_SIZE {
-                let u = (x as f32 + 0.5) * inv;
-                let dir = cube_to_world(sample_cube_dir(u, v, face));
-                push_rgba16f(diff_bytes, convolve_diffuse(&env, dir));
-            }
-        }
-    }
-
-    spec_bytes.clear();
-    spec_bytes.reserve(cubemap_total_bytes(SPECULAR_SIZE, SPECULAR_MIPS));
-    for face in 0..6 {
-        for mip in 0..SPECULAR_MIPS {
-            let side = (SPECULAR_SIZE >> mip).max(1);
-            let inv = 1.0 / side as f32;
-            for y in 0..side {
-                let v = (y as f32 + 0.5) * inv;
-                for x in 0..side {
-                    let u = (x as f32 + 0.5) * inv;
-                    let dir = cube_to_world(sample_cube_dir(u, v, face));
-                    push_rgba16f(spec_bytes, prefilter_specular(&env, dir, mip));
-                }
-            }
-        }
-    }
+    fill_cubemap(diff_bytes, DIFFUSE_SIZE, 1, pool, |dir, _| convolve_diffuse(&env, dir));
+    fill_cubemap(spec_bytes, SPECULAR_SIZE, SPECULAR_MIPS, pool, |dir, mip| prefilter_specular(&env, dir, mip));
 
     (
         env.sun_color.extend(diff_boost),
@@ -712,7 +754,7 @@ fn write_cubemap_bytes_with_base(
 
 #[cfg(test)]
 fn write_cubemap_bytes(params: IblParams, diff_bytes: &mut Vec<u8>, spec_bytes: &mut Vec<u8>) {
-    write_cubemap_bytes_with_base(params, diff_bytes, spec_bytes, None);
+    write_cubemap_bytes_with_base(params, diff_bytes, spec_bytes, None, None);
 }
 
 #[cfg(test)]
@@ -757,8 +799,8 @@ struct SunSkyRatio {
 ///   :2558) and the surface returns `albedo · Fd · N·L · colour · E`, with `Fd` about Lambert's
 ///   1/π (render/pbr_lighting.wesl `Fd_Burley`, :514; `directional_light`, :846). Per albedo
 ///   and per `light_unit`: `colour · E · y / (π · light_unit)`.
-/// - Sky: the environment map's intensity is `light_unit()` (`update_physical_ibl`, at the
-///   default preset), the diffuse cube sample is multiplied by it (light_probe/
+/// - Sky: the environment map's intensity is `light_unit()` (environment_light.rs `intensity`,
+///   at the default preset), the diffuse cube sample is multiplied by it (light_probe/
 ///   environment_map.wesl :260-264) and the surface returns `kD · irradiance`
 ///   (environment_map.wesl :380-383), with no 1/π: the cube holds irradiance / π, which is
 ///   what `convolve_diffuse` computes (a cosine-weighted average, with the 0.85 diffuse
@@ -1335,73 +1377,6 @@ fn compute_cloud_ibl(
     span.end(ctx.command_encoder());
 }
 
-/// Choose the specular cubemap handle for a world camera under Physical lighting: when the
-/// camera carries a ready authored `ReflectionCube` (#5367) and the reflection pairing is in
-/// the light loop (`gate_installed`, nvforever lights.rs, lights/reflection_gate.rs
-/// `PHYSICAL_PAIR_EDITS`), pair its specular cube with the sky's physical diffuse irradiance
-/// cube; otherwise keep the sky's own specular cube. Without the pairing every fragment would
-/// read the cube's specular, so the cube stays off then.
-fn select_specular_map<'a>(
-    physical_specular: &'a Handle<Image>,
-    cube: Option<&'a nvf_assets::reflection_cube::ReflectionCube>,
-    gate_installed: bool,
-) -> &'a Handle<Image> {
-    paired_cube(cube, gate_installed).map_or(physical_specular, |c| &c.specular)
-}
-
-/// The view's reflection cube when its specular is paired onto the view's light
-/// ([`select_specular_map`]): some fill on the GPU, with the reflection pairing installed.
-/// Not the last fill's `ready`: the texture shows the previous fill until the next is
-/// written, and dropping the pair for that frame flashed the sky's specular on authored
-/// surfaces at every refill (#6954; nvf_assets reflection_cube.rs, "On the GPU").
-fn paired_cube(
-    cube: Option<&nvf_assets::reflection_cube::ReflectionCube>,
-    gate_installed: bool,
-) -> Option<&nvf_assets::reflection_cube::ReflectionCube> {
-    cube.filter(|c| gate_installed && c.on_gpu())
-}
-
-/// The intensity of a view's environment map light, and whether it is exact (the
-/// unscaled `light_unit()`, for [`ibl_intensity_needs_write`]). A view whose reflection cube is
-/// paired keeps `light_unit()`, the cube's own unit (nvf_assets `ReflectionCube`, "Units", and
-/// `attach_one`, which writes the same): the visual preset's `sky`/`ambient` scale is not
-/// applied to it, so the cube's reflections keep their calibration (review of #6124). Bevy's
-/// `EnvironmentMapLight` has one intensity for its diffuse and specular maps, so on that view
-/// the sky's diffuse cube stays unscaled too. Every other view takes the preset's scale, but
-/// no more than [`UNPAIRED_IBL_SCALE_MAX`]: a preset may dim the sky's light there, never
-/// raise it past what a paired view holds [design].
-fn view_ibl_intensity(scale: f32, paired: bool) -> (f32, bool) {
-    let scale = if paired { 1.0 } else { scale.min(UNPAIRED_IBL_SCALE_MAX) };
-    if scale == 1.0 {
-        (light_unit(), true)
-    } else {
-        (light_unit() * scale, false)
-    }
-}
-
-/// The most a visual preset's `sky × ambient` scale ([`ibl_preset_scale`], up to 4) raises
-/// the sky's image-based light on a view without a paired reflection cube: 1, the unit a
-/// paired view keeps under every preset ([`view_ibl_intensity`]). Without a material pack
-/// (or without one with `_orm` sets) no cube pairs, and under Physical lighting this light
-/// is the whole fill on every surface, with no pack occlusion map to hold it back: a scale
-/// of 2 to 4 there flattens the sun's shading under a bright fill, the likely amplifier of
-/// the blow-out in #7711's picture taken under a visual preset [hypothesis]. Holding it at
-/// the paired unit means no view is lit brighter by the sky's light without a pack than with
-/// one; a preset's darker fill still applies [design].
-///
-/// The bound holds on every unpaired view, not only in runs without a pack [design]. Only the
-/// world camera (`FlyCam`) is ever given a cube (reflection_sky.rs `decide`), and it pairs
-/// only with Reflections on authored materials and Authored materials both on, an authored
-/// (`_orm`) set in the mount, the reflection pairing installed, and the cube's first fill on
-/// the GPU ([`paired_cube`]). So the bound also applies to a player with a pack who turns
-/// either row off, or whose pack has no `_orm` sets (the world camera then unpaired), and
-/// always to the water reflection camera (reflection.rs `ReflectionCamera`) and a 3D scope's
-/// lens camera (scope_view.rs `LensCamera`), which never carry a cube. Before the bound those
-/// views took a brightening preset's scale up to 4; for the reflection and lens cameras beside
-/// a paired world camera that lit them brighter than the main view they sit in, a mismatch
-/// the bound removes.
-const UNPAIRED_IBL_SCALE_MAX: f32 = 1.0;
-
 fn ibl_preset_scale(slot: crate::tone_presets::LightingSlot, interior: bool) -> f32 {
     if slot.is_default() {
         return 1.0;
@@ -1411,7 +1386,7 @@ fn ibl_preset_scale(slot: crate::tone_presets::LightingSlot, interior: bool) -> 
 }
 
 /// The visual preset's scale on the sky's light now ([`ibl_preset_scale`] of the lighting slot
-/// in effect): what [`update_physical_ibl`] gives [`view_ibl_intensity`], and what the developer
+/// in effect): what [`update_physical_ibl`] publishes for environment_light.rs (`SkyLight`), and what the developer
 /// aid env_light_log.rs logs.
 pub(crate) fn preset_scale(
     sky: &SkyState,
@@ -1472,26 +1447,10 @@ impl PhysicalIblState {
     pub(crate) const SPECULAR_SIDE: usize = SPECULAR_SIZE as usize;
 }
 
-/// Relative change of the environment map's intensity below which it is not written again
-/// (a write marks the camera's `EnvironmentMapLight` changed): a thousandth, far below what
-/// shows. The intensity is about `light_unit()` (~1,000), so the absolute 1e-3 it had was a
-/// write on nearly every frame a visual preset's lighting blend moved [design].
-const IBL_INTENSITY_STEP: f32 = 1e-3;
-
-/// Whether the camera's environment map intensity `current` is to be set to `target`: when
-/// `exact` (no visual preset scale: the target is `light_unit()` itself) whenever the two
-/// differ, so Default always lands on the unscaled value bit for bit; otherwise when they
-/// differ by more than [`IBL_INTENSITY_STEP`] of the larger.
-fn ibl_intensity_needs_write(current: f32, target: f32, exact: bool) -> bool {
-    if exact || !current.is_finite() || !target.is_finite() {
-        return current != target;
-    }
-    (current - target).abs() > IBL_INTENSITY_STEP * current.abs().max(target.abs())
-}
-
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+/// Rebuild the sky's cubes when the sky moved past a step, and publish them with the visual
+/// preset's scale for environment_light.rs, which gives them to the views (#6467 slice 1).
+#[allow(clippy::too_many_arguments)]
 fn update_physical_ibl(
-    mut commands: Commands,
     sky: Res<SkyState>,
     emittance: Option<Res<crate::emittance::EmittanceState>>,
     presets: Option<Res<crate::tone_presets::TonePresets>>,
@@ -1499,20 +1458,12 @@ fn update_physical_ibl(
     tuning: Option<Res<PhysicalIblTuning>>,
     mut images: ResMut<Assets<Image>>,
     mut state: ResMut<PhysicalIblState>,
-    mut cameras: Query<
-        (
-            Entity,
-            Option<&mut EnvironmentMapLight>,
-            &GlobalTransform,
-            Has<FlyCam>,
-            Option<&nvf_assets::reflection_cube::ReflectionCube>,
-        ),
-        (With<Camera3d>, Or<(With<FlyCam>, With<ReflectionCamera>, With<LensCamera>)>),
-    >,
+    mut published: ResMut<SkyLight>,
+    world: Query<&GlobalTransform, (With<Camera3d>, With<FlyCam>)>,
 ) {
     let daylight = emittance.as_deref().map_or(0.0, |e| e.weather_daylight_luma);
     let params = IblParams::from_sky_with_daylight(&sky, daylight);
-    if let Some((_, _, tf, _, _)) = cameras.iter().find(|(_, _, _, is_fly, _)| *is_fly) {
+    if let Some(tf) = world.iter().next() {
         state.cam_pos = tf.translation();
     }
     if params.needs_rebuild(state.last) {
@@ -1523,6 +1474,7 @@ fn update_physical_ibl(
             &mut state.diff_bytes,
             &mut state.spec_bytes,
             Some(&mut state.base_sky_bytes),
+            ComputeTaskPool::try_get().map(|p| &**p),
         );
         state.sun_color = sun_color;
         state.sun_dir = sun_dir;
@@ -1547,42 +1499,9 @@ fn update_physical_ibl(
         state.last = Some(params);
     }
 
-    let (Some(diffuse_map), Some(specular_map)) = (&state.diffuse, &state.specular) else {
-        return;
-    };
     let scale = preset_scale(&sky, presets.as_deref(), creator.as_deref())
         * tuning.as_deref().map_or(1.0, |t| t.intensity_scale);
-
-    let gate_installed = nvf_assets::reflection_cube::gate_state() == nvf_assets::reflection_cube::GateState::Installed;
-    let mut attached = false;
-    for (entity, existing, _, _, cube) in &mut cameras {
-        let want_spec = select_specular_map(specular_map, cube, gate_installed);
-        let (intensity, exact) = view_ibl_intensity(scale, paired_cube(cube, gate_installed).is_some());
-        if let Some(mut env) = existing {
-            if env.diffuse_map != *diffuse_map {
-                env.diffuse_map = diffuse_map.clone();
-            }
-            if env.specular_map != *want_spec {
-                env.specular_map = want_spec.clone();
-            }
-            if ibl_intensity_needs_write(env.intensity, intensity, exact) {
-                env.intensity = intensity;
-            }
-        } else {
-            commands.entity(entity).insert(EnvironmentMapLight {
-                diffuse_map: diffuse_map.clone(),
-                specular_map: want_spec.clone(),
-                intensity,
-                rotation: Quat::IDENTITY,
-                affects_lightmapped_mesh_diffuse: true,
-            });
-            attached = true;
-        }
-    }
-    if attached && !state.attached_logged {
-        state.attached_logged = true;
-        info!("physical PBR: the sky's image-based light is attached to a world camera");
-    }
+    published.set_if_neq(SkyLight { cubes: state.diffuse.clone().zip(state.specular.clone()), rebuilds: state.base_sent, scale });
 }
 
 #[cfg(test)]
@@ -1599,6 +1518,156 @@ mod tests {
             return f32::INFINITY;
         }
         (1.0 + mant as f32 / 1024.0) * 2.0f32.powi(exp - 15)
+    }
+
+    /// The fill as it was before [`fill_cubemap`]: one thread, every sample direction worked
+    /// out again for each texel.
+    mod before {
+        use super::super::*;
+
+        fn push_rgba16f(out: &mut Vec<u8>, c: Vec3) {
+            for v in [c.x, c.y, c.z, 1.0] {
+                out.extend_from_slice(&f32_to_f16_bits(v).to_le_bytes());
+            }
+        }
+
+        pub(super) fn convolve_diffuse(env: &CompiledEnvironment, n: Vec3) -> Vec3 {
+            const N: u32 = 32;
+            const GOLDEN_ANGLE: f32 = 2.399_963_2;
+            let (t, b) = tangent_basis(n);
+            let mut sum = Vec3::ZERO;
+            for i in 0..N {
+                // Cosine-weighted Fibonacci hemisphere: p(w) = cos(theta)/pi, so average = irradiance.
+                let r2 = (i as f32 + 0.5) / N as f32;
+                let sin_theta = r2.sqrt();
+                let cos_theta = (1.0 - r2).max(0.0).sqrt();
+                let phi = i as f32 * GOLDEN_ANGLE;
+                let l = (t * (sin_theta * phi.cos()) + b * (sin_theta * phi.sin()) + n * cos_theta).normalize();
+                sum += env.eval_diffuse_sky(l);
+            }
+            sum / N as f32
+        }
+
+        pub(super) fn prefilter_specular(env: &CompiledEnvironment, n: Vec3, mip: u32) -> Vec3 {
+            if mip == 0 {
+                return env.eval_specular_sky(n);
+            }
+            let sample_count: u32 = match mip {
+                1 => 32,
+                2 => 48,
+                _ => 64,
+            };
+            let pr = mip as f32 / (SPECULAR_MIPS - 1) as f32;
+            let alpha = (pr * pr).max(0.045 * 0.045);
+            let a2 = alpha * alpha;
+            let (t, b) = tangent_basis(n);
+            let mut sum = Vec3::ZERO;
+            let mut weight = 0.0f32;
+            for i in 0..sample_count {
+                let u = i as f32 / sample_count as f32;
+                let v = radical_inverse_vdc(i);
+                let phi = TAU * u;
+                let cos_theta = ((1.0 - v) / (1.0 + (a2 - 1.0) * v)).max(0.0).sqrt();
+                let sin_theta = (1.0 - cos_theta * cos_theta).max(0.0).sqrt();
+                let h = t * (sin_theta * phi.cos()) + b * (sin_theta * phi.sin()) + n * cos_theta;
+                let l = (2.0 * n.dot(h) * h - n).normalize();
+                let ndl = n.dot(l).max(0.0);
+                if ndl > 0.0 {
+                    sum += env.eval_specular_sky(l) * ndl;
+                    weight += ndl;
+                }
+            }
+            if weight > 0.0 { sum / weight } else { env.eval_specular_sky(n) }
+        }
+
+        pub(super) fn fill(env: &CompiledEnvironment, diff_bytes: &mut Vec<u8>, spec_bytes: &mut Vec<u8>, base_sky_bytes: Option<&mut Vec<u8>>) {
+            if let Some(base_bytes) = base_sky_bytes {
+                base_bytes.clear();
+                base_bytes.reserve(cubemap_total_bytes(SPECULAR_SIZE, 1));
+                let inv = 1.0 / SPECULAR_SIZE as f32;
+                for face in 0..6 {
+                    for y in 0..SPECULAR_SIZE {
+                        let v = (y as f32 + 0.5) * inv;
+                        for x in 0..SPECULAR_SIZE {
+                            let u = (x as f32 + 0.5) * inv;
+                            let dir = cube_to_world(sample_cube_dir(u, v, face));
+                            push_rgba16f(base_bytes, env.eval_sky_with_boost(dir, 1.0));
+                        }
+                    }
+                }
+            }
+
+            diff_bytes.clear();
+            diff_bytes.reserve(cubemap_total_bytes(DIFFUSE_SIZE, 1));
+            for face in 0..6 {
+                let inv = 1.0 / DIFFUSE_SIZE as f32;
+                for y in 0..DIFFUSE_SIZE {
+                    let v = (y as f32 + 0.5) * inv;
+                    for x in 0..DIFFUSE_SIZE {
+                        let u = (x as f32 + 0.5) * inv;
+                        let dir = cube_to_world(sample_cube_dir(u, v, face));
+                        push_rgba16f(diff_bytes, convolve_diffuse(env, dir));
+                    }
+                }
+            }
+
+            spec_bytes.clear();
+            spec_bytes.reserve(cubemap_total_bytes(SPECULAR_SIZE, SPECULAR_MIPS));
+            for face in 0..6 {
+                for mip in 0..SPECULAR_MIPS {
+                    let side = (SPECULAR_SIZE >> mip).max(1);
+                    let inv = 1.0 / side as f32;
+                    for y in 0..side {
+                        let v = (y as f32 + 0.5) * inv;
+                        for x in 0..side {
+                            let u = (x as f32 + 0.5) * inv;
+                            let dir = cube_to_world(sample_cube_dir(u, v, face));
+                            push_rgba16f(spec_bytes, prefilter_specular(env, dir, mip));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_shared_fill_writes_the_same_bytes_on_any_number_of_threads() {
+        let day = IblParams::Outdoors {
+            zenith: Vec3::new(0.10, 0.25, 0.70),
+            mid: Vec3::new(0.25, 0.40, 0.65),
+            horizon: Vec3::new(0.60, 0.58, 0.52),
+            ambient: Vec3::new(0.14, 0.15, 0.17),
+            sun_color: Vec3::new(0.9, 0.8, 0.6),
+            sun_dir: Vec3::new(0.3, 0.6, -0.5).normalize(),
+            flash: Vec3::ZERO,
+            clearness: 1.0,
+            twilight: crate::atmo_luts::TwilightColours::default(),
+        };
+        let with = |clear: f32, sun: Vec3, light: f32| match day {
+            IblParams::Outdoors { zenith, mid, horizon, ambient, sun_color, twilight, .. } => {
+                IblParams::Outdoors { zenith, mid, horizon, ambient, sun_color, sun_dir: sun.normalize(), flash: Vec3::splat(light), clearness: clear, twilight }
+            }
+            indoors => indoors,
+        };
+        let room = IblParams::Indoors { ambient: Vec3::new(0.2, 0.18, 0.12), dir_color: Vec3::new(0.5, 0.4, 0.3), dir_to_light: Vec3::new(0.2, 0.9, 0.1).normalize() };
+        let pool = bevy::tasks::TaskPoolBuilder::new().num_threads(3).build();
+        for (name, params) in [
+            ("day", day),
+            ("dusk", with(0.8, Vec3::new(0.9, 0.01, 0.2), 0.0)),
+            ("night", with(1.0, Vec3::new(0.2, -0.6, 0.4), 0.0)),
+            ("overcast with lightning", with(0.0, Vec3::new(0.1, 0.8, 0.2), 0.4)),
+            ("room", room),
+        ] {
+            let env = CompiledEnvironment::new(params);
+            let (mut diff, mut spec, mut base) = (Vec::new(), Vec::new(), Vec::new());
+            before::fill(&env, &mut diff, &mut spec, Some(&mut base));
+            // A buffer in use from the last fill, longer or with other bytes, changes nothing.
+            let (mut d, mut s, mut b) = (vec![7; 3], vec![9; spec.len() + 8], Vec::new());
+            for pool in [None, Some(&pool)] {
+                write_cubemap_bytes_with_base(params, &mut d, &mut s, Some(&mut b), pool);
+                assert!(d == diff && s == spec && b == base, "{name}, shared {}", pool.is_some());
+            }
+        }
     }
 
     fn read_texel_rgb(data: &[u8], offset_bytes: usize) -> Vec3 {
@@ -1619,6 +1688,85 @@ mod tests {
             let decoded = f16_to_f32(f32_to_f16_bits(v));
             assert!((decoded - v).abs() <= v * 0.002 + 1e-4, "v={v} decoded={decoded}");
         }
+    }
+
+    fn assert_cubemap_image_layout(size: u32, face_bytes: usize, mip_starts: &[usize]) {
+        let mut data = vec![0; 6 * face_bytes];
+        let mips = mip_starts.len() as u32;
+        let ranges = (0..6).flat_map(|face| {
+            mip_starts.iter().enumerate().map(move |(mip, &start)| {
+                let end = mip_starts.get(mip + 1).copied().unwrap_or(face_bytes);
+                (
+                    face,
+                    mip,
+                    face * face_bytes + start..face * face_bytes + end,
+                )
+            })
+        });
+        for (face, mip, range) in ranges.clone() {
+            data[range].fill((1 + face * 5 + mip) as u8);
+        }
+        let image = cubemap_image(size, mips, data, "test_cubemap");
+        let desc = &image.texture_descriptor;
+        assert_eq!(desc.size.width, size);
+        assert_eq!(desc.size.height, size);
+        assert_eq!(desc.size.depth_or_array_layers, 6);
+        assert_eq!(desc.mip_level_count, mips);
+        assert_eq!(desc.sample_count, 1);
+        assert_eq!(desc.dimension, TextureDimension::D2);
+        assert_eq!(desc.format, TextureFormat::Rgba16Float);
+        assert_eq!(desc.label, Some("test_cubemap"));
+        assert_eq!(
+            desc.usage,
+            TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::COPY_SRC
+                | TextureUsages::STORAGE_BINDING
+        );
+        assert_eq!(
+            image.asset_usage,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD
+        );
+        assert_eq!(
+            image.texture_view_descriptor.unwrap().dimension,
+            Some(TextureViewDimension::Cube)
+        );
+        assert_eq!(image.data_order, TextureDataOrder::LayerMajor);
+        let ImageSampler::Descriptor(sampler) = image.sampler else {
+            panic!("cubemap should have an explicit sampler");
+        };
+        assert!(matches!(sampler.mag_filter, ImageFilterMode::Linear));
+        assert!(matches!(sampler.min_filter, ImageFilterMode::Linear));
+        assert!(matches!(sampler.mipmap_filter, ImageFilterMode::Linear));
+
+        let data = image.data.unwrap();
+        assert_eq!(data.len(), 6 * face_bytes);
+        let mut uploads = cubemap_subresources(size, mips);
+        for (face, mip, range) in ranges {
+            let sub = uploads.next().unwrap();
+            assert_eq!((sub.face as usize, sub.mip as usize), (face, mip));
+            assert_eq!(sub.offset..sub.offset + sub.len, range);
+            let tag = (1 + face * 5 + mip) as u8;
+            assert!(data[range].iter().all(|&byte| byte == tag));
+        }
+        assert!(uploads.next().is_none());
+    }
+
+    #[test]
+    fn cubemap_image_keeps_single_mip_diffuse_data() {
+        assert_cubemap_image_layout(16, 2048, &[0]);
+    }
+
+    #[test]
+    fn cubemap_image_keeps_all_five_specular_mips_in_layer_order() {
+        // Expected bytes per face: 8192 + 2048 + 512 + 128 + 32.
+        assert_cubemap_image_layout(32, 10912, &[0, 8192, 10240, 10752, 10880]);
+    }
+
+    #[test]
+    #[should_panic(expected = "cubemap byte count must match the complete mip chain")]
+    fn cubemap_image_rejects_a_missing_tail_byte() {
+        cubemap_image(32, 5, vec![0; 65_471], "incomplete_test_cubemap");
     }
 
     #[test]
@@ -1772,13 +1920,42 @@ mod tests {
         assert!(!upload.pending);
     }
 
+    /// Review of #6124, end to end since #6467 slice 1: the visual preset's scale reaches the
+    /// published `SkyLight` (environment_light.rs bounds it per view): a dimming preset's
+    /// `sky × ambient` (0.8 × 0.75) and a brightening one's (sky 2), raw.
+    #[test]
+    fn the_published_sky_light_carries_the_presets_scale() {
+        use crate::tone_presets::{LightingPreset, LightingSlot, TonePreset, TonePresets};
+        let dimming = LightingSlot { sky: 0.8, ambient: 0.75, ..LightingSlot::default() };
+        let brightening = LightingSlot { sky: 2.0, ..LightingSlot::default() };
+        for (slot, want) in [(dimming, 0.6), (brightening, 2.0)] {
+            let preset = TonePreset {
+                name: "IBL Scale Test".into(),
+                lighting: LightingPreset { day: slot, sunset: slot, night: slot, interior: slot },
+                ..TonePreset::default_preset()
+            };
+            let mut world = World::new();
+            world.insert_resource(SkyState::default());
+            world.insert_resource(Assets::<Image>::default());
+            world.insert_resource(PhysicalIblState::default());
+            world.insert_resource(TonePresets { presets: vec![preset], active: "IBL Scale Test".into(), ..TonePresets::default() });
+            world.init_resource::<SkyLight>();
+            let mut schedule = Schedule::default();
+            schedule.add_systems(update_physical_ibl);
+            schedule.run(&mut world);
+            let published = world.resource::<SkyLight>();
+            assert!(published.cubes.is_some());
+            assert!((published.scale - want).abs() < 1e-5, "{} vs {want}", published.scale);
+        }
+    }
+
     #[test]
     fn rebuilds_preserve_handles_and_advance_upload_counter() {
         let mut world = World::new();
         world.insert_resource(SkyState::default());
         world.insert_resource(Assets::<Image>::default());
         world.insert_resource(PhysicalIblState::default());
-        let cam = world.spawn((Camera3d::default(), ReflectionCamera)).id();
+        world.init_resource::<SkyLight>();
 
         let mut schedule = Schedule::default();
         schedule.add_systems(update_physical_ibl);
@@ -1788,9 +1965,9 @@ mod tests {
         let first_spec = world.resource::<PhysicalIblState>().specular.as_ref().unwrap().id();
         assert_eq!(world.resource::<PhysicalIblState>().sent, 0);
         assert_eq!(world.resource::<Assets<Image>>().len(), 2);
-        let env = world.entity(cam).get::<EnvironmentMapLight>().unwrap();
-        assert_eq!(env.diffuse_map.id(), first_diff);
-        assert_eq!(env.specular_map.id(), first_spec);
+        let published = world.resource::<SkyLight>();
+        assert_eq!(published.cubes.as_ref().map(|(d, s)| (d.id(), s.id())), Some((first_diff, first_spec)), "published for the views");
+        assert_eq!((published.rebuilds, published.scale), (1, 1.0));
 
         let mut upload = PhysicalIblUpload::default();
         upload.receive(world.resource::<PhysicalIblState>());
@@ -1805,9 +1982,9 @@ mod tests {
         assert_eq!(state.specular.as_ref().unwrap().id(), first_spec);
         assert_eq!(state.sent, 1);
         assert_eq!(world.resource::<Assets<Image>>().len(), 2);
-        let env = world.entity(cam).get::<EnvironmentMapLight>().unwrap();
-        assert_eq!(env.diffuse_map.id(), first_diff);
-        assert_eq!(env.specular_map.id(), first_spec);
+        let published = world.resource::<SkyLight>();
+        assert_eq!(published.cubes.as_ref().map(|(d, s)| (d.id(), s.id())), Some((first_diff, first_spec)), "the same handles");
+        assert_eq!(published.rebuilds, 2);
 
         upload.receive(state);
         assert!(upload.pending);
@@ -2095,197 +2272,10 @@ mod tests {
             &mut d,
             &mut s,
             Some(&mut base),
+            None,
         );
         assert!(outdoors && sun_dir.w > 0.5);
         assert_eq!(base.len(), cubemap_total_bytes(SPECULAR_SIZE, 1));
-    }
-
-    #[test]
-    fn select_specular_map_falls_back_until_reflection_cube_is_ready() {
-        let mut images = Assets::<Image>::default();
-        let phys_spec = images.add(Image::default());
-        let mut cube = nvf_assets::reflection_cube::ReflectionCube::new(&mut images);
-        for gate_installed in [false, true] {
-            assert_eq!(select_specular_map(&phys_spec, None, gate_installed), &phys_spec);
-            assert!(!cube.ready());
-            assert_eq!(select_specular_map(&phys_spec, Some(&cube), gate_installed), &phys_spec);
-        }
-        // Filled but not yet written to the GPU: still the sky's specular.
-        cube.fill(|_, _| Vec3::splat(0.5));
-        assert!(!cube.ready());
-        assert_eq!(select_specular_map(&phys_spec, Some(&cube), true), &phys_spec);
-    }
-
-    /// #6954: once a fill is on the GPU the view keeps the cube through a refill (the texture
-    /// shows the previous fill until the next is written) and through a fade's every step, so
-    /// authored surfaces never flash the sky's specular for a frame.
-    #[test]
-    fn a_refill_keeps_the_reflection_cube_paired() {
-        let mut images = Assets::<Image>::default();
-        let phys_spec = images.add(Image::default());
-        let mut cube = nvf_assets::reflection_cube::ReflectionCube::new(&mut images);
-        cube.fill(|_, _| Vec3::splat(0.5));
-        nvf_assets::reflection_cube::test_support::mark_uploaded(&cube);
-        assert_eq!(select_specular_map(&phys_spec, Some(&cube), true), &cube.specular);
-        cube.fill(|_, _| Vec3::splat(0.2));
-        assert!(!cube.ready(), "the refill is not written yet");
-        assert_eq!(select_specular_map(&phys_spec, Some(&cube), true), &cube.specular, "still paired");
-        cube.fade_to(nvf_assets::reflection_cube::specular_levels(|_, _| Vec3::splat(0.8)), 0.5);
-        cube.advance_fade(0.1);
-        assert_eq!(select_specular_map(&phys_spec, Some(&cube), true), &cube.specular, "paired while it fades");
-        assert_eq!(select_specular_map(&phys_spec, Some(&cube), false), &phys_spec, "never without the pairing");
-    }
-
-    /// Review of #6124: a view whose reflection cube is paired keeps the cube's unit intensity
-    /// under any visual preset; an unpaired view takes the preset's scale where it dims, and
-    /// is held at the unit where it would brighten ([`UNPAIRED_IBL_SCALE_MAX`]: no view is lit
-    /// brighter by the sky without a pack than with one). With the default preset (scale 1)
-    /// both are the unit, exactly.
-    #[test]
-    fn a_paired_view_keeps_the_unit_intensity_and_an_unpaired_one_takes_a_dimming_preset_scale() {
-        let unit = light_unit();
-        assert_eq!(view_ibl_intensity(1.0, false), (unit, true));
-        assert_eq!(view_ibl_intensity(1.0, true), (unit, true));
-        assert_eq!(view_ibl_intensity(1.5, true), (unit, true));
-        assert_eq!(view_ibl_intensity(0.0, true), (unit, true));
-        assert_eq!(view_ibl_intensity(0.6, false), (unit * 0.6, false));
-        assert_eq!(view_ibl_intensity(0.0, false), (0.0, false));
-        // A brightening preset (sky × ambient up to 4, `ibl_preset_scale`) without a paired
-        // cube: held at the paired view's unit, exactly.
-        for scale in [1.0001, 1.5, 4.0] {
-            assert_eq!(view_ibl_intensity(scale, false), (unit, true), "{scale}");
-            assert!(view_ibl_intensity(scale, false).0 <= view_ibl_intensity(scale, true).0);
-        }
-    }
-
-    /// Puts the reflection gate back to Pending when dropped, also when the test fails: the
-    /// gate is the one process-wide state these tests touch.
-    struct GateGuard;
-
-    impl Drop for GateGuard {
-        fn drop(&mut self) {
-            nvf_assets::reflection_cube::set_gate_state(nvf_assets::reflection_cube::GateState::Pending);
-        }
-    }
-
-    /// Review of #6124: `update_physical_ibl` and the cube's attach step together, in either
-    /// order within the frame, under a visual preset that scales the IBL by 0.6 (a dimming
-    /// one), then under one that would scale it by 2 (sky 2.0, a brightening one). Under the
-    /// dimming preset the camera with a reflection cube takes the preset-scaled sky light
-    /// until its cube is ready, then holds the unit intensity with the cube's specular map,
-    /// frame after frame (the attach step's write is no longer overwritten); a camera without
-    /// a cube keeps the scaled value throughout. Under the brightening preset both cameras
-    /// hold `light_unit()` exactly from the first frame ([`UNPAIRED_IBL_SCALE_MAX`]), so the
-    /// camera whose cube pairs takes no step in intensity when it pairs.
-    #[test]
-    fn physical_ibl_and_the_cube_attach_keep_a_paired_view_at_the_unit_intensity() {
-        use crate::tone_presets::{LightingPreset, LightingSlot, TonePreset, TonePresets};
-        use nvf_assets::reflection_cube::{GateState, ReflectionCube, set_gate_state, test_support};
-
-        fn attach(
-            mut commands: Commands,
-            mut cubes: Query<(Entity, &ReflectionCube, Option<Mut<EnvironmentMapLight>>)>,
-            mut told: Local<bool>,
-        ) {
-            for (entity, cube, existing) in &mut cubes {
-                test_support::attach_one(entity, cube, existing, GateState::Installed, true, &mut commands, &mut told);
-            }
-        }
-
-        let _gate = GateGuard;
-        set_gate_state(GateState::Installed);
-        let unit = light_unit();
-        // (the preset's slot, what an unpaired view's intensity is under it): a dimming
-        // preset applies; a brightening one is held at the paired unit, exactly.
-        let dimming = LightingSlot { sky: 0.8, ambient: 0.75, ..LightingSlot::default() };
-        let brightening = LightingSlot { sky: 2.0, ..LightingSlot::default() };
-        assert_eq!(ibl_preset_scale(brightening, false), 2.0);
-        for (slot, scaled) in [(dimming, unit * 0.6), (brightening, unit)] {
-            let held = scaled == unit;
-            let preset = TonePreset {
-                name: "IBL Scale Test".into(),
-                lighting: LightingPreset { day: slot, sunset: slot, night: slot, interior: slot },
-                ..TonePreset::default_preset()
-            };
-            let presets = TonePresets { presets: vec![preset], active: "IBL Scale Test".into(), ..TonePresets::default() };
-            // The unpaired view's intensity: within the write step of the dimming preset's
-            // scale, the unit bit for bit under the brightening one.
-            let near = |got: f32| if held { got == unit } else { (got - scaled).abs() <= 1e-3 * scaled };
-
-            for attach_first in [false, true] {
-                let mut app = App::new();
-                app.init_resource::<Assets<Image>>()
-                    .insert_resource(SkyState::default())
-                    .insert_resource(presets.clone())
-                    .init_resource::<PhysicalIblState>()
-                    .add_systems(Update, update_physical_ibl);
-                if attach_first {
-                    app.add_systems(PreUpdate, attach);
-                } else {
-                    app.add_systems(PostUpdate, attach);
-                }
-                let mut cube = ReflectionCube::new(&mut app.world_mut().resource_mut::<Assets<Image>>());
-                cube.fill(|_, _| Vec3::splat(0.5));
-                let cube_spec = cube.specular.clone();
-                // Any camera `update_physical_ibl` serves will do (the game's cube is on the world
-                // camera, `FlyCam`).
-                let paired = app.world_mut().spawn((Camera3d::default(), ReflectionCamera, cube)).id();
-                let plain = app.world_mut().spawn((Camera3d::default(), ReflectionCamera)).id();
-                let light = |app: &App, e: Entity| app.world().get::<EnvironmentMapLight>(e).expect("light attached").clone();
-
-                // The cube's fill is not on the GPU yet: both cameras take the sky's scaled light
-                // (held at the unit under the brightening preset).
-                app.update();
-                for e in [paired, plain] {
-                    let env = light(&app, e);
-                    assert_ne!(env.specular_map, cube_spec, "held={held} attach_first={attach_first}");
-                    assert!(near(env.intensity), "held={held} attach_first={attach_first}: {} vs {scaled}", env.intensity);
-                }
-                let before_pairing = light(&app, paired).intensity;
-
-                // The fill is written: the cube pairs and its view holds the unit, frame after frame.
-                test_support::mark_uploaded(app.world().get::<ReflectionCube>(paired).unwrap());
-                for frame in 0..3 {
-                    app.update();
-                    let env = light(&app, paired);
-                    assert_eq!(env.specular_map, cube_spec, "held={held} attach_first={attach_first} frame {frame}");
-                    assert_eq!(env.intensity, unit, "held={held} attach_first={attach_first} frame {frame}: the paired view's intensity");
-                    if held {
-                        // No step in intensity when the cube pairs: the same value before and after.
-                        assert_eq!(env.intensity, before_pairing, "attach_first={attach_first} frame {frame}: a step when the cube paired");
-                    }
-                    let env = light(&app, plain);
-                    assert_ne!(env.specular_map, cube_spec, "held={held} attach_first={attach_first} frame {frame}");
-                    assert!(near(env.intensity), "held={held} attach_first={attach_first} frame {frame}: {} vs {scaled}", env.intensity);
-                }
-            }
-        }
-    }
-
-    /// A visual preset's blend moves the intensity a little each step: written only past a
-    /// thousandth of it, while Default (no scale) always lands on the unscaled value exactly.
-    #[test]
-    fn ibl_intensity_writes_on_a_relative_step_and_lands_exactly_on_default() {
-        let unit = crate::sky::light_unit();
-        assert!(unit > 100.0, "{unit}");
-        // Default: any difference is written, none is not.
-        assert!(!ibl_intensity_needs_write(unit, unit, true));
-        assert!(ibl_intensity_needs_write(unit * 1.0001, unit, true));
-        assert!(ibl_intensity_needs_write(unit * 0.5, unit, true));
-        // Scaled: a creep of a ten-thousandth (≈0.1 at ~1,000, over the old absolute 1e-3) is not
-        // written; a step past a thousandth is, up or down.
-        let scaled = unit * 0.8;
-        assert!(!ibl_intensity_needs_write(scaled, scaled * 1.0001, false));
-        assert!(!ibl_intensity_needs_write(scaled, scaled * 0.9999, false));
-        assert!(ibl_intensity_needs_write(scaled, scaled * 1.002, false));
-        assert!(ibl_intensity_needs_write(scaled, scaled * 0.998, false));
-        // To and from zero (a preset's 0) is a change; zero to zero is not.
-        assert!(ibl_intensity_needs_write(scaled, 0.0, false));
-        assert!(ibl_intensity_needs_write(0.0, scaled, false));
-        assert!(!ibl_intensity_needs_write(0.0, 0.0, false));
-        // A value that is not finite is always replaced.
-        assert!(ibl_intensity_needs_write(f32::NAN, scaled, false));
-        assert!(ibl_intensity_needs_write(f32::NAN, unit, true));
     }
 
     /// An outdoor environment without a sky table (clearness 0): `sky` toward every direction

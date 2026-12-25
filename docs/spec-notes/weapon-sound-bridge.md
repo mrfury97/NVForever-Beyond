@@ -37,7 +37,7 @@ into the engine's two live weapon-sound tables using a shared `WeaponSoundSync` 
   every untouched sound slot as well as `shell_casing_model` and `impact_dataset`.
 - `WorldSounds::forms::items` (`HashMap<FormId, (Option<FormId>, Option<FormId>)>`)
   receives slots `12..=13` for `WEAP` records.
-- `WeaponSoundSync` gates both tables on `(game.weapon_sound_stamp(), weapon_clones_stamp(game))`
+- `WeaponSoundSync` gates both tables on `(game.weapon_sound_stamp(), game.clones_revision())`
   so frames with no session sound or clone edits do O(1) work with zero allocations.
 - `WorldSoundsPlugin` runs `script_weapon_sounds` twice in `Update` against the single shared
   `WeaponSoundSync` resource:

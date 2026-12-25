@@ -5,6 +5,7 @@
 //! destination matching, blocked/refused fast travel not firing, handler removal,
 //! `GetPCFastTravelled` interaction, newest-first order, and under-arity skip.
 
+use fnv_extender::traits::*;
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig, RunCtx};
@@ -154,7 +155,7 @@ pub(super) fn game(f: &Fixture) -> Game<'_> {
         p.cell = Some(FormId(EXT));
         p.pos = [0.0, 0.0, 0.0];
     }
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {

@@ -479,6 +479,9 @@ pub struct PhysWorld {
     pub(crate) passes_ragdoll: HashMap<u32, u32>,
     /// Gore pieces by their id (`crate::gore`).
     pub(crate) gore: BTreeMap<u32, RigidBodyHandle>,
+    /// Code Mods 0.4 dynamic destructible debris chunks by monotonic id.
+    debris_bodies: BTreeMap<u64, RigidBodyHandle>,
+    next_debris_id: u64,
     /// Per-triangle material codes of triangle-mesh colliders; one code for a convex
     /// collider.
     pub(crate) materials: HashMap<ColliderHandle, Arc<[u32]>>,
@@ -539,6 +542,15 @@ pub struct PhysWorld {
     pub(crate) vehicle_joints_broken: Vec<crate::vehicles::VehicleJointBroken>,
 }
 
+/// A box about a body ([`PhysWorld::ref_keyframed_boxes`]), game units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StandingBox {
+    /// Its corners seen from above, in order round it.
+    pub corners: [[f32; 2]; 4],
+    /// Its lowest and highest heights.
+    pub z: (f32, f32),
+}
+
 impl PhysWorld {
     pub fn new(params: PhysParams) -> PhysWorld {
         let k = 1.0 / params.units_per_metre;
@@ -586,6 +598,8 @@ impl PhysWorld {
             kept_cuts: HashMap::new(),
             passes_ragdoll: HashMap::new(),
             gore: BTreeMap::new(),
+            debris_bodies: BTreeMap::new(),
+            next_debris_id: 1,
             materials: HashMap::new(),
             shells: HashMap::new(),
             dirty: false,
@@ -700,6 +714,54 @@ impl PhysWorld {
         let shape = SharedShape::cuboid(half_extents[0] * k, half_extents[1] * k, half_extents[2] * k);
         let collider = ColliderBuilder::new(shape).user_data(owner.encode_segment(0));
         self.w.insert_collider(collider, Some(body));
+        self.mark_dirty(DirtyBy::Bodies);
+        true
+    }
+
+    /// Spawn a dynamic Rapier rigid body + box collider for a Code Mod 0.4 debris chunk
+    /// in game-space coordinates, returning a monotonic handle for pose readback & removal.
+    pub fn spawn_debris_box(
+        &mut self,
+        pos: [f32; 3],
+        half_extents: [f32; 3],
+        linvel: [f32; 3],
+    ) -> Option<u64> {
+        if !pos.iter().all(|v| v.is_finite())
+            || !half_extents.iter().all(|v| v.is_finite() && *v > 0.0)
+            || !linvel.iter().all(|v| v.is_finite())
+        {
+            return None;
+        }
+        let k = self.k;
+        let pose = Pose::from_translation(Vec3::new(pos[0] * k, pos[1] * k, pos[2] * k));
+        let vel = Vec3::new(linvel[0] * k, linvel[1] * k, linvel[2] * k);
+        let body = self.insert_body(RigidBodyBuilder::dynamic().pose(pose).linvel(vel));
+        let shape = SharedShape::cuboid(half_extents[0] * k, half_extents[1] * k, half_extents[2] * k);
+        let collider = ColliderBuilder::new(shape).restitution(0.3).friction(0.6);
+        self.w.insert_collider(collider, Some(body));
+        let id = self.next_debris_id;
+        self.next_debris_id = self.next_debris_id.wrapping_add(1).max(1);
+        self.debris_bodies.insert(id, body);
+        self.mark_dirty(DirtyBy::Bodies);
+        Some(id)
+    }
+
+    /// Read back a live dynamic debris body's game-space `(position, quat_xyzw)` from Rapier.
+    pub fn debris_pose(&self, id: u64) -> Option<([f32; 3], [f32; 4])> {
+        let &handle = self.debris_bodies.get(&id)?;
+        let body = self.w.bodies.get(handle)?;
+        let inv_k = 1.0 / self.k;
+        let t = body.translation();
+        let r = body.rotation();
+        Some(([t.x * inv_k, t.y * inv_k, t.z * inv_k], [r.x, r.y, r.z, r.w]))
+    }
+
+    /// Remove a dynamic debris body and its attached colliders from Rapier.
+    pub fn remove_debris_body(&mut self, id: u64) -> bool {
+        let Some(handle) = self.debris_bodies.remove(&id) else {
+            return false;
+        };
+        self.w.remove_body(handle);
         self.mark_dirty(DirtyBy::Bodies);
         true
     }
@@ -979,6 +1041,30 @@ impl PhysWorld {
         self.keyframed.get(&form_id).is_some_and(|bodies| {
             bodies.iter().any(|&b| matches!(Owner::decode(self.w.bodies[b].user_data), Some(Owner::Ref { form_id: f, object: o, .. }) if f == form_id && o == object))
         })
+    }
+
+    /// The boxes about a reference's keyframed bodies as they stand now, one per collider in
+    /// the collider's own frame: a door's leaf seen from above (#9287).
+    pub fn ref_keyframed_boxes(&self, form_id: u32) -> Vec<StandingBox> {
+        let mut out = Vec::new();
+        let bodies = self.keyframed.get(&form_id).into_iter().flatten().map(|&b| &self.w.bodies[b]);
+        for (body, co) in bodies.flat_map(|b| b.colliders().iter().map(move |&c| (b, &self.w.colliders[c]))) {
+            // By the body: the collider's own position follows a posed body only at the
+            // next query or step.
+            let at = *body.position() * co.position_wrt_parent().copied().unwrap_or(Pose::IDENTITY);
+            let local = co.shape().compute_local_aabb();
+            let c = at.transform_point(local.center()) / self.k;
+            let half = local.half_extents() / self.k;
+            let axis = |v: Vec3| at.rotation * v;
+            let mut axes = [axis(Vec3::new(half.x, 0.0, 0.0)), axis(Vec3::new(0.0, half.y, 0.0)), axis(Vec3::new(0.0, 0.0, half.z))];
+            let tall: f32 = axes.iter().map(|a| a.z.abs()).sum();
+            // The most upright axis last: the other two are its outline from above.
+            axes.sort_by(|a, b| (a.z.abs() * b.length()).total_cmp(&(b.z.abs() * a.length())));
+            let [u, v, _] = axes;
+            let corner = |su: f32, sv: f32| [c.x + su * u.x + sv * v.x, c.y + su * u.y + sv * v.y];
+            out.push(StandingBox { corners: [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)], z: (c.z - tall, c.z + tall) });
+        }
+        out
     }
 
     /// Make a reference's keyframed bodies solid or not: when not, their colliders take
@@ -1568,6 +1654,11 @@ impl PhysWorld {
         self.refs.get(&form_id).into_iter().flatten().map(|&b| body_state(&self.w.bodies[b], self.k)).collect()
     }
 
+    /// Whether a reference has any body (collision) here.
+    pub fn ref_has_body(&self, form_id: u32) -> bool {
+        self.refs.get(&form_id).is_some_and(|b| !b.is_empty())
+    }
+
     /// Angular velocity (radians a second) of each body of a reference, in object order;
     /// `None` for a body that is not dynamic (diagnostics).
     pub fn ref_spins(&self, form_id: u32) -> Vec<Option<[f32; 3]>> {
@@ -1999,6 +2090,8 @@ impl PhysWorld {
             kept_cuts: self.kept_cuts.clone(),
             passes_ragdoll: self.passes_ragdoll.clone(),
             gore: self.gore.clone(),
+            debris_bodies: self.debris_bodies.clone(),
+            next_debris_id: self.next_debris_id,
             materials: self.materials.clone(),
             shells: self.shells.clone(),
             dirty: self.dirty,
@@ -2161,6 +2254,8 @@ pub struct Filter {
     pub no_terrain: bool,
     /// Ignore dynamic bodies.
     pub no_dynamic: bool,
+    /// Ignore everything but dynamic bodies (loose objects on a trap's plate).
+    pub only_dynamic: bool,
     /// Ignore every actor: characters' capsules, hit volumes and body parts, ragdolls.
     pub no_actors: bool,
     /// Ignore reference colliders on these Havok layers (`crate::layers`).
@@ -2185,6 +2280,9 @@ impl Filter {
             return false;
         }
         if self.no_dynamic && c.parent().is_some_and(|b| bodies[b].is_dynamic()) {
+            return false;
+        }
+        if self.only_dynamic && !c.parent().is_some_and(|b| bodies[b].is_dynamic()) {
             return false;
         }
         if self.no_actors && matches!(owner, Owner::Character { .. } | Owner::Actor { .. }) {

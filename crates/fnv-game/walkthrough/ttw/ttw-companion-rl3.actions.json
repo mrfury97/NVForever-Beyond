@@ -1,0 +1,49 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "TTW companion Sergeant RL-3 (Neutral karma purchase from Tinker Joe)",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]}
+  ],
+  "actions": [
+    {"op": "set_av", "of": "player", "name": "Karma", "value": 0},
+    {"op": "add_item", "to": "player", "item": "Caps001", "count": 1000},
+    {"op": "enable", "target": "FFER54NPC1REF"},
+    {"op": "enable", "target": "RL3REF"},
+    {"op": "move_player", "to": "FFER54NPC1REF"},
+    {"op": "call", "line": "RL3REF.MoveTo FFER54NPC1REF"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "talk", "actor": "FFER54NPC1REF"},
+    {"op": "choose", "topic": "FollowerRK5Purchase1"},
+    {"op": "choose", "topic": "FollowerRK5Purchase2a"},
+    {"op": "choose", "topic": "FollowerRK5Purchase3A"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "talk", "actor": "RL3REF"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "get_quest", "quest": "Followers", "fields": ["var.RL3Hired", "var.RL3Fired"]},
+    {"op": "get_quest", "quest": "VNPCFollowers", "fields": ["var.bCritterInParty", "var.bPlayerHasFollower", "var.nCurrentFollowers"]}
+  ]
+}

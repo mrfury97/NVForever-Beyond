@@ -189,6 +189,133 @@ class EndToEndTests(unittest.TestCase):
         regs = self._latest()["regressions"]
         self.assertEqual([r["id"] for r in regs], ["L1.synthetic.inventory.ok"])
 
+    def _candidate(self, scenario, mode):
+        sp = self.tmp / "selftest" / "scenarios" / "selftest.json"
+        data = json.loads(sp.read_text())
+        for s in data["scenarios"]:
+            if s["id"] == scenario:
+                s["candidate"]["argv"][-1] = mode
+        sp.write_text(json.dumps(data))
+
+    def _baseline(self):
+        return json.loads((self.tmp / "selftest" / "runs" / "baseline.json").read_text())
+
+    def test_a_new_failing_row_is_a_regression_though_the_score_went_up(self):
+        # #8794: one row fixed, another broken. Three failures become two, the score
+        # rises, and the run still fails, naming the row that is new.
+        self._run("run")
+        before = [r for r in self._latest()["results"] if r["id"] == "L1.synthetic.inventory.buggy"][0]
+        self._run("baseline")
+        self._candidate("L1.synthetic.inventory.buggy", "inventory_traded")
+        code, out, _ = self._run("run")
+        self.assertEqual(code, 1)
+        rep = self._latest()
+        now = [r for r in rep["results"] if r["id"] == "L1.synthetic.inventory.buggy"][0]
+        self.assertGreater(now["score"], before["score"])
+        self.assertLess(now["total_failures"], before["total_failures"])
+        reg, = rep["regressions"]
+        self.assertEqual(reg["id"], "L1.synthetic.inventory.buggy")
+        new, = reg["new_failures"]
+        self.assertIn("0x00000001", new["path"])
+        self.assertNotIn(new["id"], {f["id"] for f in before["failures"]})
+        self.assertIn("1 new failing row", out)
+        # The two rows that are right again are listed as newly passing.
+        fixed, = rep["fixed"]
+        self.assertEqual((fixed["id"], len(fixed["fixed"])), ("L1.synthetic.inventory.buggy", 2))
+        md = (self.tmp / "selftest" / "runs" / "latest.md").read_text()
+        self.assertIn(f"new failure `{new['id']}`", md)
+        self.assertIn("Newly passing rows", md)
+
+    def test_only_fixed_rows_are_no_regression(self):
+        self._run("run")
+        self._run("baseline")
+        self._candidate("L1.synthetic.inventory.buggy", "inventory_ok")
+        self.assertEqual(self._run("run")[0], 0)
+        rep = self._latest()
+        self.assertEqual(rep["regressions"], [])
+        self.assertEqual(len(rep["fixed"][0]["fixed"]), 3)
+
+    def test_the_baseline_keeps_failure_ids_only_for_row_comparators_that_ran(self):
+        self._run("run")
+        self._run("baseline")
+        b = self._baseline()["scenarios"]
+        self.assertEqual(len(b["L1.synthetic.inventory.buggy"]["failures"]), 3)
+        self.assertEqual(b["L1.synthetic.inventory.ok"]["failures"], [])
+        self.assertEqual(len(b["L2.synthetic.mesh.bad"]["failures"]), 2)
+        for sid in ("L5.synthetic.trace",      # a sequence: its one failure moving on is progress
+                    "L1.synthetic.crash",      # an error: nothing was compared
+                    "L6.synthetic.holdout"):   # redacted in the run the baseline is made from
+            self.assertNotIn("failures", b[sid], sid)
+
+    def test_an_error_that_becomes_a_failing_run_is_not_a_regression(self):
+        self._run("run")
+        self._run("baseline")
+        self._candidate("L1.synthetic.crash", "inventory_buggy")
+        self.assertEqual(self._run("run")[0], 0)
+
+    def test_a_baseline_from_before_the_row_check_still_works_and_says_so(self):
+        self._run("run")
+        self._run("baseline")
+        bp = self.tmp / "selftest" / "runs" / "baseline.json"
+        old = json.loads(bp.read_text())
+        for e in old["scenarios"].values():
+            e.pop("failures", None)
+        old.pop("commit", None)
+        bp.write_text(json.dumps(old))
+        self._candidate("L1.synthetic.inventory.buggy", "inventory_traded")
+        self.assertEqual(self._run("run")[0], 0, "status and score alone see nothing")
+        rep = self._latest()
+        self.assertEqual(rep["fixed"], [])
+        self.assertGreater(rep["baseline"]["row_level_off"], 0)
+        self.assertIn("Row-level check off", (self.tmp / "selftest" / "runs" / "latest.md").read_text())
+
+    def test_row_level_off_counts_only_row_comparators(self):
+        from fnvlab.runner import ScenarioResult, row_level_off
+        rs = [ScenarioResult(sid, 1, "fail", 0.5, False, [], 0.1, comparator=kind)
+              for sid, kind in (("a", "keyed"), ("b", "distribution"), ("c", "sequence"), ("d", "exact"))]
+        base = {"scenarios": {"a": {"status": "fail", "score": 0.5, "failures": []},
+                              "b": {"status": "fail", "score": 0.5}, "c": {"status": "fail", "score": 0.5},
+                              "d": {"status": "fail", "score": 0.5}}}
+        self.assertEqual(row_level_off(rs, base), 1, "only `d`: a row comparator without IDs")
+
+    def test_a_new_failure_counts_when_the_run_recorded_only_some(self):
+        from fnvlab.runner import ScenarioResult, find_regressions
+        r = ScenarioResult("a", 1, "fail", 0.5, False, [], 0.1, comparator="keyed",
+                           failures=[{"id": "old"}, {"id": "new"}], total_failures=500)
+        base = {"scenarios": {"a": {"status": "fail", "score": 0.5, "failures": ["old"]}}}
+        regs = find_regressions([r], base)
+        self.assertEqual([f["id"] for f in regs[0]["new_failures"]], ["new"])
+
+    def test_the_run_and_the_baseline_name_the_commit(self):
+        from fnvlab import runner
+        here = runner.repo_commit(LAB)
+        self.assertRegex(here["commit"], "^[0-9a-f]{40}$")
+        self.assertIsNone(runner.repo_commit(self.tmp), "outside a checkout: no commit, no error")
+        self.assertEqual(runner.commits_since(LAB, here["commit"], here["commit"]), [])
+        self.assertIsNone(runner.commits_since(LAB, "0" * 40, here["commit"]))
+        # A report carries what it is given, and a baseline made from it keeps it.
+        self._run("run")
+        latest = self._latest()
+        self.assertNotIn("commit", latest, "the temp copy of the self-test is in no checkout")
+        latest["commit"] = {"commit": "a" * 40, "dirty": True}
+        self.assertEqual(runner.make_baseline(latest)["commit"], {"commit": "a" * 40, "dirty": True})
+
+    def test_a_report_with_regressions_lists_the_commits_since_the_baseline(self):
+        from fnvlab.report import build_report, render_markdown
+        from fnvlab.runner import ScenarioResult
+        r = ScenarioResult("L5.x", 5, "fail", 0.5, False, [], 0.1, comparator="keyed")
+        reg = [{"id": "L5.x", "layer": 5, "holdout": False, "baseline_status": "pass", "baseline_score": 1.0,
+                "status": "fail", "score": 0.5}]
+        base = {"created_from_run": "t", "row_level_off": 0, "commit": {"commit": "b" * 40, "dirty": False},
+                "commits_since": ["abc1234 Change the thing", "def5678 Another"]}
+        md = render_markdown(build_report([r], reg, "now", False, {}, commit={"commit": "c" * 40, "dirty": True}, baseline=base))
+        self.assertIn("Commit `cccccccccc` with uncommitted changes.", md)
+        self.assertIn("Commits since the baseline's (`bbbbbbbbbb`), newest first:", md)
+        self.assertIn("- abc1234 Change the thing", md)
+        base["commits_since"] = None
+        md = render_markdown(build_report([r], reg, "now", False, {}, baseline=base))
+        self.assertIn("git could not list the commits since", md)
+
     def test_holdout_regression_is_redacted(self):
         self._run("run")
         self._run("baseline")

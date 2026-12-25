@@ -1,0 +1,26 @@
+[[scenario]]
+name = "rtgi-seamless-door"
+source = "[design, #8339] Cross the Saloon door on a held arrival, leave and return by immediate cut. Both visits need a real room and a complete fade."
+note = "Requires ray queries. Based on seamless-door-instant with time to see the solved volume on both sides."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**",
+  "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvforever/src/place_layers.rs",
+  "engine/nvf-play/src/intro.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**",
+]
+env = { NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_ACTIVATE = "1,13,23", NVF_PLAY_TEST_FACE = "12:0010618E,22:0010636F" }
+args = ["--play", "--pos=-67766,3498,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages", "--graphics-only", "rt-bounce-light,rt-bounce-light-outdoors"]
+run_seconds = 36
+order = [[
+  "seamless: crossed 0x0010636F",
+  "rtgi entry: 00106185 visit 1: admitted late",
+  "rtgi entry: 00106185 visit 1: faded in",
+  "seamless: crossed 0x0010618E",
+  { re = 'rtgi: exterior 000DA726, revision [0-9]+: a solved texture', label = "an exterior volume is bound on the way out" },
+  "seamless: crossed 0x0010636F",
+  "rtgi entry: 00106185 visit 3: admitted late",
+  "rtgi entry: 00106185 visit 3: faded in",
+]]
+expect = [{ text = "the bounce light at full share", count = 2, label = "both Saloon visits reach full light" }]
+forbid = ["no start's or travel's screen was up as it began", "asked for with no screen up", "GPU validation error", "Caught rendering error", "a panic in the worker"]

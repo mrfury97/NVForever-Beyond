@@ -168,6 +168,9 @@ pub fn event(lua: &Lua, event: events::Event) -> Result<MultiValue> {
             K::QuestStage
         }
         E::Menu((kind, name)) => {
+            if crate::is_v031_or_newer() {
+                data.set("code", nvforever_codemod::v031::render_ext::menu_code(&name))?;
+            }
             data.set("name", name)?;
             kind
         }

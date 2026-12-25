@@ -49,6 +49,11 @@ pub mod game {
     /// A guest's conversation run by the host, in party mode (`crate::coop_party`): the
     /// guest's requests (table 0) and the host's answers (table the guest's id).
     pub const PARTY: u8 = 41;
+    /// A chat message's part, public or a whisper (`crate::coop_chat`; the table [`EVERYONE`]
+    /// for a public message, the target for a whisper). A guest's go to the host alone, which
+    /// cleans them and sends them on to whoever should have them, so they are not relayed
+    /// to every guest as other actions are.
+    pub const CHAT: u8 = 70;
     /// Skipping the host's scenes and films together (`crate::coop_skip`): the host's
     /// offers to everyone ([`EVERYONE`]), a guest's presses to the host (table 0).
     pub const SKIP: u8 = 42;
@@ -85,6 +90,11 @@ pub struct Tables {
     pub actors: HashMap<u8, u32>,
     /// The host: each guest's place by the pose the host heard (space, feet).
     pub spots: HashMap<u8, (u32, [f32; 3])>,
+    /// Negotiated text chat (`nvf_coop::net::CHAT_FEATURE`) is active with our peer link
+    /// (for a host, host supports chat; for a guest, host agreed on feature 8124).
+    pub chat: bool,
+    /// The host: players in the session that negotiated text chat (the host too).
+    pub chat_peers: Vec<u8>,
     /// Actions to send: table, game, blob.
     pub actions_out: Vec<(u32, u8, Vec<u8>)>,
     /// Actions from the others: from, table, game, blob.

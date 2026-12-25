@@ -50,7 +50,7 @@ const SETTINGS: [&str; 30] = [
 pub fn run(lo: &LoadOrder, schema: &Schema, data: &GameData, refs: &RefTable, actors: &[String], survey: bool) -> anyhow::Result<Value> {
     let forms = FormStore::build(lo, schema);
     // A game in its authored state: no quest started, no script run.
-    let mut g = Game::new(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
     let mut out = json!({
         "schema": "fnv.actor.values/1",
         "state": "the authored game: no quest started, no script run, the player as its record (level 1, nothing tagged)",

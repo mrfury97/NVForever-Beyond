@@ -90,6 +90,14 @@ drawing in `engine/nvforever/src/decals.rs`; the actor struck travels in
   0x00031DE6, each one's own DODT colour])
   otherwise came out a pale grey-white under the sun beside the bugs' pale green spray
   [design, #6976; observer check 6976-radscorpion-decal-colour].
+  That brightest texel then shows the colour at 0.35 of its linear light, and such blood
+  has a plain specular (reflectance 0.5, F0 4%, not masked by the normal map's alpha)
+  [design, #5447: on 0.9.2 and still on main after #6939, the blood on the sunlit
+  Goodsprings road was lighter than the gravel, a flat salmon red (about sRGB (157, 70,
+  48)); without the sheen (144, 41, 24), at 0.35 about (95, 40, 25), a dark red that
+  shows the texture's shading. The normal map's alpha is 180 to 255 inside the blood, so
+  the old reflectance 2.0 gave F0 about 0.16 [observed: in game, smoke
+  `blood-under-corpse-outdoors`]].
   Normal map `TX01` read as the NIF shapes' (green down). Specular exponent = shininess,
   as a NIF material's glossiness (nif.md §6); with "No Specular Map" no specular,
   otherwise masked by the normal map's alpha as a NIF shape's [hypothesis].

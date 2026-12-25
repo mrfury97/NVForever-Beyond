@@ -1,0 +1,13 @@
+[[scenario]]
+name = "barter-kemp-owned-container"
+source = "issue #9777: Doctor Kemp (0x000F3BD5) has no merchant container (XMRC); the goods are in the respawning container 0x000F3BD6, which the vendor owns in place, and the barter menu trades from it (menu::model::owned_shop; docs/spec-notes/barter-menu.md §5.3)"
+note = "A fresh game in the vendor's cell; ShowBarterMenu at 6 s. Before, the stock was the vendor's own inventory"
+areas = ["barter", "menus"]
+paths = ["engine/nvf-play/src/menu/model.rs", "engine/nvf-play/src/menu.rs"]
+env = { NVF_PLAY_TEST_SCRIPT = "6:call:0x000F3BD5:ShowBarterMenu" }
+args = ["--cell", "CampMCTermInt01", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { text = "menu: barter with 0x000F3BD5: stock in 0x000F3BD6", label = "the vendor trades from the container it owns" },
+]
+forbid = [{ text = "panicked", label = "no panic" }]

@@ -109,6 +109,15 @@ paths = ["engine/", "crates/", "Cargo.toml", "schemas/"]
 cmd = ["cargo", "test", "--release", "--locked"]
 cwd = "engine"
 
+# The vendored gilrs crate's unit tests (NVForever's patches, engine/vendor/README.md): a
+# patched dependency, not a workspace member, so the plain `cargo test` above leaves it
+# out (#8773). CI's engine job.
+[[check]]
+name = "vendored gilrs tests"
+paths = ["engine/vendor/gilrs/", "engine/Cargo.toml", "engine/Cargo.lock"]
+cmd = ["cargo", "test", "--release", "--locked", "-p", "gilrs", "--lib"]
+cwd = "engine"
+
 # nvforever's library unit tests, left out of the plain `cargo test` above (`test = false`,
 # #6725) and run by CI's engine-game-tests job.
 [[check]]

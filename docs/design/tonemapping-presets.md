@@ -253,7 +253,7 @@ Base values may be set directly under `[atmosphere]` (inherited by all four peri
   effects. What stage 2 changes in shared state reaches every view that draws the world with
   it: the sun light and the ambient light are global, the physical IBL intensity is written
   to the 3D scope's lens camera and the water reflection camera as to the main camera
-  (`physical_ibl.rs`; the main camera excepted while it carries a paired reflection cube;
+  (`environment_light.rs`; the main camera excepted while it carries a paired reflection cube;
   on the views without one a scale above `1` is held at `1`), and the lens and the reflection camera copy the main camera's fog
   (`scope_view.rs` `sync_lens_fog`, `reflection.rs`). Inside the character creator studio
   every stage 2 value is neutral.

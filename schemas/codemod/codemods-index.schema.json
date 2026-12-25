@@ -69,10 +69,86 @@
         },
         "component": {
           "type": "string",
-          "description": "Relative Wasm filename inside the mod folder, using forward slashes.",
+          "description": "Relative Wasm filename inside the mod folder, using forward slashes. Compiled mods only; script mods use scripts instead.",
           "minLength": 5,
           "maxLength": 220,
           "pattern": "\\.[wW][aA][sS][mM]$"
+        },
+        "runtime": {
+          "type": "string",
+          "description": "Script mods only: the bundled Luau script host runtime. Compiled mods omit it (or say wasm).",
+          "enum": ["wasm", "luau", "script-host"]
+        },
+        "scripts": {
+          "type": "array",
+          "description": "Script mods only: the Luau files inside the mod folder, using forward slashes.",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 220,
+            "pattern": "(^|/)[^/]+\\.[lL][uU][aA][uU]?$"
+          }
+        },
+        "script-permissions": {
+          "type": "array",
+          "description": "Script mods only: the subset of permissions the script itself exercises.",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "game.read",
+              "game.write",
+              "events",
+              "script.functions",
+              "hooks",
+              "save",
+              "config",
+              "ui",
+              "visual.bones",
+              "visual.nif-data",
+              "visual.world",
+              "weather.write",
+              "vfx.draw",
+              "audio.play",
+              "physics.write",
+              "input.bind",
+              "anim.play",
+              "ui.overlay",
+              "combat.write",
+              "content.define",
+              "ai.control",
+              "dialogue.write",
+              "vehicles.control",
+              "net.sync",
+              "world.build",
+              "render.rtt",
+              "render.material",
+              "interop.export",
+              "interop.call",
+              "anim.rig",
+              "ui.menus",
+              "world.sim",
+              "render.shader",
+              "assets.preload",
+              "audio.control",
+              "anim.pose",
+              "anim.movement",
+              "physics.rig",
+              "debug.draw",
+              "anim.assets",
+              "audio.radio",
+              "combat.vats",
+              "camera.cinematic",
+              "world.destruct",
+              "vfx.procedural",
+              "net.localhost",
+              "net.http",
+              "dialogue.scene"
+            ]
+          }
         },
         "description": {
           "type": "string",
@@ -138,7 +214,15 @@
               "anim.movement",
               "physics.rig",
               "debug.draw",
-              "anim.assets"
+              "anim.assets",
+              "audio.radio",
+              "combat.vats",
+              "camera.cinematic",
+              "world.destruct",
+              "vfx.procedural",
+              "net.localhost",
+              "net.http",
+              "dialogue.scene"
             ]
           },
           "uniqueItems": true
@@ -227,11 +311,37 @@
           "type": "string"
         }
       },
+      "allOf": [
+        {
+          "oneOf": [
+            { "required": ["component"], "not": { "required": ["scripts"] } },
+            { "required": ["scripts"], "not": { "required": ["component"] } }
+          ]
+        },
+        {
+          "if": { "required": ["scripts"] },
+          "then": {
+            "required": ["runtime"],
+            "properties": {
+              "runtime": { "enum": ["luau", "script-host"] },
+              "api": { "enum": ["0.1", "0.2", "0.3", "0.3.1", "0.4"] },
+              "permissions": { "items": { "not": { "enum": ["anim.pose", "anim.movement", "physics.rig", "debug.draw", "anim.assets"] } } },
+              "script-permissions": { "items": { "not": { "enum": ["anim.pose", "anim.movement", "physics.rig", "debug.draw", "anim.assets"] } } }
+            }
+          }
+        },
+        {
+          "if": { "required": ["component"] },
+          "then": {
+            "not": { "required": ["script-permissions"] },
+            "properties": { "runtime": { "enum": ["wasm"] } }
+          }
+        }
+      ],
       "required": [
         "name",
         "version",
         "api",
-        "component",
         "description",
         "authors",
         "license",

@@ -70,6 +70,8 @@ pub enum Kind {
     Full,
     Who,
     Kicked,
+    /// The host's game starts again for a load (`Msg::Restarting`): from the host only.
+    Restarting,
     State,
     Ping,
     Bye,
@@ -93,10 +95,14 @@ pub enum Kind {
     Actors,
     /// Proximity voice (`crate::voice`): unreliable frames, guest to host.
     Voice,
+    /// Optional pre-join diagnostics (`crate::net::join_diag`).
+    JoinDiag,
     /// Unreliable code-mod channel datagram (`crate::codemod_net`).
     CodemodUnreliable,
     /// Optional item-use animations (`crate::item_use`): unreliable kind-32 lane in both directions.
     ItemUse,
+    /// What an actor did (`crate::acts`): unreliable kind-32 lane in both directions.
+    Acts,
     /// An item of the reliable stream, by its first byte (its `crate::repl` kind).
     Item(u8),
 }
@@ -124,7 +130,8 @@ const TICKS: f32 = 1000.0 / TICK.as_millis() as f32;
 /// every few seconds, a crowded area's in several) 4, and the syncing screen's ask, the
 /// only effect a guest sends, one per 5 seconds: each ask makes the host send the
 /// guest's whole area again; its blasts, a launcher's volley or a thrown handful, each
-/// with a water splash beside it (two items), a burst of 24 and 12 a second; its mine
+/// with a water splash beside it (two items), a burst of 24 and 12 a second; its shared-loot
+/// opens, closes and requests (a take-all of a large container is a few items) a burst of 20 and 10 a second; its mine
 /// messages (a thrown handful of mines, its skills when they change), a burst
 /// of 16 and 8 a second.]
 pub fn default_rate(kind: Kind) -> Option<Rate> {
@@ -136,18 +143,24 @@ pub fn default_rate(kind: Kind) -> Option<Rate> {
         Kind::Door => copies(8.0, 4.0),
         Kind::Revive | Kind::ReviveAnswer => copies(3.0, 1.0),
         Kind::Voice => Some(crate::voice::RATE),
+        Kind::JoinDiag => r(64.0, 32.0),
         Kind::ItemUse => Some(crate::item_use::RATE),
+        Kind::Acts => Some(crate::acts::RATE),
         Kind::Npcs | Kind::Lines | Kind::Presence | Kind::Wear | Kind::Clock | Kind::Scene | Kind::Actors => r(10.0, 10.0),
         Kind::State | Kind::Ping => r(2.0 * SEND_HZ as f32, 3.0 * SEND_HZ as f32),
         Kind::Rel => r(300.0, 1.5 * REL_PACKETS as f32 * TICKS),
         Kind::Hello => r(10.0, 5.0),
         Kind::Look => r(10.0, 5.0),
-        Kind::Bye | Kind::Welcome | Kind::Full | Kind::Who | Kind::Kicked | Kind::Names => r(10.0, 10.0),
+        Kind::Bye | Kind::Welcome | Kind::Full | Kind::Who | Kind::Kicked | Kind::Restarting | Kind::Names => r(10.0, 10.0),
         Kind::Item(repl_kind::CARRY) => r(60.0, 30.0),
         Kind::Item(repl_kind::LOOSE) => r(20.0, 10.0),
         Kind::Item(repl_kind::DIGEST) => r(16.0, 4.0),
         Kind::Item(repl_kind::EFFECTS) => r(1.0, 0.2),
+        Kind::Item(repl_kind::LOOT) => r(20.0, 10.0),
         Kind::Item(repl_kind::BLAST) => r(24.0, 12.0),
+        // An automatic weapon's shots, a few a second each with its spark, decal and blood
+        // [design: a burst of 40, 30 a second, as a hit's].
+        Kind::Item(repl_kind::IMPACT) => r(40.0, 30.0),
         // A perk list is small and changes seldom: a burst of 4, one a second [design].
         Kind::Item(repl_kind::PERKS) => r(4.0, 1.0),
         Kind::Item(repl_kind::TRAP) => r(16.0, 8.0),
@@ -216,6 +229,11 @@ pub trait FormCheck: Send + Sync {
         let _ = form;
         true
     }
+    /// An impact record (IPCT). By default every form passes.
+    fn impact(&self, form: u32) -> bool {
+        let _ = form;
+        true
+    }
     /// Whether `data` (a dropped item's condition, mods, saved magazine and owner) is
     /// possible for `form`: mods only in slots the weapon has, none on anything else, an
     /// owner that is a form the host knows. By default every one passes.
@@ -230,6 +248,11 @@ pub trait FormCheck: Send + Sync {
     }
     /// An explosion record (EXPL). By default every form passes.
     fn explosion(&self, form: u32) -> bool {
+        let _ = form;
+        true
+    }
+    /// An ammunition record (AMMO). By default every form passes.
+    fn ammo(&self, form: u32) -> bool {
         let _ = form;
         true
     }
@@ -481,7 +504,9 @@ impl Guard {
             return Err(Reason::Rate);
         }
         match msg {
-            Msg::Welcome { .. } | Msg::Full { .. } | Msg::Incompatible { .. } | Msg::Who | Msg::Kicked { .. } | Msg::Names { .. } => Err(Reason::HostOnly),
+            Msg::Welcome { .. } | Msg::Full { .. } | Msg::Incompatible { .. } | Msg::Who | Msg::Kicked { .. } | Msg::Restarting | Msg::Names { .. } => Err(Reason::HostOnly),
+            Msg::JoinDiag(crate::net::DiagPacket::ProfileReq { .. }) => Ok(None),
+            Msg::JoinDiag(_) => Err(Reason::HostOnly),
             Msg::Npcs { .. } | Msg::Lines { .. } | Msg::Presence { .. } | Msg::Wear { .. } | Msg::Clock(_) | Msg::Scene(_) | Msg::Actors { .. } => Err(Reason::HostOnly),
             Msg::Revive { perks, .. } => {
                 *perks &= revive_perk::KNOWN;
@@ -506,6 +531,8 @@ impl Guard {
                 Some(Ok(())) | None => Ok(None),
                 Some(Err(_)) => Err(Reason::Bounds),
             },
+            // Its own player's attacks only: the NPCs are the host's (`crate::acts::check`).
+            Msg::Acts(acts) => bounded(peer.is_none_or(|id| crate::acts::check(id, acts))),
             Msg::Look { look, .. } => bounded(look.len() <= LOOK_MAX),
             Msg::CodemodUnreliable { payload } => {
                 bounded(payload.len() <= crate::codemod_net::CODEMOD_UNREL_MAX)
@@ -610,7 +637,7 @@ fn bounded(ok: bool) -> Result<Option<LastState>, Reason> {
 }
 
 /// All [`PlayerState::more`] bits defined by this protocol revision.
-const KNOWN_MORE: u8 = more_flag::SWIMMING | more_flag::COMBAT | more_flag::NO_TRAVEL | more_flag::IN_MENU | more_flag::MELTDOWN | more_flag::BLOCKING;
+const KNOWN_MORE: u8 = more_flag::SWIMMING | more_flag::COMBAT | more_flag::NO_TRAVEL | more_flag::IN_MENU | more_flag::MELTDOWN | more_flag::LOADING | more_flag::BLOCKING;
 
 /// Finite, within the world, the angles wrapped, the worn list within its bound.
 fn state_bounds(s: &mut PlayerState) -> Result<(), Reason> {
@@ -868,6 +895,7 @@ mod tests {
         // Reject every unassigned `more` bit dynamically (stays parallel-safe when LOADING 0x20 lands
         // alongside BLOCKING 0x40, while 0x80 remains unassigned).
         assert_ne!(KNOWN_MORE & more_flag::BLOCKING, 0);
+        assert_ne!(KNOWN_MORE & more_flag::LOADING, 0);
         assert_eq!(KNOWN_MORE & 0x80, 0);
         for bit in (0u8..8).map(|i| 1u8 << i).filter(|&b| b & KNOWN_MORE == 0) {
             let s = PlayerState { more: bit, ..at(0.0, 0.0) };
@@ -875,6 +903,16 @@ mod tests {
         }
         let good = PlayerState { pipboy: 2, attack_kind: attack::POWER_RIGHT, emote: EmoteState { phase: emote::ONCE, t: EMOTE_T_MAX, ..EmoteState::default() }, more: KNOWN_MORE, ..at(0.0, 0.0) };
         assert_eq!(check(&mut g, &mut state(good), now), Verdict::Accept);
+    }
+
+    #[test]
+    fn loading_more_flag_is_accepted_and_unknown_high_bit_is_dropped() {
+        let now = Instant::now();
+        let mut g = Guard::default();
+        let all_known = more_flag::SWIMMING | more_flag::COMBAT | more_flag::NO_TRAVEL | more_flag::IN_MENU | more_flag::MELTDOWN | more_flag::LOADING;
+        assert_eq!(check(&mut g, &mut state(PlayerState { more: more_flag::LOADING, ..at(0.0, 0.0) }), now), Verdict::Accept);
+        assert_eq!(check(&mut g, &mut state(PlayerState { more: all_known, ..at(0.0, 0.0) }), now), Verdict::Accept);
+        assert_eq!(check(&mut g, &mut state(PlayerState { more: 0x80, ..at(0.0, 0.0) }), now), refused(Reason::Bounds));
     }
 
     #[test]
@@ -1148,6 +1186,20 @@ mod tests {
         let stats = g.stats();
         assert_eq!(stats.dropped, vec![(Kind::State, Reason::Bounds, 1), (Kind::State, Reason::Rule("falling"), 1), (Kind::Item(4), Reason::Rule("short"), 1)]);
         assert_eq!(stats.bad, vec![(1, 3)]);
+    }
+
+    #[test]
+    fn a_guests_acts_are_its_own_players_and_bounded_in_rate() {
+        use crate::acts::{Act, Attack, What, Who};
+        let mut g = Guard::default();
+        let now = Instant::now();
+        let act = |who, count| Msg::Acts(vec![Act { who, count, what: What::Attack(Attack::default()) }]);
+        assert_eq!(check(&mut g, &mut act(Who::Player(1), 0), now), Verdict::Accept);
+        for who in [Who::Player(0), Who::Player(2), Who::Npc(1)] {
+            assert_eq!(check(&mut g, &mut act(who, 1), now), refused(Reason::Bounds), "{who:?}");
+        }
+        assert_eq!(g.bad(1), 3);
+        assert!((2..200).any(|n| check(&mut g, &mut act(Who::Player(1), n), now) == refused(Reason::Rate)));
     }
 
     #[test]

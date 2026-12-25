@@ -282,7 +282,7 @@ mode in conversations #120), `RUST_LOG=info`, each exit 0 with "run finished".
     before and after).
   - Farewell: the aid's activation started Doc's greeting 4 s after stage 115
     (0x001057E8); two follow-up lines without a choice, one choice offered and picked
-    ("Thanks for patching me up, Doc."), its follow-up Goodbye line of four responses,
+    (the player's thanks), its follow-up Goodbye line of four responses,
     5 lines, 62.5 s; the hardcore box opened on the frame the conversation ended and
     VCG01 200 came 0.4 s after it was answered.
   - Trace: 2 `dialogue_started`, 29 `response_said`, 15 `choices_offered`, 15
@@ -293,7 +293,7 @@ mode in conversations #120), `RUST_LOG=info`, each exit 0 with "run finished".
     tests of the runtime, not by a run.
 - **Easy Pete** (`--cell Goodsprings`, no new game, so VCG01 has not run):
   `NVF_PLAY_TEST_TALK="12:EasyPeteRef=VFreeformGoodspringsGSEasyPeteTopic000|victor|leave"`,
-  `NVF_PLAY_TEST_TALK_DELAY=2`. Greeting "Howdy. What can Easy Pete do for you?"; offered:
+  `NVF_PLAY_TEST_TALK_DELAY=2`. His greeting is said; offered:
   the people who attacked me / why Easy Pete / Victor / Goodbye. Chosen by topic: why
   Easy Pete; then offered six (the attackers, prospecting, the NCR, the Bighorners,
   Victor, Goodbye); chosen by a part of the text: Victor; then five; `leave` took
@@ -385,7 +385,7 @@ Seen in the runs of §6, for the rules' owner (nothing was changed in `fnv-game`
 them):
 
 - Every question asked of Easy Pete was gone from the next list, and no choice was ever
-  dimmed. The data explains the first: the answer to "Why are you called Easy Pete?"
+  dimmed. The data explains the first: the answer to the question about his name
   (INFO 0x0010515C) has Say Once and no choices, so the topic has no line left and the
   runtime hides it. Whether the original hides such a topic or shows it dimmed is the
   capture question of dialogue.md §7.5; the dimmed look is so far exercised only by the

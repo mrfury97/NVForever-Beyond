@@ -40,7 +40,7 @@ jobs:
   # (or, for a docs-only head, on the newest commit below it that changes built paths).
   # Always main's head, whichever branch a hand run names.
   gate:
-    if: github.repository == 'LootJunkieAzza/NVForever'
+    if: contains(fromJSON('["LootJunkieAzza/NVForever", "Forever-Engine/NVForever"]'), github.repository)
     runs-on: ubuntu-latest
     permissions:
       contents: read

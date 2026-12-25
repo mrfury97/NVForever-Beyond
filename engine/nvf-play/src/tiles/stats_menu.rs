@@ -720,16 +720,6 @@ pub struct StatusHint {
     pub shown: bool,
 }
 
-/// The figure beside a meter: none below half a unit [design], as the original's rads read empty
-/// at 0 [observed: run07].
-fn meter_figure(v: f64) -> String {
-    if v >= 0.5 {
-        crate::pipboy::stats::model::whole(v)
-    } else {
-        String::new()
-    }
-}
-
 impl StatusShown {
     fn of(snap: &Snapshot, at: At, words: &PageWords) -> StatusShown {
         use crate::pipboy::stats::model::whole;
@@ -751,8 +741,8 @@ impl StatusShown {
             resist: snap.rad_resist.map_or("--".to_string(), |r| format!("{}%", whole(r))),
             meter: snap.rads,
             need_meters: snap.needs,
-            rads: meter_figure(snap.rads),
-            needs: snap.needs.map(meter_figure),
+            rads: stats::model::meter_figure(snap.rads),
+            needs: snap.needs.map(stats::model::meter_figure),
             hardcore: snap.hardcore,
             no_effects: at.status == 2 && snap.effects.is_empty(),
             switch_limbs: snap.switch_limbs.clone(),
@@ -963,11 +953,11 @@ fn write_status(ui: &mut Ui, menu: TileId, st: &StatusPaths, s: &StatusShown, su
         ui.write_changed(h.button, "target", flag(line.lit));
     }
     ui.write_changed(st.resist, "string", Value::Str(s.resist.clone()));
-    ui.write_changed(st.rads, "string", Value::Str(s.rads.clone()));
+    write_figure(ui, st.rads, &s.rads);
     ui.write_changed(st.rads_mid, "string", Value::Str(whole(stats::RAD_MAX / 2.0)));
     ui.write_changed(st.rads_max, "string", Value::Str(whole(stats::RAD_MAX)));
     for (tiles, figure) in st.needs.iter().zip(&s.needs) {
-        ui.write_changed(tiles[0], "string", Value::Str(figure.clone()));
+        write_figure(ui, tiles[0], figure);
         ui.write_changed(tiles[1], "string", Value::Str(whole(stats::RAD_MAX / 2.0)));
         ui.write_changed(tiles[2], "string", Value::Str(whole(stats::RAD_MAX)));
     }
@@ -983,6 +973,22 @@ fn write_status(ui: &mut Ui, menu: TileId, st: &StatusPaths, s: &StatusShown, su
             ui.write_changed(words, "string", Value::Str(" ".to_string()));
         }
     }
+}
+
+/// A meter's figure, the code's own words. The file binds each figure's `string` to the root's
+/// trait its arrow reads (`stats_player_rads` to `StatsMenu/user1`, `stats_player_h20`,
+/// `_hunger` and `_sleep` to `user11`..`user13`) [observed: `stats_menu.xml`, #9273], and those
+/// hold the live fraction for the arrow's place, so the copy printed it with its decimals on every
+/// tick. The binding is taken off the first time and the figure written in its place: the arrows
+/// keep the fraction, the figure is the whole number ([`stats::model::meter_figure`]). Taken off
+/// before the first write, so that the code's last word and the trait never part.
+fn write_figure(ui: &mut Ui, tile: TileId, figure: &str) {
+    let t = ui.tile(tile);
+    if t.trait_index("string").is_some_and(|k| t.traits[k].expr.is_some()) {
+        ui.remove_trait(tile, "string");
+        ui.set_trait(tile, "string", Value::Str(figure.to_string()));
+    }
+    ui.write_changed(tile, "string", Value::Str(figure.to_string()));
 }
 
 /// What the screen menu changed of the file, to give back on the device.
@@ -1136,15 +1142,19 @@ fn geometry_from_heights(ui: &Ui, p: &Paths, list: TileId, heights: &[f64], sele
     let base_row = if base_row.is_finite() { base_row } else { tallest };
     // The EFF list is as high as its rows, for the file to centre [documented: the file; hypothesis:
     // run07's bar heights], up to what its area holds; the rest is cut, as on the hand-built page.
+    // A file that places the rows below the list's own top (a mod's heading over them, #8719) has
+    // that lead added, so a list that crops still takes in row 0 [design].
     let (visible, height) = match p.tab {
         TabPaths::Status(st) => {
             let area = num(ui, st.container, "height");
-            let most = if tallest > 0.0 && area > 0.0 { ((area / tallest).floor() as usize).max(1) } else { heights.len().max(1) };
-            (most, heights.len().min(most) as f64 * tallest)
+            let lead = effect_lead(ui, list);
+            let most = if tallest > 0.0 && area > 0.0 { (((area - lead) / tallest).floor().max(0.0) as usize).max(1) } else { heights.len().max(1) };
+            (most, heights.len().min(most) as f64 * tallest + if heights.is_empty() { 0.0 } else { lead })
         }
         _ => list_window(ui, list, base_row),
     };
-    let scrolls = (heights.len() > visible || y > height + 0.5) && !matches!(p.tab, TabPaths::Status(_));
+    let status = matches!(p.tab, TabPaths::Status(_));
+    let scrolls = (heights.len() > visible || y > height + 0.5) && !status;
     let counts = scrolls
         .then(|| list::counts(heights, height))
         .filter(|c| c.delta.is_some());
@@ -1152,8 +1162,12 @@ fn geometry_from_heights(ui: &Ui, p: &Paths, list: TileId, heights: &[f64], sele
     let most = counts.map_or(0, |c| c.most().round() as usize);
     let top = if counts.is_some() { top.min(most) } else { top.min(heights.len().saturating_sub(visible)) };
     let delta = counts.and_then(|c| c.delta).unwrap_or(0.0);
-    let scroll_px = top as f64 * delta;
-    let shown = if counts.is_none() {
+    let scroll_px = if status { places.get(top).map_or(0.0, |r| r.1) } else { top as f64 * delta };
+    // The EFF list has no scroll bar of its own; the model's first line (`top[0]`, the wheel and
+    // the right stick, #9475) moves its rows up by whole rows, the rest cut as below it.
+    let shown = if status {
+        top..(top + visible).min(heights.len())
+    } else if counts.is_none() {
         0..heights.len().min(visible)
     } else if uniform {
         top..(top + visible).min(heights.len())
@@ -1180,14 +1194,26 @@ fn geometry_from_heights(ui: &Ui, p: &Paths, list: TileId, heights: &[f64], sele
         .get(selected)
         .filter(|&&(h, ry)| {
             highlight
-                && if counts.is_none() || uniform {
+                && if status {
+                    shown.contains(&selected)
+                } else if counts.is_none() || uniform {
                     (top..top + visible).contains(&selected)
                 } else {
                     ry + h > scroll_px + 0.5 && ry < scroll_px + height - 0.5
                 }
         })
         .map_or((-1.0, 0.0), |&(h, ry)| (ry - scroll_px, h));
-    Ok(Geometry { rows: places, list: height, highlight: box_at, desc_bound, visible, top, shown, counts })
+    let rows = if status { places.iter().map(|&(h, y)| (h, y - scroll_px)).collect() } else { places };
+    Ok(Geometry { rows, list: height, highlight: box_at, desc_bound, visible, top, shown, counts })
+}
+
+/// How far below the EFF list's top the file places its first row: that row's `y` past the `_y`
+/// this code writes (0 on the first row), none when the file places it at or above the top. The
+/// vanilla-shaped template's `y` is its `_y` alone, so none there [design, #8719: a mod's layout
+/// that puts a heading over the rows is a hypothesis from the report's log].
+fn effect_lead(ui: &Ui, list: TileId) -> f64 {
+    let first = ui.tile(list).children.iter().copied().find(|&c| ui.is_live(c) && ui.tile(c).get("listindex").is_some_and(|v| v.num() == 0.0));
+    first.map_or(0.0, |row| (num(ui, row, "y") - num(ui, row, "_y")).max(0.0))
 }
 
 fn write_geometry(ui: &mut Ui, p: &Paths, list: TileId, rows: &[MadeRow], g: &Geometry, counted: &mut Vec<(TileId, f64)>) {
@@ -1197,6 +1223,10 @@ fn write_geometry(ui: &mut Ui, p: &Paths, list: TileId, rows: &[MadeRow], g: &Ge
             ui.write_changed(row.tile, "height", Value::Num(h));
         }
         ui.write_changed(row.tile, "_y", Value::Num(y));
+        // An EFF line scrolled out of the window, above or below, is not drawn (#9475).
+        if matches!(p.tab, TabPaths::Status(_)) {
+            ui.write_changed(row.tile, "visible", flag(g.shown.contains(&row.index)));
+        }
     }
     // A height the file gives stands.
     if num(ui, list, "height") != g.list {
@@ -1945,7 +1975,7 @@ fn append_limb_box(ui: &Ui, pieces: &mut Vec<Piece>, limb: LimbPaths) {
         layout::Rect { left: (r.left + r.width - t).max(r.left), top: r.top, width: t, height: r.height },
     ];
     for rect in edges {
-        pieces.push(Piece { tile: base.tile, look: Look::Box, rect, clip: base.clip, colour, depth, tex: None, turn: None, crop: None });
+        pieces.push(Piece { tile: base.tile, look: Look::Box, rect, clip: base.clip, colour, depth, tex: None, turn: None, crop: None, head: false });
     }
 }
 
@@ -2564,9 +2594,11 @@ mod tests {
         for (i, name) in LIMB_TILES.iter().enumerate() {
             x += &format!(r#"<image name="stats_player_{name}"><x>{}</x><y>130</y><image name="stats_player_{name}_pct"><width>18</width><height>18</height><rect name="stats_player_{name}_pct_meter"/></image><text name="stats_player_{name}_crippled"><y>20</y><string>W</string></text></image>"#, i * 20);
         }
-        x += r#"<hotrect name="stats_healing_mode"><visible>0</visible><text name="button_text"/></hotrect><image name="stats_player_face"/><text name="stats_player_name"/><text name="stats_rad_resist_level"/><text name="stats_player_rads"/><text name="stats_rads_mid"/><text name="stats_rads_max"/>"#;
-        for names in NEEDS {
-            for name in names {
+        x += r#"<hotrect name="stats_healing_mode"><visible>0</visible><text name="button_text"/></hotrect><image name="stats_player_face"/><text name="stats_player_name"/><text name="stats_rad_resist_level"/><text name="stats_player_rads"><string><copy src="StatsMenu" trait="user1"/></string></text><text name="stats_rads_mid"/><text name="stats_rads_max"/>"#;
+        // Each figure copies its arrow's root trait, as the file does (#9273).
+        for (need, names) in NEEDS.iter().enumerate() {
+            x += &format!(r#"<text name="{}"><string><copy src="StatsMenu" trait="user1{}"/></string></text>"#, names[0], need + 1);
+            for name in &names[1..] {
                 x += &format!(r#"<text name="{name}"/>"#);
             }
         }
@@ -3085,6 +3117,66 @@ mod tests {
         assert!(t.pieces.iter().any(|p| matches!(&p.look, Look::Text { string, .. } if string == "+10% XP")));
     }
 
+    /// #8719: a UI mod's EFF list that crops its rows and places them below its own top, here by
+    /// 50 units, as for a heading over them [design: layouts built from the report's log, "row 0
+    /// is not shown", not the mod's file, which is not at hand]. Sized from the rows alone, the
+    /// list's window ended above row 0 and the page fell back to the hand-drawn one, losing the
+    /// mod's other entries; the window now takes in that lead, and the rows show. Two crops: the
+    /// list's and each row's own `clips` (row 0's crop came to nothing, so no words: the report's
+    /// "is not shown"), and the list's `clipwindow` (row 0's words lay outside it: "does not fit").
+    #[test]
+    fn eff_rows_placed_below_the_list_top_stay_on_tiles() {
+        for crop in [("<clips>&true;</clips>", "<width>180</width><clips>&true;</clips>"), ("<clipwindow>&true;</clipwindow>", "")] {
+            let modded = |x: &str| {
+                x.replace(r#"<hotrect name="TestEffect"><height>40</height>
+        <y><add src="me()" trait="_y"/></y>"#, &format!(r#"<hotrect name="TestEffect"><height>40</height>{}
+        <y><add src="me()" trait="_y"/><add>50</add></y>"#, crop.1))
+                    .replace(r#"<hotrect name="stats_effects_container"><x>0</x><y>0</y><width>180</width>"#, &format!(r#"<hotrect name="stats_effects_container"><x>0</x><y>0</y><width>180</width>{}"#, crop.0))
+            };
+            let (mut ui, mut v, mut t) = (tree_changed(modded), view(), status_tiles());
+            let mut s = status_snap();
+            s.effects = vec![crate::pipboy::stats::model::EffectLine { name: "Well Rested".into(), text: "+10% XP".into() }];
+            v.status = 2;
+            run_tab(&mut ui, &s, &mut v, STATUS_TAB, &mut t).expect("EFF rows below the list's top stay on tiles");
+            assert!(t.pieces.iter().any(|p| matches!(&p.look, Look::Text { string, .. } if string == "Well Rested")), "{crop:?}");
+            let list = status_paths(&ui).effects;
+            assert_eq!(num(&ui, list, "height"), 90.0, "one row of 40 below a lead of 50");
+            // Two rows: the area of 112 holds the lead and one of them; the second is cut, as ever.
+            s.effects.push(crate::pipboy::stats::model::EffectLine { name: "Fed".into(), text: "".into() });
+            run_tab(&mut ui, &s, &mut v, STATUS_TAB, &mut t).expect("a second row past the area is cut, not refused");
+            assert_eq!(t.written.geometry.as_ref().unwrap().visible, 1);
+        }
+    }
+
+    /// #9475: the EFF list scrolls by the model's first line (the wheel's and the right stick's,
+    /// `StatsView::scroll_effects`): the lines from it are placed from the list's top and those
+    /// out of the window are not drawn.
+    #[test]
+    fn the_eff_list_scrolls_by_whole_lines() {
+        let (mut ui, mut v, mut t) = (tree(), view(), status_tiles());
+        let mut s = status_snap();
+        s.effects = (0..4).map(|i| crate::pipboy::stats::model::EffectLine { name: format!("Effect {i}"), text: "+1 LCK".into() }).collect();
+        v.status = 2;
+        v.set_effects(4);
+        let names = |t: &StatsTiles| -> Vec<String> {
+            let mut v: Vec<String> = t.pieces.iter().filter_map(|p| match &p.look { Look::Text { string, .. } if string.starts_with("Effect ") => Some(string.clone()), _ => None }).collect();
+            v.sort();
+            v
+        };
+        run_tab(&mut ui, &s, &mut v, STATUS_TAB, &mut t).expect("EFF on tiles");
+        let g = t.written.geometry.clone().unwrap();
+        assert_eq!((g.top, g.shown.clone()), (0, 0..g.visible), "from the top first");
+        assert!(g.visible < 4, "the fixture's area holds fewer than four lines: {}", g.visible);
+        assert_eq!(names(&t), (0..g.visible).map(|i| format!("Effect {i}")).collect::<Vec<_>>());
+        v.scroll_effects(10);
+        assert_eq!(v.top[0], 4 - g.visible, "held at the last line");
+        run_tab(&mut ui, &s, &mut v, STATUS_TAB, &mut t).expect("EFF scrolled on tiles");
+        let g = t.written.geometry.clone().unwrap();
+        assert_eq!(g.shown, 4 - g.visible..4);
+        assert_eq!(g.rows[4 - g.visible].1, 0.0, "the first line shown stands at the list's top");
+        assert_eq!(names(&t), (4 - g.visible..4).map(|i| format!("Effect {i}")).collect::<Vec<_>>());
+    }
+
     /// Modded 13-row Skills list (e.g. Vanilla UI Plus) sized to fit all 13 rows (`13 * row_h`)
     /// with a vertical font-centering offset (`_VUI+FontY_2`) stays on tiles instead of failing
     /// on row 12's bottom leading margin, while a genuinely clipped or off-canvas row still fails.
@@ -3503,6 +3595,32 @@ mod tests {
         run_tab(&mut ui, &s, &mut v, STATUS_TAB, &mut t).unwrap();
         assert_eq!(v.status, 2);
         assert_eq!(num(&ui, st.subs[3], "visible"), 0.0);
+    }
+
+    /// The figures read whole numbers while the arrows' traits hold the live fraction, the file's
+    /// `<copy>` of those traits notwithstanding, and stay whole on a tick that leaves the whole
+    /// number as it was (#9273).
+    #[test]
+    fn meter_figures_stay_whole_while_the_values_tick() {
+        let (mut ui, mut v, mut t) = (tree(), view(), status_tiles());
+        let mut s = status_snap();
+        s.hardcore = true;
+        let figures = |ui: &Ui, st: &StatusPaths| [st.rads, st.needs[0][0], st.needs[1][0], st.needs[2][0]].map(|f| text(ui, f, "string"));
+        for (rads, needs, want) in [
+            (12.34, [99.5, 0.49, 250.6], ["12", "100", "", "251"]),
+            (12.41, [99.61, 0.2, 250.71], ["12", "100", "", "251"]),
+            (12.5, [100.4, 0.5, 251.49], ["13", "100", "1", "251"]),
+            (0.3, [1.49, 999.99, 0.0], ["", "1", "1000", ""]),
+        ] {
+            s.rads = rads;
+            s.needs = needs;
+            let menu = run_tab(&mut ui, &s, &mut v, STATUS_TAB, &mut t).unwrap();
+            ui.update();
+            let st = status_paths(&ui);
+            assert_eq!(figures(&ui, &st), want.map(str::to_string), "at {rads} and {needs:?}");
+            // The arrows keep the fraction.
+            assert_eq!([num(&ui, menu, "user1"), num(&ui, menu, "user11"), num(&ui, menu, "user12"), num(&ui, menu, "user13")], [rads, needs[0], needs[1], needs[2]]);
+        }
     }
 
     #[test]

@@ -46,6 +46,8 @@ pub(super) struct Shared {
     /// messages wait until this game's scripts are there to name them).
     host_quest: Option<HostQuest>,
     quest_untold: Option<Option<HostQuest>>,
+    /// Guests' places kept in the host's save and given back on joining (`super::places`).
+    pub(super) places: super::places::Places,
 }
 
 impl Shared {
@@ -66,8 +68,9 @@ fn kind_in(k: u8) -> fnv_save::SaveKind {
 }
 
 /// A heard [`Progress`] as `nvf_play::coop_progress` takes it.
-fn shared_of(what: Progress) -> Out {
-    match what {
+/// (`None`: the host's answer about a place, which only the guest's own trip takes.)
+fn shared_of(what: Progress) -> Option<Out> {
+    Some(match what {
         Progress::Reward { quest, xp, caps } => Out::Reward { quest, xp, caps },
         Progress::Save { stamp, kind } => Out::Save { stamp, kind: kind_in(kind) },
         Progress::Reload { stamp } => Out::Reload { stamp },
@@ -78,8 +81,9 @@ fn shared_of(what: Progress) -> Out {
         Progress::StageResult { quest, stage, taken } => Out::StageResult { quest, stage, taken },
         Progress::KillCredit { to, target, target_base, npc, xp, karma, killer, infamy } => Out::KillCredit { to, target, target_base, npc, xp, karma, killer, infamy },
         Progress::HitCredit { to, target, weapon, part, dealt, critical, crippled } => Out::HitCredit { to, target, weapon, part, dealt, critical, crippled },
-        Progress::For { to, what } => Out::For { to, what: Box::new(shared_of(*what)) },
-    }
+        Progress::For { to, what } => Out::For { to, what: Box::new(shared_of(*what)?) },
+        Progress::Spawn { .. } => return None,
+    })
 }
 
 /// An [`Out`] to send.
@@ -181,6 +185,20 @@ fn take_heard(coop: &mut Coop, p: &mut CoopProgress, now: std::time::Instant) {
             warn!("co-op: player {} sent a progress item this game cannot read", id + 1);
             continue;
         };
+        match &got {
+            // A guest's join choice: the host answers it with the character's saved place
+            // (`super::places`).
+            Item::Progress(Progress::JointChoice { character, on, .. }) if is_host => coop.progress.places.asks.push((id, *character, *on)),
+            // The host's answer to this guest's join choice: not a catch-up.
+            Item::Progress(Progress::For { to, what }) if !is_host && matches!(**what, Progress::Spawn { .. }) => {
+                if p.my_id == Some(*to) {
+                    coop.progress.places.reply = super::places::reply_of(what);
+                    coop.progress.places.answered = true;
+                }
+                continue;
+            }
+            _ => {}
+        }
         match got {
             Item::Progress(Progress::Save { stamp, .. }) if is_host => {
                 if coop.progress.forward.take(now) {
@@ -190,7 +208,7 @@ fn take_heard(coop: &mut Coop, p: &mut CoopProgress, now: std::time::Instant) {
                     info!("co-op: player {} saved: the host autosaved a moment ago", id + 1);
                 }
             }
-            Item::Progress(what) => p.inbox.push((id, shared_of(what))),
+            Item::Progress(what) => p.inbox.extend(shared_of(what).map(|o| (id, o))),
             Item::Quest(q) if !is_host => {
                 // Told from the quest last told, even when messages for a later one wait.
                 let told = coop.progress.quest_untold.take().unwrap_or_else(|| coop.progress.host_quest.clone());
@@ -240,6 +258,7 @@ fn stand_ins(host: bool, peers: impl Iterator<Item = (u8, Option<FormId>)>) -> s
 }
 
 /// Each frame: the mailbox between the link and `nvf_play::coop_progress` (module notes).
+#[allow(clippy::type_complexity)]
 pub(super) fn progress(
     mut coop: ResMut<Coop>,
     mut p: ResMut<CoopProgress>,
@@ -247,7 +266,9 @@ pub(super) fn progress(
     data: Option<Res<nvf_play::pipboy::data::DataState>>,
     main_menu: Option<Res<nvf_play::main_menu::MainMenu>>,
     mut quest_lines: Option<ResMut<nvf_play::quest_messages::QuestMessages>>,
+    (time, sim, loc, player): (Res<Time>, Option<Res<nvf_play::sim::SimState>>, Option<Res<Location>>, Option<Res<nvf_play::player::Player>>),
 ) {
+    let here = loc.as_deref().map(place_of).zip(player.as_deref().map(|p| p.feet));
     let coop = &mut *coop;
     let p = &mut *p;
     let role = match coop.link.as_ref() {
@@ -269,7 +290,7 @@ pub(super) fn progress(
     p.peer_actors = stand_ins(role == Role::Host, coop.peers.iter().map(|(&id, q)| (id, q.actor)));
     p.peer_spots = if role == Role::Host { coop.peers.iter().filter_map(|(&id, q)| q.newest().map(|s| (id, (space_of(s.place), s.feet)))).collect() } else { Default::default() };
     // Kept after a player leaves: its drop is told by its name, not "Player 2".
-    let names: Vec<(u8, String)> = coop.peers.iter().map(|(id, q)| (*id, label(*id, &q.name))).collect();
+    let names: Vec<(u8, String)> = coop.peers.iter().map(|(id, q)| (*id, q.shown_name(*id))).collect();
     p.peer_names.extend(names);
     let now = std::time::Instant::now();
     take_heard(coop, p, now);
@@ -280,6 +301,7 @@ pub(super) fn progress(
         Role::Host if !main_menu.is_some_and(|m| m.open) => {
             coop.progress.views.set_quest(quest_view(data.as_deref(), g));
             coop.progress.views.set_level(LevelView { level: g.player_level().clamp(0.0, f64::from(u16::MAX)) as u16, xp: g.player.xp.clamp(0.0, f64::from(u32::MAX)) as u32 });
+            super::places::host_places(coop, g, sim.as_deref(), here, time.elapsed_secs());
             let Some(link) = coop.link.as_ref() else { return };
             for item in coop.progress.views.due(now) {
                 // A full stream sends the whole view again once it starts again.
@@ -308,7 +330,7 @@ pub(super) fn progress(
             }
         }
         // Not a guest (any more): the host's quests and story are this game's no longer.
-        _ if g.coop_host_quest.is_some() || !g.coop_host_ended.is_empty() || g.coop_host_name.is_some() => {
+        _ if g.coop_host_quest.is_some() || !g.coop_host_ended.is_empty() || g.coop_host_name.is_some() || !g.coop_rewards_taken.is_empty() => {
             g.coop_forget_host_quests();
             g.coop_host_story = Default::default();
             g.coop_host_name = None;
@@ -337,7 +359,7 @@ mod tests {
             Progress::For { to: 1, what: Box::new(Progress::Reward { quest: 1, xp: 2, caps: 3 }) },
         ];
         for p in all {
-            assert_eq!(net_of(shared_of(p.clone())), p);
+            assert_eq!(net_of(shared_of(p.clone()).unwrap()), p);
         }
     }
 

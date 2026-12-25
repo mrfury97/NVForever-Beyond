@@ -51,9 +51,10 @@ pub const GUST: f32 = 3.0;
 /// [hypothesis: the original's slowed from about 200 units a second to rest in 2–5 s].
 pub const SETTLE: f32 = 50.0;
 
-/// The wind in game space: (x, y) in game units a second.
+/// The wind in game space: (x, y) in game units a second, by the game's weather fade
+/// (`tree::game_wind_vector`): physics, the same with the graphics rows on or off [design, #5492: the pull request author's decisions, 15 Dec 2026, after the maintainer's decision on #8079].
 pub fn wind_velocity(sky: &crate::sky::SkyState) -> [f32; 2] {
-    let w = crate::tree::wind_vector(sky);
+    let w = crate::tree::game_wind_vector(sky);
     // Bevy (x, z) is game (x, −y); w.w is the wind speed ÷ 255, 0 in a still weather.
     [w.x * roll_speed(w.w * 255.0), -w.z * roll_speed(w.w * 255.0)]
 }

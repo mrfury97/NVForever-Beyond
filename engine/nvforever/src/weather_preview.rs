@@ -91,7 +91,7 @@ fn drive(
         preview.legs = Some(Legs { start: sky.weather.form_id, target: id.0, stage: Stage::Start(8.0) });
     }
     let Some(legs) = preview.legs.as_mut() else { return };
-    match legs.advance(sky.weather.form_id, sky.prev.is_none(), time.delta_secs()) {
+    match legs.advance(sky.weather.form_id, sky.look.prev.is_none(), time.delta_secs()) {
         Action::Wait => return,
         Action::Set(id, hold) => {
             let args = [format!("{id:08X}"), u8::from(hold).to_string()];

@@ -55,9 +55,16 @@ const PLAYABLE_PERK: u32 = 0xB01;
 /// player's teammate) and a line it says.
 const QD: u32 = 0x903;
 const COMPANION: u32 = 0x701;
+/// A quest whose stage gives karma and a rank of a playable perk with two ranks.
+const QK: u32 = 0x904;
+const RANK_PERK: u32 = 0xB04;
 const COMPANION_SCRIPT: u32 = 0x913;
 const LINE3: u32 = 0xE03;
 const COMPANION_PERK: u32 = 0xB02;
+/// A made-up companion's perk: its hire (TCompanionQuest stage 40) gives it, its dismissal
+/// (stage 41) takes it back. No list names it.
+const MOD_FOLLOW_PERK: u32 = 0xB05;
+const COMPANION_REF: u32 = 0x301;
 /// A perk a companion lends while it follows (`coop_perks::COMPANION_PERKS`), given by
 /// the companion's quest only here, but lent to every player: not unique.
 const FOLLOW_PERK: u32 = 0xB03;
@@ -92,7 +99,11 @@ const NAMES: &[(&str, u32, &[u8; 4])] = &[
     ("TCompanion", COMPANION, b"NPC_"),
     ("TCompanionPerk", COMPANION_PERK, b"PERK"),
     ("Spotting", FOLLOW_PERK, b"PERK"),
+    ("TModFollowPerk", MOD_FOLLOW_PERK, b"PERK"),
+    ("TCompanionRef", COMPANION_REF, b"ACHR"),
     ("TQuestSpell", QSPELL, b"SPEL"),
+    ("TKarmaQuest", QK, b"QUST"),
+    ("TRankPerk", RANK_PERK, b"PERK"),
 ];
 
 struct Names;
@@ -183,6 +194,8 @@ end
         record(b"PERK", 0, PLAYABLE_PERK, &[sub(b"EDID", z("TPlayablePerk")), sub(b"DATA", vec![0, 1, 1, 1, 0])]),
         record(b"PERK", 0, COMPANION_PERK, &[sub(b"EDID", z("TCompanionPerk")), sub(b"DATA", vec![0, 1, 1, 0, 0])]),
         record(b"PERK", 0, FOLLOW_PERK, &[sub(b"EDID", z("Spotting")), sub(b"DATA", vec![0, 1, 1, 0, 0])]),
+        record(b"PERK", 0, MOD_FOLLOW_PERK, &[sub(b"EDID", z("TModFollowPerk")), sub(b"DATA", vec![0, 1, 1, 0, 0])]),
+        record(b"PERK", 0, RANK_PERK, &[sub(b"EDID", z("TRankPerk")), sub(b"DATA", vec![0, 1, 2, 1, 0])]),
     ]
     .concat();
     let spel = record(b"SPEL", 0, QSPELL, &[sub(b"EDID", z("TQuestSpell")), sub(b"SPIT", [4u32.to_le_bytes(), 0u32.to_le_bytes(), 0u32.to_le_bytes(), 0u32.to_le_bytes()].concat())]);
@@ -213,7 +226,15 @@ end
         // A companion's dialogue quest: its stage gives the companion's perk.
         quest(table, QD, "TCompanionQuest", None, &[(20, "player.AddPerk TCompanionPerk
 "), (30, "player.AddPerk Spotting
+"), (40, "TCompanionRef.SetPlayerTeammate 1
+player.AddPerk TModFollowPerk
+player.AddPerk TCompanionPerk
+player.AddPerk TPlayablePerk 1
+"), (41, "TCompanionRef.SetPlayerTeammate 0
+player.RemovePerk TModFollowPerk
+player.RemovePerk TPlayablePerk 1
 ")]),
+        quest(table, QK, "TKarmaQuest", None, &[(10, "RewardKarma 10\nplayer.AddPerk TRankPerk\n")]),
         // A background quest running from the game's start (DATA flags 0x01), no name,
         // stages or objectives, whose script hands out TPack.
         record(b"QUST", 0, QC, &[sub(b"EDID", z("TPackQuest")), sub(b"SCRI", QC_SCRIPT.to_le_bytes().to_vec()), sub(b"DATA", [vec![1u8, 0, 0, 0], 5.0f32.to_le_bytes().to_vec()].concat())]),
@@ -239,7 +260,8 @@ end
     let dial = [record(b"DIAL", 0, TOPIC, &dial_subs), group(TOPIC.to_le_bytes(), 7, &lines)].concat();
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TCell"))]);
     let placed = record(b"REFR", 0, PLACED_REF, &[sub(b"NAME", PLACED.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]);
-    let children = group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &placed));
+    let follower = record(b"ACHR", 0, COMPANION_REF, &[sub(b"EDID", z("TCompanionRef")), sub(b"NAME", COMPANION.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]);
+    let children = group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &[placed, follower].concat()));
     // The player's base, so the player has an inventory.
     let player = [
         record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player"))]),
@@ -285,7 +307,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.new_game();
     g
 }
@@ -501,6 +523,36 @@ fn a_companions_follow_perk_reaches_every_player_whoever_hired_it() {
     assert_eq!(party[1].0.player.perks.get(&spot), Some(&1), "still lent by the host's companion");
 }
 
+/// #9675: a companion no list names lends its perk as the original's do: the load order's
+/// hire and dismissal scripts say which perk it is.
+#[test]
+fn a_made_up_companions_perk_is_lent_while_it_follows() {
+    use fnv_game::coop_perks::{lent_by_scripts, lent_perks};
+    let f = fixture();
+    let lent = FormId(MOD_FOLLOW_PERK);
+    assert_eq!(lent_by_scripts(&f.data).into_iter().collect::<Vec<_>>(), vec![lent], "not the perk given for good, nor the teammates' own");
+    assert_eq!(lent_perks(&f.data), vec![FormId(FOLLOW_PERK), lent], "the original's are named besides");
+    let u = compute(&f.data, &f.forms, &f.refs);
+    assert_eq!(u.quest_of(lent), None, "a lent perk is no quest's reward");
+    assert!(!u.is_companion_perk(lent));
+
+    let mut guest = game(&f);
+    guest.coop_guest = true;
+    let mut party = vec![(game(&f), Vec::new()), (guest, Vec::new())];
+    party_round(&mut party);
+    assert!(!party[1].0.player.perks.contains_key(&lent));
+    // The host hires the companion: its script gives the host the perk.
+    party[0].0.set_stage(FormId(QD), 40);
+    assert_eq!(party[0].0.player.perks.get(&lent), Some(&1));
+    party_round(&mut party);
+    assert_eq!(party[1].0.player.perks.get(&lent), Some(&1), "the guest has it too");
+    assert!(!party[1].0.player.perks.contains_key(&FormId(COMPANION_PERK)), "the perk given for good stays the host's");
+    // It leaves: the host's script takes the perk back, and the guest loses it.
+    party[0].0.set_stage(FormId(QD), 41);
+    party_round(&mut party);
+    assert!(party.iter().all(|(g, m)| !g.player.perks.contains_key(&lent) && m.is_empty()));
+}
+
 /// Only progress made together reaches the own save: what the host's quests handed a guest stays in its own
 /// save only for a stage it claimed with the host. The item here is no unique of one
 /// quest (both give it), so it reaches every guest in the session; on leaving, the
@@ -564,3 +616,98 @@ fn a_hand_outs_note_and_cards_leave_with_the_story() {
     assert_eq!(s.player.caravan.cards, vec![own_card, card, card]);
 }
 // NEWAPI-END
+
+/// What QK's stage 10 gives, as the host's report of it in Party mode.
+fn live_award() -> fnv_game::coop_party::TraitChange {
+    let source = fnv_game::coop_joint::Source::Stage { quest: FormId(QK), stage: 10 };
+    fnv_game::coop_party::TraitChange { karma: 10.0, perks: vec![(FormId(RANK_PERK), 1)], source: Some(source), ..Default::default() }
+}
+
+fn karma(g: &mut Game) -> f64 {
+    g.change_karma(0.0, "a reading")
+}
+
+fn rank(g: &Game) -> u8 {
+    g.player.perks.get(&FormId(RANK_PERK)).copied().unwrap_or(0)
+}
+
+/// Karma and a perk that came live are left out of that stage's replay, also after a save
+/// between the two; the mark is used once.
+#[test]
+fn a_replay_leaves_out_what_came_live() {
+    let f = fixture();
+    let mut g = game(&f);
+    let before = karma(&mut g);
+    g.party_apply_traits(&live_award());
+    assert_eq!((karma(&mut g), rank(&g)), (before + 10.0, 1));
+    claim(&mut g, QK, 10);
+    let saved = serde_json::to_string(&g.player.claims).unwrap();
+    g.player.claims = serde_json::from_str(&saved).unwrap();
+    assert_eq!(g.player.claims.live.len(), 1, "the mark is saved");
+    g.replay_claims();
+    assert!(g.quests.get(&FormId(QK)).is_some_and(|q| q.stages_done.contains(&10)));
+    assert_eq!((karma(&mut g), rank(&g)), (before + 10.0, 1), "given once");
+    assert!(g.player.claims.live.is_empty() && g.player.claims.paid.is_empty());
+    // The stage running again in its own game pays.
+    g.quests.remove(&FormId(QK));
+    g.set_stage(FormId(QK), 10);
+    assert_eq!((karma(&mut g), rank(&g)), (before + 20.0, 2));
+}
+
+/// A perk taken back when the guest left is given by the replay, its karma is not.
+#[test]
+fn a_replay_gives_back_a_perk_the_leaving_took() {
+    let f = fixture();
+    let mut g = game(&f);
+    let before = karma(&mut g);
+    let solo = g.snapshot();
+    g.coop_guest = true;
+    g.party_apply_traits(&live_award());
+    claim(&mut g, QK, 10);
+    let mut now = g.snapshot();
+    g.coop_story_to_undo().undo_on(&mut now);
+    let saved = solo.with_character_of(&now);
+    assert!(!saved.player.perks.contains_key(&FormId(RANK_PERK)));
+    let world = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut g = Game::restore(&f.data, world, GameConfig::default(), &saved).unwrap();
+    g.replay_claims();
+    assert_eq!((karma(&mut g), rank(&g)), (before + 10.0, 1));
+    assert!(g.player.claims.paid.is_empty(), "it came live: nothing is left to drop");
+}
+
+/// An award that comes after its stage's replay paid is dropped, once; one with no source is not.
+#[test]
+fn an_award_after_the_replay_is_dropped() {
+    let f = fixture();
+    let mut g = game(&f);
+    let before = karma(&mut g);
+    claim(&mut g, QK, 10);
+    g.replay_claims();
+    assert_eq!((karma(&mut g), rank(&g)), (before + 10.0, 1), "a guest that got nothing live is paid by the replay");
+    g.party_apply_traits(&live_award());
+    assert_eq!((karma(&mut g), rank(&g)), (before + 10.0, 1));
+    assert!(g.player.claims.paid.is_empty(), "used once");
+    g.party_apply_traits(&fnv_game::coop_party::TraitChange { karma: 5.0, ..Default::default() });
+    assert_eq!(karma(&mut g), before + 15.0);
+}
+
+/// Without a claim the guest keeps karma, loses the story perk and clears the mark.
+#[test]
+fn a_guest_that_shares_no_progress_keeps_its_karma() {
+    let f = fixture();
+    let mut g = game(&f);
+    let before = karma(&mut g);
+    let solo = g.snapshot();
+    g.coop_guest = true;
+    g.party_apply_traits(&live_award());
+    let mut now = g.snapshot();
+    g.coop_story_to_undo().undo_on(&mut now);
+    let saved = solo.with_character_of(&now);
+    let world = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut g = Game::restore(&f.data, world, GameConfig::default(), &saved).unwrap();
+    assert!(g.replay_claims().is_empty());
+    assert_eq!((karma(&mut g), rank(&g)), (before + 10.0, 0));
+    assert!(g.player.claims.is_empty());
+    g.set_stage(FormId(QK), 10);
+    assert_eq!((karma(&mut g), rank(&g)), (before + 20.0, 1));
+}

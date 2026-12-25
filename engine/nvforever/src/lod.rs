@@ -7,10 +7,17 @@
 //! normal textures at every level; object LOD blocks exist at level 4 only
 //! (`...\blocks\<world>.level4.x<X>.y<Y>.nif`). X and Y are the world's LOD origin
 //! plus multiples of L: the south-west cell its `lodsettings\<world>.dlodsettings` names
-//! ([`grid_origin`]). WastelandNV's is (-64, -64), a multiple of every level; Freeside's
+//! ([`settings_origin`]). WastelandNV's is (-64, -64), a multiple of every level; Freeside's
 //! is (-10, -8), so its files are x-10, x-6, x-2, x2 … [observed: the archives' file
 //! names and the settings files; #1533: aligned to multiples of 4 there, no block or game
 //! chunk was found, and from Freeside the Strip's towers showed only their lights].
+//! A set of object blocks can stand on another grid than its settings file names: Tale of
+//! Two Wastelands' blocks for `WashMonTop` are at x 11, 15, 19 … where Fallout 3's settings
+//! file says 4 [observed: the archives' file names and the settings file, #9322]. When no
+//! object block file stands on the settings file's grid, the blocks take the grid of the
+//! files that exist ([`blocks_origin`], [`LodGrids`]); the terrain keeps the settings
+//! file's [hypothesis: what the original does with such a set is not known; observer check
+//! 9322-blocks-off-the-lod-grid].
 //! Near the camera, chunks generated from
 //! the LAND records (`lodgen.rs`, docs/design/generated-lod.md) replace the game's
 //! level-4 terrain chunks once baked or read from NVForever's cache.
@@ -104,7 +111,7 @@ use fnv_world::{cell_of, CELL_SIZE};
 use nvf_assets::model::ModelCtx;
 use nvf_assets::texture::dds_image;
 use nvf_assets::{nif_material, NifMaterial, PreparedModel, PreparedShape};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Terrain LOD levels in the data, finest first [observed: WastelandNV has 1,024 / 256 /
@@ -240,11 +247,22 @@ pub(crate) fn align(c: i32, o: i32, l: i32) -> i32 {
     o + (c - o).div_euclid(l) * l
 }
 
-/// The world's LOD grid origin: the south-west cell of `lodsettings\<world>.dlodsettings`
+/// Where a world's two LOD grids start (a south-west cell each).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LodGrids {
+    /// The terrain chunks' (every level).
+    pub terrain: Grid,
+    /// The object blocks' (level 4): the terrain's, unless the block files are named on
+    /// another ([`blocks_origin`]).
+    pub blocks: Grid,
+}
+
+/// The world's LOD grids: from the south-west cell of `lodsettings\<world>.dlodsettings`
 /// (bytes 12–15, two i16 [observed: WastelandNV -64, -64; FreesideWorld -10, -8;
-/// FreesideNorthWorld -9, -7; world.md §7]); (0, 0) without the file.
-pub fn grid_origin(game: &nvf_assets::GameData, world: &WorldData) -> Grid {
-    named_grid_origin(game, &lod_world_name(world.index, world.world))
+/// FreesideNorthWorld -9, -7; world.md §7]), (0, 0) without the file; the object blocks'
+/// also from the names of the block files ([`blocks_origin`]).
+pub fn lod_grids(game: &nvf_assets::GameData, world: &WorldData) -> LodGrids {
+    named_lod_grids(game, &lod_world_name(world.index, world.world))
 }
 
 /// The lower-case editor ID of the worldspace whose LOD files `world` shows: a child with
@@ -254,9 +272,44 @@ pub(crate) fn lod_world_name(index: &fnv_world::WorldIndex, world: u32) -> Strin
     index.worldspaces.get(&index.lod_world(world)).and_then(|w| w.edid.clone()).unwrap_or_default().to_ascii_lowercase()
 }
 
-/// [`grid_origin`] for a LOD world named as [`lod_world_name`] gives it.
-pub(crate) fn named_grid_origin(game: &nvf_assets::GameData, name: &str) -> Grid {
-    game.read(&format!("lodsettings\\{name}.dlodsettings")).as_deref().and_then(settings_origin).unwrap_or((0, 0))
+/// [`lod_grids`] for a LOD world named as [`lod_world_name`] gives it. Goes through the
+/// names of every mounted file once: for the start of a world, not for a frame.
+pub(crate) fn named_lod_grids(game: &nvf_assets::GameData, name: &str) -> LodGrids {
+    let terrain = game.read(&format!("lodsettings\\{name}.dlodsettings")).as_deref().and_then(settings_origin).unwrap_or((0, 0));
+    let files = game.vfs.paths(|p| block_square(name, p).is_some());
+    let blocks = blocks_origin(terrain, files.iter().filter_map(|p| block_square(name, p)));
+    if blocks != terrain {
+        info!("distant LOD: {name}: none of its {} object blocks is on the grid from {terrain:?}; taken from the files, from {blocks:?}", files.len());
+    }
+    LodGrids { terrain, blocks }
+}
+
+/// The square of an object block file, the south-west cell its name gives; `None` for any
+/// other path (a coarser level, a `.high.` variant, another world), by [`block_path`]'s
+/// spelling exactly. `path` normalised, as [`fnv_vfs::Vfs::paths`] lists it.
+fn block_square(world_name: &str, path: &str) -> Option<Grid> {
+    let file = path.strip_prefix("meshes\\landscape\\lod\\")?.strip_prefix(world_name)?.strip_prefix("\\blocks\\")?;
+    let (x, y) = file.strip_prefix(world_name)?.strip_prefix(".level4.x")?.strip_suffix(".nif")?.split_once(".y")?;
+    let sq = (x.parse().ok()?, y.parse().ok()?);
+    (block_path(world_name, sq.0, sq.1) == path).then_some(sq)
+}
+
+/// The origin of the object blocks' grid, given the settings file's and the squares of the
+/// block files that exist (#9322): `settings` when any of them is on its grid, or there is
+/// none; else the south-west cell of the grid most of them are on (of equals, the one
+/// with the smallest remainders) [design; module docs].
+fn blocks_origin(settings: Grid, squares: impl Iterator<Item = Grid>) -> Grid {
+    // By the grid each is on: how many, and their smallest x and y.
+    let mut grids: BTreeMap<Grid, (usize, Grid)> = BTreeMap::new();
+    for (x, y) in squares {
+        let (n, sw) = grids.entry((x.rem_euclid(LEVEL), y.rem_euclid(LEVEL))).or_insert((0, (x, y)));
+        *n += 1;
+        *sw = (sw.0.min(x), sw.1.min(y));
+    }
+    if grids.contains_key(&(settings.0.rem_euclid(LEVEL), settings.1.rem_euclid(LEVEL))) {
+        return settings;
+    }
+    grids.into_iter().min_by_key(|&(on, (n, _))| (std::cmp::Reverse(n), on)).map_or(settings, |(_, (_, sw))| sw)
 }
 
 /// The object LOD block file of the level-4 square whose south-west cell is (`x`, `y`) in
@@ -358,8 +411,10 @@ pub struct LodState {
     pub settings: LodSettings,
     pub enabled: bool,
     world_name: String,
-    /// The south-west cell of the world's LOD grid ([`grid_origin`]).
+    /// The south-west cells of the world's LOD grids ([`lod_grids`]): the terrain's, and
+    /// the object blocks'.
     origin: Grid,
+    block_origin: Grid,
     /// The camera's cell the drawn chunks were chosen for.
     centre: Option<Grid>,
     /// Terrain chunks and object-block squares chosen for `centre`.
@@ -530,7 +585,7 @@ impl LodState {
 /// ([`segment_mask`]). Unknown until then [design].
 #[derive(Resource, Default)]
 pub struct BlockContents {
-    /// The LOD files' worldspace name and grid origin the masks are of.
+    /// The LOD files' worldspace name and object-block grid origin the masks are of.
     world: String,
     origin: Grid,
     squares: HashMap<Grid, u16>,
@@ -627,8 +682,11 @@ pub struct GenState {
     /// Chunks handed to the baker whose results have not been taken.
     pending: HashSet<Grid>,
     ready: HashMap<Grid, GenChunk>,
-    /// Chunks without LAND or whose bake failed: the game's chunk is drawn.
+    /// Chunks without LAND, whose bake failed or that a mod ships its own ground for: the
+    /// game's (or the mod's) chunk is drawn.
     skip: HashSet<Grid>,
+    /// Whether a chunk has been left to a mod's ground (logged once).
+    told_of_mod: bool,
     /// Chunks baked this run, and read from the cache.
     pub baked: usize,
     pub cached: usize,
@@ -637,7 +695,7 @@ pub struct GenState {
 impl GenState {
     pub fn new(job: GenJob, radius: i32) -> GenState {
         let baker = Baker::new(job.clone(), BAKE_THREADS);
-        GenState { job, radius, baker, pending: HashSet::new(), ready: HashMap::new(), skip: HashSet::new(), baked: 0, cached: 0 }
+        GenState { job, radius, baker, pending: HashSet::new(), ready: HashMap::new(), skip: HashSet::new(), told_of_mod: false, baked: 0, cached: 0 }
     }
 
     pub fn pending(&self) -> usize {
@@ -661,6 +719,7 @@ impl LodState {
             enabled,
             world_name: name,
             origin: (0, 0),
+            block_origin: (0, 0),
             centre: None,
             chosen: Vec::new(),
             squares: Vec::new(),
@@ -690,9 +749,10 @@ impl LodState {
         }
     }
 
-    /// The world's LOD grid starts at `origin` ([`grid_origin`]).
-    pub fn with_origin(mut self, origin: Grid) -> LodState {
-        self.origin = origin;
+    /// The world's LOD grids ([`lod_grids`]).
+    pub fn with_grids(mut self, grids: LodGrids) -> LodState {
+        self.origin = grids.terrain;
+        self.block_origin = grids.blocks;
         self
     }
 
@@ -1119,13 +1179,15 @@ pub fn update_lod(
     if !lod.enabled {
         return;
     }
-    contents.follow(&lod.world_name, lod.origin);
+    contents.follow(&lod.world_name, lod.block_origin);
     let (Ok(root), Ok(cam)) = (root.single(), camera.single()) else { return };
     let update_started = std::time::Instant::now();
     let g = bevy_to_game(cam.translation());
     let c = cell_of(g.x, g.y);
-    // Square indices on the world's LOD grid (`origin`).
+    // Terrain square indices on the world's LOD grid (`origin`); the object blocks' squares
+    // are on their own (`block_origin`).
     let o = lod.origin;
+    let bo = lod.block_origin;
     let centre_chunk = ((c.0 - o.0).div_euclid(LEVEL), (c.1 - o.1).div_euclid(LEVEL));
     let gen_ready_before = lod.gen.as_ref().map_or(0, |g| g.ready.len());
     poll_generated(&mut lod, &mut models);
@@ -1174,7 +1236,7 @@ pub fn update_lod(
         let s = lod.settings;
         lod.chosen = select_chunks(p, &s, o);
         lod.choice += 1;
-        lod.squares = block_squares(p, &s, o);
+        lod.squares = block_squares(p, &s, bo);
         let finest: Vec<Grid> = lod.chosen.iter().filter(|ch| ch.0 == LEVEL).map(|ch| (ch.1, ch.2)).filter(near_gen).collect();
         schedule_generated(&mut lod, centre_chunk, &finest);
         let chosen: HashSet<Chunk> = lod.chosen.iter().copied().collect();
@@ -1206,7 +1268,7 @@ pub fn update_lod(
     // Which cells are drawn (loaded, or the full-detail ring's), and which are fully
     // drawn, per level-4 square.
     let full: HashSet<Grid> = drawn.full();
-    let masks = block_masks(&drawn.cells(true), o);
+    let masks = block_masks(&drawn.cells(true), bo);
     let mut changed = false;
     let mut terrain_waiting = false;
     let started = std::time::Instant::now();
@@ -1865,6 +1927,15 @@ fn schedule_generated(lod: &mut LodState, centre_chunk: Grid, want: &[Grid]) {
         (x - centre_chunk.0).abs().max((y - centre_chunk.1).abs())
     };
     gen.ready.retain(|ch, _| dist(ch) <= gr + 2);
+    for &ch in want {
+        if !gen.ready.contains_key(&ch) && !gen.skip.contains(&ch) && gen.job.left_to_mod(ch) {
+            gen.skip.insert(ch);
+            if !gen.told_of_mod {
+                gen.told_of_mod = true;
+                info!("lodgen: a mod ships its own distant ground (e.g. chunk {ch:?}); leaving those chunks to it (--lodgen-over-mods generates over them)");
+            }
+        }
+    }
     let mut order: Vec<(i32, Grid)> = want
         .iter()
         .map(|&ch| {
@@ -2143,6 +2214,84 @@ mod tests {
         assert_eq!((align(-3, -10, 4), align(-6, -8, 4)), (-6, -8));
         assert_eq!((align(-11, -10, 4), align(0, 0, 32)), (-14, 0));
         assert_eq!(block_path("freesideworld", -2, -4), "meshes\\landscape\\lod\\freesideworld\\blocks\\freesideworld.level4.x-2.y-4.nif");
+    }
+
+    /// #9322: which files name an object block's square: level 4's plain ones of that world.
+    #[test]
+    fn block_files_name_their_square() {
+        let sq = |p: &str| block_square("testmon", p);
+        for (x, y) in [(15, -13), (-2, -4), (0, 0)] {
+            assert_eq!(sq(&block_path("testmon", x, y)), Some((x, y)));
+        }
+        let at = |file: &str| format!("meshes\\landscape\\lod\\testmon\\blocks\\{file}");
+        for other in ["testmon.level8.x15.y-13.nif", "testmon.level4.high.x15.y-13.nif", "testmon.level4.x15.y-13.high.nif", "testmon.level4.x015.y-13.nif", "testmon.level4.x15.nif", "testmontop.level4.x15.y-13.nif"] {
+            assert_eq!(sq(&at(other)), None, "{other}");
+        }
+        assert_eq!(sq(&block_path("testmontop", 15, -13)), None, "a world whose name only starts the same");
+        assert_eq!(sq("meshes\\landscape\\lod\\testmon\\testmon.level4.x15.y-13.nif"), None, "a terrain chunk");
+    }
+
+    /// #9322: a set of blocks on another grid than its settings file's gives the grid; one
+    /// with any block on the settings file's, Freeside's (#1533) too, and one with no block
+    /// keep the settings file's.
+    #[test]
+    fn the_block_files_give_the_grid_only_where_the_settings_file_finds_none() {
+        let grid = |x0: i32, y0: i32| (0..6).flat_map(move |i| (0..8).map(move |j| (x0 + i * LEVEL, y0 + j * LEVEL)));
+        // The report's: settings (4, -25), blocks at x 11 … 31, y -25 … 3.
+        let o = blocks_origin((4, -25), grid(11, -25));
+        assert_eq!(o, (11, -25));
+        // From the report's place every block file in reach is asked for, each square once.
+        let squares = block_squares(Vec2::new(63_597.0, -38_950.0), &LodSettings::default(), o);
+        assert!(grid(11, -25).all(|sq| squares.contains(&sq)), "all of its files are found");
+        let before = block_squares(Vec2::new(63_597.0, -38_950.0), &LodSettings::default(), (4, -25));
+        assert!(!grid(11, -25).any(|sq| before.contains(&sq)), "the settings file's grid finds none");
+        // Matching sets: nothing changes, wherever their own south-west file is.
+        assert_eq!(blocks_origin((-64, -64), grid(-40, -20)), (-64, -64));
+        assert_eq!(blocks_origin((-10, -8), grid(-10, -8)), (-10, -8), "Freeside");
+        assert_eq!(blocks_origin((-10, -8), grid(-6, 0)), (-10, -8), "Freeside, not from its corner");
+        // One axis alone off is off; one block on the settings file's grid keeps it.
+        assert_eq!(blocks_origin((0, 0), grid(0, 1)), (0, 1));
+        assert_eq!(blocks_origin((4, -25), grid(11, -25).chain([(8, -21)])), (4, -25));
+        assert_eq!(blocks_origin((4, -25), std::iter::empty()), (4, -25), "no block at all");
+        // Two foreign grids: the one with more files; as many: always the same one.
+        assert_eq!(blocks_origin((0, 0), grid(1, 1).chain([(2, 2)])), (1, 1));
+        assert_eq!(blocks_origin((0, 0), [(6, 2), (5, 1)].into_iter()), (5, 1));
+        assert_eq!(blocks_origin((0, 0), [(5, 1), (6, 2)].into_iter()), (5, 1));
+    }
+
+    /// #9322 through mounted files: the settings file's grid for the terrain, the block
+    /// files' for the blocks; a set that matches, one without blocks and one without a
+    /// settings file.
+    #[test]
+    fn the_grids_are_read_from_the_mounted_files() {
+        let dir = std::env::temp_dir().join(format!("nvf-lod-grids-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let put = |path: String, bytes: &[u8]| {
+            let to = dir.join(path.replace('\\', "/"));
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, bytes).unwrap();
+        };
+        let settings = |x: i16, y: i16| {
+            let mut b = vec![0u8; 24];
+            b[12..14].copy_from_slice(&x.to_le_bytes());
+            b[14..16].copy_from_slice(&y.to_le_bytes());
+            b
+        };
+        for (name, at) in [("offgrid", (4, -25)), ("ongrid", (-10, -8)), ("noblocks", (4, -25))] {
+            put(format!("lodsettings\\{name}.dlodsettings"), &settings(at.0, at.1));
+        }
+        for (name, x, y) in [("offgrid", 15, -13), ("offgrid", 11, -9), ("ongrid", -2, -4), ("ongrid", 2, 0), ("nosettings", 7, 6)] {
+            put(block_path(name, x, y), b"");
+        }
+        let vfs = fnv_vfs::Vfs::open(&dir, &[]).unwrap();
+        let game = nvf_assets::GameData::new(Arc::new(vfs), Arc::new(fnv_nif::Schema::default()));
+        let grids = |name: &str| named_lod_grids(&game, name);
+        assert_eq!(grids("offgrid"), LodGrids { terrain: (4, -25), blocks: (11, -13) });
+        assert_eq!(grids("ongrid"), LodGrids { terrain: (-10, -8), blocks: (-10, -8) });
+        assert_eq!(grids("noblocks"), LodGrids { terrain: (4, -25), blocks: (4, -25) });
+        assert_eq!(grids("nosettings"), LodGrids { terrain: (0, 0), blocks: (7, 6) });
+        assert_eq!(grids("nothing"), LodGrids::default());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

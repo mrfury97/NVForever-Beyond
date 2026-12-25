@@ -53,7 +53,7 @@ fn game(f: &Fixture) -> Game<'_> {
 /// A single-player game: no guard acts, as on main.
 fn solo(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig::default())
+    fnv_extender::new_game(&f.data, world, GameConfig::default())
 }
 
 fn run(g: &mut Game, seconds: f64) {

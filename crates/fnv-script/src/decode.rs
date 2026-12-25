@@ -19,6 +19,8 @@ pub mod op {
     pub const REF_PREFIX: u16 = 0x1C;
     pub const SCRIPT_NAME: u16 = 0x1D;
     pub const RETURN: u16 = 0x1E;
+    /// xNVSE's compiled `Begin Function {…}` block event code (`docs/spec-notes/ext-bytecode.md` §4).
+    pub const X_FUNCTION_BLOCK: u16 = 0x000D;
     /// Opcodes from here on are function calls.
     pub const FIRST_FUNCTION: u16 = 0x1000;
     /// NVForever's own statement for `let` (docs/spec-notes/script-compiler.md §8): the
@@ -221,6 +223,7 @@ impl LoopFrame {
 struct Ctx<'t> {
     table: &'t FunctionTable,
     from_source: bool,
+    declared_vars: Option<&'t [crate::unit::VarDecl]>,
     report: Report,
     stmt: usize,
 }
@@ -270,7 +273,7 @@ fn one_param(r: &mut Rd<'_>, enc: &ParamEnc, refvar: bool) -> Option<Arg> {
         ParamEnc::Value => tagged_value(r, refvar),
         ParamEnc::Enum(_) => r.u16().map(Arg::Enum),
         ParamEnc::Axis => match r.u8() {
-            Some(c @ (b'X' | b'Y' | b'Z')) => Some(Arg::Axis(c as char)),
+            Some(c @ (b'X'..=b'Z')) => Some(Arg::Axis(c as char)),
             _ => None,
         },
         ParamEnc::String => {
@@ -524,6 +527,49 @@ fn set_target(r: &mut Rd<'_>) -> Option<VarRef> {
     })
 }
 
+/// Parameter block of a shipped xNVSE `Begin Function` (`0x000D`) block
+/// (`docs/spec-notes/ext-bytecode.md` §4): leading `0x01`, `u8` parameter count,
+/// `(u16 var_index, u8 var_type)` pairs (`0` float, `1` int, `2` string_var,
+/// `3` array_var, `4` ref), then `u8` local count and `u16` local indices.
+/// Rejects zero/duplicate/overlapping indices and, when unit `SLSD` declarations are
+/// supplied, undeclared parameter/local indices.
+fn x_function_params(rest: &[u8], declared_vars: Option<&[crate::unit::VarDecl]>) -> Option<Vec<Arg>> {
+    let mut r = Rd::new(rest);
+    if r.u8()? != 1 {
+        return None;
+    }
+    let count = r.u8()? as usize;
+    let mut out = Vec::with_capacity(count);
+    let mut seen_params = HashSet::with_capacity(count);
+    let is_declared = |index: u16| -> bool {
+        declared_vars.is_none_or(|vars| vars.iter().any(|v| v.index == u32::from(index)))
+    };
+    for _ in 0..count {
+        let index = r.u16()?;
+        if index == 0 || !seen_params.insert(index) || !is_declared(index) {
+            return None;
+        }
+        let letter = match r.u8()? {
+            1 => VarLetter::Short,
+            0 | 2 | 3 | 4 => VarLetter::Float,
+            _ => return None,
+        };
+        out.push(Arg::Var(VarRef { on: None, var: VarSlot::Local { index, letter } }));
+    }
+    let extra = r.u8()? as usize;
+    let mut seen_extras = HashSet::with_capacity(extra);
+    for _ in 0..extra {
+        let index = r.u16()?;
+        if index == 0 || seen_params.contains(&index) || !seen_extras.insert(index) || !is_declared(index) {
+            return None;
+        }
+    }
+    if r.left() != 0 {
+        return None;
+    }
+    Some(out)
+}
+
 fn piece(c: &mut Ctx<'_>, f: &Flat<'_>) -> Piece {
     let raw = |c: &mut Ctx<'_>, why: &str| {
         c.report.raw_statements += 1;
@@ -545,6 +591,14 @@ fn piece(c: &mut Ctx<'_>, f: &Flat<'_>) -> Piece {
         op::BEGIN => {
             let (Some(event), Some(len)) = (r.u16(), r.u32()) else { return raw(c, "short Begin") };
             let rest = r.rest();
+            if event == op::X_FUNCTION_BLOCK && !c.from_source {
+                if let Some(params) = x_function_params(rest, c.declared_vars) {
+                    return Piece::Begin { event: crate::ir::FUNCTION_BLOCK, len, params: Some(params) };
+                }
+                c.report.raw_args += 1;
+                c.issue("raw_params", format!("0x{event:04X}: undecoded Begin Function payload {}", fnv_util::sha256::to_hex(rest)));
+                return Piece::Begin { event, len, params: Some(vec![Arg::Raw(rest.to_vec())]) };
+            }
             let params = params(c, rest, None);
             Piece::Begin { event, len, params }
         }
@@ -628,16 +682,27 @@ impl Frame {
 
 /// Decode compiled script bytes.
 pub fn decode(bytes: &[u8], table: &FunctionTable) -> Decoded {
-    decode_bytes(bytes, table, false)
+    decode_bytes(bytes, table, false, None)
+}
+
+/// Decode a script unit, validating shipped `Begin Function` (`0x000D`) parameter and
+/// trailing local indices against the unit's `SLSD` declarations.
+pub fn decode_unit(unit: &crate::unit::ScriptUnit, table: &FunctionTable) -> Decoded {
+    decode_bytes(&unit.bytes, table, false, Some(&unit.variables))
 }
 
 pub(crate) fn decode_source(bytes: &[u8], table: &FunctionTable) -> Decoded {
-    decode_bytes(bytes, table, true)
+    decode_bytes(bytes, table, true, None)
 }
 
-fn decode_bytes(bytes: &[u8], table: &FunctionTable, from_source: bool) -> Decoded {
+fn decode_bytes(
+    bytes: &[u8],
+    table: &FunctionTable,
+    from_source: bool,
+    declared_vars: Option<&[crate::unit::VarDecl]>,
+) -> Decoded {
     let flats = split(bytes);
-    let mut c = Ctx { table, from_source, report: Report::default(), stmt: 0 };
+    let mut c = Ctx { table, from_source, declared_vars, report: Report::default(), stmt: 0 };
     let mut prog = Program::default();
     let mut block: Option<(Block, usize, u32, usize)> = None; // block, start stmt, stored len, byte offset after Begin
     let mut stack: Vec<Frame> = Vec::new();

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "heated-fist-model"
+source = "#9482 (crates/fnv-actor/src/records.rs held_world_model): the super-heated Saturnite Fist (NVDLC03WeapSaturniteFistHeat 0x0300F83C) is held in third person from its MODL (NVDLC03SaturniteFistsRigid_Heat), not its ground object (MOD4 NVDLC03SaturniteFistsGO_Heat)"
+areas = ["player-body", "actors"]
+paths = ["crates/fnv-actor/src/records.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "4:player.additem 0300F83C 1;5:player.equipitem 0300F83C" }
+args = ["--play", "--cell", "Goodsprings", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 10
+expect = [
+  { re = 'player weapon model \(Third person\): .*saturnitefistsrigid_heat\.nif', label = "the heated fist's own model is on the body" },
+]
+forbid = [
+  { re = 'player weapon model \(Third person\): .*saturnitefistsgo_heat\.nif', label = "not its ground object" },
+]

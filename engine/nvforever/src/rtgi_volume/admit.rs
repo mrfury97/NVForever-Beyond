@@ -107,7 +107,7 @@ pub(super) fn stage_one(device: &RenderDevice, adapter: &RenderAdapter, layouts:
 
 /// AMD's PCI vendor id, as wgpu's `AdapterInfo::vendor` gives it [documented: the PCI ID
 /// repository, pci-ids.ucw.cz, vendor 1002 "Advanced Micro Devices, Inc. [AMD/ATI]"].
-pub(crate) const AMD: u32 = 0x1002;
+pub(crate) const AMD: u32 = nvf_play::settings_layout::known_crash::AMD;
 
 /// Developer aid: `1` admits an adapter the known-crash rule refuses ([`driver_rule`]), so that
 /// the crash can still be studied on such a machine. Read through dev_aids.rs, so a build without
@@ -123,7 +123,7 @@ pub(crate) const KNOWN_CRASH_AID: &str = "NVF_PLAY_DEBUG_RTGI_ADMIT_KNOWN_CRASH"
 /// `known_crash_key_at_start`); never written, off when absent, a value that is no switch word
 /// warned of and off. In every build, unlike [`KNOWN_CRASH_AID`]. The rule's rows name it in their
 /// notes, greyed (rt_settings.rs `KNOWN_CRASH_NOTE`) and stored on (`KNOWN_CRASH_ON_NOTE`).
-pub(crate) const KNOWN_CRASH_KEY: &str = "rt-ignore-known-crash";
+pub(crate) const KNOWN_CRASH_KEY: &str = nvf_play::settings_layout::known_crash::KEY;
 
 /// Why the known-crash rule refuses, for the log lines (the entry's, the window's and the RT
 /// effects') [design]:

@@ -127,7 +127,7 @@ marker hidden. A click on another row selects it, a click on the selected row ac
 | the card's `_Value` | WG, VAL, effects | the output's record; the Pip-Boy's effects text |
 | the buttons' `_PCButtonText` | the key hint | `sPCMenuHintA`, `sPCMenuHintX` through `pad::game_hint` |
 
-The titles "Crafted At", "Skill Needed", "Ingredients", Accept's and Exit's words are the file's
+The titles "Made at ...", "Skill Requirement", "Ingredients", Accept's and Exit's words are the file's
 settings (`fnv_ui::strings`, or the load order's) and are never written. The hand-built "No
 recipes" has no tile: an empty list is empty.
 

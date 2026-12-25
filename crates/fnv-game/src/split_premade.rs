@@ -284,7 +284,7 @@ pub fn premade_snapshot(base: &GameSnapshot, p: &Premade, r: &Resolved, opening:
     s.player.in_chargen = false;
     // Player 1's moment is not the premade's: no control locks (the opening's
     // DisablePlayerControls), menu or conversation.
-    s.player.controls_disabled = Default::default();
+    s.player.clear_all_control_locks();
     s.menu = None;
     s.dialogue = None;
     s
@@ -525,5 +525,32 @@ mod tests {
         // It loads.
         let world = World::restore(&f.forms, &f.refs, &out.sim).unwrap();
         assert!(Game::restore(&f.data, world, GameConfig::default(), &out).is_ok());
+    }
+
+    #[test]
+    fn a_premade_clears_control_locks_holds_and_story_locks() {
+        let f = fixture_with(&opening_quest());
+        let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        let done = opening_done(&f.data).unwrap();
+        g.run_source("DisablePlayerControls", crate::game::RunCtx { quest: Some(done.quest), ..Default::default() }).unwrap();
+        assert!(g.player.controls_disabled.iter().any(|d| *d));
+        assert!(g.player.controls_disabled_by.is_some());
+        assert!(!g.player.controls_holds.is_empty());
+        assert!(g.story_locked.iter().any(|s| *s));
+
+        let snap = g.snapshot();
+        let r = Resolved { trait_perk: None, note: None, items: vec![], missing: vec![] };
+        let out = premade_snapshot(&snap, &PREMADES[0], &r, &Opening { outside: None, done: Some(done) });
+        assert_eq!(out.player.controls_disabled, [false; 7]);
+        assert!(out.player.controls_disabled_by.is_none());
+        assert!(out.player.controls_holds.is_empty());
+
+        let world = World::restore(&f.forms, &f.refs, &out.sim).unwrap();
+        let restored = Game::restore(&f.data, world, GameConfig::default(), &out).unwrap();
+        assert_eq!(restored.player.controls_disabled, [false; 7]);
+        assert_eq!(restored.story_locked, [false; 7]);
+        assert!(restored.player.controls_disabled_by.is_none());
+        assert!(restored.player.controls_holds.is_empty());
+        assert_eq!(restored.controls_locked(), [false; 7]);
     }
 }

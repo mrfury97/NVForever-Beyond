@@ -128,7 +128,7 @@ fn source_merchant_clear_and_setter_reach_actual_barter_stock_before_and_after_r
         crate::script::with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
             let snapshot = rt.game.snapshot();
             let restored_world = fnv_sim::World::restore(forms, refs, &snapshot.sim).unwrap();
-            rt.game = fnv_game::Game::restore(rt.game.data, restored_world, rt.game.cfg, &snapshot).unwrap();
+            rt.game = fnv_extender::restore(rt.game.data, restored_world, rt.game.cfg, &snapshot).unwrap();
         });
     });
     for merchant in [0x301, 0x302, 0x303, 0x304] {
@@ -279,4 +279,72 @@ fn a_container_or_barter_request_puts_the_live_pipboy_down_and_opens() {
     let menu = app.world().resource::<ActiveMenu>().0.as_ref().expect("the barter opens over the glance");
     assert_eq!(menu.mode, Mode::Barter(FormId(0x301)));
     assert!(!app.world().resource::<LiveMenu>().0, "the barter is not the live menu");
+}
+
+/// A save an earlier build made after Ringo's gift carries Caravan cards as items. Its load
+/// moves them into the player's cards (`fnv_game::save_repairs`), so the barter menu lists no
+/// row for them, as in the original, where the card scripts take them away.
+#[test]
+fn caravan_cards_an_old_save_carries_are_no_barter_rows_after_the_load() {
+    const VENDOR_BASE: u32 = 0x805;
+    const VENDOR_REF: u32 = 0x305;
+    const PLAYER_MISC: u32 = 0x910;
+    const CARD: u32 = 0x913;
+
+    let inventory = |item: u32, n: i32| sub(b"CNTO", [item.to_le_bytes(), n.to_le_bytes()].concat());
+    let aidt_misc = sub(b"AIDT", [&[0u8; 8][..], &fnv_game::services::MISC.to_le_bytes(), &[0u8; 8]].concat());
+    let junk = record(b"MISC", PLAYER_MISC, &[sub(b"EDID", z("PlayerJunk")), sub(b"FULL", z("PlayerJunk")), sub(b"DATA", [10i32.to_le_bytes(), 1f32.to_le_bytes()].concat())]);
+    let card = record(b"CCRD", CARD, &[sub(b"EDID", z("TestCard")), sub(b"FULL", z("Test Card")), sub(b"INTV", 1u32.to_le_bytes().to_vec()), sub(b"INTV", 8u32.to_le_bytes().to_vec())]);
+    let refs = record(b"ACHR", VENDOR_REF, &[sub(b"EDID", z("CardVendorRef")), sub(b"NAME", VENDOR_BASE.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]);
+    let cell = [record(b"CELL", 0x200, &[sub(b"DATA", vec![1])]), group(0x200u32.to_le_bytes(), 6, &group(0x200u32.to_le_bytes(), 8, &refs))].concat();
+    let bytes = [
+        record(b"TES4", 0, &[sub(b"HEDR", [1.34f32.to_le_bytes(), 0i32.to_le_bytes(), 0x800u32.to_le_bytes()].concat())]),
+        top(b"NPC_", &[record(b"NPC_", FormId::PLAYER_BASE.0, &[inventory(PLAYER_MISC, 1)]), record(b"NPC_", VENDOR_BASE, &[aidt_misc])].concat()),
+        top(b"MISC", &junk),
+        top(b"CCRD", &card),
+        top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cell))),
+    ]
+    .concat();
+
+    let plugins = [Plugin::parse(&bytes, "CardsAsItems.esm".into()).unwrap()];
+    let mut script = crate::script::ScriptState::over_plugins(&plugins);
+    let rt = script.rt.as_mut().unwrap();
+    let forms = rt.game.world.forms;
+    let refs = rt.game.world.placed;
+    let sim = SimState { forms, refs, world: std::mem::replace(&mut rt.game.world, fnv_sim::World::new(forms, refs, Default::default())) };
+    let mut app = App::new();
+    app.insert_resource(script)
+        .insert_resource(sim)
+        .insert_resource(State::new(PlayState::Playing))
+        .init_resource::<NextState<PlayState>>()
+        .init_resource::<ActiveMenu>()
+        .init_resource::<FreshMenu>()
+        .add_message::<OpenContainer>()
+        .add_message::<crate::pickpocket::OpenPickpocket>()
+        .add_message::<OpenInventory>()
+        .add_message::<OpenBarter>()
+        .add_systems(Update, (scripts_open_barter, open_menus).chain());
+
+    // The load's repair, over the world the game plays in.
+    app.world_mut().resource_scope(|world, mut script: Mut<crate::script::ScriptState>| {
+        let mut sim = world.resource_mut::<SimState>();
+        crate::script::with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
+            // Two of a card in the player's inventory, as a save an earlier build made holds it.
+            rt.game.world.add_item(FormId::PLAYER_REF, FormId(CARD), 2).unwrap();
+            fnv_game::save_repairs::after_restore(&mut rt.game);
+        });
+    });
+    app.world_mut().resource_scope(|world, mut script: Mut<crate::script::ScriptState>| {
+        let mut sim = world.resource_mut::<SimState>();
+        crate::script::with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
+            assert_eq!(rt.game.player.caravan.cards, vec![FormId(CARD)], "the carried card is in the deck list");
+            assert_eq!(rt.game.world.item_count(FormId::PLAYER_REF, FormId(CARD)).unwrap(), 0, "and no longer an item");
+        });
+    });
+
+    source(&mut app, "CardVendorRef.ShowBarterMenu 0\n");
+    app.update();
+    let active = app.world().resource::<ActiveMenu>();
+    let m = active.0.as_ref().expect("barter menu opened");
+    assert_eq!(m.list(Side::Player).rows.iter().map(|r| r.item.0).collect::<Vec<_>>(), vec![PLAYER_MISC]);
 }

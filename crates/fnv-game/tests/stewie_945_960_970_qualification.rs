@@ -5,19 +5,11 @@
 //! (no game data and no copied mod script text; `GetPluginVersion "lStewieAl's Tweaks"`
 //! reports `970` while higher versions `#3193` remain unpromoted).
 
+use fnv_extender::traits::*;
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::{
-    casino::{self, Closed},
-    cond::{Cmp, Condition, Operand, RunOn},
-    data::topic_type,
-    game::{menus, Game, GameConfig, RunCtx},
-    nvse_jip12::{ItemMenuView, MenuList},
-    tweaks::Tweaks,
-    ui_input,
-    ui_loading::{self, ALWAYS_LOADED},
-    ui_search_bar, GameData,
-};
+use fnv_extender::nvse_jip12::{ItemMenuView, MenuList};
+use fnv_game::{casino::{self, Closed}, cond::{Cmp, Condition, Operand, RunOn}, data::topic_type, game::{menus, Game, GameConfig, RunCtx}, tweaks::Tweaks, ui_input, ui_loading::{self, ALWAYS_LOADED}, ui_search_bar, GameData};
 use fnv_script::{vm::XVal, FunctionTable};
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
 use fnv_ui::{
@@ -233,7 +225,7 @@ fn fixture() -> Fixture {
 }
 
 fn new_game(f: &Fixture) -> Game<'_> {
-    let mut g = Game::new(
+    let mut g = fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, SimConfig::default()),
         GameConfig { strict: true, frame_seconds: 0.02, ..Default::default() },
@@ -1030,7 +1022,7 @@ fn gate_970_barter_categories_icons_contract_end_to_end() {
 #[test]
 fn click_menu_button_updates_container_and_barter_item_filters_synchronously() {
     use fnv_game::game::menus;
-    use fnv_game::nvse_jip12::{ItemMenuView, MenuList, PendingItemFilterStep};
+    use fnv_extender::nvse_jip12::{ItemMenuView, MenuList, PendingItemFilterStep};
     use fnv_game::ui_input;
     use fnv_ui::input::{no_measure, Input};
     use fnv_ui::MemSource;

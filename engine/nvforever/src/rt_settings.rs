@@ -43,11 +43,12 @@ use nvf_play::settings::{add_choice_list, add_setting, set_disabled_status, set_
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
-/// The rows' keys.
-pub(crate) const BOUNCE_KEY: &str = "rt-bounce-light";
-pub(crate) const OUTDOORS_KEY: &str = "rt-bounce-light-outdoors";
-pub(crate) const LOOK_KEY: &str = "rt-bounce-look";
-pub(crate) const LAMP_SHADOWS_KEY: &str = "rt-lamp-shadows";
+/// The rows' keys: the four the known-crash rule refuses, from the list the launcher reads
+/// too (nvf_settings_layout `known_crash::ROWS`, #8367).
+pub(crate) const BOUNCE_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[0];
+pub(crate) const OUTDOORS_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[1];
+pub(crate) const LOOK_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[2];
+pub(crate) const LAMP_SHADOWS_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[3];
 /// The command-line switch every row weighs against the INI at the start.
 pub(crate) const SWITCHES: &str = "--graphics-only";
 
@@ -327,7 +328,9 @@ static CHOICE: OnceLock<Choice> = OnceLock::new();
 /// Fix the run's choice (main.rs, before any of the features is added). A second call with
 /// another choice is said and ignored: the rows take effect at the next start.
 pub(crate) fn set(choice: Choice) {
-    if CHOICE.set(choice).is_err() && CHOICE.get() != Some(&choice) {
+    if CHOICE.set(choice).is_ok() {
+        nvf_assets::nif_material::set_rtgi_surface_weather(choice.look != Look::Faithful);
+    } else if CHOICE.get() != Some(&choice) {
         warn!("ray-traced lighting: already fixed for this run; the setting takes effect at the next start");
     }
 }
@@ -537,6 +540,22 @@ fn answer(feature: Feature) -> Answer {
     Answer::of(ANSWERS[feature as usize].load(Ordering::Relaxed))
 }
 
+/// The answer a row that needs the bounce light (outdoors, lamp shadows) goes by: its own feature's
+/// where that was heard, else the bounce light's refusal (#8342): a child cannot run where the
+/// entry it draws on was refused, so it is greyed with the same reason rather than left live
+/// while its own feature was never asked.
+pub(crate) fn child_answer(own: Answer, bounce: Answer) -> Answer {
+    match (own, bounce) {
+        (Answer::Unknown, Answer::NoRayTracing | Answer::Short | Answer::KnownCrash) => bounce,
+        _ => own,
+    }
+}
+
+/// [`child_answer`] of `feature` as heard in this run.
+fn child_heard(feature: Feature) -> Answer {
+    child_answer(answer(feature), answer(Feature::Bounce))
+}
+
 /// [design, #8069] The known-crash rule needs only the adapter, not a started feature: once, as
 /// soon as the renderer is there, every ray-traced row's feature is refused on an adapter it names
 /// ([`known_crash_at_start`]), so the rows are greyed with the reason from the first start whether
@@ -560,6 +579,15 @@ fn hear_known_crash(info: Option<Res<RenderAdapterInfo>>, device: Option<Res<Ren
 /// (`rt-ignore-known-crash`) admits the adapter nothing is heard, so the rows are not greyed for
 /// the rule. The line to log, if any: the refusal, or by which the adapter was admitted.
 fn hear_at_start(rule: crate::rtgi_volume::DriverRule, rays: bool) -> Option<String> {
+    // No ray queries: what each feature's own ray-query check says when it starts, heard at once
+    // (#8342), so a row off is greyed from the first start rather than after it is turned on and
+    // the game started again.
+    if !rays {
+        for f in [Feature::Bounce, Feature::Outdoors, Feature::Effects] {
+            heard(f, Answer::NoRayTracing);
+        }
+        return Some("ray-traced lighting: no ray queries on this device; the rows are greyed".to_string());
+    }
     if known_crash_at_start(rule, rays) {
         for f in [Feature::Bounce, Feature::Outdoors, Feature::Effects] {
             heard(f, Answer::KnownCrash);
@@ -571,7 +599,7 @@ fn hear_at_start(rule: crate::rtgi_volume::DriverRule, rays: bool) -> Option<Str
 
 /// Whether [`hear_known_crash`] refuses the rows: the rule names the adapter (not overridden by its
 /// developer aid or the player's key, `rt-ignore-known-crash`) and the device has ray queries
-/// (without them the features say no ray tracing, as before, when they start).
+/// (without them every row is heard as no ray tracing instead, [`hear_at_start`]).
 fn known_crash_at_start(rule: crate::rtgi_volume::DriverRule, ray_queries: bool) -> bool {
     rule == crate::rtgi_volume::DriverRule::KnownCrash && ray_queries
 }
@@ -703,8 +731,8 @@ pub(crate) fn add_rows(app: &mut App, group: &'static str) {
             slider: None,
         },
     );
-    set_disabled_status(app, OUTDOORS_KEY, |w| refused_status(answer(Feature::Outdoors), outdoors_on(w)));
-    set_note_now(app, OUTDOORS_KEY, |w| refused_note(answer(Feature::Outdoors), outdoors_on(w)));
+    set_disabled_status(app, OUTDOORS_KEY, |w| refused_status(child_heard(Feature::Outdoors), outdoors_on(w)));
+    set_note_now(app, OUTDOORS_KEY, |w| refused_note(child_heard(Feature::Outdoors), outdoors_on(w)));
     add_choice_list(
         app,
         Setting { key: LOOK_KEY, group, label: "Bounce light look", note: LOOK_NOTE, switches: SWITCHES, get: |_| false, set: |_, _| {}, slider: None },
@@ -725,8 +753,8 @@ pub(crate) fn add_rows(app: &mut App, group: &'static str) {
             slider: None,
         },
     );
-    set_disabled_status(app, LAMP_SHADOWS_KEY, |w| refused_status(answer(Feature::Effects), lamp_shadows_on(w)));
-    set_note_now(app, LAMP_SHADOWS_KEY, |w| refused_note(answer(Feature::Effects), lamp_shadows_on(w)));
+    set_disabled_status(app, LAMP_SHADOWS_KEY, |w| refused_status(child_heard(Feature::Effects), lamp_shadows_on(w)));
+    set_note_now(app, LAMP_SHADOWS_KEY, |w| refused_note(child_heard(Feature::Effects), lamp_shadows_on(w)));
 }
 
 fn look_names() -> Vec<String> {
@@ -779,6 +807,17 @@ mod tests {
             }
             assert_eq!(physical_with(p, |_, d, r| if r.contains(&d) { d } else { f32::NAN }), p);
         }
+    }
+
+    /// #8367: the rows the known-crash rule greys and its key are the ones the launcher hints on
+    /// (nvf_settings_layout `known_crash`), so neither can drift from the other.
+    #[test]
+    fn the_known_crash_rows_are_the_launchers() {
+        use nvf_play::settings_layout::known_crash;
+        assert_eq!([BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY], known_crash::ROWS);
+        assert_eq!(crate::rtgi_volume::KNOWN_CRASH_KEY, known_crash::KEY);
+        // The rule's answer greys a row while it is off.
+        assert!(refused_status(Answer::KnownCrash, false).is_some());
     }
 
     /// The table's two columns, every look in it once, in the row's order.
@@ -980,6 +1019,26 @@ mod tests {
         assert_eq!(start_mode_of(false, true), Mode::Hard, "the lamp shadows row");
         assert_eq!(start_mode_of(false, false), Mode::Off, "the contact rays alone");
         assert!(!slots_acting(Mode::Off, true), "ALC keeps every lamp");
+    }
+
+    /// A row that needs the bounce light goes by its own answer where its feature was asked, else
+    /// by the bounce light's refusal (#8342): the bounce row on but refused, a child off and never
+    /// asked is greyed with the same reason, not left live.
+    #[test]
+    fn a_child_row_takes_the_bounce_lights_refusal() {
+        let refusals = [Answer::NoRayTracing, Answer::Short, Answer::KnownCrash];
+        for bounce in refusals {
+            assert_eq!(child_answer(Answer::Unknown, bounce), bounce, "never asked: the parent's refusal");
+            assert_eq!(status_of(child_answer(Answer::Unknown, bounce)), status_of(bounce));
+            for own in [Answer::Admitted, Answer::NoRayTracing, Answer::Short, Answer::KnownCrash] {
+                assert_eq!(child_answer(own, bounce), own, "its own answer heard");
+            }
+        }
+        for bounce in [Answer::Unknown, Answer::Admitted] {
+            for own in [Answer::Unknown, Answer::Admitted, Answer::Short] {
+                assert_eq!(child_answer(own, bounce), own, "nothing refused above it");
+            }
+        }
     }
 
     #[test]
@@ -1200,9 +1259,14 @@ mod tests {
         for f in [Feature::Bounce, Feature::Outdoors, Feature::Effects] {
             heard(f, Answer::Unknown);
         }
-        assert_eq!(hear_at_start(rule_of(AMD, IntegratedGpu, true, false, false, false), false), None, "no ray queries: nothing said");
+        // No ray queries: what every feature's own check says, heard at the start (#8342).
+        let line = hear_at_start(rule_of(AMD, IntegratedGpu, true, false, false, false), false).expect("the no-ray-queries line");
+        assert!(line.contains("no ray queries") && line.contains("greyed"), "{line}");
         for f in [Feature::Bounce, Feature::Outdoors, Feature::Effects] {
-            assert_eq!(answer(f), Answer::Unknown, "{f:?}: no ray queries, nothing heard at the start");
+            assert_eq!(answer(f), Answer::NoRayTracing, "{f:?}: no ray queries, heard at the start");
+        }
+        for f in [Feature::Bounce, Feature::Outdoors, Feature::Effects] {
+            heard(f, Answer::Unknown);
         }
         let line = hear_at_start(rule_of(AMD, IntegratedGpu, true, false, false, false), true).expect("the refusal's line");
         assert!(line.contains("#8069") && line.contains("greyed"), "{line}");

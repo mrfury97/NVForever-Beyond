@@ -226,6 +226,12 @@ final class MobileLauncher {
         else refresh(busy, false, null);
     }
     void validateImport(String path) throws IOException, JSONException { send("validate_import", "path", path); }
+    JSONObject importMod(String path, String name) throws IOException, JSONException {
+        if (name != null && !name.isEmpty()) {
+            return object("import_mod", "path", path, "name", name);
+        }
+        return object("import_mod", "path", path);
+    }
     String startArgs(boolean resume) throws IOException, JSONException {
         JSONArray args = (JSONArray) send("start", "resume", resume);
         saveSettings();
@@ -904,6 +910,38 @@ final class MobileLauncher {
             JSONObject next = new JSONObject(); next.put("quest", quest.getText().toString()); next.put("film", film.getText().toString());
             next.put("no_film", noFilm.isChecked()); send("save_start", "fields", next); message("New game start saved.");
         })));
+        LinearLayout modFolders = card("Mod folders");
+        add(modFolders, label("Loaded top to bottom; later folders overwrite earlier ones. Turn folders on or off, or import a mod folder or .zip/.tar.gz archive.", 14, weak));
+        LinearLayout importRow = row(); add(modFolders, importRow);
+        addBar(importRow, tap("Import archive", true, editable(), activity::pickModArchive), true);
+        addBar(importRow, tap("Import folder", false, editable(), activity::pickModFolder), true);
+        JSONArray folders = model.optJSONArray("modFolders");
+        if (folders == null || folders.length() == 0) {
+            add(modFolders, label("No mod folders imported yet.", 15, weak));
+        } else {
+            for (int i = 0; i < folders.length(); i++) {
+                JSONObject folder = folders.getJSONObject(i);
+                String name = folder.getString("name");
+                boolean enabled = folder.getBoolean("enabled");
+                int pluginCount = folder.optInt("pluginCount", 0);
+                String kind = folder.optString("kind", "");
+                CheckBox check = new CheckBox(activity);
+                check.setText(name);
+                check.setMinimumHeight(dp(48));
+                check.setChecked(enabled);
+                check.setOnClickListener(v -> changeModFolder(name, "toggle"));
+                add(modFolders, check);
+                if (pluginCount > 0 || !kind.isEmpty()) {
+                    String detail = pluginCount > 0
+                        ? pluginCount + (pluginCount == 1 ? " plugin" : " plugins")
+                        : kind;
+                    add(modFolders, label(detail, 13, weak));
+                }
+                LinearLayout move = row(); add(modFolders, move);
+                addBar(move, tap("Move up", false, i > 0, () -> changeModFolder(name, "up")), true);
+                addBar(move, tap("Move down", false, i + 1 < folders.length(), () -> changeModFolder(name, "down")), true);
+            }
+        }
         LinearLayout plugins = card("Plugin load order");
         JSONArray items = model.getJSONArray("entries");
         boolean haveGame = !state.isNull("folder");
@@ -922,6 +960,7 @@ final class MobileLauncher {
             addBar(move, tap("Move down", false, haveGame && down, () -> changePlugin(name, "down")), true);
         }
     }
+    private void changeModFolder(String name, String change) { act(() -> { send("mod_folder", "name", name, "change", change); renderHere(); }); }
     private void changePlugin(String name, String change) { act(() -> { send("plugin", "name", name, "change", change); renderHere(); }); }
     private interface Action { void run() throws IOException, JSONException; }
     private void act(Action action) {

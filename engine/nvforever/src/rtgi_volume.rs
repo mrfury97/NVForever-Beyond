@@ -7,14 +7,16 @@
 //!
 //! The parts, built the way the ambient occlusion's are (ssao_lighting.rs): bevy_pbr's view
 //! component `NvfRtgiVolumeBindings` (vendored, engine/vendor/README.md), the NIF surfaces that
-//! read it (nvf_assets nif_material.rs `reads_rtgi_volume`), rtgi_volume.wesl, and the text hook
-//! that lights.rs patches into `pbr_functions` ([`hook`]).
+//! read it (nvf_assets nif_material.rs `reads_rtgi_volume`), rtgi_volume.wesl, and the hook in
+//! the vendored `pbr_functions.wesl` under `NVF_RTGI_VOLUME`, which the run's light loop def
+//! turns on (lights.rs; #6219).
 //!
 //! The way of a volume: the main world's [`RtgiRequest`], for one [`Place`]; what each extraction
 //! makes of it ([`plan`], a pure function), asked of the device first ([`admit`]) and carried out
 //! in [`gpu`], the only code that makes one of its GPU objects or changes the component. A request
 //! of a volume solved on the GPU as a room is entered comes from [`entry`], behind its own aid.
 
+use fnv_extender::traits::*;
 use bevy::asset::{load_internal_asset, uuid_handle};
 use bevy::pbr::{NVF_RTGI_VIEW_BIND_GROUPS, NVF_RT_EFFECTS_VIEW_BIND_GROUPS, NVF_VIEW_BIND_GROUPS};
 use bevy::prelude::*;
@@ -29,14 +31,12 @@ mod admit;
 pub(crate) mod budget;
 pub(crate) mod entry;
 mod gpu;
-pub mod hook;
 mod made;
 mod plan;
 pub(crate) use gpu::{Held, RtgiGpu};
-pub(crate) use admit::{DriverRule, KNOWN_CRASH_AID, KNOWN_CRASH_KEY, KNOWN_CRASH_WHY};
+pub(crate) use admit::{DriverRule, Override, KNOWN_CRASH_AID, KNOWN_CRASH_KEY, KNOWN_CRASH_WHY};
 #[cfg(test)]
 pub(crate) use admit::{driver_rule as rule_of, AMD};
-pub(crate) use hook::{hook_patched, physical_hook_patched};
 
 /// rtgi_volume.wesl, imported by the patched `apply_pbr_lighting` and by nvf_assets
 /// nif_material.wesl as `nvforever::rtgi_volume`.
@@ -313,9 +313,11 @@ pub(crate) struct RtgiRequest {
     exterior: bool,
 }
 
-/// Whether an interior RTGI probe volume is currently solved and contributing bounce light.
+/// Whether an interior RTGI probe volume is currently solved and contributing bounce light. The
+/// exterior window's never counts (#8342): SSGI's narrowing beside a solved volume is for rooms
+/// (graphics-enhanced.md §3.27 "With RTGI"), and outdoors it would cut SSGI everywhere.
 pub(crate) fn is_active(req: Option<&RtgiRequest>) -> bool {
-    req.is_some_and(|r| r.solved.as_ref().is_some_and(|s| s.share > 0.01))
+    req.is_some_and(|r| !r.exterior && r.solved.as_ref().is_some_and(|s| s.share > 0.01))
 }
 
 /// The sides of the empty texture: one point and its shell.
@@ -579,7 +581,7 @@ struct RtgiVolumeUniform {
 /// volume's bounce, the Bounce light look's physical column (rt_settings.rs `LOOKS`: 0.1, and the
 /// gain 1, 2 or 4) or each one's developer aid where set (`NVF_PLAY_DEBUG_RTGI_PHYSICAL_FLOOR`
 /// 0..1, `NVF_PLAY_DEBUG_RTGI_PHYSICAL_GAIN` 0..8; rt_settings.rs `physical`). Only the physical
-/// light loop reads them (lights.rs, rtgi_volume/hook.rs `PHYSICAL_HOOK_EDITS`); under Physical
+/// light loop reads them (pbr_functions.wesl, `NVF_LIGHTS_PHYSICAL && NVF_RTGI_VOLUME`); under Physical
 /// lighting the run says them once (the entry's start asks first).
 fn physical_look() -> Vec4 {
     static LOOK: std::sync::OnceLock<Vec4> = std::sync::OnceLock::new();

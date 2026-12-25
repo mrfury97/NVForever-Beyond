@@ -10,8 +10,8 @@ run_seconds = 21
 order = [[
   "pause menu: tab Gameplay; selected difficulty",
   "pause menu: the pointer on heading-down",
-  { text = "pause menu: heading Gameplay > V.A.T.S.; selected vats-style", label = "a click on Next heading: the first row under V.A.T.S." },
-  "pause menu: inspect: Gameplay, keys on the rows, selected vats-style",
+  { text = "pause menu: heading Gameplay > Rules; selected reload-slows", label = "a click on Next heading: the first row under Rules" },
+  "pause menu: inspect: Gameplay, keys on the rows, selected reload-slows",
   "pause menu: the pointer on changed",
   { text = "pause menu: list Changed; selected none", label = "a click on Changed opens the list" },
   { text = "pause menu: changed 0 row(s); keys", label = "nothing changed in a clean run" },

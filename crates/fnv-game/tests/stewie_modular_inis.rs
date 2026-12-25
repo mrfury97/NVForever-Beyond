@@ -116,7 +116,7 @@ fn fixture() -> Fixture {
 }
 
 fn make_game(f: &Fixture) -> Game<'_> {
-    Game::new(
+    fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, SimConfig::default()),
         GameConfig {
@@ -342,7 +342,7 @@ fn player_pipboy_light_timer_default_and_stewie_modular_gmst_override() {
     let mut f = fixture();
 
     // 1. Default without any modular INI: GetGameSetting "fPlayerPipBoyLightTimer" returns 1.0.
-    let mut g_default = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_default = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let default_val = match eval_expr(&mut g_default, r#"GetGameSetting "fPlayerPipBoyLightTimer""#) {
         XVal::Num(n) => n,
         other => panic!("expected numeric fPlayerPipBoyLightTimer default, got {other:?}"),
@@ -360,7 +360,7 @@ fn player_pipboy_light_timer_default_and_stewie_modular_gmst_override() {
     assert_eq!((files, applied), (1, 1), "modular GameSettings INI must apply 1 built-in GMST override");
     assert_eq!(f.forms.setting_f32("fPlayerPipBoyLightTimer"), Some(0.3));
 
-    let mut g_mod = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_mod = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let mod_val = match eval_expr(&mut g_mod, r#"GetGameSetting "fPlayerPipBoyLightTimer""#) {
         XVal::Num(n) => n,
         other => panic!("expected numeric fPlayerPipBoyLightTimer override, got {other:?}"),
@@ -384,7 +384,7 @@ fn esm_record_overrides_builtin_player_pipboy_light_timer_default() {
     let data = GameData::build(&lo, &schema, FunctionTable::load(&funcs).unwrap(), &json, &refs);
 
     assert_eq!(forms.setting_f32("fPlayerPipBoyLightTimer"), Some(1.25));
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     let val = match eval_expr(&mut g, r#"GetGameSetting "fPlayerPipBoyLightTimer""#) {
         XVal::Num(n) => n,
         other => panic!("expected numeric fPlayerPipBoyLightTimer from ESM, got {other:?}"),
@@ -398,7 +398,7 @@ fn builtin_gmst_defaults_support_setting_override_and_stewie_modular_ini() {
     let mut f = fixture();
 
     // 1. Existing main built-in defaults resolve without any modular INI or plugin GMST records.
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     assert_eq!(eval_expr(&mut g, r#"GetStringSetting "sLevelAbbrev""#), XVal::Str("Level".into()));
     assert_eq!(g.world.setting_value("iAntiCheatDuration"), Some(&Setting::Int(60)));
     assert_eq!(g.world.setting_value("fSeenDataUpdateRadius"), Some(&Setting::Float(1024.0)));
@@ -417,7 +417,7 @@ fn builtin_gmst_defaults_support_setting_override_and_stewie_modular_ini() {
     let (files, applied) =
         fnv_game::stewie_inis::apply_modular_game_settings_to_forms_from_roots(&mut f.forms, std::slice::from_ref(&roots.data));
     assert_eq!((files, applied), (1, 3), "BuiltinOverrides.ini must apply all 3 built-in GMST overrides");
-    let mut g_mod = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_mod = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     assert_eq!(eval_expr(&mut g_mod, r#"GetStringSetting "sLevelAbbrev""#), XVal::Str("LVL".into()));
     assert_eq!(g_mod.world.setting_value("iAntiCheatDuration"), Some(&Setting::Int(45)));
     assert_eq!(g_mod.world.setting_value("fSeenDataUpdateRadius"), Some(&Setting::Float(512.0)));

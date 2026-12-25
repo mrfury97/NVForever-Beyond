@@ -83,22 +83,34 @@ pub(crate) fn set_enabled(on: bool) {
     }
 }
 
+/// The short name the settings page gives a FidelityFX library: SDK 2's loader or SDK 1's
+/// library. Kept to a few characters so the FSR library row's choice fits at 16:9 (#8615).
+fn library_label(name: &str) -> &'static str {
+    match CANDIDATES.iter().find(|candidate| candidate.name == name) {
+        Some(candidate) if candidate.upscaler_version.is_some() => "SDK 2",
+        Some(_) => "SDK 1",
+        None => "loaded",
+    }
+}
+
 /// What the settings page names as the folder's library: the one loaded (and whether it
-/// failed), before any load the first one whose file is beside the executable, else none.
+/// failed), before any load the first one whose file is beside the executable, else the
+/// verified download or none. Words stay short (at most 12 characters, #8615) so
+/// `Game folder (<words>)` fits the row's 392-unit value cell at 16:9.
 pub(crate) fn found() -> String {
     match std::sync::LazyLock::get(&LIBRARY) {
-        Some(Some(library)) if GAVE_UP.load(Ordering::Relaxed) => format!("{} failed", library.name),
-        Some(Some(library)) => library.name.to_string(),
+        Some(Some(library)) if GAVE_UP.load(Ordering::Relaxed) => format!("{} failed", library_label(library.name)),
+        Some(Some(library)) => library_label(library.name).into(),
         Some(None) => "none found".into(),
         None => {
             let folder = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_path_buf()));
             let there = folder.and_then(|folder| CANDIDATES.iter().find(|candidate| folder.join(candidate.name).is_file()));
             if let Some(candidate) = there {
-                return candidate.name.to_string();
+                return library_label(candidate.name).into();
             }
             #[cfg(windows)]
             if std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(nvf_dlss_files::ffx::FOLDER_NAME).join(CANDIDATES[0].name))).is_some_and(|path| path.is_file()) {
-                return "downloaded SDK (checked when used)".into();
+                return "downloaded".into();
             }
             "none found".into()
         }
@@ -921,6 +933,29 @@ mod tests {
         );
         assert_eq!(prefer_manual(|_| None, || Some("verified ffx")), Some("verified ffx"));
         assert_eq!(prefer_manual::<()>(|_| None, || None), None);
+    }
+
+    /// #8615: the row's value cell at 16:9 is 392 units, and the game's font measured the
+    /// old 48-character wording at 677 units (~14.1 a character). Every state's words are
+    /// at most 12 characters, so `Game folder (<words>)` is at most 26 characters and never
+    /// nests a parenthesis.
+    #[test]
+    fn the_found_words_fit_the_fsr_library_row() {
+        assert_eq!(library_label(CANDIDATES[0].name), "SDK 2");
+        assert_eq!(library_label(CANDIDATES[1].name), "SDK 1");
+        let words = CANDIDATES
+            .iter()
+            .flat_map(|candidate| {
+                let short = library_label(candidate.name);
+                [short.to_string(), format!("{short} failed")]
+            })
+            .chain(["downloaded".into(), "none found".into(), library_label("unlisted.dll").into()]);
+        for words in words {
+            assert!(words.len() <= 12, "{words:?} is {} characters", words.len());
+            assert!(!words.contains('(') && !words.contains(')'), "{words:?} has parentheses");
+            let shown = format!("Game folder ({words})");
+            assert!(shown.len() <= 26, "{shown:?} is {} characters", shown.len());
+        }
     }
 
     #[test]

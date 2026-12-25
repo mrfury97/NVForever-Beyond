@@ -384,7 +384,7 @@ impl Game<'_> {
         let away = from.zip(to).and_then(|(from, to)| {
             let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
             let len = (dx * dx + dy * dy).sqrt();
-            (len > 1e-3).then(|| [dx / len, dy / len])
+            (len > 1e-3).then_some([dx / len, dy / len])
         });
         let shove = match away {
             Some([x, y]) => [x * speed, y * speed, PUSH_RISE.min(speed.abs())],

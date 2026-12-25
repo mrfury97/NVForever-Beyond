@@ -58,13 +58,17 @@ pub(crate) fn console(rt: &mut crate::script::Runtime, line: &str) -> String {
 fn save_header_reports_missing_and_older_versions_with_semver_precedence() {
     let current = Version::parse("1.4.0-rc.2+local").unwrap();
     let versions = [
+        (WORLD_V04_PLACE_RECORD_MOD.into(), "1".into()),
         ("absent".into(), "1.0.0".into()),
         ("older".into(), "1.4.0".into()),
         ("same".into(), "1.4.0-rc.2+save".into()),
         ("newer".into(), "1.3.9".into()),
     ];
     assert_eq!(
-        save_warnings(&versions, |id| (id != "absent").then_some(&current)),
+        save_warnings(&versions, |id| {
+            assert_ne!(id, WORLD_V04_PLACE_RECORD_MOD);
+            (id != "absent").then_some(&current)
+        }),
         [
             "codemod[absent]: save used 1.0.0, but the mod is missing or inactive",
             "codemod[older]: save used 1.4.0, but loaded version 1.4.0-rc.2+local is older",
@@ -99,6 +103,27 @@ fn gameplay_trap_faults_the_mod_and_dev_reload_can_recover_it() {
         "codemod[hello]: reloaded 0.1.0"
     );
     assert!(console(rt, "codemods").contains("loaded"));
+}
+
+#[test]
+fn dev_reload_notifies_asset_caches_only_after_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = EngineHome::new(dir.path());
+    let (folder, mut launch) = open_dev(&home, &fixture("", "", ""));
+    let bridge = crate::codemod_p3g::Phase3gBridge::default();
+    bridge.set_dev_mode(true);
+    launch.set_phase3g_bridge(bridge.clone());
+    let mut script = ScriptState::over_no_plugins();
+    let rt = script.rt.as_mut().unwrap();
+    rt.codemods = Session::start(Some(&launch), Saved::default(), &mut rt.game);
+    std::fs::write(folder.join("mod.wasm"), b"invalid").unwrap();
+    let session = rt.codemods.as_deref_mut().unwrap();
+    assert!(session.reload_with_dependents("hello", &mut rt.game).is_err());
+    assert!(bridge.take_reloaded().is_empty());
+    std::fs::write(folder.join("mod.wasm"), fixture("", "", "nop")).unwrap();
+    session.reload_with_dependents("hello", &mut rt.game).unwrap();
+    assert_eq!(bridge.take_reloaded(), ["hello".to_owned()].into());
+    assert!(bridge.take_reloaded().is_empty());
 }
 
 #[test]

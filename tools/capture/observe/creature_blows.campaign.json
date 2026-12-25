@@ -1,0 +1,853 @@
+{
+ "format": "fnv.observe.campaign/1",
+ "name": "creature_blows",
+ "title": "Issues #9452 and #9454: the pace and the damage of creatures' blows on the player. One creature at a time, spawned 700 units up the Searchlight Airport runway (save nvfairport) and set on the player, who stands still with no items, Health 50000 (no god mode) and no resistance; 60 s each. Every game loop: the creature's GetAnimAction and position, the player's Health; every OnHit with the damage JIP LN reports. *_dt10: the player's DamageThreshold 10; *_vh: Very Hard. Read with tools/capture/creature_blows.py. Needs JIP LN NVSE. Run it several times for a spread, with nothing else using the CPU.",
+ "save": "nvfairport",
+ "defaults": {
+  "fields": "fight",
+  "every": 1,
+  "depth": 1,
+  "settle_frames": 200,
+  "hour": 10,
+  "jip": true,
+  "events": [
+   "OnHit"
+  ],
+  "extra": [
+   [
+    "dist",
+    "num",
+    "GetDistance player"
+   ],
+   [
+    "scale",
+    "num",
+    "GetScale"
+   ]
+  ],
+  "extra_header": [
+   [
+    "php",
+    "num",
+    "player.GetAV Health"
+   ],
+   [
+    "pdt",
+    "num",
+    "player.GetAV DamageThreshold"
+   ],
+   [
+    "pdr",
+    "num",
+    "player.GetAV DamageResist"
+   ],
+   [
+    "plevel",
+    "num",
+    "player.GetLevel"
+   ],
+   [
+    "difficulty",
+    "num",
+    "GetGameDifficulty"
+   ]
+  ]
+ },
+ "sessions": [
+  {
+   "name": "mole_rat",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 0"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F404",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "giant_rat",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 0"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F3FF",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "gecko",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 0"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F3FD",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "fire_gecko",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 0"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F400",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "radscorpion",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 0"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F401",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "cazador",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 0"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F3FE",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "night_stalker",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 0"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F402",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "deathclaw",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 0"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F42C",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "mutant_melee",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 0"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x00092C4E",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "mole_rat_dt10",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 10"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F404",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "gecko_dt10",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 10"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F3FD",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "radscorpion_dt10",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 10"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F401",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "mutant_melee_dt10",
+   "hours": 0.5,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 10"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 2"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x00092C4E",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "mole_rat_vh",
+   "hours": 0.3,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 0"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 4"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F404",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  },
+  {
+   "name": "gecko_vh",
+   "hours": 0.3,
+   "console_first": [
+    "CloseAllMenus"
+   ],
+   "do_first": [
+    [
+     "player.MoveTo {0} 851 228 40",
+     "0x0013DA13"
+    ],
+    {
+     "frames": 120
+    },
+    "killall",
+    "player.RemoveAllItems",
+    [
+     "player.SetAV Health 50000"
+    ],
+    [
+     "player.SetAV DamageThreshold 0"
+    ],
+    [
+     "player.SetAV DamageResist 0"
+    ],
+    [
+     "player.SetAV PoisonResist 100"
+    ],
+    [
+     "SetGameDifficulty 4"
+    ]
+   ],
+   "place": [
+    {
+     "base": "0x0014F3FD",
+     "count": 1,
+     "distance": 200,
+     "offset": [
+      676,
+      181,
+      0
+     ],
+     "av": [
+      [
+       "Health",
+       50000
+      ]
+     ],
+     "attack": "player",
+     "attack_late": true
+    }
+   ]
+  }
+ ]
+}

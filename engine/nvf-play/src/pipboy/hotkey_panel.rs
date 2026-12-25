@@ -578,6 +578,7 @@ mod tests {
             kind,
             value: Some(10),
             money: None,
+            auto_worth: None,
             weight: Some(1.0),
             slots: None,
             projectile: None,

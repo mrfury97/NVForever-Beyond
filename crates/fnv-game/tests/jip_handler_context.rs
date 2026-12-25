@@ -3,7 +3,7 @@ mod common;
 
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::game::{Game, GameConfig, LAMBDA_BASE};
+use fnv_game::game::{Game, GameConfig, COMPILED_BASE, LAMBDA_BASE};
 use fnv_game::trace::EventKind;
 use fnv_game::GameData;
 use fnv_script::vm::{EventCall, XVal};
@@ -62,7 +62,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut game = Game::new(&f.data, world, GameConfig { strict: true, ..Default::default() });
+    let mut game = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..Default::default() });
     let source = MemSource::default().with("owned.xml", r#"<menu name="HUDMainMenu"><rect name="Probe"><_calls>0</_calls></rect></menu>"#);
     game.ui_tree.load_menu(&source, "owned.xml").unwrap();
     game.ui_tree.update();
@@ -141,8 +141,10 @@ fn changing_context_does_not_bypass_unusable_error_dedup_or_skip_neighbors() {
     let valid = neighbor(&mut game);
     // Distinct wildcard filter vectors are distinct public registrations, while
     // both match this hit. Identical tuples would be deduplicated at registration.
+    // The callable is a CompileScript handle not given out yet, which registers (#9501).
+    let later = COMPILED_BASE + 90;
     let registrations = [(valid, vec![XVal::Ref(0)]),
-        (XVal::Ref(0), vec![XVal::Ref(0)]), (XVal::Ref(0), vec![])];
+        (XVal::Ref(later), vec![XVal::Ref(0)]), (XVal::Ref(later), vec![])];
     for (func, filters) in &registrations { register(&mut game, func.clone(), filters.clone()); }
     let warnings = Warnings::default();
     let subscriber = tracing_subscriber::registry().with(warnings.clone());
@@ -154,8 +156,8 @@ fn changing_context_does_not_bypass_unusable_error_dedup_or_skip_neighbors() {
     assert_eq!(game.ui_tree.get_float("HUDMainMenu/Probe/_calls"), Some(3.0));
     let errors = errors(&game);
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].0, "JIP hit handler (0x00000000)");
-    assert_eq!(errors[0].1, "0x00000000 is not a function script");
+    assert_eq!(errors[0].0, format!("JIP hit handler (0x{later:08X})"));
+    assert_eq!(errors[0].1, format!("0x{later:08X} is not a function script"));
     let captured = warnings.0.lock().unwrap();
     assert_eq!(captured.len(), 1, "original kind/error key also gates contextual warnings");
     assert!(captured[0]["handler_context"].contains("registration=3"));
@@ -166,6 +168,8 @@ fn changing_context_does_not_bypass_unusable_error_dedup_or_skip_neighbors() {
 fn actual_failure_context_bounds_unicode_strings_and_filters_without_reading_arrays() {
     let f = fixture();
     let mut game = game(&f);
+    // Code mods are installed, so a name nothing answers yet is registered (#9501).
+    game.expect_code_mods();
     let text = format!("\n\r\t\0\"\\{}", "漢🦀".repeat(200));
     let func = XVal::Str(text.clone());
     let filters = vec![XVal::Ref(0), XVal::Str(text), XVal::Array(u32::MAX), XVal::Num(-2.5), XVal::Str("OMITTED-FILTER-SENTINEL".into())];
@@ -176,10 +180,12 @@ fn actual_failure_context_bounds_unicode_strings_and_filters_without_reading_arr
         assert_eq!(game.jip_event("hit", Some(FormId::PLAYER_REF), vec![]), 0);
     });
     let errors = errors(&game);
-    assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].1, "Call needs a function script or a lambda");
+    assert_eq!(errors.len(), 2, "the registration's report, then the event's");
+    assert!(errors[0].1.ends_with(" is an unresolved name") && errors[0].1.chars().count() < 400, "{}", errors[0].1);
+    assert!(!errors[0].1.contains(['\n', '\r', '\t', '\0']));
+    assert_eq!(errors[1].1, "Call needs a function script or a lambda");
     // The code mod function's name is cut and escaped in the unit (#6809).
-    let unit = errors[0].0;
+    let unit = errors[1].0;
     assert!(unit.starts_with("JIP hit handler (code mod function \\n\\r\\t\\0"), "{unit}");
     assert!(!unit.contains(['\n', '\r', '\t', '\0']) && unit.chars().count() < 400, "{unit}");
     let captured = warnings.0.lock().unwrap();
@@ -298,7 +304,7 @@ fn real_dialogue_start_and_end_dispatch_dialog_menu_events_and_active_mode() {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &catalog, &refs);
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut game = Game::new(&data, world, GameConfig { strict: true, ..Default::default() });
+    let mut game = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..Default::default() });
     let source = MemSource::default().with(
         "owned.xml",
         r#"<menu name="HUDMainMenu"><rect name="Probe"><_hook>0</_hook><_hook_at_open>0</_hook_at_open><_open_mode>0</_open_mode><_close_mode>0</_close_mode></rect></menu>"#,

@@ -2,7 +2,7 @@
 
 Cells' acoustic space and interior lighting, references' and cells' encounter zones,
 message icons, image space modifiers' Animatable flag and weapons' VATS data, in
-`crates/fnv-game/src/nvse_jg2.rs`. Sources: the GECK wiki export [documented: the page
+`crates/fnv-extender/src/nvse_jg2.rs`. Sources: the GECK wiki export [documented: the page
 named]; the probe set `jg2` (`tools/capture/jip_probes.py`, run in the original from the
 owner's save; lab `L5.ext.jg2`) [observed]: 37 of 38 rows match. Each setter step saves
 the value, sets it, reads it and puts it back. Setters change the record

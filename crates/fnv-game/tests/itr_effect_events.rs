@@ -68,7 +68,7 @@ fn with_game(test: impl FnOnce(&mut Game)) {
         EffectItem { conditions: vec![hardcore(1.0), has_perk(0.0)], ..effect(5) },
         EffectItem { conditions: vec![hardcore(1.0), has_perk(1.0)], ..effect(5) },
     ]);
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(CELL));
     set_actor_value_current(&mut g, PLAYER, RESISTANCE, 0.0).unwrap();
     for name in ["Applied", "Removed"] {

@@ -1,0 +1,16 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "Cottonwood Cove from a new game: the initially-disabled veteran actors keep their OnLoad until enabled, so the early-game guards stay enabled (#6018)",
+  "new_game": true,
+  "actions": [
+    {"op": "move_player", "to": "NVCCLegionary4REF"},
+    {"op": "get_ref", "of": "NVCCLegionary4REF", "fields": ["disabled"], "label": "early4"},
+    {"op": "get_ref", "of": "NVCCLegionary5REF", "fields": ["disabled"], "label": "early5"},
+    {"op": "get_ref", "of": "NVCCLegionary7REF", "fields": ["disabled"], "label": "early7"},
+    {"op": "get_ref", "of": "NVCCLegionary8REF", "fields": ["disabled"], "label": "early8"},
+    {"op": "get_ref", "of": "NVCCLegionaryVeteran4REF", "fields": ["disabled"], "label": "veteran4"},
+    {"op": "get_ref", "of": "NVCCLegionaryVeteran5REF", "fields": ["disabled"], "label": "veteran5"},
+    {"op": "get_ref", "of": "NVCCLegionaryVeteran7REF", "fields": ["disabled"], "label": "veteran7"},
+    {"op": "get_ref", "of": "NVCCLegionaryVeteran8REF", "fields": ["disabled"], "label": "veteran8"}
+  ]
+}

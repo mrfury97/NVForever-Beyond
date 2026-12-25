@@ -1,0 +1,23 @@
+[[scenario]]
+name = "free-turn-fire-hold"
+source = "owner 2026-12-16, #8374 (engine/nvf-play/src/control.rs detach_camera, free_mode, fire_hold; Gameplay › Camera): with Detached third-person camera and 360 with the weapon out on, firing the 9mm pistol from the hip while running back towards the camera turns the body to face where the camera looks and the camera goes behind it; the body keeps facing the camera's way for 2 s after the trigger is let go, then turns to the way it runs again"
+note = "In a home of its own (the start's switches are kept in the INI). Both rows on from the start; third person at 3 s; running back towards the camera from 5 s (the body turns to face it), the pistol drawn at 7 s (360 with the weapon out: it still runs facing the camera), Use held from 10 s to 10.3 s, stopped at 15 s. The 2 s hold ends at about 12.3 s"
+areas = ["controls", "player-body"]
+paths = ["engine/nvf-play/src/control.rs"]
+env = { NVFOREVER_HOME = "free-turn-fire-hold-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_START_SETTINGS = "detached-camera,detached-camera-weapon-out", NVF_PLAY_TEST_CONTROL = "3:view,7:weapon,10:fire,10.3:fire", NVF_PLAY_TEST_MOVE = "5:-1:0,15:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 16
+order = [[
+  "third-person camera: detached, the player turns to the way they move",
+  { text = "detached camera: the body turns to face where the camera looks (standing, weapon out, firing)", label = "the shot turns the body to the camera's way" },
+  { re = "detached camera: the body faces the camera's way after (?P<n>[\\d.]+) s \\(a turn of (17\\d|18\\d) degrees\\)", range = [0.25, 0.9], label = "a half turn at a fifth each 60th of a second (about 0.5 s)" },
+  "third-person camera: behind the player again",
+  { text = "detached camera: 360-degree movement, the body turns to the way it moves (standing, weapon out)", label = "2 s after the shot the body turns to the way it runs again" },
+]]
+expect = [
+  { re = 'detached camera summary: travel turns \d+ frames \(sneaking \d+, weapon out (?P<n>\d+)\)', range = [60, 1e9], label = "with the pistol out the body turned to the way it ran before and after the shot" },
+  { re = 'detached camera summary: .*camera behind \d+ frames \(weapon out (?P<n>\d+)\)', range = [30, 1e9], label = "the camera stayed behind the player for the rest of the 2 s hold (about 1.8 s)" },
+]
+forbid = [
+  { re = 'panicked', label = "nothing panics" },
+]

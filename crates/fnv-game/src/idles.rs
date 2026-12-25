@@ -329,7 +329,11 @@ impl<'a> Game<'a> {
     /// Target): the one the actor talks with, for the talking gestures.
     fn idle_allowed_with(&mut self, actor: FormId, target: Option<FormId>, idle: FormId) -> bool {
         match self.idle_def(idle).map(|d| d.conditions.as_deref()) {
-            Some(Some(c)) => c.is_empty() || self.conditions_pass(c, Some(actor), target, &format!("IDLE {idle}")),
+            Some(Some(c)) => {
+                // A list a script changed (One111's SetConditionFormOne…, `crate::nvse_one111`).
+                let c = self.condition_list(crate::ext_state::nvse_one111::ListKey::One(idle), c);
+                c.is_empty() || self.conditions_pass(&c, Some(actor), target, &format!("IDLE {idle}"))
+            }
             _ => false,
         }
     }
@@ -751,7 +755,7 @@ impl<'a> Game<'a> {
     /// way (or `gated`, said of those above) gates `kind`.
     /// PlayIdleEx's pick under a parent idle (`crate::nvse_jip14`): its first leaf whose
     /// conditions, and its branches', pass.
-    pub(crate) fn first_idle_leaf(&mut self, actor: FormId, parent: FormId) -> Option<FormId> {
+    pub fn first_idle_leaf(&mut self, actor: FormId, parent: FormId) -> Option<FormId> {
         self.first_leaf(actor, parent, None, true, &|_| false).found().map(|(leaf, _)| leaf)
     }
 

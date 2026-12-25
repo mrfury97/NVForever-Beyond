@@ -141,7 +141,7 @@ fn legacy_positional_lambda_loads_and_the_restored_token_calls_its_body() {
     assert_eq!(body.game.lambdas[0].handle, None);
 
     let world = fnv_sim::World::restore(game.world.forms, game.world.placed, &body.game.sim).unwrap();
-    let mut restored = fnv_game::Game::restore(game.data, world, game.cfg, &body.game).unwrap();
+    let mut restored = fnv_extender::restore(game.data, world, game.cfg, &body.game).unwrap();
     let Value::Ref(token) = restored.instances[&owner].vars[&2] else { panic!("the legacy token must restore as a reference") };
     assert_eq!(token, LAMBDA_BASE);
     assert_eq!(restored.run_function(&XVal::Ref(token), None, vec![], None, Default::default()).unwrap(), XVal::Num(17.0));

@@ -47,7 +47,7 @@ pub fn step(g: &mut Game, menus: &[TileId], input: &Input, measure: &Measure<'_>
             let id = menu_id(&g.ui_tree, t);
             g.jip_event("mouseoverchange", None, vec![XVal::Num(id)]);
             if report.over_by_key {
-                g.jg8_keyboard_selection(id);
+                (crate::ext_calls::EXTENDER.jg8_keyboard_selection)(g, id);
             }
         }
     }
@@ -75,7 +75,7 @@ pub fn focus_tile(g: &mut Game, tile: TileId, by_key: bool) -> bool {
         let id = menu_id(&g.ui_tree, tile);
         g.jip_event("mouseoverchange", None, vec![XVal::Num(id)]);
         if by_key {
-            g.jg8_keyboard_selection(id);
+            (crate::ext_calls::EXTENDER.jg8_keyboard_selection)(g, id);
         }
     }
     true
@@ -93,7 +93,7 @@ pub fn notify_focus_tile(g: &mut Game, tile: TileId, by_key: bool) -> bool {
     let id = menu_id(&g.ui_tree, tile);
     g.jip_event("mouseoverchange", None, vec![XVal::Num(id)]);
     if by_key {
-        g.jg8_keyboard_selection(id);
+        (crate::ext_calls::EXTENDER.jg8_keyboard_selection)(g, id);
     }
     true
 }

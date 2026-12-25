@@ -2,7 +2,7 @@
 name = "physical-authored-reflections-room"
 source = "[design, #6467 slice S0; #5367, #6124, #6108] docs/spec-notes/pbr-materials.md \"Measuring the environment light\": Physical lighting with an authored set in the mount, indoors in Doc Mitchell's house, today's pairing pinned: the physical light loop and its reflection pairing (lights.rs), the sky's image-based light on the world camera (physical_ibl.rs: the cell ambient as a gradient), the analytic room in the synthetic cube (reflection_sky.rs) and no room probe (reflection_sky.rs `produce`, not under Physical lighting); generated sets only (as authored-reflections-room), no game-derived file"
 areas = ["renderer", "textures", "lights", "graphics"]
-paths = ["engine/nvforever/src/physical_ibl.rs", "engine/nvforever/src/reflection_sky.rs", "engine/nvforever/src/reflection_sky/", "engine/nvf-assets/src/reflection_room.rs", "engine/nvf-assets/src/reflection_room/", "engine/nvf-assets/src/reflection_cube.rs", "engine/nvf-assets/src/reflection_cube/", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/", "engine/nvf-assets/src/pbr_field/reflect.rs", "engine/nvf-assets/src/nif_material.wesl", "engine/nvforever/src/rooms.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/scene_cube.rs", "engine/nvforever/src/env_light_log.rs", "engine/nvforever/src/main.rs", "engine/vendor/bevy_pbr/src/light_probe/"]
+paths = ["engine/nvforever/src/physical_ibl.rs", "engine/nvforever/src/reflection_sky.rs", "engine/nvforever/src/reflection_sky/", "engine/nvf-assets/src/reflection_room.rs", "engine/nvf-assets/src/reflection_room/", "engine/nvf-assets/src/reflection_cube.rs", "engine/nvf-assets/src/reflection_cube/", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/", "engine/nvf-assets/src/pbr_field/reflect.rs", "engine/nvf-assets/src/nif_material.wesl", "engine/nvforever/src/rooms.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/scene_cube.rs", "engine/nvforever/src/env_light_log.rs", "engine/nvforever/src/main.rs", "engine/vendor/bevy_pbr/src/light_probe/", "engine/nvforever/src/environment_light.rs"]
 env = { NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "physical-reflect-home", NVF_PLAY_TEST_GOD = "1" }
 # Physical lighting, Authored materials and Reflections on authored materials (Sky and room) pinned on (a given switch wins over a saved row in a timed run).
 args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720", "--graphics-only", "physical-pbr,authored-materials,authored-reflections"]
@@ -25,9 +25,9 @@ forbid = [
   { re = 'reflection sky: off', label = "the cube is made in the interior" },
   { re = 'reflection gate.*(not found|not installed)', label = "the pairing in place, or no room could be paired" },
   { text = "lights: reflection gate installed (", label = "under Physical lighting the pairing goes in, not the display-value gate" },
-  { re = 'reflection cube: attached to \S+ \(generation \d+, intensity [\d.]+\)$', label = "never the synthetic pair in place of the sky's diffuse light (nvf_assets reflection_cube.rs `attach_one`)" },
+  { re = 'reflection cube: attached to \S+ \(generation \d+, intensity [\d.]+\)$', label = "never the synthetic pair in place of the sky's diffuse light (environment_light.rs `table`)" },
   { re = 'reflection sky: room probes? ', label = "no room probe under Physical lighting: its black diffuse cube would take the sky's light from the surfaces in its box (room_probes.rs)" },
-  { re = 'scene cube: (on|switched on|bound)', label = "no capture indoors under Physical lighting (scene_cube.rs `run_mode`)" },
+  { re = 'scene cube: (on|switched on|bound)', label = "no capture indoors with Sky and room (the row's Scene is not chosen; scene_cube.rs `run_mode`)" },
   { re = 'env light( log)?: ', label = "the developer aid adds nothing indoors with its variable unset (env_light_log.rs)" },
   { text = "Caught rendering error", label = "a rendering (validation) error under Physical lighting with a pack" },
   { text = "failed and will not be tried again", label = "a pipeline that failed for good" },

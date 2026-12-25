@@ -1,0 +1,27 @@
+[[scenario]]
+name = "pipboy-esc-pause"
+source = "#8986 (owner request): Esc in the Pip-Boy opens the pause menu over it, the Pip-Boy waiting under it; Continue goes back to it on the same page and tab; Save works from that pause menu; Tab still puts the Pip-Boy away; a load from that pause menu closes the Pip-Boy"
+note = "the pause aid presses Esc as the player would; its first pause saves (Save, then the New Save row) and resumes, its second loads that save (the load page's newest row) and is never resumed by the aid"
+areas = ["pipboy", "save"]
+paths = ["engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/pipboy/glance.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/pipboy_tests.rs", "engine/nvf-play/src/pad.rs", "engine/nvf-play/src/pad/device.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "pipboy-esc-pause-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=stats,13.5:tab=2,18:close,20:open", NVF_PLAY_TEST_PAUSE = "14:17,22:60", NVF_PLAY_TEST_PAUSE_MENU = "14.5:save,15:pick,23:load,24:pick" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--size", "1280x720"]
+run_seconds = 32
+order = [[
+  "pipboy: up, page ITEMS tab Weapons",
+  "pipboy: STATS Skills",
+  "pause menu: open over the Pip-Boy (full), STATS Skills",
+  { re = 'save: wrote .*Save \d+\.nvfsave \(manual, ', label = "the save from the pause menu over the Pip-Boy is written" },
+  "pause menu: back to the Pip-Boy (full), STATS Skills",
+  "pipboy: down",
+  "pipboy: up, page STATS tab Skills",
+  "pause menu: open over the Pip-Boy (full), STATS Skills",
+  { re = 'load: restored .*Save \d+\.nvfsave', label = "the load from the pause menu over the Pip-Boy" },
+]]
+expect = [
+  { text = "pipboy: down", min = 2, label = "Tab put the Pip-Boy away, and the load closed it" },
+]
+forbid = [
+  { text = "save: not now", label = "the Pip-Boy under the pause menu refused the save" },
+  { text = "pause menu: back to the Pip-Boy (full), ITEMS", label = "Continue came back on another page" },
+]

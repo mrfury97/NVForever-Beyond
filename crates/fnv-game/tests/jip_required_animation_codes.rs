@@ -44,7 +44,7 @@ fn fixture() -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    let mut game = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut game = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     game.player_entered(Some(FormId(CELL)));
     let mut xml = String::from("<menu name=\"HUDMainMenu\"><rect name=\"Probe\">");
     for key in ["zero", "neighbor", "null", "marker", "key"] {

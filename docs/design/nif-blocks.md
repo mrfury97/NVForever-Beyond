@@ -72,7 +72,9 @@ are known by name only; no memory layout of the original is used (extender-compa
   as columns; hypothesis: angles a script sets are drawn the same way, as B42 True
   Leaning's lean steps right while turning its nodes -18° about Y, a roll right only so;
   [observer check 250](../handoff/observer-checks.md)]. The world places (`node_place`)
-  go through the drawn rotations. Accepted by the maintainer on 2026-11-21 (#3138).
+  go through the drawn rotations, the reference's own among them: `drawn` of its angles is
+  `fnv_world::transform::ref_rotation` (#9109; the first version turned the reference the
+  other way). Accepted by the maintainer on 2026-11-21 (#3138).
 - A player rig's root (`Scene Root`) is told in the player's own frame, its position and
   angles in the simulation, from the pose the rig was given before the first-person lens
   holds it at the eye (`PlayerBody::posed_root`), so a node's world place is where it is

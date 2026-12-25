@@ -25,8 +25,8 @@
 //!   nearest actor, within the flee distance, that is its enemy: one of the two would
 //!   attack the other) it runs, to the
 //!   package's location or straight away (already inside the location's area: away
-//!   within it, #7049); with nothing threatening it its goal is met
-//!   and it stands. It never starts a fight.
+//!   within it, #7049; "near current location": it is there already and stays, #8851);
+//!   with nothing threatening it its goal is met and it stands. It never starts a fight.
 
 use crate::carry::{Activity, Ai, AiEvent};
 use crate::goal::{self, Ambush, Area, Escort, Find, Flee, Goal, UseAt, Wanted};
@@ -329,19 +329,22 @@ impl Ai {
                         self.find_look(game, nav, actor, package, &f);
                         return;
                     };
+                    if self.agents[&actor].follow_no_way.is_some_and(|r| r.package != package || r.target != object) {
+                        self.agents.get_mut(&actor).expect("listed").follow_no_way = None;
+                    }
                     let feet = self.feet(actor);
                     if t.space == feet.space && hdist(t.pos, feet.pos) <= f.distance.max(self.cfg.arrive * 3.0) {
                         let a = self.agents.get_mut(&actor).expect("listed");
-                        (a.walker.follower, a.activity) = (None, Activity::There);
+                        (a.walker.follower, a.activity, a.follow_no_way) = (None, Activity::There, None);
                         self.find_reached(game, nav, actor, package, &f, object);
-                    } else if !travelling && !self.no_way_pending(game, actor, object) {
+                    } else if !travelling && !self.no_way_pending(game, actor, package, object) {
                         // Without a way after it, it waits and tries again shortly
                         // (`Ai::find_chases`, #7047); a way found again starts the waits
                         // over.
                         self.plan(game, nav, actor, package, t, None);
                         let a = self.agents.get_mut(&actor).expect("listed");
-                        if a.activity == Activity::Travelling && a.no_way_to.is_some_and(|(r, _, _)| r == object) {
-                            (a.no_way_to, a.no_way_since) = (None, None);
+                        if a.activity == Activity::Travelling {
+                            a.follow_no_way = None;
                         }
                     }
                 }
@@ -554,11 +557,17 @@ impl Ai {
             (a.walker.speed, a.walk_pace) = (speed, own);
             let near = to.space == feet.space && hdist(to.pos, feet.pos) <= self.cfg.arrive.max(f.distance);
             let way = if near { Ok(0.0) } else { a.walker.go_to(nav, to, &params).map(|p| p.length) };
-            let Ok(length) = way else {
-                given_up.push(object);
-                continue;
+            let length = match way {
+                Ok(length) => length,
+                Err(e) => {
+                    given_up.push(object);
+                    let (why, _) = crate::carry::why_unreachable(game, nav, feet, to, &params, &e, &[]);
+                    self.log(game, actor, AiEvent::FindNoWay { package, object, why });
+                    continue;
+                }
             };
             a.errand = Some(Errand::Find { centre: Some(centre), looking: true, at: Some(object), found, given_up, next_look: 0.0 });
+            a.follow_no_way = None;
             if near {
                 a.walker.follower = None;
                 a.activity = Activity::There;
@@ -582,6 +591,7 @@ impl Ai {
         let first = matches!(self.agents[&actor].errand, Some(Errand::Find { looking: false, .. }) | Some(Errand::Find { at: Some(_), .. }));
         let a = self.agents.get_mut(&actor).expect("listed");
         a.activity = Activity::There;
+        a.follow_no_way = None;
         a.errand = Some(Errand::Find { centre: Some(centre), looking: true, at: None, found, given_up, next_look: game.time + LOOK_SECONDS });
         if first {
             self.log(game, actor, AiEvent::NothingFound { package, found });
@@ -649,6 +659,11 @@ impl Ai {
                 return;
             }
             self.unseen_greets.remove(&actor);
+            // A co-op host's story NPC waits for every player to be near, as a Dialogue
+            // package's greet does (`crate::carry`, `Game::story_gate_npc`).
+            if object == FormId::PLAYER_REF && game.story_gate_npc(actor) {
+                return;
+            }
             match game.force_greet(actor, None) {
                 Ok(line) => {
                     let greeting = crate::carry::greets(game, actor);
@@ -831,7 +846,7 @@ impl Ai {
         let mut enemy = None;
         for c in candidates {
             let Some(at) = goal::place_of_ref(game, c) else { continue };
-            if at.space != feet.space || !a.trigger.holds(game, feet, at) {
+            if at.space != feet.space || !a.trigger.holds_actor(game, feet, c, at) {
                 continue;
             }
             let counts = match a.target {
@@ -841,7 +856,7 @@ impl Ai {
             };
             if counts && game.spring_ambush(actor, c, anchor, |game, cell, pos| {
                 let measured = Place { space: goal::space_of_cell(game.world.placed, cell), pos };
-                measured.space == feet.space && a.trigger.holds(game, feet, measured)
+                measured.space == feet.space && a.trigger.holds_actor(game, feet, c, measured)
             }) {
                 enemy = Some((c, hdist(at.pos, feet.pos)));
                 break;
@@ -920,8 +935,10 @@ impl Ai {
                 // In its package's interior cell: the area is the cell's walkable space,
                 // the same rule without a radius (#7049) [design].
                 (None, Goal::Inside { at, .. }) => area = Some((*at, f32::INFINITY)),
-                // There already, at a marker (no area to run about in): it stays (its
-                // goal met), facing the threat.
+                // There already, at a marker (no area to run about in) or "near current
+                // location" (`Goal::Here`: there wherever it stands [observed: the
+                // Goodsprings settler, `goal::flee`]): it stays (its goal met), facing
+                // the threat.
                 (None, _) => {
                     self.flee_stays(game, actor, package, from, at);
                     return;

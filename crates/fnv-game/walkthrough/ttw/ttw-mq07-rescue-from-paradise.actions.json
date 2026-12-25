@@ -12,7 +12,7 @@
     {"op": "move_player", "to": "MayorMacCreadyRef"},
     {"op": "talk", "actor": "MayorMacCreadyRef", "label": "maccready hold it"},
     {"op": "choose", "topic": "LamplightGreetingChoice1", "label": "greeting choice"},
-    {"op": "note", "text": "In the same conversation: after his greeting MacCready already offers \"Can I come in?\" (LLMacCreadyCanIComeIn) [observed, batch 2026-11-16]. Ended and begun again, he had gone behind Little Lamplight's gate, which lets only the kids' faction through (its OnActivate, SCPT 0x0006823A [observed]), and the player could not reach him."},
+    {"op": "note", "text": "In the same conversation: after his greeting MacCready already offers the request to come in (LLMacCreadyCanIComeIn) [observed, batch 2026-11-16]. Ended and begun again, he had gone behind Little Lamplight's gate, which lets only the kids' faction through (its OnActivate, SCPT 0x0006823A [observed]), and the player could not reach him."},
     {"op": "choose", "topic": "LLMacCreadyCanIComeIn", "label": "can I come in"},
     {"op": "choose", "topic": "LLMacCreadyGetYouToTrustMe", "label": "why should I trust you"},
     {"op": "choose", "topic": "LLMacCreadyWhatHappenedSammy", "label": "what happened to Sammy"},

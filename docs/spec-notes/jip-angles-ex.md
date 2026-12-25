@@ -1,7 +1,7 @@
 # JIP LN `GetAnglesBetweenPoints` and `GetAngleEx`
 
 Plain-language notes for `GetAnglesBetweenPoints` and `GetAngleEx` in
-`crates/fnv-game/src/nvse_jip3.rs`. No JIP LN DLL or implementation source was
+`crates/fnv-extender/src/nvse_jip3.rs`. No JIP LN DLL or implementation source was
 consulted.
 
 ## 1. `GetAnglesBetweenPoints`

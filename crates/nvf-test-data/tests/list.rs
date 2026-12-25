@@ -104,7 +104,8 @@ fn the_list_is_the_files_that_use_the_helper() {
     }
     files.sort();
     assert!(bypass.is_empty(), "these test files read a game-data variable themselves; use nvf_test_data::data_dir instead: {bypass:?}");
-    let doc = fs::read_to_string(root.join(LIST)).unwrap();
+    // A Windows checkout may have CRLF line endings.
+    let doc = fs::read_to_string(root.join(LIST)).unwrap().replace("\r\n", "\n");
     let listed = doc.split_once(BEGIN).and_then(|(_, r)| r.split_once(END)).map(|(t, _)| t.trim().to_string()).unwrap_or_default();
     let want = table(&root, &files);
     assert_eq!(listed, want.trim(), "{LIST} is out of date; replace the table between its markers with:\n\n{want}");

@@ -227,7 +227,14 @@ pub fn to_logical(key_char: Option<KeyMapChar>, keycode: Keycode) -> Key {
     let native = NativeKey::Android(keycode.into());
 
     match key_char {
-        Some(KeyMapChar::Unicode(c)) => Key::Character(smol_str::SmolStr::from_iter([c])),
+        // NVForever key map control characters: Android's key character map gives Enter
+        // `'\n'` (Tab likely `'\t'`), which upstream turned into `Key::Character("\n")`. Text
+        // fields drop control characters and match `NamedKey::Enter`, so Enter never
+        // submitted (#8257). A control character goes to the keycode table below instead.
+        Some(KeyMapChar::Unicode(c)) if !c.is_control() => {
+            Key::Character(smol_str::SmolStr::from_iter([c]))
+        },
+        Some(KeyMapChar::Unicode(_)) => to_logical(None, keycode),
         Some(KeyMapChar::CombiningAccent(c)) => Key::Dead(Some(c)),
         None | Some(KeyMapChar::None) => match keycode {
             // Using `BrowserHome` instead of `GoHome` according to

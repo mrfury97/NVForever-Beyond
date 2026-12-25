@@ -1,0 +1,15 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "SendAssaultAlarm on the Techatticup mine's Legion faction turns every member near the player and no other (#7055, observer check 241): the player stands where the original's check stood",
+  "given": [],
+  "actions": [
+    {"op": "note", "text": "0x0012319F is the mine's marker whose distances to the 17 members fit check 241's (nearest 143 units, ninth 1,886, tenth 2,188; the check: 145, 1,872 and 2,038). That coc puts the player there is a hypothesis."},
+    {"op": "move_player", "to": "0x0012319F"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "call", "line": "TecLegionaryRaider5REF.GetAlarmed", "label": "reach: near raider before"},
+    {"op": "call", "line": "TechMineNCRHostage2REF.SendAssaultAlarm player CaesarsLegionTechMineFaction", "label": "reach: alarm"},
+    {"op": "call", "line": "TecLegionaryRaider5REF.GetAlarmed", "label": "reach: near raider after"},
+    {"op": "call", "line": "TecLegionaryRaider2REF.GetAlarmed", "label": "reach: far raider after"},
+    {"op": "call", "line": "TechMineNCRHostage2REF.GetAlarmed", "label": "reach: the caller after"}
+  ]
+}

@@ -3,7 +3,7 @@
 The remaining event handlers, the player's custom map marker, file hashes, loaded
 archives, DDS texture headers, BMP pixels, array shuffling and sorting by editor ID, the
 system colours, the sleep/wait menu's state and radio tuning, in
-`crates/fnv-game/src/nvse_jg8.rs`. Sources: the GECK wiki export [documented: the page
+`crates/fnv-extender/src/nvse_jg8.rs`. Sources: the GECK wiki export [documented: the page
 named, in our own words]; RFC 1321 (MD5) and RFC 3174 (SHA-1); the DDS layout of
 `dds.md` §1; the BMP file and info headers [documented: the format's public headers].
 Not probed yet: probe set `jg8` (`tools/capture/jip_probes.py`) and lab scenario

@@ -149,7 +149,7 @@ pub(crate) fn arm_given(
 }
 
 #[derive(Resource, Default)]
-struct Stats {
+pub(crate) struct Stats {
     opened: u32,
     taken: u32,
     caught: u32,
@@ -165,7 +165,7 @@ impl Plugin for PickpocketPlugin {
         app.init_resource::<Stats>()
             .add_message::<OpenPickpocket>()
             .add_message::<Pickpocketed>()
-            .add_systems(Update, (results, blasts.run_if(resource_exists::<Combat>)).chain().in_set(PlaySet::Activation))
+            .add_systems(Update, (results, blasts.run_if(resource_exists::<Combat>)).chain().in_set(PlaySet::Activation).after(crate::combat::CombatSteps).after(crate::falls::hurt))
             .add_systems(Update, count_opened)
             .add_systems(Last, summary);
     }
@@ -234,7 +234,7 @@ fn results(mut done: MessageReader<Pickpocketed>, mut sim: ResMut<SimState>, mut
 }
 
 /// Planted explosives whose time is up go off where their victims stand.
-fn blasts(mut sim: ResMut<SimState>, mut script: Option<ResMut<ScriptState>>, mut c: ResMut<Combat>, mut stats: ResMut<Stats>) {
+pub(crate) fn blasts(mut sim: ResMut<SimState>, mut script: Option<ResMut<ScriptState>>, mut c: ResMut<Combat>, mut stats: ResMut<Stats>) {
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     if rt.game.pickpocket.planted.is_empty() {
         return;

@@ -41,6 +41,20 @@ class CheckWorkflows(unittest.TestCase):
             self.assertEqual(cw.problems_in(f.name, f.read_text(encoding="utf-8")), [], f.name)
         self.assertEqual(cw.main(ROOT), 0)
 
+    def test_the_repositorys_own_jobs_run_before_and_after_its_move(self):
+        # A job limited to one owner's name would stop, silently, when the repository moves to
+        # its organisation (#9647).
+        owners = "contains(fromJSON('[\"LootJunkieAzza/NVForever\", \"Forever-Engine/NVForever\"]'), github.repository)"
+        for name in ("main-red", "mirror-gitlab", "nightly", "profiler"):
+            text = (ROOT / ".github" / "workflows" / f"{name}.yml").read_text(encoding="utf-8")
+            self.assertIn(owners, text, name)
+        for f in (ROOT / ".github" / "workflows").glob("*.yml"):
+            self.assertNotRegex(f.read_text(encoding="utf-8"), r"github\.repository(_owner)? *[!=]=", f.name)
+
+    def test_the_guard_answers_a_merge_queue(self):
+        text = (ROOT / ".github" / "workflows" / "game-data-guard.yml").read_text(encoding="utf-8")
+        self.assertRegex(text, r"(?m)^  merge_group:$")
+
     def test_a_good_release_workflow_passes(self):
         self.assertEqual(cw.problems_in("release.yml", GOOD), [])
 

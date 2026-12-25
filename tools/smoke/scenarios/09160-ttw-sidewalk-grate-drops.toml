@@ -1,0 +1,17 @@
+[[scenario]]
+name = "ttw-sidewalk-grate-drops"
+source = "#9160 (player reports, TTW): the sidewalk grate traps in Fairfax and Old Olney play their sound but never drop"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). The player stands on the Fairfax grate 0x0A03C946 (its trigger box: node Trigger plus its transform shape, centre 130 units along the model's -Y from the reference, 32 up), walking south onto it from the sidewalk and on into the pit, then looking straight up through the open hole (screenshot) (TrapSidewalk, traps\\swtrapgrate01.nif: the grate a Havok body on a limited hinge to the fixed frame). Its script (TTW SCPT 0x0003A531) plays Unequip and a sound on OnTriggerEnter and never calls trapUpdate; the swinging log's TrapMaceSCRIPT plays Unequip too before its trapUpdate calls. A jointed trap asked to play Unequip is let go, so the grate swings down on its hinge; on main it stayed flat"
+areas = ["traps", "physics"]
+paths = ["engine/nvforever/src/swing_traps.rs", "crates/fnv-game/src/swing_traps.rs"]
+data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "6:-16640:-48150:13560", NVF_PLAY_TEST_MOVE = "6.5:-1:0,9:0:0", NVF_PLAY_TEST_LOOK = "9.2:0:80", NVF_PLAY_TEST_SHOTS = "10:09160-grate-open.png" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--world", "Wasteland", "--pos", "-16640,-48500,13600", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+timeout = 900
+order = [[
+  { re = 'playgroup: 0x0A03C946 plays Unequip' },
+  { re = 'swing traps: 0A03C946 plays Unequip: let go', label = "the grate is let go" },
+  { re = 'swing traps: 0A03C946 let go: 2 bodies \(1 moving \(keyframed in the file, now moving: Grate\)\), 1 joints', label = "its hinged grate moves" },
+  { re = 'swing traps: 0A03C946 swings: .*turned (4[5-9]|[5-9]\d|1[0-7]\d)°', label = "the grate has swung down at least 45° on its hinge" },
+]]

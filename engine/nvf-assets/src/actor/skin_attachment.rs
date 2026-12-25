@@ -90,6 +90,12 @@ impl LiveSkeleton {
         self.get(index)?.parent
     }
 
+    /// A count that changes whenever bones are attached: with the number of bones, it
+    /// tells one set of attached bones from another of the same size.
+    pub fn generation(&self) -> u32 {
+        self.next_index
+    }
+
     fn attach(&mut self, key: Entity, bones: Vec<(Entity, LiveBone)>, owners: usize) {
         let mut part = WornBones {
             owners,
@@ -126,6 +132,50 @@ impl LiveSkeleton {
         }
         Some(part.roots)
     }
+}
+
+/// Register a held model's nodes on an actor's skeleton (the weapon in hand, the
+/// Animator's extra nodes: `##Slide`, `##Crank`; #8910), so whatever reads the
+/// skeleton by name or index (code mods' `visual-bones`, bone overrides) finds them
+/// after the skeleton's own bones and any worn part's. Each entry is the node's parent
+/// entity and the node; list parents before their children. A parent that is not an
+/// earlier entry must be a base bone, else the node becomes a root without a parent.
+/// `holder` is the model's top entity: when it is despawned the nodes are dropped
+/// again (and their indices retired), while the entities themselves go with it.
+pub fn attach_held_nodes(
+    commands: &mut Commands,
+    actor: Entity,
+    holder: Entity,
+    bones: Vec<(Entity, LiveBone)>,
+) {
+    if bones.is_empty() {
+        return;
+    }
+    commands.entity(holder).insert(HeldNodesOwner { actor });
+    commands.queue(move |world: &mut World| {
+        if let Some(mut skeleton) = world.get_mut::<LiveSkeleton>(actor) {
+            skeleton.attach(holder, bones, 1);
+        }
+    });
+}
+
+#[derive(Component)]
+#[component(on_remove = remove_held_owner)]
+struct HeldNodesOwner {
+    actor: Entity,
+}
+
+fn remove_held_owner(mut world: DeferredWorld, ctx: HookContext) {
+    let Some(&HeldNodesOwner { actor }) = world.get::<HeldNodesOwner>(ctx.entity) else {
+        return;
+    };
+    let holder = ctx.entity;
+    world.commands().queue(move |world: &mut World| {
+        if let Some(mut skeleton) = world.get_mut::<LiveSkeleton>(actor) {
+            // The holder's despawn takes the node entities with it.
+            skeleton.remove_owner(holder);
+        }
+    });
 }
 
 // Outfit replacement already despawns a part's meshes. Keep the hierarchy alive

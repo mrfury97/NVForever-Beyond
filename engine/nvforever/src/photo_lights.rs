@@ -11,9 +11,11 @@
 //! (`sky::SHADOW_LAYER`, `sky::BODY_LAYER`), so the player's body casts its shadow too
 //! (lights.rs's note on spot lights).
 //!
-//! The markers (a ball in the light's colour, its beam's direction and, for a spot, the
-//! cone's rim) are gizmos drawn through walls while the Lights tab is up or a light is
-//! edited, and never in the photo (`PhotoMode::markers_shown`).
+//! The markers (a cone for a spot, its tip at the light and as wide as the beam; a sphere
+//! for a point light; both in the light's colour) are gizmos drawn through walls while the
+//! Lights tab is up or a light is edited, and never in the photo
+//! (`PhotoMode::markers_shown`). They are on a layer of their own ([`MARKER_LAYER`]) that
+//! only the main camera draws, whichever seamless doors place it is in [design, #7450].
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
@@ -25,13 +27,24 @@ use nvf_play::space;
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct PhotoLightGizmos;
 
+/// The markers' render layer. Only the main camera has it (main.rs `setup`): the water's
+/// mirror and the scene cube would draw them into reflections that a photo then shows. No
+/// seamless doors place's layer, so [`crate::place_layers::twin`] keeps it in every slot.
+pub const MARKER_LAYER: usize = 34;
+
 /// Shadow near plane, game units.
 const NEAR: f32 = 4.0;
 /// The share of the spot's half angle that is fully lit (a soft rim).
 const INNER: f32 = 0.75;
-/// Marker sizes, game units.
+/// Marker sizes, game units: a point light's sphere (its radius) and a spot's cone (tip to
+/// rim, along its side); the chosen light's are larger [design, #7450].
 const BALL: f32 = 10.0;
-const BEAM: f32 = 120.0;
+const CONE: f32 = 60.0;
+const CHOSEN: f32 = 1.5;
+/// Lines from a cone's tip to its rim.
+const SIDES: usize = 8;
+/// How far off the eye must be, past the camera's near plane (main.rs, 5).
+const EYE_ROOM: f32 = 6.0;
 
 pub struct PhotoLightsPlugin;
 
@@ -51,6 +64,7 @@ impl Plugin for PhotoLightsPlugin {
 
 fn through_walls(mut store: ResMut<GizmoConfigStore>) {
     let (config, _) = store.config_mut::<PhotoLightGizmos>();
+    config.render_layers = RenderLayers::layer(MARKER_LAYER);
     config.depth_bias = -1.0;
     config.line.width = 2.0;
 }
@@ -149,36 +163,62 @@ fn sync(mut commands: Commands, photo: Option<Res<PhotoMode>>, mut drawn: Query<
     }
 }
 
-/// The markers: never in the photo.
-fn markers(photo: Option<Res<PhotoMode>>, mut gizmos: Gizmos<PhotoLightGizmos>) {
-    let Some(photo) = photo else { return };
-    if !photo.markers_shown() {
-        return;
+/// A spot's cone: the rim's centre as seen from the light, and the rim's radius. The side is
+/// `side` long whatever the width, so a flood's cone opens wide without growing.
+fn cone(l: &PhotoLight, rot: Quat, side: f32) -> (Vec3, f32) {
+    let (sin, cos) = half_angle(l.width).sin_cos();
+    (rot * Vec3::NEG_Z * side * cos, side * sin)
+}
+
+/// Whether a sphere or a cone's sides are drawn with the eye `eye` units from the light. A
+/// new or pinned light is at the camera: from inside a sphere its circles are lines across
+/// the view, and from a cone's tip its sides are points. A cone's rim is drawn all the same:
+/// from its tip it lies on the edge of the beam.
+fn body_seen(eye: f32, kind: Kind, size: f32) -> bool {
+    match kind {
+        Kind::Point => eye > BALL * size + EYE_ROOM,
+        Kind::Spot => eye > EYE_ROOM,
     }
-    let (_, ch, cp) = photo.camera_view();
+}
+
+/// The markers: never in the photo.
+fn markers(photo: Option<Res<PhotoMode>>, mut gizmos: Gizmos<PhotoLightGizmos>, mut said: Local<Option<(usize, usize)>>) {
+    let Some(photo) = photo.filter(|p| p.markers_shown()) else {
+        *said = None;
+        return;
+    };
+    let (eye, ch, cp) = photo.camera_view();
+    let eye = space::to_bevy(eye);
     let s = &photo.lights;
+    let (mut cones, mut spheres) = (0, 0);
     for (i, l) in s.lights.iter().enumerate() {
-        let chosen = i == s.current;
+        let size = if i == s.current { CHOSEN } else { 1.0 };
         let [r, g, b] = l.rgb();
         let col = if l.on { Color::srgb(r, g, b) } else { Color::srgb(0.4, 0.4, 0.4) };
         let at = space::to_bevy(l.at);
-        let rot = rotation(l, ch, cp);
-        let fwd = rot * Vec3::NEG_Z;
-        gizmos.sphere(Isometry3d::from_translation(at), if chosen { BALL * 1.5 } else { BALL }, col);
-        let beam = if chosen { BEAM * 2.0 } else { BEAM };
-        gizmos.arrow(at, at + fwd * beam, col);
-        // The cone's rim for a chosen spot: its width at the beam's end.
-        if chosen && l.kind == Kind::Spot {
-            let radius = beam * half_angle(l.width).tan();
-            let rim_at = at + fwd * beam;
-            let iso = Isometry3d::new(rim_at, rot);
-            gizmos.circle(iso, radius.min(beam * 6.0), col);
-            for k in 0..4 {
-                let a = k as f32 * std::f32::consts::FRAC_PI_2;
-                let edge = rim_at + rot * Vec3::new(a.cos(), a.sin(), 0.0) * radius.min(beam * 6.0);
-                gizmos.line(at, edge, col.with_alpha(0.6));
+        let body = body_seen(at.distance(eye), l.kind, size);
+        match l.kind {
+            Kind::Point if body => {
+                gizmos.sphere(Isometry3d::from_translation(at), BALL * size, col);
+                spheres += 1;
+            }
+            Kind::Point => {}
+            Kind::Spot => {
+                let rot = rotation(l, ch, cp);
+                let (centre, radius) = cone(l, rot, CONE * size);
+                let rim = at + centre;
+                gizmos.circle(Isometry3d::new(rim, rot), radius, col);
+                for k in 0..if body { SIDES } else { 0 } {
+                    let a = k as f32 * std::f32::consts::TAU / SIDES as f32;
+                    gizmos.line(at, rim + rot * Vec3::new(a.cos(), a.sin(), 0.0) * radius, col);
+                }
+                cones += 1;
             }
         }
+    }
+    let now = (cones, spheres);
+    if said.replace(now) != Some(now) {
+        info!("photo lights: markers shown: {cones} cones, {spheres} spheres");
     }
 }
 
@@ -205,5 +245,58 @@ mod tests {
         assert!(half_angle(170.0) < std::f32::consts::FRAC_PI_2, "a flood stays short of a hemisphere");
         l.shadows = false;
         assert!(!spot(&l).shadow_maps_enabled && !point(&l).shadow_maps_enabled);
+    }
+
+    #[test]
+    fn a_spots_cone_points_along_the_beam_and_is_as_wide() {
+        let mut l = PhotoLight::new([0.0; 3], 0.0, 0.0);
+        (l.yaw, l.pitch) = (90.0, -30.0);
+        let rot = rotation(&l, 0.0, 0.0);
+        for width in [6.0, 40.0, 170.0] {
+            l.width = width;
+            let (centre, radius) = cone(&l, rot, CONE);
+            assert!(centre.normalize().dot(rot * Vec3::NEG_Z) > 0.9999, "{width}: along the beam");
+            assert!((radius.atan2(centre.length()) - half_angle(width)).abs() < 1e-4, "{width}: as wide as the beam");
+            assert!((centre.length().hypot(radius) - CONE).abs() < 1e-3, "{width}: the side keeps its length");
+        }
+    }
+
+    /// The marker lines `markers` made this frame (line ends and strip points).
+    fn marker_points(app: &App) -> usize {
+        let assets = app.world().resource::<Assets<GizmoAsset>>();
+        assets.iter().map(|(_, a)| a.buffer().list_positions.len() + a.buffer().strip_positions.iter().filter(|p| p.is_finite()).count()).sum()
+    }
+
+    #[test]
+    fn markers_are_drawn_for_the_main_camera_only_and_go_with_the_lights_tab() {
+        let mut app = App::new();
+        // The mesh stores are what the gizmo plugin's own systems ask for.
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::gizmos::GizmoPlugin))
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+            .add_plugins(PhotoLightsPlugin);
+        let mut photo = PhotoMode::default();
+        photo.on = true;
+        photo.lights.lights.push(PhotoLight::new([0.0, 300.0, 0.0], 0.0, 0.0));
+        photo.lights.editing = Some(0);
+        app.insert_resource(photo);
+        app.update();
+        app.update();
+        assert!(marker_points(&app) > 2 * SIDES, "a cone's sides and its rim");
+        let store = app.world().resource::<GizmoConfigStore>();
+        assert_eq!(store.config::<PhotoLightGizmos>().0.render_layers, RenderLayers::layer(MARKER_LAYER));
+        app.world_mut().resource_mut::<PhotoMode>().lights.editing = None;
+        assert!(!app.world().resource::<PhotoMode>().markers_shown(), "the Camera tab is up");
+        app.update();
+        app.update();
+        assert_eq!(marker_points(&app), 0, "gone with the edit");
+    }
+
+    #[test]
+    fn a_light_at_the_camera_shows_no_lines_across_the_view() {
+        for kind in [Kind::Point, Kind::Spot] {
+            assert!(!body_seen(0.0, kind, CHOSEN), "{kind:?}: just added, or pinned");
+            assert!(body_seen(100.0, kind, CHOSEN), "{kind:?}: moved off");
+        }
     }
 }

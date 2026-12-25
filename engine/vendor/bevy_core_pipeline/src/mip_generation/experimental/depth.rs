@@ -5,7 +5,10 @@
 
 use core::array;
 
-use crate::mip_generation::DownsampleShaders;
+use crate::{
+    core_3d::PreserveMainPassAttachments,
+    mip_generation::DownsampleShaders,
+};
 
 use bevy_asset::Handle;
 use bevy_camera::MainPassResolutionOverride;
@@ -840,13 +843,14 @@ pub fn prepare_downsample_depth_view_bind_groups(
     render_device: Res<RenderDevice>,
     downsample_depth_pipelines: Res<DownsampleDepthPipelines>,
     pipeline_cache: Res<PipelineCache>,
-    view_depth_textures: Query<
+    mut view_depth_textures: Query<
         (
             Entity,
             &ViewDepthPyramid,
             Option<&ViewDepthStencilTexture>,
             Option<&OcclusionCullingSubview>,
             Option<&ViewDownsampleDepthBindGroup>,
+            Option<&mut PreserveMainPassAttachments>,
         ),
         Or<(With<ViewDepthStencilTexture>, With<OcclusionCullingSubview>)>,
     >,
@@ -861,10 +865,12 @@ pub fn prepare_downsample_depth_view_bind_groups(
         view_depth_texture,
         shadow_occlusion_culling,
         existing_bind_group,
-    ) in &view_depth_textures
+        preserve,
+    ) in &mut view_depth_textures
     {
         let depth_view =
             view_depth_texture.map(|t| t.attachment.depth_stencil_views().depth_only_view());
+        let reads_main_depth = matches!(depth_view, Some(Some(_)));
         let source_image = match (depth_view, shadow_occlusion_culling) {
             (Some(Some(depth_view)), _) => depth_view,
             (Some(None), _) => {
@@ -877,6 +883,19 @@ pub fn prepare_downsample_depth_view_bind_groups(
                 continue;
             }
         };
+        // `late_downsample_depth` runs in `Core3dSystems::PostProcess` after
+        // `main_transparent_pass_3d`, so preserve main depth every frame occlusion culling
+        // binds `ViewDepthStencilTexture` even when the bind group itself is cached.
+        if reads_main_depth {
+            if let Some(mut preserve) = preserve {
+                preserve.depth = true;
+            } else {
+                commands.entity(view_entity).insert(PreserveMainPassAttachments {
+                    depth: true,
+                    msaa_color: false,
+                });
+            }
+        }
         let is_multisampled = view_depth_texture
             .is_some_and(|view_depth_texture| view_depth_texture.texture().sample_count() > 1);
         let bind_group_layout = pipeline_cache.get_bind_group_layout(if is_multisampled {

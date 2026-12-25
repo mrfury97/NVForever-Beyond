@@ -1,0 +1,15 @@
+[[scenario]]
+name = "ghost-people-dodge"
+source = "#8449 (player report R-RSVCZ7F3): Dead Money's Ghost People never dodged. Their melee style's Dodge % is 75 and its Not Under Attack Mult 0.75; the Encumbered Speed Modifier took 38 points off (docs/design/combat-ai.md §17.1), and a creature's dodge was spent turning on the spot"
+note = "Dead Money's Villa (NVDLC01EastTownN): Trappers 0x01010822 and 0x01010823 (bear-trap fists, NVDLC01GhostMeleestyle) are enabled and set on the player (god mode, standing still) for 65 s; on main a run of 75 s gave 0 and 1 dodges"
+areas = ["combat", "creatures"]
+paths = ["crates/fnv-game/src/ghost_people.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/creature_pace.rs", "engine/nvforever/src/residents.rs", "crates/fnv-game/src/combat_style.rs", "crates/fnv-ai/src/alert.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-nav/src/follow.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "5:enable:0x01010822,5:enable:0x01010823,8:combat:0x01010822:player,8:combat:0x01010823:player" }
+args = ["--world", "NVDLC01EastTownN", "--pos=6004,9994,1797", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 65
+expect = [
+  { re = 'creature pace: NVDLC01CrGhostTrapperET 0x01010822 steps left, right and back: its dodges are sidesteps', label = "the Ghost People's folder has the steps for a sidestep" },
+  { re = 'npc combat: GGGhost0[45] 0x0101082[23] dodges (left|right|back) from the player \(\d\.\d+ s, \d+ units; (56|75) %\)', min = 2, label = "Trappers dodge at their style's chance (75, 56 when not under attack)" },
+  { re = 'GGGhost0[45]: goes to a dodge against the player', min = 2, label = "and walk the dodge" },
+  { re = 'armed locomotion: Creature 0101082[23] NVDLC01CrGhostTrapperET h2h (Backward|Left|Right) plays .*ghosts.locomotion.(h2hbackward|mtleft|mtright)\.kf', label = "drawn stepping back or sideways, facing the player" },
+]

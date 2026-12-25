@@ -402,6 +402,18 @@ impl<A: RenderAsset> Default for PrepareNextFrameAssets<A> {
     }
 }
 
+impl<A: RenderAsset> PrepareNextFrameAssets<A> {
+    /// NVForever loading drain (#8433): number of extracted assets deferred to future render frames.
+    pub fn len(&self) -> usize {
+        self.assets.len()
+    }
+
+    /// NVForever loading drain (#8433): whether no extracted assets are deferred to future frames.
+    pub fn is_empty(&self) -> bool {
+        self.assets.is_empty()
+    }
+}
+
 /// This system prepares all assets of the corresponding [`RenderAsset::SourceAsset`] type
 /// which where extracted this frame for the GPU.
 pub fn prepare_assets<A: RenderAsset>(

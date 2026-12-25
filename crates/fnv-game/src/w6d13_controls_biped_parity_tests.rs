@@ -1,3 +1,4 @@
+use crate::traits::*;
 use super::{call as input_call, ScriptInput};
 use crate::common::*;
 use crate::{game::GameConfig, Game, GameData};

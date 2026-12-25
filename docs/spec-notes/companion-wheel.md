@@ -111,7 +111,7 @@ scripts do the work [observed, FalloutNV.esm]:
   wheel's subtitle place (`Game::update_wheel_line`) [design: as the conversation's own
   lines go on behind it]. The wheel stays open after a command, but for Talk (the
   conversation opens) and Open Inventory (the container menu opens once it is closed)
-  [hypothesis]. Open Inventory's line ("Fine by me.") goes on while the inventory is open,
+  [hypothesis]. Open Inventory's line goes on while the inventory is open,
   heard as it comes up [owner, 2026-10-27] (`Companions::trading`).
 - **What the variables then do**:
   - `Waiting`, `IsFollowingLong`: the companion's Wait (Guard) and Follow LONG/DEFAULT

@@ -17,8 +17,8 @@
 //!
 //! **How a run uses it:** `PipelineCache` feeds the pipelines asked for in the last
 //! [`REBUILD_RUNS`] runs (at most [`MAX_REBUILT`]), the latest run's first, each run's in
-//! the order it first asked for them, to a pool of its own (half the
-//! compile pool's threads), as their shaders load; each builds its modules (shared with the
+//! the order it first asked for them, to a pool of its own (matching the
+//! compile pool's default size), as their shaders load; each builds its modules (shared with the
 //! game's pipelines through the shader cache) and creates the pipeline inside an error
 //! scope, so a stale entry (a shader that changed so the old descriptor no longer fits) is
 //! dropped, not a render error. When the game asks for a pipeline, its descriptor is

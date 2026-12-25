@@ -40,7 +40,7 @@ fn dik_page_navigation_keys_reach_queries_and_key_handlers() {
             app.update();
             let mut state = app.world_mut().resource_mut::<ScriptState>();
             let game = &mut state.rt.as_mut().unwrap().game;
-            let mut call = |name, arg| fnv_game::nvse::call(game, &RunCtx::default(), name, None, &[XVal::Num(arg)]).unwrap().unwrap();
+            let mut call = |name, arg| fnv_extender::nvse::call(game, &RunCtx::default(), name, None, &[XVal::Num(arg)]).unwrap().unwrap();
             assert_eq!(call("iskeypressed", f64::from(code)), XVal::Num(1.0));
             assert_eq!(call("getkeypress", 0.0), XVal::Num(f64::from(code)));
             assert_eq!(game.ui_tree.get_float("HUDMainMenu/_Down"), Some(f64::from(code)));

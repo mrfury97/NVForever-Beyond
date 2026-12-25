@@ -49,7 +49,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g
 }
@@ -87,7 +87,7 @@ fn set_pc_toddler_and_young_drive_walk_set_appearance_rebuild_and_save_roundtrip
     // Save/restore snapshot preserves both flags.
     let snap = g.snapshot();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut restored = Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
     assert!(restored.pc_toddler());
     assert!(restored.pc_young());
     assert_eq!(restored.player_walk_set(), PlayerWalkSet::Toddler);

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "crit-message-creature-part"
+source = "#9476: with the Critical Hit Messages Name the Limb tweak, a critical on a creature names its part from its body-part data (BPTN): a radscorpion's Stinger (RadScorpionBodyPart 0x0003161D, part type Head 1, Perception Condition) reads 'Stinger', not the head's limb name; an NPC keeps the limb name"
+note = "A Giant Radscorpion (VCrTier3GiantRadscorpionMed) placed by the player in Goodsprings and restrained; the hit aid lands critical 1-point hits from the 9mm Pistol at location 0 (its Body), at 1 (the Stinger) with and without the Perception Condition limb hit, and one on Easy Pete's head. The home fixture turns the tweak on"
+areas = ["combat", "creatures", "tweaks"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-extender/src/nvse_jip8.rs"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/crit-message-part-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:VCrTier3GiantRadscorpionMed:1,3.3:call:0xFF000000:SetRestrained:1", NVF_PLAY_TEST_HIT = "5:0xFF000000:1:WeapNV9mmPistol:at=0:crit,6:0xFF000000:1:WeapNV9mmPistol:at=1:crit,7:0xFF000000:1:WeapNV9mmPistol:limb=PerceptionCondition:at=1:crit,8:EasyPeteRef:1:WeapNV9mmPistol:limb=PerceptionCondition:at=1:crit" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 10
+expect = [
+  { text = "on screen: Critical hit on Giant Radscorpion's Body", label = "the radscorpion's torso part by its own name" },
+  { re = "on screen: Critical hit on Giant Radscorpion's Stinger", count = 2, label = "both Stinger criticals name the Stinger, with and without its limb hit" },
+  { text = "on screen: Critical hit on Easy Pete's head", label = "an NPC keeps the limb name" },
+]
+forbid = [
+  { text = "Critical hit on Giant Radscorpion's head", label = "the Stinger read as the head's limb (#9476)" },
+]

@@ -54,6 +54,8 @@ pub use cursor_position::CursorPositionTestBackend;
 #[forbid(unsafe_code)]
 pub mod hardware_input;
 #[forbid(unsafe_code)]
+pub mod window_system;
+#[forbid(unsafe_code)]
 mod state;
 #[forbid(unsafe_code)]
 mod system;
@@ -108,6 +110,10 @@ impl Plugin for WinitPlugin {
             // which runs a Bevy app without requiring the Bevy app to need to reside on
             // the main thread, which can be problematic.
             event_loop_builder.with_any_thread(self.run_on_any_thread);
+            // NVForever change: X11 when asked for (`window_system`).
+            if window_system::x11() {
+                event_loop_builder.with_x11();
+            }
         }
 
         // linux check is needed because wayland might be enabled on other platforms.

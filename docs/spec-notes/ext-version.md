@@ -185,7 +185,7 @@ low.
   the dll is present, just in engine"]: Tale of Two Wastelands' start-up checks
   (`TTWGenericHandlerScript`, TTW 3.4) show a "missing" message for Stewie's Tweaks
   below 941 and for `IsPluginInstalled ttw_nvse` 0, while NVForever runs the functions
-  TTW calls from both (`TTW_*`, StewieGetValue, `fnv_game::nvse_small`). Neither plugin
+  TTW calls from both (`TTW_*`, StewieGetValue, `fnv_extender::nvse_small`). Neither plugin
   is on the owner's install, so neither version was read: 941 was the lowest TTW accepts,
   and TTW never asks ttw_nvse's. Most of Stewie's tweaks were not built initially
   (ext-small.md); Stewie's was promoted to `945` on 2026-11-23 (#3179), to `960` on
@@ -243,8 +243,28 @@ low.
     third-party source consulted; design: Data-file gate so unmodded vanilla installs
     remain unchanged; note: JustAssortedMods.esp 4.6 asks `IsPluginInstalled "yUI"` and
     then reads `HUDMainMenu/ySI/_ySI`, which is injected when `menus\ySI\ySI.xml` is
-    present and enabled]. Still not reported: the plugins whose registered name no page
-    gives (ITR, One111, ppNVSE, vheyes-nvse, the smaller ones; §6).
+    present and enabled].
+  - `"itr-nvse"` (ITR NVSE) at `20300`, its 2.3.0 (#9040) [observed, operator report:
+    the `itr230` capture set (`tools/capture/jip-probes/itr230.steps.json`, steps
+    `itr230.meta.installed` and `itr230.meta.version` ask `IsPluginInstalled` and
+    `GetPluginVersion "itr-nvse"`), run 2026-12-04 in FNV 1.4.0.525 + xNVSE 6.4.9 with
+    ITR NVSE 2.3.0, recorded in ext-itr.md as "`itr-nvse` 20300 (2.3.0)"; the raw rows
+    are not in the repository, observer check 9040-itr-plugin-version]. The DLL in the
+    owner's install answers **20203** under `"itr-nvse"` (also `"ITR-NVSE"`; `"ITR NVSE"`,
+    `"ITR"` read 0 / -1), and nvse.log has it register `itr-nvse; version 20203`
+    [observed: capture job o48a_itr_corner_and_version_9040_9041, 2026-12-20]: whether that
+    DLL is 2.3.0 is not known (no version resource), so 20300 stands on the operator
+    report alone. Reported because
+    what mods use of ITR is built: all 126 ITR rows of the function catalogue reach a
+    handler (`crates/fnv-game/data/extender_registry.tsv`) and its events are dispatched
+    (ext-itr.md; `ITR:OnCornerMessage` since #9041). Not built: the v1.1.0 duration
+    argument of `ITR:OnDialogueText` (ext-itr.md §7) and any 2.3.0 event no page on hand
+    names. Trooper Uncut asks for ITR NVSE 2.1.5 or newer [observed: its message
+    `TrooperITRMessage`, #9040]; its script is not on hand, so the name and number it
+    compares are not known; 20300 is at or over any 2.x figure written as
+    major·10000 + minor·100 + patch [hypothesis: the form 2.3.0 → 20300 suggests].
+    Still not reported: the plugins whose registered name no page gives (One111, ppNVSE,
+    vheyes-nvse, the smaller ones; §6).
 - **GetIsLAA** (the 4 GB patch): 1 [design, 2026-11-08: NVForever is a 64-bit program with
   no 2 GB limit; the unpatched original answers 0, observed in the gaps4 set; TTW's check
   showed "4GB patch missing"].
@@ -318,5 +338,5 @@ testing beyond the synthetic clean-room E2E suite.
 
 The version/revision/beta split of 6.4.9; GetPluginVersion's name matching (case,
 spaces); plugins newer than the wiki's list; the versions of SUP, JIP PP LN, AnhNVSE, NX,
-UIO, CacheUI, hNVSE and Plugins+, the registered names and versions of ITR, One111,
-ppNVSE and vheyes-nvse, and IsDLLLoaded's file names for all of them (observer check 118).
+UIO, CacheUI, hNVSE and Plugins+, the registered names and versions of One111,
+ppNVSE and vheyes-nvse (ITR's raw capture rows: observer check 9040-itr-plugin-version), and IsDLLLoaded's file names for all of them (observer check 118).

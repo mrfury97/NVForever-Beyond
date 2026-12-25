@@ -14,7 +14,9 @@ use crate::theme;
 use crate::tools::{self, Tool};
 use crate::update::{self, Msg, Phase};
 
+mod mods_warning;
 mod pictures;
+pub(crate) mod scan;
 mod themes;
 use nvf_settings_layout::menu;
 use eframe::egui::{self, load::Bytes, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
@@ -179,7 +181,11 @@ pub fn hand_over_to_wanted_channel() -> bool {
     let text = std::fs::read_to_string(home.config_file()).unwrap_or_default();
     let Some(here) = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) else { return false };
     let Some(dir) = chan::handoff(Channel::this(), chan::wanted(&text), &here, chan::installed) else { return false };
-    update::restart(&dir, chan::HANDOFF_ARG).is_ok()
+    std::process::Command::new(dir.join(update::launcher_exe()))
+        .args(crate::protocol::channel_args(std::env::args_os().skip(1)))
+        .current_dir(dir)
+        .spawn()
+        .is_ok()
 }
 
 /// The test aid `NVF_LAUNCHER_UPDATE=now` (debug builds and tests only, like the other updater
@@ -217,6 +223,7 @@ struct NewestSave {
 
 pub struct App {
     page: Page,
+    inbox: Option<crate::protocol::Inbox>,
     code_mods: crate::codemods::view::Browser,
     home: Option<EngineHome>,
     ini_text: String,
@@ -271,6 +278,25 @@ pub struct App {
     mod_missing: HashSet<String>,
     /// Plugins (lower case) of the missing mods, kept in the load order.
     kept_plugins: HashSet<String>,
+    /// The window had focus at the last frame.
+    was_focused: bool,
+    /// A refresh by itself is due (the window got focus back); it waits while something holds it.
+    auto_wanted: bool,
+    /// The scan a refresh by itself is running on a thread of its own.
+    auto_scan: Option<Receiver<scan::Scan>>,
+    /// `notes_gen` when that scan was started.
+    auto_gen: u64,
+    /// The Mods page was open at the last frame.
+    was_mods: bool,
+    /// Scans of a refresh by itself that failed in a row (a thread that sent nothing, or a
+    /// mods folder that could not be read); at the limit the refresh waits for the next focus.
+    auto_retries: u8,
+    /// When a failed scan is tried again. A deadline, not a frame count: the launcher is
+    /// idle between frames, so counting frames could leave the retry waiting for the next
+    /// interaction instead of the pause (peer review on #8256).
+    auto_retry_at: Option<std::time::Instant>,
+    /// What the last scan put on the page said; a scan that says the same changes nothing.
+    scan_print: u64,
     /// Plugin name, then the ticked mods that contain it, top of the mod list first.
     plugin_folders: HashMap<String, Vec<String>>,
     /// What the header of each plugin the game would open says about its masters, by
@@ -339,6 +365,7 @@ pub struct App {
     conflicts_selected_only: bool,
     /// The share of the page's width the mod list takes (`[Launcher] ModsSplit`).
     mods_split: f32,
+    warning: mods_warning::Warning,
     /// Ctrl+F asked for the mod search box this frame.
     find_focus: bool,
     /// The Log tab's text, read from `mods.log` when the tab opens or Reload is pressed.
@@ -484,6 +511,9 @@ pub struct App {
     monitors: Vec<crate::display::Monitor>,
     /// This PC's graphics cards, for the GPU row (asked once at start, src/gpu.rs, #6636).
     gpus: Vec<nvf_settings_layout::gpu::Gpu>,
+    /// This Windows build runs under Wine or Proton (src/wine.rs), for the known-crash hints
+    /// (#8367, #8607).
+    under_wine: bool,
     /// The Language list (the language files found at start).
     languages: Vec<crate::display::Choice>,
     /// "Delete them now": asking first, then the request's answer.
@@ -962,10 +992,10 @@ enum ProfileAct {
     DeleteAsk,
 }
 
-struct Clash {
-    other: String,
-    files: Vec<String>,
-    wins: bool,
+pub(crate) struct Clash {
+    pub(crate) other: String,
+    pub(crate) files: Vec<String>,
+    pub(crate) wins: bool,
 }
 
 impl App {
@@ -982,6 +1012,7 @@ impl App {
         let backup_max = read_backup_max(home.as_ref());
         let mut app = App {
             page: Page::Home,
+            inbox: None,
             code_mods: crate::codemods::view::Browser::default(),
             home,
             ini_text: String::new(),
@@ -1014,6 +1045,14 @@ impl App {
             mods_present: HashSet::new(),
             mod_missing: HashSet::new(),
             kept_plugins: HashSet::new(),
+            was_focused: true,
+            auto_wanted: false,
+            auto_scan: None,
+            auto_gen: 0,
+            was_mods: false,
+            auto_retries: 0,
+            auto_retry_at: None,
+            scan_print: 0,
             plugin_folders: HashMap::new(),
             plugin_masters: HashMap::new(),
             plugin_files: HashSet::new(),
@@ -1045,6 +1084,7 @@ impl App {
             mod_jump: false,
             conflicts_selected_only: false,
             mods_split: MODS_SPLIT_DEFAULT,
+            warning: Default::default(),
             find_focus: false,
             mod_log: None,
             overwrite_list: None,
@@ -1117,6 +1157,7 @@ impl App {
             bar_h: 56.0,
             monitors: crate::display::monitors(),
             gpus: crate::gpu::adapters(),
+            under_wine: crate::wine::under_wine(),
             languages: crate::display::language_choices(&fnv_util::words::dirs(
                 std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())).as_deref(),
                 EngineHome::user().map(|h| h.root).as_deref(),
@@ -1176,7 +1217,11 @@ impl App {
         app.page = match std::env::var("NVF_LAUNCHER_PAGE").as_deref() {
             Ok("settings") => Page::Settings,
             Ok("mods") => Page::Mods,
-            Ok("codemods") if code_mods_tab_enabled() => Page::CodeMods,
+            // `codemods:installed` and `codemods:details:<id>`: that tab, or that mod.
+            Ok(p) if p == "codemods" || p.starts_with("codemods:") => {
+                app.code_mods.aid(p.strip_prefix("codemods:").unwrap_or_default());
+                Page::CodeMods
+            }
             Ok("game") => Page::Game,
             Ok("coop") => Page::Coop,
             Ok("benchmark") => Page::Benchmark,
@@ -1210,6 +1255,8 @@ impl App {
         };
         // The INI first: the mod list's sync needs its game folder.
         app.reload_ini();
+        let mo2 = mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1));
+        app.warning = mods_warning::Warning::new(&app.ini_text, Channel::this(), version(), mo2, app.shot.is_some());
         app.theme_test_open();
         // Before anything reads the mods folder: finish what an install cut off by a crash left.
         app.recover_installs();
@@ -1306,13 +1353,25 @@ impl App {
             app.page = Page::Mods;
             app.enter_mods();
         }
-        if code_mods_tab_enabled() {
-            if let Some(source) = crate::codemods::cli_source(std::env::args_os().skip(1)) {
-                app.code_mods = crate::codemods::view::Browser::from_cli(source);
-                app.page = Page::CodeMods;
-            }
+        if let Some(source) = crate::codemods::cli_source(std::env::args_os().skip(1)) {
+            app.code_mods = crate::codemods::view::Browser::from_cli(source);
+            app.page = Page::CodeMods;
         }
         app
+    }
+
+    fn restart_launcher(&mut self, dir: &Path, reason: &str) -> std::io::Result<()> {
+        self.inbox = None;
+        let result = update::restart(dir, reason);
+        if result.is_err() {
+            self.inbox = self.home.as_ref().and_then(crate::protocol::reacquire);
+        }
+        result
+    }
+
+    pub fn with_inbox(mut self, inbox: Option<crate::protocol::Inbox>) -> Self {
+        self.inbox = inbox;
+        self
     }
 
     // ---- The INI ----
@@ -1379,8 +1438,13 @@ impl App {
     }
 
     fn set_launcher_key(&mut self, key: &str, value: &str) {
+        let _ = self.try_set_launcher_key(key, value);
+    }
+
+    fn try_set_launcher_key(&mut self, key: &str, value: &str) -> Result<(), String> {
         let r = self.write_ini(|t| ini_set(&t, LAUNCHER, key, value));
-        self.after_write(r, None);
+        self.after_write(r.clone(), None);
+        r
     }
 
     fn after_write(&mut self, r: Result<(), String>, done: Option<&str>) {
@@ -1499,6 +1563,7 @@ impl App {
     fn running(&mut self) -> bool {
         let game = self.game_running();
         let bench = self.poll_benchmark();
+        self.code_mods.set_running(game || bench);
         game || bench
     }
 
@@ -1625,10 +1690,13 @@ impl App {
         let layers = self.home.as_ref().map(|h| plugins::mod_content_layers(&h.mods())).unwrap_or_default();
         let logs = self.home.as_ref().map(EngineHome::logs);
         let repaint = ctx.clone();
-        let started = launch::spawn(&exe, &start, &layers).and_then(|c| crate::watch::Watch::start(c, logs, crate::watch::DRAIN_GRACE, move || repaint.request_repaint()));
+        let extra = self.home.as_ref().map(crate::codemods::launch_args).unwrap_or_default();
+        let started = launch::spawn(&exe, &start, &extra, &layers).and_then(|c| crate::watch::Watch::start(c, logs, crate::watch::DRAIN_GRACE, move || repaint.request_repaint()));
         match started {
             Ok(w) => {
                 self.child = Some(w);
+                self.code_mods.set_running(true);
+                self.code_mods.set_started_developer(extra.iter().any(|a| a == "--codemod-dev"));
                 // The game started: a picture decode cut short from here on is not the picture's
                 // fault (docs/design/install-layout.md, picture-loading).
                 if let Some(h) = &self.home {
@@ -1994,9 +2062,20 @@ impl eframe::App for App {
             theme::scanlines(ctx, self.scanlines);
         }
         self.background_picture(ctx);
+        if let Some(inbox) = &mut self.inbox {
+            ctx.request_repaint_after(Duration::from_secs(1));
+            if self.code_mods.can_receive_cli() {
+                if let Some(repo) = inbox.poll() {
+                    self.code_mods.receive_cli(repo);
+                    self.page = Page::CodeMods;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+            }
+        }
         self.poll_news();
         self.poll_keeps(ctx);
         self.poll_install(ctx);
+        self.auto_refresh(ctx);
         #[cfg(windows)]
         self.poll_ffx();
         let running = self.running();
@@ -2034,24 +2113,61 @@ impl eframe::App for App {
         self.bottom_bar(ui, ctx, running);
         self.nav(ui);
         self.test_shot(ctx);
-        self.update_window(ctx, running);
-        self.switch_window(ctx);
-        self.remove_nightly_window(ctx);
-        self.pick_window(ctx);
-        self.reports_window(ctx, running);
-        self.dlss_licence_window(ctx);
-        #[cfg(windows)]
-        self.ffx_licence_window(ctx);
-        self.installer_window(ctx);
-        self.keep_quit_window(ctx);
-        self.theme_editor_window(ctx);
-        self.theme_popup_window(ctx);
+        // A drop can be the first visit to Mods. Resolve it before scheduling dialogs.
         self.take_dropped(ctx);
+        let pending = self.page == Page::Mods && self.warning.pending();
+        let warning_first = pending && self.warning.ready(self.open_dialogs());
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Update) {
+            self.update_window(ctx, running);
+        }
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Switch) {
+            self.switch_window(ctx);
+        }
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::RemoveNightly) {
+            self.remove_nightly_window(ctx);
+        }
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Pick) {
+            self.pick_window(ctx);
+        }
+        self.reports_window(ctx, running);
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Dlss) {
+            self.dlss_licence_window(ctx);
+        }
+        #[cfg(windows)]
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Ffx) {
+            self.ffx_licence_window(ctx);
+        }
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Installer) {
+            self.installer_window(ctx);
+        }
+        self.keep_quit_window(ctx);
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Editor) {
+            self.theme_editor_window(ctx);
+        }
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Popup) {
+            self.theme_popup_window(ctx);
+        }
         egui::CentralPanel::default().frame(Frame::new().fill(theme::clear(theme::p().bg)).inner_margin(Margin::symmetric(16, 8))).show(ui, |ui| theme::backed(ui, theme::p().bg, |ui| match self.page {
             Page::Home => self.home_page(ui),
             Page::Settings => self.settings_page(ui),
+            Page::Mods if self.warning.pending() => {
+                let rect = ui.available_rect_before_wrap();
+                ui.add_enabled_ui(false, |ui| self.mods_page(ui));
+                ui.painter().rect_filled(rect, 0.0, egui::Color32::from_black_alpha(115));
+                if warning_first {
+                    self.show_warning(ui.ctx(), rect);
+                }
+            }
             Page::Mods => self.mods_page(ui),
-            Page::CodeMods => self.code_mods.page(ui, self.home.as_ref(), &self.ini_text),
+            Page::CodeMods => {
+                self.code_mods.page(ui, self.home.as_ref(), &self.ini_text);
+                // Read again for its text only: `reload_ini` would drop unsaved settings.
+                if self.code_mods.take_ini_changed() {
+                    if let Some(text) = self.ini_path().and_then(|p| std::fs::read_to_string(p).ok()) {
+                        self.ini_text = text;
+                    }
+                }
+            }
             Page::Game => {
                 let w = ui.available_width();
                 egui::ScrollArea::vertical().id_salt("game-page").auto_shrink([false, false]).show(ui, |ui| {
@@ -2068,14 +2184,28 @@ impl eframe::App for App {
                 });
             }
         }));
-        self.separator_window(ctx);
-        self.quick_window(ctx);
-        self.manual_window(ctx);
-        self.backup_cut_window(ctx);
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Separator) {
+            self.separator_window(ctx);
+        }
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Quick) {
+            self.quick_window(ctx);
+        }
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Manual) {
+            self.manual_window(ctx);
+        }
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Backup) {
+            self.backup_cut_window(ctx);
+        }
         self.master_ask_window(ctx);
-        self.tool_edit_window(ctx);
-        self.path_box_window(ctx);
-        self.intro_window(ctx);
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Tool) {
+            self.tool_edit_window(ctx);
+        }
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Path) {
+            self.path_box_window(ctx);
+        }
+        if !pending || self.warning.waiting_for(mods_warning::Dialog::Intro) {
+            self.intro_window(ctx);
+        }
         // Last, after everything that can draw a link (a post's Markdown is in the central
         // panel): egui's own link opening would skip the https rule.
         for url in take_links(ctx) {
@@ -2147,6 +2277,7 @@ fn take_links(ctx: &egui::Context) -> Vec<String> {
 impl App {
     fn test_shot(&mut self, ctx: &egui::Context) {
         let loading = self.pictures.loading();
+        let sources = self.page == Page::CodeMods && self.code_mods.loading();
         let Some((path, frames)) = &mut self.shot else { return };
         // A background picture must be drawn before the shot; one that never loads fails it.
         if loading {
@@ -2155,7 +2286,7 @@ impl App {
                 eprintln!("launcher: screenshot {}: the background picture did not load", path.display());
                 std::process::exit(3);
             }
-        } else if self.news_rx.is_none() {
+        } else if self.news_rx.is_none() && !sources {
             *frames += 1;
         }
         if *frames == 20 {
@@ -2209,7 +2340,7 @@ impl App {
     }
 
     fn open_intro(&mut self) {
-        self.intro = Some(intro::Tour::new(intro::pages(code_mods_tab_enabled()).len()));
+        self.intro = Some(intro::Tour::new(intro::pages().len()));
     }
 
     /// The first-launch introduction (src/intro.rs, #6624): one page at a time, Back and Next,
@@ -2217,7 +2348,7 @@ impl App {
     /// remembers it as seen, or as shown again at the next start with that box ticked.
     fn intro_window(&mut self, ctx: &egui::Context) {
         let Some(tour) = self.intro.as_mut() else { return };
-        let pages = intro::pages(code_mods_tab_enabled());
+        let pages = intro::pages();
         let Some(page) = pages.get(tour.page) else {
             self.intro = None;
             return;
@@ -2346,7 +2477,7 @@ impl App {
         egui::Panel::left("nav").exact_size(210.0).resizable(false).frame(Frame::new().fill(theme::clear(theme::p().panel)).inner_margin(Margin::same(12))).show(root, |ui| theme::backed(ui, theme::p().panel, |ui| {
             egui::ScrollArea::vertical().id_salt("nav").auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(4.0);
-            for (page, name) in nav_pages(code_mods_tab_enabled()) {
+            for (page, name) in nav_pages() {
                 if nav_button(ui, name, self.page == page).clicked() {
                     self.page = page;
                     self.message = None;
@@ -2488,7 +2619,7 @@ fn write_dropped_bytes(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
 const COOP_START: Start = Start::MainMenu;
 
 /// The Co-op page's text: the game's own menu names (nvf-play `lobby.rs`, `main_menu.rs`, `pause.rs`).
-const COOP_ABOUT: &str = "Play the Mojave with friends: one player hosts a lobby and the others join it with its code. Co-op is off until you turn it on in the game's Settings, under Gameplay, with the Co-op row. The host then loads a game, opens the pause menu's Co-op and picks Create Lobby; friends (they turn Co-op on too) pick Join Lobby on their main menu and type the code.";
+const COOP_ABOUT: &str = "Play the Mojave with friends: one player hosts a lobby and the others join it with its code. Co-op is off until you turn it on in the game's Settings, on the Co-op tab, with the Co-op row. The host then loads a game, opens the pause menu's Co-op and picks Create Lobby; friends (they turn Co-op on too) pick Join Lobby on their main menu and type the code.";
 
 /// The Benchmark page's words (#5085): our own, in English as the rest of the launcher.
 const BENCH_ABOUT: &str = "Measures how smoothly NVForever runs on this PC: a camera flies the same route through each scene while every frame's time is recorded. Close other programs first.";
@@ -2516,7 +2647,10 @@ const BENCH_UPLOAD_OFF: &str = "Sending a result needs reports turned on (Settin
 const BENCH_NO_CLOSE: &str = "A benchmark is running: close its window to stop it, then close the launcher.";
 
 /// A page button of the left bar; the open page's has a gold edge and mark.
-fn load_mod_rows(home: &EngineHome) -> Vec<ModRow> {
+/// The Mods page's rows: `mod-order.txt` (and its locks) reconciled with the folders in
+/// `mods`. A listed mod whose folder is gone keeps its row; a folder the order does not list
+/// goes at the end.
+pub(crate) fn load_mod_rows(home: &EngineHome) -> Vec<ModRow> {
     let found = crate::modlist::mod_folders(&home.mods()).unwrap_or_default();
     let listed = home.root.join("mod-order.txt");
     // With no list yet every folder is on. After that a folder put there by hand starts off.
@@ -2546,7 +2680,23 @@ fn load_mod_rows(home: &EngineHome) -> Vec<ModRow> {
     order
 }
 
-fn mod_file_keys(folder: &Path) -> Vec<String> {
+/// The shared files of a mod's clash notes, one `file<TAB>used|skipped<TAB>other mod` line
+/// each, sorted (the row menu's copy).
+pub(crate) fn shared_paths_text(clashes: &HashMap<String, Vec<Clash>>, name: &str) -> String {
+    let Some(notes) = clashes.get(name) else { return String::new() };
+    let mut lines = Vec::new();
+    for note in notes {
+        let which = if note.wins { "used" } else { "skipped" };
+        for file in &note.files {
+            lines.push(format!("{file}\t{which}\t{}", note.other));
+        }
+    }
+    lines.sort();
+    lines.dedup();
+    lines.join("\n")
+}
+
+pub(crate) fn mod_file_keys(folder: &Path) -> Vec<String> {
     let root = if folder.join("Data").is_dir() { folder.join("Data") } else { folder.to_path_buf() };
     let mut out = Vec::new();
     let mut stack = vec![root.clone()];
@@ -2838,7 +2988,7 @@ fn download_files(dir: &Path) -> Vec<(String, u64)> {
     out
 }
 
-/// The file a mod's install record names: `from <file> · <when>` ([`App::mod_source_line`]).
+/// The file a mod's install record names: `from <file> · <when>` ([`scan::source_line`]).
 fn source_file(source: &str) -> Option<&str> {
     source.strip_prefix("from ")?.split(" · ").next()
 }
@@ -2880,7 +3030,7 @@ fn suggested_tags(kind: &str, files: &[String], roots: &[String]) -> Vec<&'stati
 }
 
 /// A mod folder's own top-level names, for `modlist::folder_type`.
-fn top_level_names(folder: &Path) -> Vec<String> {
+pub(crate) fn top_level_names(folder: &Path) -> Vec<String> {
     let mut out: Vec<String> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).collect();
     out.sort();
     out
@@ -2891,7 +3041,7 @@ fn note_files(files: &HashMap<String, Vec<String>>, folder: &str, plugin: &str) 
     files.get(folder).and_then(|list| list.iter().find(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).eq_ignore_ascii_case(&key)).cloned()).unwrap_or_else(|| plugin.to_string())
 }
 
-fn clash_notes(rows: &[(String, bool)], files: &HashMap<String, Vec<String>>) -> HashMap<String, Vec<Clash>> {
+pub(crate) fn clash_notes(rows: &[(String, bool)], files: &HashMap<String, Vec<String>>) -> HashMap<String, Vec<Clash>> {
     let mut owners: HashMap<String, Vec<String>> = HashMap::new();
     for (name, on) in rows {
         if !on {
@@ -2929,7 +3079,7 @@ fn clash_notes(rows: &[(String, bool)], files: &HashMap<String, Vec<String>>) ->
 
 /// How a mod's clash notes read: the other mods it wins and loses shared files against, then
 /// the shared files each way.
-fn conflict_counts(notes: &[Clash]) -> (usize, usize, usize, usize) {
+pub(crate) fn conflict_counts(notes: &[Clash]) -> (usize, usize, usize, usize) {
     let wins: Vec<&Clash> = notes.iter().filter(|n| n.wins).collect();
     let loses: Vec<&Clash> = notes.iter().filter(|n| !n.wins).collect();
     let files = |list: &[&Clash]| list.iter().flat_map(|n| n.files.iter()).collect::<HashSet<_>>().len();
@@ -3130,15 +3280,13 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 }
 
 /// The part of 0..1 that `text`, typed into a slider of the evenly spread `words`, stands
-/// for: one of the words (any case), else a number; `None`: neither.
+/// for, as the game's page reads it (`menu::Step::parse`, issue #6632): one of the words
+/// (any case), else the word showing the number nearest the one typed, else (no word shows
+/// a number) the number as the part; `None`: neither.
 fn word_part(words: &[String], text: &str) -> Option<f64> {
-    let t = text.trim();
     let n = words.len();
-    match words.iter().position(|w| w.trim().eq_ignore_ascii_case(t)) {
-        Some(i) if n > 1 => Some(i as f64 / (n - 1) as f64),
-        Some(_) => Some(0.0),
-        None => t.parse::<f64>().ok().filter(|v| v.is_finite()),
-    }
+    let steps: Vec<menu::Step> = words.iter().enumerate().map(|(i, w)| menu::Step { value: if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 }, label: w.clone() }).collect();
+    menu::Step::parse(&steps, text).map(f64::from)
 }
 
 /// Whether the INI's value `v` is one the game's row kind `kind` takes (else the page goes by
@@ -3168,7 +3316,7 @@ fn menu_control(ui: &mut egui::Ui, key: &str, kind: &menu::Kind, v: &str, contro
             // player moves is fitted as the game fits it; one drawn stays as the INI has it.
             let s = egui::Slider::new(&mut f, *min..=1.0).clamping(egui::SliderClamping::Edits);
             let s = if steps.is_empty() {
-                s.custom_formatter(|x, _| format!("{:.0}%", x * 100.0)).custom_parser(|s| s.trim().trim_end_matches('%').parse::<f64>().ok().map(|x| x / 100.0))
+                s.custom_formatter(|x, _| format!("{:.0}%", x * 100.0)).custom_parser(|s| menu::typed_percent(s).map(f64::from))
             } else {
                 let (shown, typed) = (steps.clone(), steps.clone());
                 // Typed into it: a step's words (any case), else a number.
@@ -3353,6 +3501,8 @@ impl App {
                 // while the INI holds it.
                 let rows: Vec<Row> = self.rows.iter().filter(|r| r.tab == tab && (!r.unlisted || self.stored.contains_key(&r.key))).cloned().collect();
                 let mut heading: Option<Option<String>> = None;
+                // The enabled mods' overlaps, found once for the page, not once per row.
+                let overlaps = self.mod_overlaps();
                 for r in rows {
                     // The game's rules: hidden while the row it goes with is not on its
                     // choice, greyed (with the game's reason) while a row it needs is off.
@@ -3379,7 +3529,12 @@ impl App {
                         }
                         heading = Some(r.heading.clone());
                     }
-                    self.setting_row(ui, &r.key, &r.label, &r.note, r.kind.as_ref(), greyed.as_deref());
+                    // The rows a known-crash rule of the game's may refuse (#8367, #8607): a line
+                    // under the note, the row not greyed.
+                    // A row an enabled mod overlaps (#8682): its line under the note too.
+                    let hints: Vec<String> = self.known_crash_hint(&r.key).into_iter().chain(Self::mod_overlap_hints(&overlaps, &r.key)).collect();
+                    let note = [r.note.clone()].into_iter().chain(hints).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+                    self.setting_row(ui, &r.key, &r.label, &note, r.kind.as_ref(), greyed.as_deref());
                 }
             }
         });
@@ -3638,9 +3793,7 @@ impl App {
                                         .custom_formatter(move |x, _| words[((x * (n - 1) as f64).round() as usize).min(n - 1)].clone())
                                         .custom_parser(move |t| word_part(&typed, t))
                                 }
-                                None => egui::Slider::new(&mut f, 0.0..=1.0).custom_formatter(|x, _| format!("{:.0}%", x * 100.0)).custom_parser(|s| {
-                                    s.trim().trim_end_matches('%').parse::<f64>().ok().map(|x| x / 100.0)
-                                }),
+                                None => egui::Slider::new(&mut f, 0.0..=1.0).custom_formatter(|x, _| format!("{:.0}%", x * 100.0)).custom_parser(|s| menu::typed_percent(s).map(f64::from)),
                             };
                             ui.add_sized([control_w, 20.0], s).changed().then(|| part_text(f))
                         }
@@ -3966,8 +4119,39 @@ impl App {
     }
 
     /// The value of `key` as the page shows it now: an unsaved change, else the INI's.
+    /// The known-crash hint for row `key` (nvf_settings_layout `known_crash::hint_for`): one of the
+    /// four ray-traced rows (#8367) or Blend meshes into ground (#8607), on a Windows build not
+    /// under Wine, the player's key not on, and the card the game will use one its rule may name.
+    fn known_crash_hint(&self, key: &str) -> Option<String> {
+        use nvf_settings_layout::known_crash;
+        let key_on = self.current(known_crash::KEY).as_deref().and_then(nvf_settings_layout::parse_switch) == Some(true);
+        let choice = self.current(nvf_settings_layout::gpu::KEY).unwrap_or_default();
+        known_crash::hint_for(key, cfg!(windows), self.under_wine, key_on, &self.gpus, &choice)
+    }
+
     fn current(&self, key: &str) -> Option<String> {
         self.edits.get(key).or_else(|| self.stored.get(key)).cloned()
+    }
+
+    /// The enabled plugins that overlap one of NVForever's own features while it is on
+    /// (nvf_settings_layout `mod_overlap`, #8682), from the plugin list and the values on the
+    /// Settings page now ([`Self::row_on`]).
+    fn mod_overlaps(&self) -> Vec<nvf_settings_layout::mod_overlap::Found> {
+        let Some(list) = &self.mods else { return Vec::new() };
+        nvf_settings_layout::mod_overlap::find(list.entries.iter().filter(|e| e.active).map(|e| e.name.as_str()), |key| self.row_on(key))
+    }
+
+    /// The lines under row `key` for the overlaps found on it (`overlaps`: [`Self::mod_overlaps`]).
+    fn mod_overlap_hints(overlaps: &[nvf_settings_layout::mod_overlap::Found], key: &str) -> Vec<String> {
+        overlaps.iter().filter(|f| f.rows_on.contains(&key)).map(|f| f.row_hint()).collect()
+    }
+
+    /// Whether switch `key` is on as the page stands: its value now, else the game's default
+    /// for it (its menu file). Not known: on, so an overlap is shown rather than missed (a
+    /// line of advice, nothing is changed).
+    fn row_on(&self, key: &str) -> bool {
+        let default = || self.rows.iter().find(|r| r.key == key).and_then(|r| r.default.clone());
+        self.current(key).or_else(default).as_deref().and_then(nvf_settings_layout::parse_switch).unwrap_or(true)
     }
 
     /// Whether the game's rule `rule` holds for the values on the page now (the INI's, or the
@@ -4074,9 +4258,9 @@ impl App {
         let known: HashSet<String> = self.mod_rows.iter().map(|r| r.name.clone()).collect();
         self.mod_selected.retain_known(&known);
         let listed = std::fs::read_to_string(home.root.join("mod-order.txt")).unwrap_or_default();
-        for row in fnv_install::mod_order::read_mod_order(&listed) {
-            if !row.separator && fnv_install::plugins::not_a_mod_folder(&row.name) && self.not_mods_logged.insert(row.name.to_ascii_lowercase()) {
-                self.log_mod(&format!("left {} out of the mod list: a folder the game writes or an asset folder, not a mod", row.name));
+        for name in Self::left_out_folders(&home.mods(), &listed, &self.not_mods_logged) {
+            if self.not_mods_logged.insert(name.to_ascii_lowercase()) {
+                self.log_mod(&format!("left {name} out of the mod list: a folder the game writes or an asset folder, not a mod"));
             }
         }
         self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
@@ -4089,7 +4273,32 @@ impl App {
         self.saved_lists = self.lists_text();
     }
 
+    /// The `mod-order.txt` lines (`listed`) left out of the mod list as not a mod
+    /// (`not_a_mod_folder`) whose folder is in `mods`, skipping names already in `logged`
+    /// (lower case). Names match folders ignoring ASCII case, as the layer logic in
+    /// `mod_content_layers` does; a plain path join would miss `+Config` for a real `config`
+    /// folder on Linux. The mods folder is read once, and only when a line is left to check.
+    fn left_out_folders(mods: &Path, listed: &str, logged: &HashSet<String>) -> Vec<String> {
+        let candidates: Vec<String> = fnv_install::mod_order::read_mod_order(listed)
+            .into_iter()
+            .filter(|row| !row.separator && fnv_install::plugins::not_a_mod_folder(&row.name) && !logged.contains(&row.name.to_ascii_lowercase()))
+            .map(|row| row.name)
+            .collect();
+        if candidates.is_empty() {
+            return candidates;
+        }
+        let folders: HashSet<String> = std::fs::read_dir(mods)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().to_str().map(str::to_ascii_lowercase))
+            .collect();
+        candidates.into_iter().filter(|name| folders.contains(&name.to_ascii_lowercase())).collect()
+    }
+
     fn enter_mods(&mut self) {
+        self.warning.enter(self.open_dialogs());
         self.load_mods();
         let gone = self.refresh_profile_list();
         self.refresh_owned_profiles();
@@ -4213,79 +4422,12 @@ impl App {
     }
 
     fn refresh_plugin_notes(&mut self) {
-        self.plugin_folders.clear();
-        self.plugin_masters.clear();
-        self.plugin_home.clear();
-        self.folder_counts.clear();
-        self.folder_files.clear();
-        self.folder_types.clear();
-        self.mod_notes.clear();
-        self.mod_sources.clear();
-        self.row_plugins.clear();
-        self.loose_plugins.clear();
-        self.mod_missing.clear();
-        self.kept_plugins.clear();
-        let Some(home) = self.home.clone() else { return };
-        let mods = home.mods();
-        self.loose_plugins = loose_plugins(&mods);
-        let record_path = home.root.join(crate::modlist::MOD_PLUGINS);
-        let recorded = std::fs::read_to_string(&record_path).unwrap_or_default();
-        let before = crate::modlist::read_mod_plugins(&recorded);
-        // Only removing a mod forgets it: the rows of another profile may still list it.
-        let mut record = before.clone();
-        for row in &self.mod_rows {
-            if row.separator {
-                continue;
-            }
-            // Read once per scan: the table's Type column, a tooltip and the search use them.
-            let folder = mods.join(&row.name);
-            let key = row.name.to_ascii_lowercase();
-            if std::fs::read_dir(&folder).is_err() {
-                for plugin in before.get(&key).into_iter().flatten() {
-                    let plugin = plugin.to_ascii_lowercase();
-                    // A mod that is there wins the name; this only fills a gap, for the tick box.
-                    self.plugin_home.entry(plugin.clone()).or_insert_with(|| row.name.clone());
-                    self.kept_plugins.insert(plugin);
-                }
-                self.mod_missing.insert(key);
-                continue;
-            }
-            let files = mod_file_keys(&folder);
-            let kind = if folder.is_symlink() { "linked" } else { crate::modlist::folder_type(&files, &top_level_names(&folder)) };
-            let note = std::fs::read_to_string(home.root.join("mod-meta").join(&row.name).join("note.txt")).unwrap_or_default();
-            let source = self.mod_source_line(&row.name);
-            let listed = plugins::plugins_in_tree(&folder);
-            if listed.is_empty() {
-                record.remove(&key);
-            } else {
-                record.insert(key, listed.iter().map(|(name, _)| name.clone()).collect());
-            }
-            self.folder_counts.insert(row.name.clone(), listed.len());
-            self.folder_types.insert(row.name.clone(), kind);
-            self.mod_notes.insert(row.name.clone(), note);
-            if let Some(source) = source {
-                self.mod_sources.insert(row.name.clone(), source);
-            }
-            self.row_plugins.insert(row.name.clone(), listed.iter().map(|(name, _)| name.to_ascii_lowercase()).collect());
-            self.folder_files.insert(row.name.clone(), files);
-            for (name, _) in listed {
-                let key = name.to_ascii_lowercase();
-                self.plugin_home.insert(key.clone(), row.name.clone());
-                if row.on {
-                    self.plugin_folders.entry(key).or_default().push(row.name.clone());
-                }
-            }
-        }
-        let text = crate::modlist::mod_plugins_text(&record);
-        if text != recorded && guard_write(&record_path, self.game().as_ref()).is_ok() {
-            if let Err(e) = write_whole(&record_path, text.as_bytes()) {
-                self.message = Some((e.to_string(), true));
-            }
-        }
-        self.data_plugins = self.game().map(|g| data_plugin_files(&g.data)).unwrap_or_default();
-        self.master_cache.clear();
-        self.notes_gen = self.notes_gen.wrapping_add(1);
-        self.recompute_clashes();
+        let Some(home) = self.home.clone() else {
+            self.apply_scan(scan::Scan::default());
+            return;
+        };
+        let found = scan::scan(&home, self.game().as_ref(), &self.scan_names(), false);
+        self.apply_scan(found);
     }
 
     fn recompute_clashes(&mut self) {
@@ -4437,11 +4579,12 @@ impl App {
     fn mods_page_body(&mut self, ui: &mut egui::Ui) {
         // From the last folder scan and the rows as they are now: no file is read here.
         self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins);
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+        if ui.is_enabled() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             self.find_focus = true;
         }
         self.mods_toolbar(ui);
         self.install_warn_row(ui);
+        self.mod_overlap_row(ui);
         self.root_ask_row(ui);
         self.mod_note_row(ui);
         self.mod_tags_row(ui);
@@ -6459,6 +6602,10 @@ impl App {
             self.page = Page::Mods;
             self.enter_mods();
         }
+        if self.warning.pending() {
+            self.message = Some(("Dismiss the warning on Mods, then drop the files again.".into(), false));
+            return;
+        }
         let mut sources = Vec::new();
         for i in 0..n {
             let path = ctx.input(|input| input.raw.dropped_files.get(i).map(|f| f.path().to_path_buf()));
@@ -7070,17 +7217,7 @@ impl App {
     }
 
     fn shared_paths(&self, name: &str) -> String {
-        let Some(notes) = self.clashes.get(name) else { return String::new() };
-        let mut lines = Vec::new();
-        for note in notes {
-            let which = if note.wins { "used" } else { "skipped" };
-            for file in &note.files {
-                lines.push(format!("{file}\t{which}\t{}", note.other));
-            }
-        }
-        lines.sort();
-        lines.dedup();
-        lines.join("\n")
+        shared_paths_text(&self.clashes, name)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -8259,11 +8396,7 @@ impl App {
             },
             None => return,
         };
-        if let Some(list) = &mut self.mods {
-            list.add_new(&present);
-        }
-        self.mods_present = present.into_iter().map(|s| s.to_ascii_lowercase()).collect();
-        self.drop_gone_plugins();
+        self.adopt_present(Some(present));
     }
 
     /// Reads the profile folders again. Returns the open profile's name when its folder went
@@ -8288,13 +8421,7 @@ impl App {
 
     fn merge_found_mods(&mut self, home: &EngineHome) {
         let first = !home.root.join("mod-order.txt").is_file();
-        for name in crate::modlist::mod_folders(&home.mods()).unwrap_or_default() {
-            match self.mod_rows.iter_mut().find(|r| !r.separator && r.name.eq_ignore_ascii_case(&name)) {
-                // It may have come back in another letter case.
-                Some(row) => row.name = name,
-                None => self.mod_rows.push(ModRow::module(name, first)),
-            }
-        }
+        scan::add_found_rows(&mut self.mod_rows, &crate::modlist::mod_folders(&home.mods()).unwrap_or_default(), first);
         self.refresh_plugin_notes();
     }
 
@@ -8396,6 +8523,19 @@ impl App {
         });
     }
 
+    /// Above the lists: each enabled plugin that does what an NVForever feature that is on does
+    /// (#8682). A warning only: nothing is turned off.
+    fn mod_overlap_row(&mut self, ui: &mut egui::Ui) {
+        let found = self.mod_overlaps();
+        if found.is_empty() {
+            return;
+        }
+        let tip = "A mod for the original that does what one of NVForever's own features does. Both stay on; keeping only one avoids the two showing or acting at once. Report another on NVForever's GitHub (Issues, \"Mod overlaps a built-in feature\").";
+        for f in &found {
+            ui.add(egui::Label::new(RichText::new(f.line()).small().color(theme::p().bad)).wrap()).on_hover_text(tip);
+        }
+    }
+
     fn root_ask_row(&mut self, ui: &mut egui::Ui) {
         let Some(ask) = &self.root_ask else { return };
         let labels: Vec<String> = ask.roots.iter().map(|p| p.file_name().and_then(|n| n.to_str()).unwrap_or("folder").to_string()).collect();
@@ -8438,9 +8578,8 @@ impl App {
     }
 
     fn loose_clashes(&self, incoming: &[String]) -> Vec<String> {
-        let enabled: Vec<(String, Vec<String>)> = self.mod_rows.iter().filter(|r| r.on && !r.separator).filter_map(|r| self.folder_files.get(&r.name).map(|files| (r.name.clone(), files.clone()))).collect();
-        let borrowed: Vec<(&str, &[String])> = enabled.iter().map(|(n, f)| (n.as_str(), f.as_slice())).collect();
-        crate::modlist::clashes_with(incoming, &borrowed)
+        let enabled: Vec<(&str, &[String])> = self.mod_rows.iter().filter(|r| r.on && !r.separator).filter_map(|r| self.folder_files.get(&r.name).map(|files| (r.name.as_str(), files.as_slice()))).collect();
+        crate::modlist::clashes_with(incoming, &enabled)
     }
 
     fn offer_tree(&mut self, name: String, from: PathBuf, temp: Option<PathBuf>, source: PathBuf) -> Result<(), String> {
@@ -8583,19 +8722,6 @@ impl App {
             return None;
         }
         Some(self.home.as_ref()?.root.join("mod-meta").join(name).join("note.txt"))
-    }
-
-    fn mod_source_line(&self, name: &str) -> Option<String> {
-        if Self::one_name(name).is_err() {
-            return None;
-        }
-        let path = self.home.as_ref()?.root.join("mod-meta").join(name).join("source.txt");
-        let text = std::fs::read_to_string(path).ok()?;
-        let mut lines = text.lines();
-        let file = lines.next()?;
-        let when = lines.next().unwrap_or("");
-        let file = Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or(file);
-        Some(format!("from {file} · {when}"))
     }
 
     /// The Tags window of a mod: its tags as typed, and what its files suggest in grey.
@@ -9795,7 +9921,7 @@ impl App {
             self.message = Some((format!("The switch could not be saved: {e}"), true));
             return;
         }
-        match update::restart(&dir, chan::HANDOFF_ARG) {
+        match self.restart_launcher(&dir, chan::HANDOFF_ARG) {
             Ok(()) => self.close_self(ctx, "The other build's launcher is open, so this one closes.", true),
             Err(e) => self.message = Some((format!("Switched; start the launcher in {} ({e}).", dir.display()), true)),
         }
@@ -10047,12 +10173,19 @@ impl App {
             self.message = Some((e.to_string(), true));
             return;
         }
+        // The DLSS files the stable game may use from the nightly's folder stay (#8793).
+        if let Some(stable) = dir.parent() {
+            if let Err(e) = nvf_dlss_files::keep_before_removing_nightly(stable) {
+                self.message = Some((format!("The nightly's DLSS files could not be moved to Stable's dlss folder ({e}); nothing removed."), true));
+                return;
+            }
+        }
         if let Err(e) = std::fs::remove_dir_all(&dir) {
             self.message = Some((format!("{}: {e}", dir.display()), true));
             return;
         }
         if let Some(h) = &self.home {
-            let _ = std::fs::remove_dir_all(h.for_channel(true).cache());
+            let _ = std::fs::remove_dir_all(h.for_channel(nvf_build::Channel::Nightly).cache());
         }
         let r = self.write_ini(|t| ini_set(&t, LAUNCHER, chan::KEY, Channel::Stable.ini_value()));
         self.after_write(r, Some("Nightly removed. Its saves are still in the saves folder's Nightly folder."));
@@ -10066,7 +10199,7 @@ impl App {
     fn start_update(&mut self, ctx: &egui::Context) {
         // The first nightly downloads into the nightly's cache (§6), from the nightly repository.
         let latest = if self.upd_new_nightly { self.nightly_latest.clone() } else { self.upd_pick.clone().or_else(|| self.latest.clone()) };
-        let home = self.home.as_ref().map(|h| if self.upd_new_nightly { h.for_channel(true) } else { h.clone() });
+        let home = self.home.as_ref().map(|h| if self.upd_new_nightly { h.for_channel(nvf_build::Channel::Nightly) } else { h.clone() });
         let (Some(latest), Some(home)) = (latest, home) else { return };
         let game = self.game();
         let (tx, rx) = channel();
@@ -10097,7 +10230,7 @@ impl App {
         let c = ctx.clone();
         if self.upd_new_nightly {
             // The first nightly: into `<install>/nightly`, then the saves copied if asked (§5, §6).
-            let copy = self.switch_copy_saves.then(|| self.home.as_ref().map(|h| (h.for_channel(false).saves(), h.for_channel(true).saves()))).flatten();
+            let copy = self.switch_copy_saves.then(|| self.home.as_ref().map(|h| (h.for_channel(nvf_build::Channel::Stable).saves(), h.for_channel(nvf_build::Channel::Nightly).saves()))).flatten();
             std::thread::spawn(move || {
                 let r = update::install_new(&chan::nightly_dir(&dir), &ready, game.as_ref()).and_then(|v| match &copy {
                     Some((from, to)) => chan::copy_saves(from, to).map(|_| v).map_err(|e| format!("the nightly is installed, but the saves could not be copied: {e}")),
@@ -10125,7 +10258,7 @@ impl App {
             return;
         }
         match update::roll_back(&dir, version(), self.game().as_ref()) {
-            Ok(v) => match update::restart(&dir, "--rolled-back") {
+            Ok(v) => match self.restart_launcher(&dir, "--rolled-back") {
                 Ok(()) => self.close_self(ctx, "The older version is back and its launcher is open, so this one closes.", true),
                 Err(e) => self.message = Some((format!("Rolled back to {}; start the launcher again ({e}).", shown_version(&v)), false)),
             },
@@ -10158,7 +10291,7 @@ impl App {
                 }
                 Msg::Installed(Ok(v)) => {
                     self.upd_rx = None;
-                    let restarted = install_dir(self.game().as_ref()).and_then(|d| update::restart(&d, "--updated").map_err(|e| e.to_string()));
+                    let restarted = install_dir(self.game().as_ref()).and_then(|d| self.restart_launcher(&d, "--updated").map_err(|e| e.to_string()));
                     self.upd = Upd::installed(&restarted);
                     match restarted {
                         Ok(()) => self.close_self(ctx, "The update is in and the new launcher is open, so this one closes.", true),
@@ -10518,6 +10651,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&t);
     }
 
+    /// #7242 review: a `mod-order.txt` line left out as not a mod is logged only when its
+    /// folder is in the mods folder (matched ignoring ASCII case), and only once.
+    #[test]
+    fn a_left_out_line_is_logged_only_when_its_folder_exists() {
+        let t = std::env::temp_dir().join(format!("nvf-app-leftout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let mods = t.join("mods");
+        std::fs::create_dir_all(mods.join("config")).unwrap();
+        std::fs::create_dir_all(mods.join("MyMod")).unwrap();
+        std::fs::write(mods.join("meshes"), b"").unwrap();
+        let listed = "+Config\n+MyMod\n-Textures\n+Meshes\n";
+        let none = HashSet::new();
+        assert_eq!(App::left_out_folders(&mods, listed, &none), vec!["Config".to_string()]);
+        let logged: HashSet<String> = ["config".to_string()].into();
+        assert!(App::left_out_folders(&mods, listed, &logged).is_empty());
+        assert!(App::left_out_folders(&t.join("no-mods"), listed, &none).is_empty());
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
     /// Azza's review of #3723 item 10: Play Co-Op starts the plain game, as Play's main
     /// menu start does, with no co-op program and no co-op arguments.
     #[test]
@@ -10546,9 +10698,8 @@ mod tests {
             assert!(COOP_ABOUT.contains(name) && (lobby.contains(&format!("\"{name}\"")) || menu.contains(&format!("\"{name}\""))), "{name}");
         }
         assert!(lobby.contains("const TITLE: &str = \"Co-op\";") && lobby.contains("key: COOP_KEY") && lobby.contains("label: \"Co-op\"") && lobby.contains("pub const COOP_KEY: &str = \"coop\";"));
-        let pause = std::fs::read_to_string(format!("{root}pause.rs")).unwrap();
-        assert!(lobby.contains("group: crate::pause::GROUP_MENUS"));
-        assert!(pause.contains("pub const GROUP_MENUS: &str = \"Gameplay\";") && COOP_ABOUT.contains("Gameplay") && COOP_ABOUT.contains("Settings"));
+        assert!(COOP_ABOUT.contains(nvf_settings_layout::COOP_TAB) && COOP_ABOUT.contains("Settings"));
+        assert!(nvf_settings_layout::SECTIONS.iter().any(|s| s.placement.tab == nvf_settings_layout::COOP_TAB && s.keys.contains(&"coop")));
     }
 
     /// #5085: the Benchmark page names TTW only when it runs TTW's scenes, and its fixed look's
@@ -11005,6 +11156,11 @@ mod tests {
         let words: Vec<String> = ["Low", "Medium", "High"].map(String::from).to_vec();
         assert_eq!((word_part(&words, " high "), word_part(&words, "medium"), word_part(&words, "0.25")), (Some(1.0), Some(0.5), Some(0.25)));
         assert_eq!((word_part(&words, "Ultra"), word_part(&["Only".to_string()], "only")), (None, Some(0.0)));
+        // Issue #6632: a number typed where the words show numbers is the word showing the
+        // nearest, held to the ends; a percentage slider takes "75" or "75%".
+        let grid: Vec<String> = ["Off", "5 x 5", "7 x 7", "9 x 9"].map(String::from).to_vec();
+        assert_eq!((word_part(&grid, "6"), word_part(&grid, "20"), word_part(&grid, "off")), (Some(f64::from(1.0f32 / 3.0)), Some(1.0), Some(0.0)));
+        assert_eq!((menu::typed_percent("75"), menu::typed_percent(" 75 % "), menu::typed_percent("lots")), (Some(0.75), Some(0.75), None));
     }
 
     #[test]
@@ -11620,35 +11776,18 @@ fn backup_stamp() -> String {
     format!("{y:04}-{m:02}-{d:02}-{h:02}{min:02}{sec:02}")
 }
 
-/// Opt-in gate for the Code Mods launcher tab until M2 enables code-mod execution (#5957).
-const CODEMODS_UI_ENV: &str = "NVF_LAUNCHER_CODEMODS_UI";
-
-fn code_mods_tab_enabled_from(value: Option<&str>) -> bool {
-    matches!(
-        value.map(str::trim),
-        Some(v) if v == "1" || v.eq_ignore_ascii_case("true")
-    )
-}
-
-fn code_mods_tab_enabled() -> bool {
-    code_mods_tab_enabled_from(std::env::var(CODEMODS_UI_ENV).ok().as_deref())
-}
-
-fn nav_pages(show_code_mods: bool) -> Vec<(Page, &'static str)> {
-    let mut pages = vec![
+/// The left column's pages, in order. The CODE MODS page shows for everyone since #8194
+/// (it was behind `NVF_LAUNCHER_CODEMODS_UI` until code mods ran in the game, #5957).
+fn nav_pages() -> Vec<(Page, &'static str)> {
+    vec![
         (Page::Home, "HOME"),
         (Page::Settings, "SETTINGS"),
         (Page::Mods, "MODS"),
-    ];
-    if show_code_mods {
-        pages.push((Page::CodeMods, "CODE MODS"));
-    }
-    pages.extend([
+        (Page::CodeMods, "CODE MODS"),
         (Page::Game, "GAME FOLDER"),
         (Page::Coop, "CO-OP"),
         (Page::Benchmark, "BENCHMARK"),
-    ]);
-    pages
+    ]
 }
 
 #[cfg(test)]
@@ -11656,18 +11795,10 @@ mod codemods_gate_tests {
     use super::*;
 
     #[test]
-    fn code_mods_tab_is_hidden_by_default_and_opt_in_gated() {
-        for off in [None, Some(""), Some("0"), Some("false"), Some("no")] {
-            assert!(!code_mods_tab_enabled_from(off), "expected off for {off:?}");
-        }
-        for on in [Some("1"), Some(" 1 "), Some("true"), Some("TRUE")] {
-            assert!(code_mods_tab_enabled_from(on), "expected on for {on:?}");
-        }
-        let default_nav = nav_pages(false);
-        assert!(!default_nav.iter().any(|(page, _)| *page == Page::CodeMods));
-        assert!(!default_nav.iter().any(|(_, label)| *label == "CODE MODS"));
-
-        let gated_nav = nav_pages(true);
-        assert!(gated_nav.contains(&(Page::CodeMods, "CODE MODS")));
+    fn code_mods_page_is_in_the_left_column_for_everyone() {
+        let nav = nav_pages();
+        assert!(nav.contains(&(Page::CodeMods, "CODE MODS")), "no environment switch hides it (#8194)");
+        let at = |p: Page| nav.iter().position(|(page, _)| *page == p).unwrap();
+        assert_eq!(at(Page::CodeMods), at(Page::Mods) + 1, "CODE MODS follows MODS");
     }
 }

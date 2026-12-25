@@ -200,7 +200,7 @@ pub fn set_faction_reaction(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value,
 // ---- Cells and the world ----------------------------------------------------------------
 
 /// Whether `cell` is an exterior cell (in a worldspace).
-pub(crate) fn exterior(g: &Game, cell: FormId) -> bool {
+pub fn exterior(g: &Game, cell: FormId) -> bool {
     g.world.placed.cell_world.contains_key(&cell)
 }
 
@@ -290,10 +290,11 @@ pub fn trigger_lod_apocalypse(g: &mut Game, _ctx: &Ctx, _a: &Args) -> Result<Val
 /// `TriggerHitShader [strength]`: the screen blurs as when the player is staggered, at
 /// `strength` [documented: GECK wiki TriggerHitShader]. Without an argument (The Pitt
 /// calls it so, observed: ThePitt.esm SCPT 0x0800A740) the strength is 1 [hypothesis].
-/// Kept for the engine (`UiRequests::hit_shaders`); nothing draws it yet.
+/// Kept for the engine (`UiRequests::hit_shaders`, the newest
+/// [`crate::bounded_queue::MAX_QUEUED`]); nothing draws it yet.
 pub fn trigger_hit_shader(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let s = Some(a.num_or(0, 1.0)).filter(|v| v.is_finite()).unwrap_or(1.0);
-    g.ui.hit_shaders.push(s.max(0.0) as f32);
+    crate::bounded_queue::push_bounded(&mut g.ui.hit_shaders, s.max(0.0) as f32);
     none()
 }
 
@@ -310,10 +311,11 @@ pub fn trigger_screen_blood(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value,
 
 /// `FadeSFX seconds`: every sound but music fades out over `seconds` [documented:
 /// catalogue summary and notes; "it seems to come back only after a video plays"].
-/// Kept for the engine (`UiRequests::sfx_fades`); nothing plays by it yet.
+/// Kept for the engine (`UiRequests::sfx_fades`, the newest
+/// [`crate::bounded_queue::MAX_QUEUED`]); nothing plays by it yet.
 pub fn fade_sfx(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let s = Some(a.num_or(0, 0.0)).filter(|v| v.is_finite()).unwrap_or(0.0);
-    g.ui.sfx_fades.push(s.max(0.0) as f32);
+    crate::bounded_queue::push_bounded(&mut g.ui.sfx_fades, s.max(0.0) as f32);
     none()
 }
 

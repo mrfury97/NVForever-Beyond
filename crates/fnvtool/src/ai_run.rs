@@ -10,7 +10,7 @@ use fnv_game::GameData;
 use fnv_nav::{NavGraph, NavRecords, Space};
 use fnv_sim::{clock, FormId, FormStore, RefTable, SimConfig, World};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -38,7 +38,7 @@ pub struct RunArgs {
 /// The facts for [`RunArgs::furniture_facts`], from the archives of the load order and
 /// the NIF schema beside `--schema`: the same as the game builds.
 pub fn furniture_facts(lo: &LoadOrder, schema: &Schema, w: &crate::WorldArgs) -> Option<Arc<fnv_actor::furniture_facts::AssetFacts>> {
-    let vfs = fnv_vfs::Vfs::open_for_plugins(&w.lo.data_dir, &w.lo.plugins).ok()?;
+    let vfs = fnv_vfs::Vfs::open_for_plugins(&w.lo.data_dir, &w.lo.resolved().ok()?).ok()?;
     let nif = fnv_nif::Schema::load_dir(&w.schema.parent()?.join("nif")).ok()?;
     let mut issues = fnv_sim::extract::Issues::default();
     let bases = fnv_actor::furniture::furniture(lo, schema, &mut issues);
@@ -95,6 +95,20 @@ struct Sim<'a> {
     ai: Ai,
     step: f64,
     timescale: f64,
+    /// The run's actors that are in sight: the cells they stand in count as loaded
+    /// ([`load_cells_of`]). Empty with `--out-of-sight`.
+    in_sight: Vec<FormId>,
+}
+
+/// The cells `actors` stand in, and no others, count as loaded: the run watches its
+/// actors as a player beside them would (they run in the high process), and the game
+/// loads no cell by itself here. Without it an actor flagged No Low Level Processing
+/// chooses no package at all (`Game::unloaded_without_low_level`, #7417; #8851).
+fn load_cells_of(game: &mut Game, actors: &[FormId]) {
+    let cells: BTreeSet<FormId> = actors.iter().filter_map(|a| game.cell_of(*a)).collect();
+    if game.loaded_cells != cells {
+        game.loaded_cells = cells;
+    }
 }
 
 impl<'a> Sim<'a> {
@@ -104,15 +118,18 @@ impl<'a> Sim<'a> {
         if let Some(facts) = &args.furniture_facts {
             ai.set_furniture_facts(facts.clone());
         }
-        Sim { game: Game::new(data, World::new(forms, refs, SimConfig::default()), cfg), ai, step: args.step, timescale: args.timescale }
+        Sim { game: fnv_extender::new_game(data, World::new(forms, refs, SimConfig::default()), cfg), ai, step: args.step, timescale: args.timescale, in_sight: Vec::new() }
     }
 
     /// Advance by `game_hours`: the game's tick (the periodic package choice), the
-    /// calendar, then the actors.
+    /// calendar, then the actors. The cells of the actors in sight are loaded at every
+    /// step, wherever they have walked to.
     fn advance(&mut self, nav: &NavGraph, game_hours: f64) -> anyhow::Result<()> {
+        load_cells_of(&mut self.game, &self.in_sight);
         let mut left = game_hours * 3600.0 / self.timescale;
         while left > 1e-9 {
             let dt = left.min(self.step);
+            load_cells_of(&mut self.game, &self.in_sight);
             self.game.cfg.frame_seconds = dt;
             self.game.tick();
             self.game.world.advance_hours(dt * self.timescale / 3600.0).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -220,6 +237,11 @@ pub fn run(lo: &LoadOrder, schema: &Schema, data: &GameData, refs: &RefTable, ar
     set_quest_vars(&mut sim.game, &quest_vars);
     if let Some(h) = args.start_hour {
         set_global(&mut sim.game, clock::GAME_HOUR, h)?;
+    }
+    // In sight, the actors' cells are loaded; out of sight (`--out-of-sight`) none is.
+    if !args.out_of_sight {
+        sim.in_sight = actors.clone();
+        load_cells_of(&mut sim.game, &sim.in_sight);
     }
     for &a in &actors {
         sim.ai.add(&sim.game, a).map_err(anyhow::Error::msg)?;
@@ -353,6 +375,11 @@ fn compare(w: &Loaded, args: &RunArgs, actors: &[FormId], forced: &[(FormId, For
                         sim.game.world.set_enabled(a, true).map_err(|e| anyhow::anyhow!("{e}"))?;
                     }
                     sim.game.set_actor_place(a, Some(obs[0].cell), obs[0].pos, 0.0).map_err(anyhow::Error::msg)?;
+                    // In sight, as in the plain run [hypothesis: the capture sampled it
+                    // in the loaded area, where the player stood; a far actor a capture
+                    // reads is not told apart].
+                    sim.in_sight.push(a);
+                    load_cells_of(&mut sim.game, &sim.in_sight);
                     sim.ai.add(&sim.game, a).map_err(anyhow::Error::msg)?;
                     joined = true;
                 }
@@ -476,7 +503,7 @@ pub fn reach(lo: &LoadOrder, schema: &Schema, data: &GameData, refs: &RefTable) 
     let forms = FormStore::build(lo, schema);
     let ix = fnv_world::WorldIndex::build(lo, schema);
     let nav = NavGraph::build(lo, schema, &ix, &NavRecords::read(lo));
-    let mut game = Game::new(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
+    let mut game = fnv_extender::new_game(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
     let open = PathParams::default();
     let any_key = PathParams { open_locked: true, ..PathParams::default() };
     // A creature flagged "Can't Open Doors" uses no door (docs/spec-notes/packages.md §7.1).

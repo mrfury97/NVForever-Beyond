@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ttw-mansion-wave-door-line"
+kind = "tool"
+source = "issue #6065 (TTW report R-BVX3FV2C: Point Lookout's mansion waves stuck behind doors, one killed with the console): a closed locked door that opens in place closes the triangles its line meets, not every triangle its bounds touch (crates/fnv-nav/src/doors.rs line_footprint; docs/spec-notes/navmesh.md 'Doors that open in place'). The third final wave's 0x0E0102B7 stands in DLC04Mansion01's east room, whose floor fans out from a vertex inside the bounds of the locked door 0x0E0035CF (DLC04MDoorBig01, OBND x -16..111); before, those triangles were closed to it and it was shut in 2 of them after the script opened its wave's door 0x0E0035B0"
+areas = ["nav", "ai", "mods"]
+paths = ["crates/fnv-nav/src/doors.rs"]
+requires = ["NVF_TTW_DATA"]
+note = "NVF_TTW_DATA: a Data folder holding Tale of Two Wastelands' masters beside the New Vegas ones (the owner's merged folder). The game run of the same wave (console: DLC04ManSealFronDoorsEnabler disabled, the master trigger's finalwavenumber 3, finalwavedeadcount 8, desmondfinalwavechatter 30, timer 5, finalwavestart 1) is not a smoke launch: the runner gives a game only its own --data"
+commands = [
+  ["nav", "path", "{env:NVF_TTW_DATA}", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--schema", "schemas/fnv", "--from", "0x0E0102B7", "--to", "0x0E0035C3", "--open-door", "0x0E0035B0"],
+  ["nav", "path", "{env:NVF_TTW_DATA}", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--schema", "schemas/fnv", "--from", "0x0E0102B7", "--to", "0x0E0035C3"],
+]
+expect = [
+  { json = "path.length", schema = "fnv.nav.path/1", range = [1600, 1900], count = 1, label = "with its wave's door open, 0x0E0102B7 reaches its patrol point (1,738 units; 2 triangles searched and no way before)" },
+  { json = "error", schema = "fnv.nav.path/1", equals = "the goal cannot be reached (69 triangles searched)", count = 1, label = "with that door locked and closed, the east room (69 triangles) is still shut" },
+]

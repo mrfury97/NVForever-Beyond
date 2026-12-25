@@ -13,7 +13,8 @@ home's `logs/` folder. See [Windows launch console](../spec-notes/windows-launch
 
 On a Windows laptop with an NVIDIA GPU beside the integrated one (Optimus), the launcher
 asks to run on the NVIDIA GPU, as the game does (#7986): `nvforever-launcher.exe` exports
-`NvOptimusEnablement = 1` (`src/main.rs`, exported by `build.rs`) [documented: NVIDIA
+`NvOptimusEnablement = 1` (`src/main.rs`, exported by `build.rs`; `nvforever.exe` the same
+and AMD's `AmdPowerXpressRequestHighPerformance` since #9135, `engine/nvforever/build.rs`) [documented: NVIDIA
 GameWorks, "NVIDIA Optimus", driver release 302 and later]. Its window is OpenGL, and an
 integrated GPU's OpenGL driver can draw nothing: on a Radeon 780M with AMD Software 26.11.2
 the window stayed white, and so did a bare WGL window [observed: 2026-12-13]. With a second
@@ -28,7 +29,7 @@ Graphics, the launcher on High performance [design].
   notes). The last list is kept in the home's cache folder (`launcher-news.json`) for offline
   starts. "Fetch news" (`[Launcher] News=0/1`) turns every request off.
 - **Settings**: the game's own menu, never a copy that can drift [design: owner 2026-11-16]:
-  four of the game's tabs, **Gameplay, Display, Graphics and Tweaks** (`src/catalog.rs`
+  the game's tabs **Gameplay, Display, Graphics, Co-op and Tweaks** (`src/catalog.rs`
   `LAUNCHER_TABS`; Audio, Controls, NVF Features and Debug are set in the game only, owner
   2026-11-16), with the same categories and rows in the same order, the Tweaks tab's
   groups too (as "Group › Category" headings). The game writes its page beside the INI at every start
@@ -54,7 +55,16 @@ Graphics, the launcher on High performance [design].
   default known (the built-in copy) the rule holds, so the launcher never greys or hides a row
   the game may not. No tab the launcher shows can have every row hidden (only the game's
   Controls tab can). Greying the game decides from the machine (the
-  GPU, DLSS's files, a run's command line) is the game's alone; a choice that is an action, not a value (Download DLSS… on
+  GPU, DLSS's files, a run's command line) is the game's alone. One hint stands in for it
+  (#8367): on the four ray-traced rows the game's known-crash rule (#8069, AMD integrated
+  graphics under Windows) may refuse, a line names the rule and the key
+  `rt-ignore-known-crash` where it may apply, the rows not greyed
+  (`nvf_settings_layout::known_crash::hint_applies`: a Windows build not under Wine, the key
+  off, the card the game will use AMD's). The launcher lists cards by PCI IDs and cannot tell
+  integrated from discrete, so the line also shows for a lone discrete AMD card. Blend meshes
+  into ground has a line of its own in the same way (#8607, `known_crash::mesh_blend`), shown for
+  the cards its rule lists by device ID; the launcher does not know the driver's version, so the
+  line names the versions; a choice that is an action, not a value (Download DLSS… on
   the Upscaler row), is not in it. A row whose INI value the game's row takes is drawn from the
   game's row before the launcher's own lists (`src/display.rs`), which stay for the rows the INI
   keeps by another word than the choice's name (Display sync `variable`, Language `en`, …). Before the game has written one (a first start, a game
@@ -94,6 +104,10 @@ Graphics, the launcher on High performance [design].
   landed yet says so. The new game's start is in the Game folder page's NVForever.ini card
   (#4313). Opening the page runs
   `fnv_install::plugins::sync`, as the game's start does, so new plugins get their lines.
+  [design] The unfinished-manager warning remembers the skipped build in the home
+  `NVForever.ini` under `[Launcher]`, separately in `ModsWarningSkippedStable` and
+  `ModsWarningSkippedNightly`. To undo a skip, remove that key or set it to `0`
+  before restarting the launcher. There is no settings row.
 - **Game folder**: `[Game] Path` with the required-files check, the program to start
   (`[Launcher] Exe` unless it is inside the game folder, where it can only be the original
   game's program, which the page then says; else `nvforever(.exe)` beside the launcher, else
@@ -178,6 +192,115 @@ Graphics, the launcher on High performance [design].
   official release sends a result marked as modified, kept out of the shared figures) and
   prints one `benchmark upload: …` line a run, which the card shows under that run's result for
   the runs of this session.
+- **Code Mods** (shown to everyone, unhidden in #8655; `src/codemods/view.rs`,
+  `view/store.rs`; #8187) [design]: a store page with two tabs. **Browse** is a grid of cards,
+  3 across, or 2 while the page is narrower than 800 points (the 900×560 window): a picture area (the mod's initial until
+  catalogs carry pictures), name, authors, two lines of description, the source badge (a
+  third party's names `owner/repo`) and one status (Hotfix available, Update available, Changed
+  without a new version, Installed x.y.z, Needs a newer NVForever, or none). An entry this build
+  can't read is greyed and does not open.
+  **Installed** holds every installed mod, those no source lists included: also one copied into
+  the home's `codemods/` by hand, one in `Data/NVForever/CodeMods` and one in an enabled mod of
+  the Mods page, found as the game finds them (`src/codemods/install.rs` `Local`; the home copy
+  wins, a later mod over an earlier one over `Data`; between those layers the later copy counts
+  even when the game cannot take it, while a home copy it cannot take leaves the layer's in use).
+  The Mods page's are listed under Mod Organizer 2 too, as this launcher's Play passes them to
+  the game. An ID with a copy in any of these has no Install button. These take their name, version, authors and description from their own manifest, get on
+  and off only, and their card says where they are (Copied in by hand, From the Data folder,
+  From *mod*). One whose manifest the game could not take is greyed with the reason. A card (click, or Tab
+  and Enter) puts the mod's details in the grid's place: the main button beside the name
+  (Install, Update, Hotfix, or Rollback and pin), the source, description, permissions, requirements,
+  changelog, older versions, pin and uninstall; **Back** returns to the same place in the grid.
+  An empty grid says why (sources still being read, none readable, none listed, nothing matching).
+  **Sources** [design] (#8188; `view/sources.rs`): **Manage sources…** opens a panel with a row per
+  source: badge, name (the ID on hover), `owner/repo`, mod count, the day it was updated, any error,
+  **Switch off/on** and **Remove**. The stock source can be switched off, never removed. A switched-off
+  source is not fetched and its mods are not in Browse; what is installed from it stays installed and
+  on or off as it was (its card says the source is switched off). **Add a source** has two steps: the
+  player enters `owner/repo` or an add-source link and presses **Check**, which fetches it and shows
+  its name, mod count and, for a third party, the warning; only **Add** saves it, and only while the
+  text is still what was checked. A failed Check says why and saves nothing; a source already added (in
+  any letter case) and the 33rd are refused. An `add-source` link or `--add-source` opens the panel with
+  the repository filled in and fetches nothing until Check. **Remove** lists the mods installed from the
+  source: **Keep mods** (the default), **Remove mods too** (the receipt-checked uninstall, turning off
+  and naming the mods that need them, as an uninstall does) or **Cancel**; a source with none asks a
+  plain question; saved games are never touched. Nothing here changes while a game the launcher started
+  runs (Developer mode excepted, as for the mods).
+  **Offline** [design]: each fetch that works keeps its index in
+  `.codemod-browser/catalogs/<owner>~<repo>.json` with the UTC day (atomic write, at most 4 MiB, read
+  back through the same validation). When a fetch fails the page lists that saved copy, says "this list
+  is from <day>" with the error, and greys Install and Update for that source until a refresh works; a
+  copy that is missing, corrupt or too big is no copy and the error stands. One source failing never
+  hides the others. **Files**: `codemod_sources.toml` is as before (`deny_unknown_fields`, so a
+  launcher from before reads it); which sources are off is `.codemod-browser/sources-off.json`, which
+  such a launcher never opens (it then lists a source this one switched off, as it always did) [hypothesis] (no older launcher was run; the registry file is tested byte for byte).
+  **Finding** [design]: search (names, descriptions, authors) and the source and status filters
+  and the order (name or source) are always above the grid; **More filters** opens a pop-up with
+  the tier and the permission: the permissions some mod on the tab has (and the one selected),
+  each with the number of the tab's mods that have it. The filter row is one row at 900x560: the
+  source, status and order boxes have a fixed width and cut their text, shown whole on hover.
+  **Clear filters** shows while one is set. Official mods come first in every order. A third
+  party's mod whose ID an official mod also uses is left out unless that one is installed; the
+  page says how many were left out, and **Show third-party copies** (off at every start) lists them.
+  **Judging** [design]: a mod is shown as Visual when it has a `visual.*` permission and nothing
+  else but `config` and `ui`, else Gameplay, one with no permission included (the source
+  template's rule, `release_notes` in `templates/codemods-repo/scripts/generate_index.py`; the
+  index's `tier` is not used). The details list the mod's own
+  permissions under The game, Looks and sound, Menus and controls, Saves and settings, and Other
+  mods and co-op; those that change the game or the saves say so in words. An update that asks for
+  more than the installed package does lists the added ones first, as New in this version.
+  A **hotfix** is a newer version with the same first two numbers and a higher third (0.1.9 to
+  0.1.10, also 1.0.0 to 1.0.1-rc.1); every other newer version is an **update**, a pre-release to
+  its release included (1.0.0-rc.1 to 1.0.0), as the three numbers are the same.
+  The receipt records the installed package's SHA-256, in `.nvforever-source.sha256` beside
+  `.nvforever-source.json` (an older launcher refuses a receipt with a field it doesn't know).
+  When the source lists other files under the installed version, the mod is shown as **Changed
+  without a new version** and that mod is not updated until the number rises; after an uninstall
+  it can be installed as it is now. When the installed version is an earlier one the source
+  lists (`previous_versions`), the mod's details say so too and a higher number is still offered
+  (its card then shows the hotfix or update). An install without a recorded hash compares nothing.
+  **The newest release it can use** (`src/codemods.rs`, `read_entry`) [design]: each release of
+  an entry (the current one and each of `previous_versions`) is judged on its own. One with a
+  field, runtime or `tier` this build doesn't know, an API it doesn't support or a permission it
+  doesn't know is too new for it; the newest release that is readable and runs here is the one
+  the card, Install and Update use, and the too-new ones above it get a line each in the details
+  ("Version X: <why>", or "Version X uses something this NVForever doesn't understand.").
+  An older release it can't read is left out, and the roll-back list holds only releases that run
+  here; when the installed version is above the offered one, the offered one is in that list.
+  The entry is greyed only when no release is readable. A bad value in any release (a bad
+  hash, a foreign URL, a version that doesn't parse) still rejects the whole source, and `js`
+  stays refused. A too-new release is never installable.
+  **On and off** (`src/codemods/needs.rs`, `view/toggle.rs`) [design]: a button on the card of
+  the Installed tab and in the details. It writes `codemods.ini` as the game does (switch `1`,
+  approval the sorted permissions joined by `", "`, or switch `0`) by the game's own reading
+  rules. Turning on a mod that needs others (`load.requires` and the dependencies that aren't
+  optional, at every level) or asks for a permission asks once, naming the ones that are off and
+  each one's permissions, with **Turn on all** and **Cancel**. A need that is missing, of another
+  version or part of a circle (among the mods that can run) blocks it, and the card of a missing
+  one opens from there when a source lists it; a needed mod that is installed but cannot run is
+  said with its reason. Optional ones are only named. NVForever.ini's switch for all code mods is
+  turned on with it when it is off, and the prompt says which mods come back with that. Turning
+  off or uninstalling a mod that others on need names them: **Turn off all** or **Cancel**, so no
+  mod stays on whose need is off. Each on or off press writes `codemods.ini` once, keeping other
+  lines; a write that fails changes nothing.
+  **Updates and rollbacks** of a mod that is on switch it and the mods needing it off in one write
+  before its files are replaced, and on again in a second. It stays off, with **Review and turn
+  on**, when the new version asks for a permission not yet approved or needs a mod that is not on
+  or not of a version that will do; a mod needing it that no longer can run stays off too. An
+  install that fails with nothing replaced puts the switches back. If the second write fails,
+  they are all left off and the page names them. A new install is off.
+  **While the game runs** (one this launcher started, a benchmark included), on and off,
+  install, update, rollback, uninstall and pin are greyed with a line saying why, and checked
+  again when the change is made (also after a download). When that game was started with
+  Developer mode they stay usable, and the line says to press the refresh key, or "Refresh code
+  mods" in the F8 panel, in the game. Ticking Developer mode while a game started without it
+  runs changes nothing until the next start, and the line says so.
+  **Testing with made-up mods**: a launcher built with `--features dev-source` reads a source's
+  files from `$NVF_LAUNCHER_CODEMODS_DIR/<owner>/<repo>/<file>` instead of GitHub; no release
+  or CI build has the feature. For screenshots `NVF_LAUNCHER_PAGE=codemods`,
+  `codemods:installed`, `codemods:filters`, `codemods:details:<id>`, `codemods:on:<id>` or
+  `codemods:off:<id>` (that button pressed on the Installed tab), each also after `running:`
+  (as if the game ran).
 - **Website / GitHub**: open nv-forever.com and the repository in the browser.
 - **Introduction** (#6624, `src/intro.rs`): a few short pages over the window on what
   NVForever adds and how each part is reached: the Vanilla and Enhanced looks, the settings
@@ -215,7 +338,8 @@ Graphics, the launcher on High performance [design].
   the process, one reads its stderr to the end (so the game never blocks on the pipe), and
   the window only polls, never waits. A game that ended for a lost graphics device (the
   engine's own log lines for it, or a crash report it wrote since the start) is said as a
-  graphics driver error, in our own words. A program the game started that keeps the pipe
+  graphics driver error, in our own words; one that crashed inside an overlay another program
+  put into it (ReShade, RivaTuner) names it and says what to do (#9767). A program the game started that keeps the pipe
   open delays the end by at most 2 s. While only the game runs the window is not woken
   every second; the watch asks for a repaint when the game ends (#6520 [hypothesis]: a
   window drawing through OpenGL while the driver is reset for the game may stop answering).
@@ -329,7 +453,10 @@ on fixture folders and a fixture zip/tar.gz (no real release is downloaded by an
   the archive and the list to this project is their address: both must be files of that very
   release of this repository, named as the asset is
   (`https://github.com/LootJunkieAzza/NVForever/releases/download/<tag>/<asset name>`,
-  `update::fetchable`), or the update is refused.
+  `update::fetchable`), or the update is refused. The same address under `Forever-Engine/NVForever`
+  is taken too: the repository is to move to that organisation (#9647), and GitHub then
+  redirects the release list but names the files in it under the new owner
+  [observed: spf13/hugo, now gohugoio/hugo, 2026-12-22].
 - **Staging.** `<cache>/updates/<tag>/` in NVForever's cache folder (`EngineHome::cache`, the
   local data folder on Windows): `<archive>.part` while it downloads, the archive once checked
   (a second Update now with a checked archive there skips the download), `unpacked/`. The
@@ -426,6 +553,39 @@ on fixture folders and a fixture zip/tar.gz (no real release is downloaded by an
 - **Crates.** `zip` 9 (MIT; deflate only, no AES/bzip2/lzma/zstd), `tar` 0.4 (MIT/Apache-2.0,
   no xattr), `flate2` on zlib-rs and `sha2`, both already in the workspace; `cargo deny`
   passes.
+
+## Add Source links (#8454)
+
+[design] At startup the installed desktop launcher registers `nvforever://` for
+the current user in the background. Windows uses the URL Protocol marker under
+`HKCU\Software\Classes\nvforever`. Linux installs a hidden desktop entry in
+the XDG user applications directory and asks xdg-mime to select it. Matching
+values and files stay untouched. Registration failure never blocks startup.
+
+[design] Channel switches preserve `--add-source`. The first launcher holds a
+file lock in the home and checks its inbox once a second. Other invocations atomically queue validated repository names. The
+receiver validates again and requests focus for one confirmation at a time.
+A link alone neither saves a source nor fetches its catalog. The OS releases
+the lock on exit, including after a crash.
+
+[design] Release the lock before a channel switch, rollback or update restart
+and reclaim it if spawning fails. Defer delivery during manual source entry.
+Reject symlinks and Windows reparse points at the inbox, lock and message paths.
+Scan in filename order, skipping non-files and discarding malformed messages
+or messages larger than 512 bytes so later links can still reach the user.
+
+[design] Only absolute Windows executable paths without percent placeholders,
+trailing backslashes, quotes or control characters qualify. Request registry
+query and set access only. On Linux, if the desktop entry is unchanged, query
+the scheme default before setting it. Neither command inherits terminal I/O.
+
+[documented: Microsoft, Registering an Application to a URI Scheme,
+https://learn.microsoft.com/en-us/previous-versions/windows/internet-explorer/ie-developer/platform-apis/aa767914(v=vs.85)]
+The Windows open command quotes both the executable and `%1`.
+[documented: freedesktop.org Desktop Entry Specification 1.5, The Exec key,
+https://specifications.freedesktop.org/desktop-entry-spec/latest/exec-variables.html]
+The Linux entry escapes the quoted executable for both parsing layers and
+passes one URL with `%u`.
 
 ## Not yet
 

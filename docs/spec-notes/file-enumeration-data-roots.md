@@ -32,8 +32,8 @@ physical symlink/junction guarantee.
 
 [documented] `ReadArrayFromFile` is game-relative:
 https://geckwiki.com/index.php/ReadArrayFromFile. Its separate `read_root`
-GameRoot/game-parent behavior is unchanged. INI sibling-path handling is also
-unchanged. Restricting enumeration roots does not remove an ordinary metadata
+GameRoot/game-parent behavior was unchanged by that work (#9642 changed it
+since: the next section). INI sibling-path handling is also unchanged. Restricting enumeration roots does not remove an ordinary metadata
 file already inside Data or suppress a caller's schema warning.
 
 [hypothesis: authored controls] Four dedicated-process Game query controls use
@@ -44,6 +44,35 @@ protects the other API's root policy. Original source assertions are unchanged.
 The controls cover the public compiled-query boundary; execution results belong
 to the exact tested revision. No native or installed-mod compatibility claim is
 made from this authored coverage contract.
+
+## Reads of `Data\...` paths (#9642)
+
+The readers whose path is relative to the game's folder (ReadArrayFromFile,
+ReadStringFromFile, RunBatchScript, SUP's ReadINI...FromFile set and pReadFile through
+`ModFiles::read_root`; ReadFromJSON and SUP's JSON and Excel files through
+`read_root_bytes`) share one order, `ModFiles::root_source` [design]:
+
+1. this session's write of that path;
+2. NVForever's copy, `GameRoot\<path>` in its layer;
+3. for a path that starts with `Data\`, the Data the game sees: this session's write
+   there, then `read_data_file` (NVForever's layer, the game's Data and the other read
+   roots on disk, then the host's index: a Mod Organizer 2 merge's mod folders, and the
+   archives);
+4. the game folder's own file.
+
+Every part of the path is matched in any case, and a path `on_disk` refuses (a root, a
+drive, `.`, `..`) reads nothing. The writers that append start from the text found so and
+write only NVForever's copy. Before, the text readers skipped step 3, so a file that only
+a mod folder held read as missing while GetFiles listed it and FileExists gave 1
+[observed: NVForever 0.10.1 with `--mo2`, issue #9642: ReadArrayFromFile gave no array].
+Under Mod Organizer 2 the original sees the mod's file there [hypothesis: the issue's
+expectation, not run in the original].
+
+Two things the order does not settle: whether the original's text readers see a file that
+is only in an archive (NVForever's do, as its byte readers did before) [hypothesis: they do
+not], and a file both loose in the game's own Data and in a mod folder, for which the
+game's Data answers in every reader here since #4490, where Mod Organizer 2 gives the
+mod's [hypothesis].
 
 ## Roots the host's index holds (#4490)
 

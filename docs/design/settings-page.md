@@ -2,7 +2,7 @@
 
 The pause menu's settings page (`engine/nvf-play/src/pause.rs`) shows every registered
 setting (`engine/nvf-play/src/settings.rs`) and the controls of
-`engine/nvf-play/src/bindings.rs`. Since #1953 it shows them in eight tabs (seven until NVF Features, 2026-11-15) with headings,
+`engine/nvf-play/src/bindings.rs`. Since #1953 it shows them in nine tabs (seven until NVF Features, 2026-11-15; Co-op, 2026-12-23) with headings,
 from a table that only says where each row is drawn. This note is the page's model; the
 code's module notes say the same at their own level.
 
@@ -25,7 +25,11 @@ one is broken. Read §1–§4 for how the page works.
    category (heading) and its position. A row the table does not name falls to its group's
    tab with no heading (and a Tweaks row to the group Other); the layout tests list every
    row there is (`KNOWN`), so a new row fails them until it is placed.
-2. **Tabs**: Gameplay, Display, Audio, Controls, Graphics, NVF Features, Tweaks, Debug.
+2. **Tabs**: Gameplay, Display, Audio, Controls, Graphics, Co-op, NVF Features, Tweaks, Debug.
+   Which one [design: owner 2026-12-23, #9746]: a row a player would change for looks, comfort
+   or speed stands on the tab of what it changes. A row that only makes the game look broken
+   when it is off (lip sync, head tracking) stands on Debug, which the launcher does not show.
+   What only a co-op game uses is on Co-op.
    [design, #7445] When Code Mod packages are discovered, Code Mods appears after Debug.
    It lists player-wide asset limits, Legacy glTF import and shader limits before the package rows.
    Its package-driven rows use `config.toml` and `codemods.ini` (§5 and §8.9 of
@@ -35,7 +39,8 @@ one is broken. Read §1–§4 for how the page works.
    detail and distance). No Graphics row or preset touches a Display row.
 3. **NVF Features** holds only what the owner named (`NVF_FEATURES_KEYS`: Advanced Movement,
    Grass Fires, Quick Loot, Light Campfires: owner 2026-11-28, #4885; Poker tables and Pip-Boy glance:
-   owner 2026-11-27; Third-person body motion: owner 2026-12-07, #6536). A bigger gameplay
+   owner 2026-11-27, the glance's two sizes and NPC diagonal movement: owner 2026-12-23, #9746;
+   Third-person body motion: owner 2026-12-07, #6536). A bigger gameplay
    change is *offered* to the owner for that tab; never put a row there without the
    owner's word (`settings_layout::check` refuses another key).
 4. **Within a category**: the main switch first; a row that only matters with another right
@@ -113,7 +118,8 @@ from the INI once through `nvf_play::settings::setup_rows_only` and lets the fil
 never writes it. Its switches given on the command line win as in any measured run. Which
 rows it leaves out and why: `BENCHMARK_ABSENT` and docs/design/benchmark-mode.md, "Stored
 settings". A row added to the Graphics or Display tab is read by such a run unless it is
-added to that list; the test that keeps the list says which. The Frame rate counter rows are
+added to that list; the test that keeps the list says which. (One row of another tab is read
+too, Debug's Deferred present: `BENCHMARK_ELSEWHERE`.) The Frame rate counter rows are
 on it: every benchmark draws its own overlay, the frame rate row and graph, whatever they
 say [design: #5086] (benchmark-mode.md, "Overlay").
 
@@ -121,10 +127,12 @@ say [design: #5086] (benchmark-mode.md, "Overlay").
 
 **Since the menu overhaul (2026-11-15)** the table is `SECTIONS` (`crates/nvf-settings-layout`
 since 2026-11-16, shared with the launcher) and the
-tables below are its earlier state, kept for #1953's history. Eight tabs: **Gameplay,
-Display, Audio, Controls, Graphics, NVF Features, Tweaks, Debug**, each a run of categories
+tables below are its earlier state, kept for #1953's history. Nine tabs: **Gameplay,
+Display, Audio, Controls, Graphics, Co-op, NVF Features, Tweaks, Debug**, each a run of categories
 in the owner's order (`dev` plan of 2026-11-15; `docs/settings-reference.md` lists every row
-in it). What a category is on the page:
+in it). What a category is on the page
+(the tidy-up of 2026-12-23, #9746, moved rows between tabs and made Co-op and Gameplay's Rules;
+it changed no key, default or saved value):
 
 - its heading takes a line and the keys can choose it ([`settings_view::RowId::Heading`]):
   Enter, A or a click open or close it, Left closes, Right opens; Page Up/Down go from
@@ -159,6 +167,21 @@ question at the left, the answers (bold) at the right. The load page's band reac
 the saves' right side as past their left, with the same dark column; the sliders' meters and
 the scroll bar have the glow too (fourth build).
 
+**Typing a slider's value** [design: #6632]: with the keyboard, Enter (or Space) on a
+slider's row, or a click on its number, puts the keys in the number; the Controls tab's
+Mouse, Vertical and Aim Sensitivity rows too. What is typed shows in the value cell with
+the search's mark after it; Backspace takes a character off, Enter or a click anywhere
+takes it, Esc leaves the row as it was (and goes no further). The value is what the row
+shows, held to its range and steps: a percentage row takes "75" or "75%"; a row with words
+of its own (degrees, "Off") takes a step's words by name or the number nearest one its steps
+show ("91" on 60°–120° every 5° is 90°); past an end, the end. A text the row cannot read
+changes nothing (`settings::typed_slider`; the parse is `nvf_settings_layout::menu::Step::parse`,
+shared with the launcher, whose egui sliders take a typed value the same way). While the
+number has the keys, they are its own, as the search's are. A controller types nothing: A
+on a slider only chooses it, as before. List rows (7 or fewer values, §0.5) take no typed
+value: the Frame rate limit is such a list (Off, 30 … 144), so a limit between its choices
+is not offered.
+
 The earlier tables (#1953):
 
 Seven tabs, the original's four categories first: **Gameplay, Display, Audio, Controls,
@@ -167,10 +190,10 @@ Audio and Controls, observed in the original's pause menu, 2026-11-09].
 
 | Tab | Heading | Rows (keys), in order |
 |---|---|---|
-| Gameplay | Game | `difficulty`, `hardcore`, `kill-camera`, `vats-style`, `vats-slowdown`, `reload-slows`, `UsePipBoy`, `npc-weapon-mods` (#3876), `sneak-bounding-box` (#3845) |
+| Gameplay | Game | `difficulty`, `hardcore`, `kill-camera`, `vats-style`, `vats-slowdown`, `reload-slows`, `UsePipBoy`, `npc-weapon-mods` (#3876), `sneak-bounding-box` (#3845), `bed-lie-down` (#7423) |
 | Gameplay | Saving | `autosave-travel`, `autosave-fast-travel`, `autosave-wait`, `autosave-sleep`, `autosave-scripts` |
 | Gameplay | Combat | `localized-dt-dr` (#3843) |
-| Gameplay | Menus | `quantity-select-short-keys` (#3799) |
+| Gameplay | Menus | `quantity-select-short-keys` (#3799), `restart-prompt` (#5091) |
 | Gameplay | Dialogue | `menu-pause`, `dialogue-goodbye-hint`, `dialogue-look`, `dialogue-recentre`, `dialogue-zoom`, `dialogue-free-camera`, `lip-sync` |
 | Gameplay | Camera | `detached-camera`, `detached-camera-sneak`, `detached-camera-weapon-out`, `detached-camera-idles`, `detached-camera-lean`, `detached-camera-turn`, `detached-camera-face-turn`, `holstered-camera`, `holstered-camera-x`, `holstered-camera-z`, `aim-shoulder-camera`, `aim-shoulder-camera-x`, `aim-shoulder-camera-z`, `aim-shoulder-camera-distance`, `vanity-camera-key`, `vanity-camera-swing-x`, `vanity-camera-swing-y`, `vanity-camera-distance`, `true-iron-sights`, `first-person-body`, `weapon-lower`, `gore-shake`, `field-of-view`, `viewmodel-field-of-view` |
 | Gameplay | World | `grass-fire` (#2662), `sound-cover` (#2688) |
@@ -202,7 +225,7 @@ matching `KNOWN` in `engine/nvf-play/src/settings_layout.rs` and the per-row ent
 `docs/settings-reference.md` (checked without building the engine by
 `tools/smoke/tests/test_settings_count.py`, and against `SECTIONS` by
 `settings_layout.rs::the_table_names_each_key_once_in_one_of_the_tabs`). The default-off
-`child-world-door-handoff` switch follows `sneak-bounding-box` in Gameplay › Game (#4286).
+`child-world-door-handoff` switch (#4286) is on Debug since #9746.
 The default-off `menu-list-virtualization` row is included in `KNOWN` and shown under Tweaks › Menus › Pip-Boy Items.
 Beyond the #1953
 table above, added rows include #1966's `quality`, the overhaul's `menu-font` (#1966's `enhanced` is gone),
@@ -221,9 +244,9 @@ after `resolution`: a list, so before the switch `borderless`), #3783's `occlusi
 (Detail and Distance, after `mesh-terrain-blend`; read at the next start), #3776's
 `decal-limit` (Graphics › Detail and Distance, after `smooth-terrain`), #3780's
 `texture-size` (Detail and Distance, before `anisotropic`; read at the next start),
-`texture-streaming` (right after `texture-size`; a switch, read at the next start; not a
-benchmark's), #3843's
-`localized-dt-dr` (Gameplay › Combat), `physical-pbr` (Lighting and Effects, after
+`texture-streaming` (right after `texture-size`; a switch, read at the next start, on by
+default since #8266; not a benchmark's), #3843's
+`localized-dt-dr` (Gameplay › Rules since #9746), `physical-pbr` (Lighting and Effects, after
 `night-sky-detail`; read at the next start), `subsurface-scattering` (after
 `physical-pbr`; read at the next start), `ssgi` (after `subsurface-scattering`), #3009's ray-traced rows
 `rt-bounce-light`, `rt-bounce-light-outdoors`, `rt-bounce-look` and `rt-lamp-shadows`
@@ -259,7 +282,7 @@ each other (a rebind swaps them, whatever the Duplicate Binds tweak says) [desig
 1. Each section takes the rows of its keys that are registered; a missing optional row
    (lip sync without lip data, the draw distances without `DrawDistances`, …) is left
    out, a section left with none is dropped.
-2. The eight standard tabs are always present, including empty tabs. Code Mods appears
+2. The nine standard tabs are always present, including empty tabs. Code Mods appears
    after Debug when packages are discovered.
 3. **A row the table does not name** keeps the group it registered with as its tab, with
    no heading, after the tab's named rows, in registry order. A group that is none of the
@@ -281,7 +304,7 @@ registrations nor `resolve_layout`'s interface change for it.
 ### Android mobile organization
 
 [design] Android uses the same dynamic settings page, adding **Mobile** after Controls.
-Desktop keeps its eight tabs and existing placements. This changes presentation only:
+Desktop keeps its nine tabs and existing placements. This changes presentation only:
 the settings retain their registration order, keys, callbacks, saved values and defaults.
 Missing optional rows and empty headings stay omitted. Search, Changed,
 keyboard/controller navigation and row identity use the existing page implementation.
@@ -296,8 +319,7 @@ keyboard/controller navigation and row identity use the existing page implementa
 | Lockpicking | Touch scheme and scale |
 | Interface size | Existing menu/UI scale and canonical health/AP/compass sizes |
 
-Preset, FPS, resolution and opt-in thermal response stay in **Display > Mobile
-performance**. The preset changes the frame limit and render resolution, not Graphics.
+Android groups Preset, FPS, resolution and opt-in thermal response under **Mobile > Mobile performance**. [design] Battery sets 30 FPS at 33% with SGSR 2 Ultra Performance. Balanced sets 30 FPS at 50% with SGSR 2 Performance. Quality sets 60 FPS at native resolution (100%).
 
 The four Android-specific controller rows are in **Controls > Controller**. The four
 shared controller rows keep their **Controls > Input** and **Controls > Aim Assist**
@@ -356,15 +378,17 @@ and compatibility rows.
 | Tab before/after (round) | Shift+Tab or F1 / Tab | LT/RT | a click on a tab |
 | Keys onto the rail and back | F6 | Y | — |
 | On the rail: line before/after; take it | Up/Down; Enter | D-pad; A | a click |
+| Keys into the search box (any tab) | Ctrl+F, or Up from the rail's first line | Y, then D-pad Up | a click on the box |
+| Keys out of the search box | Down or Enter (to the rows), F6 (to the rail), Esc | D-pad Down or A, Y, B | a click elsewhere |
 | Act on the row | Enter, Space, Left/Right (A/D on sliders and lists), Delete | A, D-pad Left/Right, X | a click, the arrows, the meter |
 | Back | Esc, Backspace | B | Back |
 
 [design: #1953] The controller's keys are the pause menu's own in `pad.rs`
 (`menu_buttons(PAUSE_AT)`: X Delete, LT F1, RT Tab, Y F6; LB and RB the shared Page Up and
 Page Down). A tab without headings is one section: Page Up/Down go to its first row. The
-rail's lines are Search, Changed, the tabs, then Defaults and Back (those two keep their
-place at the bottom right); with a controller in use the rail's keys pass over Search.
-Ctrl+F opens the search (§6).
+rail's lines are Changed, the tabs, then Defaults and Back (those two keep their place at
+the bottom right); the search is no rail line since #6625: its box is over the rows on
+every tab (§6), and Up from the rail's first line puts the keys in it.
 
 **The window's lines** [design: #2377]: the original's options list shows nine items
 [documented: `options_container` `_number_of_visible_items` 9], and so did this page until
@@ -504,18 +528,38 @@ the INI keeps the choice; the six channel keys keep the values; there is no new 
 Defaults loads the start's text (`Amber`) and so leaves Custom. A hidden slider keeps its
 key: the INI and a test aid (`pipboy-red=0.2`) set it as before.
 
-## 6. The search (#1953 point 5)
+## 6. The search (#1953 point 5; always shown, #6625)
 
-**Opening and closing** [design: #1953]: the rail's Search line (a click, or Enter on it
-with the keys on the rail), or Ctrl+F anywhere on the page. A key being awaited, an open
-dropdown and the keep question keep the keys until they are done, so Ctrl+F does nothing
-then. Esc (a controller's B), Back or the rail's Back closes the search, clears its text
-and shows what was listed before, with the same row chosen and the same first line; it
-goes no further (the settings page stays; only with the search closed does Back leave
-it). Taking a tab or the Changed list closes it too.
+**The box** [design: #6625, the owner's issue: "permanently visible ... usable directly
+from any tab, removing the need for a dedicated Search tab"]: the search's line is over the
+rows on every tab, the Changed list and the results alike (`SEARCH_TOP`, the place the
+search's line had over its results, so no line of the window is lost), "Search:" and the
+text, outlined while the keys are elsewhere and its words dim while it is empty, boxed with
+the caret while the keys are in it. The rail has no Search line any more, and so no
+"Keyboard search" either.
+
+**Reaching it and leaving it** [design: #6625]: Ctrl+F anywhere on the page, a click on the
+box, or Up from the rail's first line (the keys on the rail by F6; a controller's Y, then
+D-pad Up) put the keys in the box (`pause menu: the keys in the search box`); what is
+listed stays until a letter is typed. From the box Down or Enter (D-pad Down, A) give the
+keys to the rows (the results, or the tab's rows while the box is empty), F6 (Y) to the
+rail on the line of what is listed (on the results, of what the search came from), Esc (B)
+to the rows. A key being awaited, an open dropdown and the keep question keep the keys
+until they are done, so Ctrl+F does nothing then.
+
+**Live, and back to the tab** [design: #6625]: the first letter typed lists the results at
+once (`pause menu: search open`), noting what was listed (the tab or the Changed list, its
+chosen row and first line); each letter after works the results out again. Taking the last
+letter off (Backspace) shows that again, the same row chosen and the same first line, the
+keys still in the box (`pause menu: search closed`); Backspace in an empty box does nothing.
+Esc (a controller's B), Back or the rail's Back on the results clears the text and shows
+what was listed before with the keys on its rows; it goes no further (the settings page
+stays; only with no text does Back leave it). Taking a tab or the Changed list clears it
+too. A click on the pause column's entries with the keys in the box or the results listed
+clears it as Esc does, and that frame's keys reach no other page.
 
 **The text** is the window's (`KeyboardInput`), read every frame in `PreUpdate`, whether
-the search is open or not, so nothing typed before it opened comes in later
+the keys are in the box or not, so nothing typed before they were comes in later
 (`pause::collect_search_keys`). A pressed key's text goes in (repeats too) unless Ctrl,
 Alt or the logo key is held, or it is a control character, or the game's fonts cannot draw
 it (`fnv_util::text::encodable`, as the console); Backspace takes the last letter off.
@@ -526,15 +570,17 @@ come as keys without text (a controller's B, A and D-pad Down, the aids' `back`,
 `down`) are taken after that frame's text, never lost to it. A click on the pause column's
 entries from an open search closes it as Esc does, and that frame's keys reach no other
 page.
-Ctrl+F's F is not typed: the search opens after that frame's text was read.
+Ctrl+F's F is not typed: the keys go into the box after that frame's text was read.
 
-**Who has the keys**: while the search is open the letters are its own. On the pause menu
+**Who has the keys**: while the keys are in the box (on any tab) or the results are
+listed, the letters are its own. On the pause menu
 the search is looked at before every other key: what was typed goes into the text (and
 the keys back into it), Esc closes it; in its text Down or Enter put the keys on the
 results and every other key does nothing. W/S, A/D and Space are no keys of the page there
 (Up/Down, Left/Right and Enter are). The game's controls read no key while it is open
 (`bindings::KeyboardCapture`: `ControlInput::suppressed()` and `just_released()`), set in
-`PreUpdate` before the game's input and still on the frame the search closes.
+`PreUpdate` before the game's input whenever the keys are in the box or the results are
+listed, and still on the frame they leave it.
 
 **Matching** (`settings_view::search`) [design: #1953]: a row's words are its label and
 note in the language shown and in English, its INI key (a tweak's note names its
@@ -544,7 +590,7 @@ Stewie's Tweaks key) and its command-line switches (§1; `--msaa` finds Anti-ali
 the keyboard. The query is split at whitespace and lowercased (Unicode); a row is found
 when every word is somewhere in its words. No stemming, no ranking: the results are in the
 page's order (`catalogue`: tab by tab, the Controls tab's own rows first on it). An empty
-text lists every row. A row hidden where it lives is listed as the row that stands for it
+text lists no results: the page shows what the search came from (above). A row hidden where it lives is listed as the row that stands for it
 (`shown_as`: a colour's channel as its colour; a controller row, a control's binding or the
 sensitivity of the device not in use, and Rumble without a controller as Input Device),
 once, in the page's order of the rows shown. Its note then begins with what it stands for
@@ -553,17 +599,23 @@ once, in the page's order of the rows shown. Its note then begins with what it s
 edited through the device in use: acting on it switches the device, and the row is then
 listed as itself.
 
-The search's line takes the place of the "Previous Category" and "Next Category" links, the
-rows' whole width; Page Up/Down (LB/RB) still go from heading to heading of the results.
+The search's box is the rows' whole width, over them; Page Up/Down (LB/RB) still go from
+heading to heading of the results.
 
 **On the results** the keys act as on the row's own tab (Enter, Left/Right, Delete, a
 click, the dropdown, the keep question, a key's rebinding), Page Up/Down go from place to
 place, and the search stays open; typing goes back to the text, a click on the search's
 line too. Defaults on the search is the page's global one.
 
-**A controller** types nothing yet: the rail's keys pass over Search, which says
-"Keyboard search". A keyboard can still open it with a controller in use, and the
-controller then works its results (D-pad, A, B).
+**A controller** reaches and leaves the box (above) but has no keyboard of its own on the
+page: the text comes from a keyboard, the phone's soft keyboard (`soft_keyboard.rs`, shown
+while `KeyboardCapture` holds the keys) or the system's on-screen keyboard, whose keys come
+as the window's text. The controller then works the results (D-pad, A, B).
+
+**The launcher** [design: #6625]: its Settings page follows the shared layout table
+(`crates/nvf-settings-layout`: tabs, categories, `NEEDS`, `SHOWN_WITH`), but the search is
+the pause menu's own (`settings_view::search`, `pause.rs`) and the table never held a
+Search tab, so nothing in it changed and the launcher's page is as it was.
 
 ## 7. The Changed list (#1953 point 6)
 
@@ -611,7 +663,7 @@ list and the search are not kept across runs.
 
 **The rail under the pointer** [design: #1953; as the screen menu's page names,
 docs/design/screen-menu.md §3.1, and the original's lists' mouse-over sound,
-list_box_template.xml `mouseoversound`]: a rail line (Search, Changed, a tab) under the
+list_box_template.xml `mouseoversound`]: a rail line (Changed, a tab) under the
 pointer is drawn bright with the highlight box's line round it, unfilled, and the focus
 sound plays once as the pointer comes onto it (not again while it rests there). The line
 shown keeps its bright look, the keys' line on the rail its filled box; Defaults and Back
@@ -620,21 +672,22 @@ are as before. Resting on a line takes nothing: a click does.
 ## 9. Test aids and the log
 
 `NVF_PLAY_TEST_SETTINGS` adds `tab:<name>`, `select:<key>`, `layout`, `search:<text>`
-(the search open on that text, the keys on its results) and `changed`;
+(the search open on that text, the keys on its results; an empty text: the keys in the
+box, what is listed staying) and `changed`;
 `NVF_PLAY_TEST_PAUSE_MENU` adds `heading-down`, `heading-up`, `tab-down`, `tab-up`, `rail`,
 `left`, `right`, `pad:<button>` (the key the button presses on the pause menu), `search`
-(the rail's Search), `settings` (the column's Settings: the page where it was left) and
+(the keys in the search's box, as Ctrl+F), `settings` (the column's Settings: the page where it was left) and
 `inspect` (also the rail line hovered); they press the keys they stand for. Real input, the next
 frame: `type:<text>` (each character's key pressed with its text, as the window's
 `KeyboardInput` messages before Bevy reads them, so the keys' state has the letters too
 and the search's hold on them is tested), `backspace`, `ctrl-f`; `point:<target>` (the
-pointer onto the middle of what was drawn for `search`, `search-field`, `changed`,
+pointer onto the middle of what was drawn for `search` or `search-field` (both the box), `changed`,
 `defaults`, `back`, `heading-up`, `heading-down`, `tab:<name>`, `row:<key>`, `choice:<n>`),
 `press` and `release` (the left button, before the UI looks under the pointer, as the
 Wait menu's aid). The existing aids keep their grammar and their log lines. The new lines:
 
 ```text
-settings layout: tabs Gameplay, Display, Audio, Controls, Graphics, Tweaks, Debug
+settings layout: tabs Gameplay, Display, Audio, Controls, Graphics, Co-op, NVF Features, Tweaks, Debug
 settings layout: menu-pause -> Gameplay > Dialogue
 settings layout: 87 row(s) in 7 tab(s), 0 not in the table
 pause menu: tab Display; selected resolution
@@ -647,8 +700,9 @@ pause menu: inspect: window 12 lines, 12 drawn
 pause menu: settings window of 12 lines
 pause menu: settings list 1101 wide from 90 in a view 1707 wide, band 60-1257
 settings: 103 notes checked, 0 over the budget (200 characters)
-settings: 103 notes checked, 0 over the budget (200 characters, two lines)
+settings: 103 notes checked, 0 over the budget (200 characters, two lines; language en)
 settings: 103 rows laid out, 0 cut to fit (a list 1036 units wide in a 16:9 view)
+pause menu: the keys in the search box
 pause menu: search open
 pause menu: search "menu-pause": 1 result(s); keys menu-pause
 pause menu: the keys on the results
@@ -694,6 +748,30 @@ scenario `settings-note-budget` reads the two summaries. The page still cuts a n
 three lines when one is longer (a translation, a narrow view: at 4:3 the list is about 609
 units wide and a two-line note at 16:9 may take three or four).
 
+
+## 11. The restart question on leaving the page (#5091)
+
+[design: #5091] A row read once when the game starts (`settings::set_applies_at_start`;
+its note says "next start" or "restart") changes nothing in the running game. With the
+Display › Interface row **Offer a restart after changes** on (`restart-prompt`, off by
+default), leaving the page after changing such a row asks once, over the pause menu's
+column or the main menu, in a form over the menu (`FormOver`):
+
+- **Save to a new slot and restart** (only in a game that can be saved now): a manual save
+  under the next free `Save <n>` name (`pause::new_save_name`), then a load of it, which
+  nvforever's hand-over (`handoff.rs`) carries out by starting the program again with this
+  run's arguments (`restart_args`: `--data` and the rest kept) and `--load`. A failed save
+  says why and the question stays without that choice.
+- **Restart without saving** (**Restart now** at the main menu): the return to the main
+  menu (`MainMenuRequest`), started again the same way with `--menu`; in a game the note
+  says what was not saved is lost.
+- **Later** (Esc): nothing; the same values do not ask again, a further change does.
+
+What is compared: those rows' values when the page was first opened this run against their
+values on leaving it, so a row changed and changed back asks nothing. The page left by
+closing the pause menu asks when the column is next shown. The question writes no file of
+its own: the save goes to the saves folder, the hand-over's marker to the temporary folder,
+never the game folder. Code and tests: `engine/nvf-play/src/pause/restart_prompt.rs`.
 
 ## Performance usage availability (#2249)
 

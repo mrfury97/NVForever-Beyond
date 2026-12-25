@@ -1,4 +1,4 @@
-//! The `child-world-door-handoff` settings row (Gameplay › Game), off by
+//! The `child-world-door-handoff` settings row (Debug), off by
 //! default (#3052, maintainer decision 2026-12-13 on #4286).
 //!
 //! On, the persistent actors of a child worldspace (one with a parent worldspace: Freeside,
@@ -34,7 +34,7 @@ impl Plugin for ChildWorldHandoffPlugin {
                 key: "child-world-door-handoff",
                 group: crate::pause::GROUP_MENUS,
                 label: "Actors behind world doors",
-                note: "Let persistent actors beyond a load door into a child worldspace start their routines before you enter. This door trigger is unconfirmed in the original game.",
+                note: "Persistent actors behind a load door into a child worldspace start their routines before you enter. Not confirmed in the original game.",
                 switches: "",
                 get: |w| w.resource::<ChildWorldHandoff>().on,
                 set: |w, on| w.resource_mut::<ChildWorldHandoff>().on = on,

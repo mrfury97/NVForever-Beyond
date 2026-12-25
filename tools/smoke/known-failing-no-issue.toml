@@ -1,0 +1,70 @@
+# The known_failing marks whose reason names no issue yet (#7916). Every other mark, on an
+# expectation or on an exit code, names one (`#1234`) in its reason:
+# tools/smoke/tests/test_known_failing.py fails on a mark that does neither, and on a row
+# here whose mark is gone or has got its number.
+#
+# This list is for the marks that were there when the rule came (2026-12-23), each looked up
+# among the open and closed issues. A new mark gets an issue, not a row. When one of these
+# gets its issue, write the number into the mark's reason and delete the row.
+#
+# scenario: its name. labels: the marked expectations as the runner prints them ("exit code"
+# for an `exit_known_failing`), once for each mark. why: what the mark waits for and why no
+# issue covers it. Verdicts: docs/handoff/known-failing-audit-2026-12-13.md.
+
+[[mark]]
+scenario = "rtgi-live-torch"
+labels = [
+  "every active frame within 1.0 ms, each with a timestamp",
+  "the most GPU of an active frame",
+  "an active frame over 1.0 ms or without a timestamp",
+]
+why = "the lane's per-batch GPU stamps read 0.000 ms on the bench's card. The bounce light issues (#3009, #6471) are about the feature, not about this measurement; rtgi-live-torch-ring measures the same budget and passes"
+
+[[mark]]
+scenario = "ai-packages"
+labels = [
+  "fnv.ai.reach/1 actor_package_pairs = 15603",
+  "fnv.ai.reach/1 verdicts.reachable = 9488",
+  "fnv.ai.reach/1 verdicts.stays where it is = 1571",
+  "fnv.ai.reach/1 verdicts.never chosen: needs a linked reference the actor lacks = 2810",
+  "fnv.ai.reach/1 verdicts.nowhere to go: the location is the player, who is nowhere yet = 177",
+  "reachable as on main 2026-10-11: 10,258",
+  "reachable as on main 2026-10-11: 10,258",
+  "staying as on main 2026-10-11: 1,602",
+  "staying as on main 2026-10-11: 1,602",
+]
+why = "counts of 2026-10-10 and 2026-10-11 that later package work moved. Someone with the data has to explain each change from the commits and then write today's figures. #8851 (closed) explained one other count of this scenario, never chosen, and none of these"
+
+[[mark]]
+scenario = "detection-game"
+labels = ['detection: GSSettlerAM 00104F0A → the player: \w+ → detected']
+why = "sight rays stopped passing through walls on purpose; whether the original's settler detects the player here is not captured. No open detection issue asks about this scene"
+
+[[mark]]
+scenario = "combat-violet"
+labels = ['attack anims summary.*2hrattack3\.kf', "a dozen 'Violet hits the player for 44.7'"]
+why = "the first names the hip-fire clip, and she aims down the sights at that range by design (combat-ai.md §10.6), so the check needs a rewrite; the cause of the second (8 hits) was never looked at. No issue names the scenario's figures"
+
+[[mark]]
+scenario = "anim-sounds"
+labels = ['anim sounds summary:.*\b5 door sounds \(2 from door records\)']
+why = "how many doors --open-doors finds depends on what has streamed in. No issue"
+
+[[mark]]
+scenario = "house-items"
+labels = ["dropped, sound UIItemsClothingDown"]
+why = "the inventory test aid drops the BB Gun picked up before instead of the clothing: the scenario's steps, not the sounds. No issue"
+
+[[mark]]
+scenario = "package-duration-geckos"
+labels = [
+  "the chain ended on the sandbox",
+  "a gecko attacks after its warnings",
+  "a gecko, back on its sandbox, warns the player inside its aggro radius",
+]
+why = "the checks hold the rule for schedule durations that owner-decision-captures.md §7 replaced, so the scenario needs a rewrite for the new one. #7376 (package gaps) does not cover it"
+
+[[mark]]
+scenario = "use-weapon-gi-blues-shelter"
+labels = ["the barker repeats fire at the shelter", "the staged fight fires shots"]
+why = "the actors choose no package in this aid-staged start. #2715 and #8274 (closed) fixed the fight and the shooters themselves; neither covers the staging"

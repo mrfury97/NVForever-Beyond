@@ -966,9 +966,14 @@
   },
   "XAPD": {
    "name": "Parent Activate Only",
-   "type": "BoolU8",
+   "type": {
+    "flags": "u8",
+    "bits": {
+     "0": "Parent Activate Only"
+    }
+   },
    "confidence": "documented",
-   "note": "xEdit wbDefinitionsFNV.pas placed refs record"
+   "note": "xEdit wbDefinitionsFNV.pas placed refs record; bit 0 is Parent Activate Only [documented: GECK wiki Reference, Activate Parents]. Fallout3.esm (TTW) holds 0xcc and 0xcd, the other bits unnamed [observed: #9266]; only bit 0 is read (docs/spec-notes/traps.md §2)"
   },
   "XAPR": {
    "name": "Activate Parent Ref",

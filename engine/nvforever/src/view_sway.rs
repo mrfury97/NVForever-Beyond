@@ -10,13 +10,10 @@
 //! and the folder has no `2hr`, `2ha` or `2hh` movement clips at all [observed:
 //! `fnvtool nif decode` of `mtforward.kf` and `1hpforward.kf`, the folder's file list].
 //! The camera node and the arms both hang from `Bip01 Looking`, so whatever moved that
-//! chain would move the view with the arms. The executable holds the settings
-//! `fFirstPersonHandFollowMult`, `fFirstPersonHandChaseSeconds` and
-//! `fFirstPersonHandChaseSecondsAttack` [observed: their names in `FalloutNV.exe`'s
-//! strings; not in `FalloutNV.esm` or `Fallout_default.ini`], which reads as the hands
-//! chasing the view after a while [hypothesis: their meaning from the names; their
-//! values are unknown]. So the sway is the engine's own, and this one is NVForever's
-//! [design; every constant below an engineering choice, tuned by eye].
+//! chain would move the view with the arms. No setting for the arms' sway is in
+//! `FalloutNV.esm` or `Fallout_default.ini` [observed], so the original's sway is made by
+//! its code [hypothesis] and how is not known. This one is NVForever's [design; every
+//! constant below an engineering choice, tuned by eye].
 //!
 //! The weapon hangs from the view on critically damped springs (`nvf_play::ease::Spring`,
 //! solved exactly per frame, so the same at any frame rate): it starts to follow a change
@@ -1264,7 +1261,7 @@ mod tests {
 
     #[test]
     fn switched_off_the_arms_are_exactly_the_clips() {
-        // Weapon Inertia (or the Global Toggle) off from the start: no pose at all, whatever
+        // Weapon Inertia off from the start: no pose at all, whatever
         // the player does, so `player_body` leaves `Bip01 Translate` as the clips put it, as
         // in the original. Rescaled for another viewmodel field of view, still none.
         let mut s = ViewSway::default();

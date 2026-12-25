@@ -8,7 +8,7 @@
 //! `--weapon` puts that weapon in every actor's hands (none is equipped in a fresh game).
 
 use fnv_esm::{LoadOrder, Schema};
-use fnv_game::game::{FurnitureUse, Game, GameConfig};
+use fnv_game::game::{FurnitureUse, GameConfig};
 use fnv_game::idles::FidgetKind;
 use fnv_game::GameData;
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
@@ -31,7 +31,7 @@ pub struct How<'a> {
 
 pub fn run(lo: &LoadOrder, schema: &Schema, data: &GameData, refs: &RefTable, actors: &[String], how: &How) -> anyhow::Result<Value> {
     let forms = FormStore::build(lo, schema);
-    let mut g = Game::new(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
     g.set_first_person(how.first_person);
     // On furniture: the furniture reference and the marker sat down by, in the state of
     // being on it (`GetSitting` / `GetSleeping` 3).

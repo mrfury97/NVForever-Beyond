@@ -366,8 +366,8 @@ pub fn unit_facts(data: &GameData, ref_base: &HashMap<u32, u32>, unit: &ScriptUn
 fn script_var_name(data: &GameData, ref_base: &HashMap<u32, u32>, form: u32, index: u16) -> Option<String> {
     let base = ref_base.get(&form).copied().unwrap_or(form);
     let script = data.form_script.get(&FormId(base))?;
-    let u = data.scripts.get(script)?;
-    data.units[*u].unit.var(index as u32).map(|v| v.name.to_ascii_lowercase())
+    let u = data.enabled_script(*script)?;
+    u.unit.var(index as u32).map(|v| v.name.to_ascii_lowercase())
 }
 
 fn cond_form(c: &Condition, i: usize) -> Option<u32> {

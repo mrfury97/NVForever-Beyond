@@ -266,7 +266,7 @@ fn show(
         return;
     };
     if drawn.entities.is_empty() {
-        let (Some(lock), Some(pin)) = (models.model(LOCK_MODEL), models.model(PIN_MODEL)) else {
+        let (Some(lock), Some(pin)) = (models.model_pinned(LOCK_MODEL), models.model_pinned(PIN_MODEL)) else {
             if !drawn.warned {
                 warn!("lockpick view: {LOCK_MODEL} or {PIN_MODEL} not loaded; the menu is drawn without the lock");
                 drawn.warned = true;

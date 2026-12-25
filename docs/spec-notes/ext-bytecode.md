@@ -100,6 +100,15 @@ What the order shows:
   lambdas of 18 and 19]. Its parameter bytes: `01 02 01 00 01 02 00 01 00` for `{a, b}`
   and `01 00 00` for `{ }` [observed: cases 15, 17]; [hypothesis: `01`, a parameter
   count, then per parameter a u16 variable index and a type byte].
+  [observed: Python TES4 `GRUP`/`SCPT` scanner (`struct.unpack_from`, walking `SCDA`
+  `0x0010` `Begin` statements with `event == 0x000D` and grouping their `u16`
+  parameter-block payloads against `SLSD` indices) across all 1,031 `Begin 0x000D` blocks
+  in a 255-plugin TTW load order and all 10 `Begin 0x000D` blocks in Animated
+  Ingestibles.esp v4.1 (Nexus mod 70139); no third-party DLL, PDB, or source consulted]: all 1,041 blocks match the exact byte layout `0x01`, `u8` parameter count `n`,
+  `n` entries of `(u16 var_index, u8 var_type)` with `var_type` in `0..=4` (`0` float,
+  `1` int, `2` string_var, `3` array_var, `4` ref), `u8` trailing local count `m`, and
+  `m` `u16` local-variable indices (e.g. `Immersive Hit Reactions.esp` `0x01012FC5` and
+  `MigPerkSorter.esp` `0x00000801` have `m > 0`).
 - **A lambda is a whole script inside the expression**: `F`, u32 length, then
   ScriptName, a Begin Function block (event 0x0D) with the body, and End, all in the
   ordinary statement framing [observed: case 18, 37 bytes]. `let rCallback := (begin
@@ -207,3 +216,17 @@ when its source names a remote variable absent from the target quest. An
 unresolved explicit receiver keeps its VM error, an empty explicit receiver
 returns zero, and a malformed parameter follows the VM's strict or lenient
 policy. An unresolved remote assignment in the source remains a compile error.
+
+[design] NVForever also decodes shipped `0x000D` `Begin Function` blocks whose
+parameter payload matches the observed `0x01` layout above (with non-zero,
+non-duplicate, non-overlapping indices that are declared in `SLSD` when unit
+metadata is supplied via `decode_unit`) into `ir::FUNCTION_BLOCK` (`0x7F00`) and
+local `Arg::Var` parameters (`var_type == 1` as `VarLetter::Short`, `0 | 2 | 3 | 4`
+as `VarLetter::Float`); any malformed or unvalidated `0x000D` payload (including
+empty or `[0, 0]` payloads) explicitly emits `raw_params` (`raw_args += 1`),
+preserves the full payload in `Arg::Raw`, and retains `event == 0x000D` so it is
+never admitted as a callable UDF.
+When a shipped `Begin Function` unit fails source compilation (for example on a
+two-line `SetUIString` literal rejected under `script-compiler.md` §1, #8236), its
+retained `SCDA` bytecode decodes and executes its `SetUIFloat`/`SetUIString` calls
+with the compiled string bytes (including embedded line breaks) intact.

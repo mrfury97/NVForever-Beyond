@@ -52,7 +52,7 @@ pub fn run(cmd: ActorCmd) -> anyhow::Result<Value> {
             let plugins = open_load_order(&lo)?;
             let order = LoadOrder::new(&plugins)?;
             let actors = ActorForms::build(&order, &schema);
-            let vfs = fnv_vfs::Vfs::open_for_plugins(&lo.data_dir, &lo.plugins).with_context(|| lo.data_dir.display().to_string())?;
+            let vfs = fnv_vfs::Vfs::open_for_plugins(&lo.data_dir, &lo.resolved()?).with_context(|| lo.data_dir.display().to_string())?;
             Ok(crate::actor_creator::report(&actors, |p| vfs.read(p).and_then(Result::ok)))
         }
         ActorCmd::Appearance { lo, schema, reference, cell, all, deterministic } => {
@@ -142,7 +142,7 @@ pub fn run(cmd: ActorCmd) -> anyhow::Result<Value> {
             let schema = Schema::load_dir(&schema_dir).with_context(|| schema_dir.display().to_string())?;
             let nif_dir = nif_schema.unwrap_or_else(|| schema_dir.parent().map(|p| p.join("nif")).unwrap_or_default());
             let nif = fnv_nif::Schema::load_dir(&nif_dir).with_context(|| nif_dir.display().to_string())?;
-            let vfs = fnv_vfs::Vfs::open_for_plugins(&lo_args.data_dir, &lo_args.plugins).with_context(|| lo_args.data_dir.display().to_string())?;
+            let vfs = fnv_vfs::Vfs::open_for_plugins(&lo_args.data_dir, &lo_args.resolved()?).with_context(|| lo_args.data_dir.display().to_string())?;
             let plugins = open_load_order(&lo_args)?;
             let lo = LoadOrder::new(&plugins)?;
             let mut v = crate::actor_creature_weapons::report(&lo, &schema, &vfs, &nif);

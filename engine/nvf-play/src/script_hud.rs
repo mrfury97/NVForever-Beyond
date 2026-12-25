@@ -41,7 +41,7 @@
 //!   each other stay in the log only [owner's playtest list 5, item 74:
 //!   Joe Cobb's line to Trudy over the player's conversation with her].
 
-use crate::interface::{amber, bc_supported, plain_font, set_line, u, Face};
+use crate::interface::{amber, bc_supported, plain_font, u, Face};
 use crate::message_menu::{MessagePanel, PanelView};
 use crate::script::{ScriptState, MENU_MESSAGE};
 use crate::script_events::BoxMessage;
@@ -358,7 +358,7 @@ fn subtitles(hud: &ScriptHud, g: &fnv_game::Game<'_>, sim: &SimState, player: Op
         let reach = g.tweaks.subtitle_distance;
         // Heard where it is said: through a talking activator, at the activator, with no
         // distance attenuation (`crate::voice::subtitle_in_reach`).
-        let heard = crate::voice::audible_line(sim, player, s.place(), s.through.is_some(), (reach > 0.0).then_some(reach));
+        let heard = crate::voice::audible_line(sim, player, s.place(), crate::voice::said_through_activator(g, s), (reach > 0.0).then_some(reach));
         let forced = g.always_subtitles(s.speaker) || s.force_subtitles;
         if !heard && !forced && !s.two_d {
             continue;
@@ -397,12 +397,19 @@ fn subtitles(hud: &ScriptHud, g: &fnv_game::Game<'_>, sim: &SimState, player: Op
         crate::hud_probe::add(crate::hud_probe::K::SubStrings, 1);
         crate::hud_probe::add(crate::hud_probe::K::SubBytes, subs.last().map_or(0, String::len) as u64);
         if !talking && drawn {
-            if g.tweaks.subtitle_names {
-                crate::hud_probe::add(crate::hud_probe::K::SubStrings, 1);
-                crate::hud_probe::add(crate::hud_probe::K::SubBytes, (who.len() + 2 + text.len()) as u64);
-            }
-            // The player's tweak names the speaker [design: docs/design/tweaks.md].
-            on_screen.push(if g.tweaks.subtitle_names { format!("{who}: {text}") } else { text });
+            // The player's tweak names the speaker [design: docs/design/tweaks.md], by the
+            // name the data or a script gives it, never its Editor ID: a nameless speaker
+            // (TTW's `MQ05PipeSpeakerActivator`, a talking activator with no FULL, #9497)
+            // is drawn without a name.
+            let named = if g.tweaks.subtitle_names { sim.ref_shown_name(Some(g), s.speaker.0) } else { None };
+            on_screen.push(match named {
+                Some(name) => {
+                    crate::hud_probe::add(crate::hud_probe::K::SubStrings, 1);
+                    crate::hud_probe::add(crate::hud_probe::K::SubBytes, (name.len() + 2 + text.len()) as u64);
+                    format!("{name}: {text}")
+                }
+                None => text,
+            });
         }
     }
     // The response being said in the conversation with the player: drawn by the dialogue
@@ -505,7 +512,7 @@ fn draw(
             for area in &areas {
                 commands.entity(area).despawn_related::<Children>().with_children(|a| {
                     for (line, x, base) in &lines {
-                        set_line(a, face, line, *x - shift, top + *base, amber(255.0));
+                        crate::interface::set_marked_with_fallback_halo(a, face, line, *x - shift, top + *base, amber(255.0), ());
                     }
                 });
             }
@@ -530,7 +537,7 @@ pub fn menu_keys(
     hud: Res<ScriptHud>,
     mut panel: ResMut<MessagePanel>,
     mut script: ResMut<ScriptState>,
-    creator: Option<Res<crate::creator::CreatorData>>,
+    (creator, form): (Option<Res<crate::creator::CreatorData>>, Option<Res<crate::pause::FormOver>>),
     taken: Option<ResMut<crate::pipboy::KeysTaken>>,
     (tile_click, tiles): (Option<ResMut<crate::tiles::input::MessageClick>>, Option<Res<crate::tiles::vanilla::TileMenus>>),
 ) {
@@ -538,6 +545,10 @@ pub fn menu_keys(
     use KeyCode::*;
     // A click on the box drawn from its tiles (T15a, `crate::tiles::input`), taken.
     let tile_click = tile_click.and_then(|mut c| c.0.take());
+    // A form over the menus has the keys: a box a script opens under it waits (#9500).
+    if form.is_some_and(|f| f.0) {
+        return;
+    }
     let Some(game) = script.rt.as_ref().map(|rt| &rt.game) else { return };
     let Some(code) = game.menu else { return };
     if let Some(mut taken) = taken.filter(|_| game.pipboy_under_message().is_some()) {

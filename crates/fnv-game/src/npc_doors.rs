@@ -107,7 +107,7 @@ pub struct DoorRun {
 impl Game<'_> {
     /// Whether `door`'s script has an OnActivate block.
     pub fn door_has_activate_block(&self, door: FormId) -> bool {
-        self.ref_script(door).and_then(|s| self.data.script(s)).is_some_and(|u| u.has_block(event::ON_ACTIVATE))
+        self.ref_script(door).and_then(|s| self.data.enabled_script(s)).is_some_and(|u| u.has_block(event::ON_ACTIVATE))
     }
 
     /// `actor` (an NPC the AI walks) is about to go through `door`: unless it was asked
@@ -195,6 +195,20 @@ const ACTIVATE: u16 = 0x100D;
 const GET_ACTION_REF: u16 = 0x10CD;
 /// `IsActionRef`.
 const IS_ACTION_REF: u16 = 0x1069;
+/// `Unlock`.
+const UNLOCK: u16 = 0x1073;
+/// `SetOpenState`.
+const SET_OPEN_STATE: u16 = 0x10DD;
+
+/// What a static read looks for in a block ([`AdmitRead`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Want {
+    /// The scripted door's own `Activate` for the action reference (§5.3).
+    Activate,
+    /// `<door>.Unlock` or `<door>.SetOpenState 1` on this door, from another
+    /// reference's block (§5.5).
+    Opens(FormId),
+}
 
 /// A value as the static read of a door's block knows it: a number (references as their
 /// FormID, as the interpreter compares them) or not known before the block runs.
@@ -261,25 +275,34 @@ impl Guard {
     }
 }
 
-/// The static read of one door's OnActivate blocks for one actor
-/// ([`Game::door_script_admits`]).
+/// The static read of one scripted reference's blocks for one actor: a door's
+/// OnActivate blocks ([`Game::door_script_admits`]) or a trigger's OnTriggerEnter blocks
+/// ([`Game::trigger_opens_door_for`]).
 struct AdmitRead<'g, 'a> {
     game: &'g Game<'a>,
     unit: &'g crate::data::Compiled,
-    door: FormId,
+    /// The reference whose script is read (its own variables are read as they stand).
+    subject: FormId,
     actor: FormId,
+    want: Want,
+    /// An `Activate` counts only under a guard that names the actor (doors, §5.3); off
+    /// for the furniture read, which asks whether any `Activate` can be reached.
+    named_only: bool,
+    /// Locals of the object's own script that a statement of its OnActivate blocks sets:
+    /// not known before the block runs (the furniture read; empty for doors).
+    set_in_block: Vec<u16>,
 }
 
 impl AdmitRead<'_, '_> {
     /// A reference-list entry as a form: an `SCRO` form, or a `ref` variable of the
-    /// door's own script as it holds it now.
+    /// subject's own script as it holds it now.
     fn form(&self, r: fnv_script::ir::RefIndex) -> Option<FormId> {
         use fnv_script::unit::RefSlot;
         match self.unit.unit.slot(r)? {
             RefSlot::Form(f) => Some(FormId(f)),
             RefSlot::Local(v) => {
                 let index = u16::try_from(v).ok()?;
-                self.game.var(crate::game::InstKey::Ref { reference: self.door }, index).as_form().map(FormId)
+                self.game.var(crate::game::InstKey::Ref { reference: self.subject }, index).as_form().map(FormId)
             }
             RefSlot::Unmapped(_) => None,
         }
@@ -291,9 +314,10 @@ impl AdmitRead<'_, '_> {
         use fnv_script::ir::VarSlot;
         let value = match v.var {
             VarSlot::Global { global } => self.form(global).and_then(|g| self.game.world.global(g).ok()).map(f64::from),
+            VarSlot::Local { index, .. } if v.on.is_none() && self.set_in_block.contains(&index) => None,
             VarSlot::Local { index, .. } => {
                 let key = match v.on {
-                    None => Some(crate::game::InstKey::Ref { reference: self.door }),
+                    None => Some(crate::game::InstKey::Ref { reference: self.subject }),
                     Some(on) => self.form(on).and_then(|f| self.game.instance_of(f)).map(|(k, _)| k),
                 };
                 key.map(|k| self.game.var(k, index).num())
@@ -387,6 +411,9 @@ impl AdmitRead<'_, '_> {
     /// (which would be no default activation; `fnv_game::functions::refs::activate`).
     fn activates_for_actor(&self, call: &fnv_script::ir::Call) -> bool {
         use fnv_script::ir::Arg;
+        if let Want::Opens(door) = self.want {
+            return self.opens(call, door);
+        }
         if call.opcode != ACTIVATE || call.on.is_some() {
             return false;
         }
@@ -403,7 +430,27 @@ impl AdmitRead<'_, '_> {
         who && !flag
     }
 
-    /// Walk `body` reached under `guard`: whether an `Activate` for the actor in it is
+    /// Whether a statement unlocks `door` or sets it open: `<door>.Unlock`, or
+    /// `<door>.SetOpenState <a number that is not 0>` (an open door bars no way, locked
+    /// or not: docs/spec-notes/navmesh.md).
+    fn opens(&self, call: &fnv_script::ir::Call, door: FormId) -> bool {
+        use fnv_script::ir::Arg;
+        if call.on.and_then(|r| self.form(r)) != Some(door) {
+            return false;
+        }
+        match call.opcode {
+            UNLOCK => true,
+            SET_OPEN_STATE => match call.args.first() {
+                Some(Arg::Int(i) | Arg::Int32(i)) => *i != 0,
+                Some(Arg::Float(f)) => *f != 0.0,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Walk `body` reached under `guard`: whether what is looked for (an `Activate` for
+    /// the actor, or the door's unlocking: [`Want`]) in it is
     /// reached under a guard that is not false and names the actor; and the guard the
     /// statements after `body` are reached under (`None`: never, it always returns).
     fn walk(&self, body: &[fnv_script::ir::Stmt], mut guard: Guard) -> (bool, Option<Guard>) {
@@ -414,7 +461,7 @@ impl AdmitRead<'_, '_> {
             }
             match st {
                 Stmt::Call { call } if self.activates_for_actor(call) => {
-                    if guard.named {
+                    if guard.named || !self.named_only {
                         return (true, Some(guard));
                     }
                 }
@@ -500,8 +547,160 @@ impl Game<'_> {
         if self.activation_refused(door) {
             return false;
         }
-        let Some(unit) = self.ref_script(door).and_then(|s| self.data.script(s)) else { return false };
-        let read = AdmitRead { game: self, unit, door, actor };
+        let Some(unit) = self.ref_script(door).and_then(|s| self.data.enabled_script(s)) else { return false };
+        let read = AdmitRead { game: self, unit, subject: door, actor, want: Want::Activate, named_only: true, set_in_block: Vec::new() };
         unit.program.blocks.iter().filter(|b| b.event == event::ON_ACTIVATE).any(|b| read.walk(&b.body, read.block_param(b)).0)
+    }
+
+    /// Whether `furniture`'s own OnActivate block keeps `actor` (an NPC or creature the
+    /// AI would seat on it) off it, read from the script without running it
+    /// (docs/spec-notes/furniture.md §11, #8294): the object has a block that runs for
+    /// the actor, and no call of `Activate` for the action reference can be reached in
+    /// it for that actor. An OnActivate block runs instead of the default activation, so
+    /// furniture whose block never activates it for an actor is not used by that actor.
+    ///
+    /// Read as [`Game::door_script_admits`] reads a door: `IsActionRef`, `GetActionRef`
+    /// compared and the block's own parameter are decided for the actor; globals and
+    /// `Quest.var` are read as they stand; anything else is not known and counts for the
+    /// actor (it may sit). A local the block itself sets (`set who to GetActionRef`), an
+    /// extended statement or a loop makes the read give up: not refused. So `false`
+    /// means "not known to refuse", never a promise that the block activates.
+    pub fn furniture_script_refuses(&self, actor: FormId, furniture: FormId) -> bool {
+        use fnv_script::ir::{Stmt, VarSlot};
+        let Some(unit) = self.ref_script(furniture).and_then(|s| self.data.enabled_script(s)) else { return false };
+        let blocks: Vec<&fnv_script::ir::Block> = unit.program.blocks.iter().filter(|b| b.event == event::ON_ACTIVATE).collect();
+        if blocks.is_empty() {
+            return false;
+        }
+        // What the blocks set of the script's own locals, and whether they hold a
+        // statement this read does not follow.
+        fn scan(body: &[Stmt], set: &mut Vec<u16>) -> bool {
+            body.iter().all(|st| match st {
+                Stmt::Set { target, .. } => {
+                    if let (None, VarSlot::Local { index, .. }) = (target.on, target.var) {
+                        set.push(index);
+                    }
+                    true
+                }
+                Stmt::If { arms, otherwise } => arms.iter().all(|a| scan(&a.body, set)) && otherwise.as_deref().is_none_or(|o| scan(o, set)),
+                Stmt::Return | Stmt::Call { .. } => true,
+                _ => false,
+            })
+        }
+        let mut set_in_block = Vec::new();
+        if !blocks.iter().all(|b| scan(&b.body, &mut set_in_block)) {
+            return false;
+        }
+        let read = AdmitRead { game: self, unit, subject: furniture, actor, want: Want::Activate, named_only: false, set_in_block };
+        let mut runs = false;
+        for b in blocks {
+            let param = read.block_param(b);
+            match param.truth() {
+                // Not this actor's block: it cannot take its activation over.
+                Some(false) => continue,
+                Some(true) => runs = true,
+                // A parameter that is no reference: left to the block.
+                None => return false,
+            }
+            if read.walk(&b.body, param).0 {
+                return false;
+            }
+        }
+        runs
+    }
+}
+
+// ------------------------------------------------------- promised by a trigger (§5.5)
+
+/// Every statement call of `body`, loops and both sides of every `If` included.
+fn calls_in<'p>(body: &'p [fnv_script::ir::Stmt], out: &mut Vec<&'p fnv_script::ir::Call>) {
+    use fnv_script::ir::Stmt;
+    for st in body {
+        match st {
+            Stmt::Call { call } => out.push(call),
+            Stmt::If { arms, otherwise } => {
+                for arm in arms {
+                    calls_in(&arm.body, out);
+                }
+                if let Some(o) = otherwise {
+                    calls_in(o, out);
+                }
+            }
+            Stmt::While { body, .. } | Stmt::ForEach { body, .. } => calls_in(body, out),
+            _ => {}
+        }
+    }
+}
+
+impl Game<'_> {
+    /// The placed scripted references whose OnTriggerEnter blocks hold an `Unlock` or a
+    /// `SetOpenState` called on a form their script names, by that form: read once from
+    /// the load order's scripts ([`crate::data::GameData::scripted_by_cell`]), whatever
+    /// the conditions. [`Game::trigger_opens_door_for`] reads the conditions.
+    fn door_openers(&self) -> &std::collections::HashMap<FormId, Vec<FormId>> {
+        use fnv_script::unit::RefSlot;
+        self.door_openers.get_or_init(|| {
+            let mut by_script: std::collections::HashMap<FormId, Vec<FormId>> = Default::default();
+            let mut out: std::collections::HashMap<FormId, Vec<FormId>> = Default::default();
+            for &r in self.data.scripted_by_cell.values().flatten() {
+                let Some(script) = self.ref_script(r) else { continue };
+                let targets = by_script.entry(script).or_insert_with(|| {
+                    let Some(unit) = self.data.enabled_script(script) else { return Vec::new() };
+                    let mut calls = Vec::new();
+                    for b in unit.program.blocks.iter().filter(|b| b.event == event::ON_TRIGGER_ENTER) {
+                        calls_in(&b.body, &mut calls);
+                    }
+                    let mut targets: Vec<FormId> = calls
+                        .iter()
+                        .filter(|c| matches!(c.opcode, UNLOCK | SET_OPEN_STATE))
+                        .filter_map(|c| match unit.unit.slot(c.on?)? {
+                            RefSlot::Form(f) => Some(FormId(f)),
+                            _ => None,
+                        })
+                        .collect();
+                    targets.sort_unstable();
+                    targets.dedup();
+                    targets
+                });
+                for &t in targets.iter().filter(|&&t| t != r) {
+                    out.entry(t).or_default().push(r);
+                }
+            }
+            out
+        })
+    }
+
+    /// Whether a trigger's script would open `door` for `actor` by name when the actor
+    /// walks into it (docs/spec-notes/doors.md §5.5, #8291): some placed reference that
+    /// is in the world, in the door's cell, has an OnTriggerEnter block that reaches
+    /// `<door>.Unlock` or `<door>.SetOpenState 1` under conditions that are not false for
+    /// `actor` and that name it (`IsActionRef <actor>`, `GetActionRef == <actor>`, `Begin
+    /// OnTriggerEnter <actor>`), read as [`Game::door_script_admits`] reads a door's own
+    /// block: variables as they stand (a trigger's `doOnce` already set makes it false),
+    /// other functions not known. Such a locked door is open to the actor's path
+    /// planning, so it sets out and can walk into the trigger; the lock itself is kept
+    /// until the block runs, and an actor that comes to the door still locked is turned
+    /// back ([`Game::npc_door_kept_shut`]). Where the trigger stands is not looked at.
+    pub fn trigger_opens_door_for(&self, actor: FormId, door: FormId) -> bool {
+        let Some(triggers) = self.door_openers().get(&door) else { return false };
+        let cell = self.cell_of(door);
+        triggers.iter().any(|&t| {
+            if cell.is_none() || self.cell_of(t) != cell || !self.present(t) {
+                return false;
+            }
+            let Some(unit) = self.ref_script(t).and_then(|s| self.data.enabled_script(s)) else { return false };
+            let read = AdmitRead { game: self, unit, subject: t, actor, want: Want::Opens(door), named_only: true, set_in_block: Vec::new() };
+            unit.program.blocks.iter().filter(|b| b.event == event::ON_TRIGGER_ENTER).any(|b| read.walk(&b.body, read.block_param(b)).0)
+        })
+    }
+
+    /// `actor` came to `door`, which its way was planned through on a trigger's promise
+    /// ([`Game::trigger_opens_door_for`]), and found it still locked: the door is closed
+    /// to its paths for [`REFUSED_SECONDS`], as a door whose block refused it [design,
+    /// #8291: without this it would plan through the door again at once and stand
+    /// asking it every step].
+    pub fn npc_door_kept_shut(&mut self, actor: FormId, door: FormId) {
+        tracing::info!("npc doors: {} at door {door}: still locked, no trigger opened it", self.data.name(actor));
+        self.door_gates.insert((actor, door), Gate { answer: DoorAnswer::Refused, until: self.time + REFUSED_SECONDS });
     }
 }

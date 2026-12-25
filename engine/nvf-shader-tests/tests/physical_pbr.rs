@@ -212,8 +212,8 @@ fn blend_multiply_decals_attenuate_with_fog_transmittance() {
 
 /// #5367: Physical lighting keeps the sky's diffuse light ungated (`ENVIRONMENT_MAP`) on every
 /// surface, in a run without the reflection cube (the physical loop as it is) and in one with
-/// it (the reflection pairing after the loop, nvforever lights/reflection_gate.rs
-/// `PHYSICAL_PAIR_EDITS`: the cube's specular for an opted-in fragment with a weight, the
+/// it (the reflection pairing in the loop, pbr_functions.wesl
+/// `NVF_LIGHTS_PAIRING`: the cube's specular for an opted-in fragment with a weight, the
 /// sky's diffuse cube along the reflection for every other). Both compile for a NIF with the
 /// opt-in (authored or not; authoredness is a uniform), one without it, and terrain, with
 /// and without the ambient occlusion's def.
@@ -272,7 +272,7 @@ fn split_skin_and_bounce_share_the_physical_light_loop() {
 }
 
 /// Physical lighting without authored reflections, with the bounce light's physical hook
-/// (nvforever rtgi_volume/hook.rs `PHYSICAL_HOOK_EDITS`): a NIF material compiles with the
+/// (pbr_functions.wesl, `NVF_LIGHTS_PHYSICAL && NVF_RTGI_VOLUME`): a NIF material compiles with the
 /// volume's def, with and without an environment map in the view; where the view has a cube its
 /// diffuse light, and where it has none the flat ambient, goes through `nvf_rtgi_physical`,
 /// which reads the volume (bindings 47-49).
@@ -311,7 +311,7 @@ fn the_physical_light_loop_compiles_with_the_rtgi_volume() {
 
 /// Physical lighting in a run whose world camera gets the reflection cube: the reflection
 /// pairing after the bounce light's physical hook (nvforever lights.rs `pairing`, #5367; no
-/// reflection gate goes into the physical loop, so the hook is the same `PHYSICAL_HOOK_EDITS` as
+/// reflection gate goes into the physical loop, so the hook is the same as
 /// without the cube): a NIF material compiles with the volume's def for an authored material
 /// (the opt-in def `NVF_PBR_REFLECT`) and a plain surface, with and without an environment map in
 /// the view; in every one of them the cube's diffuse line or the flat ambient goes through
@@ -388,7 +388,7 @@ fn function_has_f32_literal(compiled: &Compiled, name_part: &str, target: f32) -
 /// #5133: under Physical lighting the player's flashlight on first-person shapes
 /// (`FIRST_PERSON_DEPTH`) takes the display sum's share, in the point and the spot light
 /// loop alike: the diffuse part `nvf_first_person_diffuse` (the display helper's own text),
-/// the specular part evaluated again alone and scaled as `DISPLAY_EDITS` scale it; the
+/// the specular part evaluated again alone and scaled as the display sum scales it; the
 /// subsurface terms (skin, foliage, hair, cloth) take the diffuse scale. Other shapes keep
 /// the plain line.
 #[test]
@@ -396,11 +396,10 @@ fn the_physical_light_loop_scales_the_flashlight_on_first_person_shapes() {
     use support::production_display_shader as shader;
     let diffuse = shader::FIRST_PERSON_FLASHLIGHT_DIFFUSE;
     let specular = shader::FIRST_PERSON_FLASHLIGHT_SPECULAR;
-    let engine = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let source = std::fs::read_to_string(engine.join("vendor/bevy_pbr/src/render/pbr_functions.wesl")).expect("vendored pbr_functions.wesl");
-    let patched = shader::physical_patched(&shader::unix_lines(&source)).expect("physical_patched applies");
+    use support::production_hook_resolve::{resolve, vendored};
+    // The vendored pbr_functions.wesl in a Physical lighting run (#6219).
+    let patched = resolve(&vendored(), &["NVF_LIGHTS_PHYSICAL"]);
 
-    assert!(!patched.contains("NVF_FIRST_PERSON_HELPERS"), "the helpers' mark is replaced");
     assert_eq!(patched.matches("fn nvf_is_flashlight(").count(), 1, "the flashlight's mark, once");
     assert_eq!(patched.matches("fn nvf_first_person_diffuse(").count(), 1, "the diffuse scale's helper, once");
     assert_eq!(
@@ -417,7 +416,8 @@ fn the_physical_light_loop_scales_the_flashlight_on_first_person_shapes() {
         ("point", "lighting::point_light(light_id, &lighting_input, false, true)"),
         ("spot", "lighting::spot_light(light_id, &lighting_input, false)"),
     ] {
-        let plain = format!("        @if(!FIRST_PERSON_DEPTH)\n        direct_light += light_contrib * max(shadow, 0.0); // nvf_physical_{kind}\n");
+        // Without the ambient occlusion's lamp factor (its own line under the def).
+        let plain = format!("        @if(!FIRST_PERSON_DEPTH && !NVF_AMBIENT_OCCLUSION)\n        direct_light += light_contrib * max(shadow, 0.0); // nvf_physical_{kind}\n");
         assert_eq!(patched.matches(&plain).count(), 1, "{kind}: other shapes keep the clamped line");
         let scaled = format!("nvf_fp_contrib = nvf_first_person_physical(light_id, light_contrib, {call});");
         assert_eq!(patched.matches(&scaled).count(), 1, "{kind}: the flashlight's share on first-person shapes");
@@ -425,7 +425,7 @@ fn the_physical_light_loop_scales_the_flashlight_on_first_person_shapes() {
         assert_eq!(patched.matches(&added).count(), 1, "{kind}: the scaled light is clamped before adding");
     }
 
-    let sss = support::production_sss_hook::hook_patched(&patched, true).expect("the subsurface hook applies");
+    let sss = resolve(&vendored(), &["NVF_LIGHTS_PHYSICAL", "NVF_LIGHTS_SSS"]);
     for term in [
         "nvf_skin_pt_ao * nvf_first_person_diffuse(light_id);",
         "nvf_skin_sp_ao * nvf_first_person_diffuse(light_id);",
@@ -635,6 +635,97 @@ fn every_world_material_compiles_with_physical_aerial_lut() {
                     .any(|e| e.stage == naga::ShaderStage::Fragment),
                 "{shader} {defs:?}: a fragment entry point"
             );
+        }
+    }
+}
+
+/// The composed text's top-level declarations, each with the attribute lines before it, sorted.
+/// The WESL compiler (wesl 0.6 `pass::compile`) loads the imported modules in the iteration
+/// order of a `HashMap` keyed by module path, and links their declarations in that load order,
+/// so two compositions of one shader may list the same declarations with whole modules in
+/// another order; the declarations themselves are the same.
+fn declarations(wgsl: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut attribute_pending = false;
+    for line in wgsl.lines() {
+        let top = line.chars().next().is_some_and(|c| !c.is_whitespace() && c != '}' && c != ')');
+        if (top && !attribute_pending) || out.is_empty() {
+            out.push(String::new());
+        }
+        let last = out.last_mut().unwrap();
+        last.push_str(line);
+        last.push('\n');
+        if top {
+            attribute_pending = line.starts_with('@') && !line.contains(" fn ") && !line.contains(" var") && !line.contains(";");
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Where two texts first differ: the line number, both lines and both lengths.
+fn first_difference(a: &str, b: &str) -> String {
+    let (la, lb): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
+    let at = la.iter().zip(&lb).position(|(x, y)| x != y).unwrap_or(la.len().min(lb.len()));
+    format!(
+        "first difference at line {}: {:?} against {:?} ({} and {} lines, {} and {} bytes)",
+        at + 1,
+        la.get(at).copied().unwrap_or("<end>"),
+        lb.get(at).copied().unwrap_or("<end>"),
+        la.len(),
+        lb.len(),
+        a.len(),
+        b.len()
+    )
+}
+
+/// The air's description (nvforever physical_aerial/medium.rs, #6469) lives in the aerial
+/// uniform that `physical_aerial.wesl` declares. Display lighting's world shaders never import
+/// that module (only the physical aerial hook, distant_lights.wesl under `NVF_PHYSICAL_PBR &&
+/// NVF_AERIAL_LUT` and the cloud trace do): with the file replaced by a module of another shape
+/// each composes to the same lines (compared in sorted order: the WESL compiler may link modules
+/// and their items in another order on each composition), none of the
+/// uniform's fields or the stand-in's appears in the text, and binding 53 is not declared.
+#[test]
+fn display_world_shaders_do_not_read_the_air_medium() {
+    const STAND_IN: &str = "// Not the aerial module: a stand-in of another shape (physical_pbr.rs test).\nstruct NvfPhysicalAerialUniform {\n    stand_in: vec4<f32>,\n}\n@group(0) @binding(53) var<uniform> nvf_aerial: NvfPhysicalAerialUniform;\n";
+    let mut real = Compiler::with_ambient_occlusion_hook();
+    let mut stand_in = Compiler::with_ambient_occlusion_hook_and_source("nvforever/physical_aerial.wesl", STAND_IN);
+    for (shader, extra) in [
+        ("nvf_assets/nif_material.wesl", &[][..]),
+        ("nvf_assets/nif_material.wesl", &["MAY_DISCARD"][..]),
+        ("nvforever/terrain.wesl", &[][..]),
+        ("nvforever/grass.wesl", &[][..]),
+        ("nvforever/tree.wesl", &["TREE_LEAVES"][..]),
+        ("bevy_pbr/render/pbr.wesl", &[][..]),
+        ("nvforever/distant_lights.wesl", &["VIEW_TRANSMISSION_TEXTURE"][..]),
+    ] {
+        for fog in [false, true] {
+            let mut defs = extra.to_vec();
+            if fog {
+                defs.push("DISTANCE_FOG");
+            }
+            let a = real.compile(shader, &defs);
+            let b = stand_in.compile(shader, &defs);
+            // Line by line in sorted order: the WESL compiler links modules, and items inside them,
+            // in an order that can change from one composition to the next, so only the set of
+            // lines is compared (seen on a run: the same 564 lines and 26,620 bytes in two orders).
+            let (mut la, mut lb): (Vec<&str>, Vec<&str>) = (a.wgsl.lines().collect(), b.wgsl.lines().collect());
+            la.sort_unstable();
+            lb.sort_unstable();
+            if la != lb {
+                panic!(
+                    "{shader} {defs:?}: Display lighting composes other lines with the aerial module replaced; {}; {} and {} declarations",
+                    first_difference(&a.wgsl, &b.wgsl),
+                    declarations(&a.wgsl).len(),
+                    declarations(&b.wgsl).len(),
+                );
+            }
+            for name in ["weather_range", "air_haze", "air_mie", "air_beam", "air_sun"] {
+                assert!(!a.wgsl.contains(name), "{shader} {defs:?}: the aerial uniform's field {name} under Display lighting");
+            }
+            assert!(!b.wgsl.contains("stand_in"), "{shader} {defs:?}: the stand-in reached the composition");
+            assert!(!binds(&a, 53), "{shader} {defs:?}: no aerial uniform under Display lighting");
         }
     }
 }

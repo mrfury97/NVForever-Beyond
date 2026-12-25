@@ -718,7 +718,9 @@ pub(crate) fn collect_screenshots(world: &mut World) {
         };
         let buffer = prepared.buffer.clone();
 
+        let inside = crate::nvf_waits::SCREENSHOT.enter();
         let finish = async move {
+            let _inside = inside;
             let (tx, rx) = async_channel::bounded(1);
             let buffer_slice = buffer.slice(..);
             // The polling for this map call is done every frame when the command queue is submitted.

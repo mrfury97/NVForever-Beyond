@@ -309,17 +309,57 @@ impl<T: ActionButton> ActionButtons<'_, T> {
 pub struct LiveKeys(pub Vec<KeyCode>);
 
 /// [`ActionButtons`] for the Pip-Boy's pages and menus: the same view, but without the keys
-/// of [`LiveKeys`].
+/// of [`LiveKeys`], and none at all while the pause menu is open: it can be open over the
+/// Pip-Boy, which waits under it (`crate::pipboy::esc_pauses`, #8986) [design]. Nor any once
+/// a key of the frame was taken (`crate::pipboy::KeysTaken`): the Enter or A that chose the
+/// pause menu's Continue, which closes it within the frame, does not go on to the page under
+/// it, whatever order the systems ran in (peer review on #8999).
 #[derive(SystemParam)]
 pub struct PageKeys<'w> {
-    keys: ActionButtons<'w, KeyCode>,
-    live: Option<Res<'w, LiveKeys>>,
+    own: TakingKeys<'w>,
+    taken: Option<Res<'w, crate::pipboy::KeysTaken>>,
 }
 impl PageKeys<'_> {
-    fn masked(&self, key: KeyCode) -> bool {
-        self.live.as_ref().is_some_and(|l| l.0.contains(&key))
+    fn taken(&self) -> bool {
+        self.taken.as_ref().is_some_and(|t| t.taken())
+    }
+    /// No key reaches the page this frame: the pause menu is open over it, or a key of the
+    /// frame was taken. A page that reads a controller's buttons or sticks directly checks it.
+    pub fn held(&self) -> bool {
+        self.taken() || self.own.paused()
     }
     pub fn snapshot(&self) -> Cow<'_, ButtonInput<KeyCode>> {
+        if self.taken() {
+            return Cow::Owned(ButtonInput::default());
+        }
+        self.own.snapshot()
+    }
+    pub fn pressed(&self, key: KeyCode) -> bool { !self.taken() && self.own.pressed(key) }
+    pub fn just_pressed(&self, key: KeyCode) -> bool { !self.taken() && self.own.just_pressed(key) }
+    pub fn just_released(&self, key: KeyCode) -> bool { !self.taken() && self.own.just_released(key) }
+    pub fn any_pressed(&self, keys: impl IntoIterator<Item = KeyCode>) -> bool { keys.into_iter().any(|k| self.pressed(k)) }
+    pub fn any_just_pressed(&self, keys: impl IntoIterator<Item = KeyCode>) -> bool { keys.into_iter().any(|k| self.just_pressed(k)) }
+}
+
+/// [`PageKeys`] for a page that takes the frame's keys itself (`crate::pipboy::KeysTaken`,
+/// which it holds to write): not masked by a take, the rest the same.
+#[derive(SystemParam)]
+pub struct TakingKeys<'w> {
+    keys: ActionButtons<'w, KeyCode>,
+    live: Option<Res<'w, LiveKeys>>,
+    paused: Option<Res<'w, crate::pause::Paused>>,
+}
+impl TakingKeys<'_> {
+    fn paused(&self) -> bool {
+        self.paused.as_ref().is_some_and(|p| p.0)
+    }
+    fn masked(&self, key: KeyCode) -> bool {
+        self.paused() || self.live.as_ref().is_some_and(|l| l.0.contains(&key))
+    }
+    pub fn snapshot(&self) -> Cow<'_, ButtonInput<KeyCode>> {
+        if self.paused() {
+            return Cow::Owned(ButtonInput::default());
+        }
         let view = self.keys.snapshot();
         match self.live.as_ref().filter(|l| !l.0.is_empty()) {
             None => view,

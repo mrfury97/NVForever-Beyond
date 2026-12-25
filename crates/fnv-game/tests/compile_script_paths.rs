@@ -23,7 +23,7 @@ fn fixture() -> Fixture {
     Fixture { data, forms, refs }
 }
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
+    fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
 }
 
 #[test]

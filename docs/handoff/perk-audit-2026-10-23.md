@@ -9,7 +9,7 @@ functionality". This note is the confirmation; §4 is the proposed build order.
 
 ## 1. Sources and method
 
-In order of trust (owner's rule: the fandom wiki only where nothing better says otherwise):
+In order of trust:
 
 1. **The game's records** [observed]: every PERK of FalloutNV.esm, the four story add-ons,
    Gun Runners' Arsenal and the four packs, read with a private script: each effect's kind
@@ -20,11 +20,11 @@ In order of trust (owner's rule: the fandom wiki only where nothing better says 
    add-ons, and 119 others (challenge rewards, companion perks, implants, add-on rewards).
 2. **The GECK wiki** [documented]: GetNthPerkEntryFunction, "Entry Function Codes" (the 74
    entry point codes and names); Entry Point (what each one changes and when it runs).
-3. **The fandom wiki** (Fallout: New Vegas perks page, saved in
-   `C:\fnv-private\geckwiki`) for player-facing descriptions only. Every perk it lists is a
-   PERK record above, except the companions' upgrades Faithful Protector, Blood of the Legion,
+3. A fan wiki's perk page served as a checklist of names only; it is not a source
+   (LEGAL.md, #9672) and no claim here rests on it. Every perk it lists is a PERK record
+   above, except the companions' upgrades Faithful Protector, Blood of the Legion,
    Unshakeable Tracker (Rex) and Ravenous Hunger (Dog), which are not PERK records
-   [observed: no PERK has those names]. Nothing in it contradicted the records.
+   [observed: no PERK has those names].
 
 What NVForever evaluates [observed: the code at origin/main 2fafe678]: entry points 0, 1, 2,
 6, 9, 10, 11, 21, 23, 25, 27 (Activate choices), 29, 34, 36, 40, 44, 56, 57, 58 and 68
@@ -76,9 +76,7 @@ knockdown, paralysis, blow-up and plasma spells; the music stingers
 Mysterious Ways". NVForever already counts "Mysterious Stranger Visits" in the misc
 statistics (`misc_stats.rs`) but nothing raises it.
 
-How the original uses them [hypothesis from the names and the fandom page: "10% chance that
-the Mysterious Stranger will finish off a target in V.A.T.S."; Miss Fortune "will
-incapacitate a target"]: on a VATS attack, odds 0.1 (× Friendly Help's 2) that the helper
+How the original uses them [hypothesis from the names]: on a VATS attack, odds 0.1 (× Friendly Help's 2) that the helper
 appears about 164 units from the player and kills the target (the Stranger) or knocks it
 down, paralyses it or blows up its weapon (Miss Fortune); the 150 HP is presumably the
 most health a target may have left for the Stranger to be sent. These need checking in the

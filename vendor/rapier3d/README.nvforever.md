@@ -1,10 +1,10 @@
-# Rapier 0.36.1 collision-query refresh corrections
+# Rapier 0.36.1: collision-query refresh corrections, and the controller's queries made once
 
 [documented] The baseline is the published `rapier3d` 0.36.1 crate, SHA256
 `033e2edc815d61ab97bd74ed5d1cbea5ebe575218774a7cfedbd3551f0033317`.
 Its published VCS metadata names `475caa3ff4646fd9a796b67d14116256f4962bc7`
 and records `dirty: true`; the package checksum identifies the exact published
-source. All 326 published files are retained. Only the two Rust files listed
+source. All 326 published files are retained. Only the three Rust files listed
 below differ from that package, each with a modification notice. The standard
 Apache-2.0 LICENSE text is retained unchanged from the earlier vendored baseline.
 No global Cargo registry source is modified.
@@ -27,9 +27,20 @@ repair the lifecycle of this supported step:
   after query registration followed by an explicit sleep request. It does not
   suppress island assertions.
 
+[design] The third change is speed alone, with the results the same to the bit:
+
+- `src/control/character_controller.rs`: `KinematicCharacterController::move_shape` made
+  some queries whose answers nothing read. The ground check at the start is made only with
+  `snap_to_ground` set, which alone reads it. After a hit only the contacts with kinematic
+  bodies are worked out (they carry the character along); the grounded status is found once,
+  where the movement ends, not after every hit. `handle_stairs` uses its one cast down for
+  both the slope and the height of the step. `crates/fnv-phys/tests/controller_reference.rs`
+  holds the published controller beside it and compares movement, grounded status and every
+  contact, to the bit.
+
 [implementation evidence] Compared with the exact official 0.36.0 package,
 0.36.1 changes only published VCS/package-version metadata, its internal lock's
-package version, and adds `NarrowPhase::set_query_dispatcher`. The two files
+package version, and adds `NarrowPhase::set_query_dispatcher`. The two lifecycle files
 patched above are identical between those official versions, so both existing
 lifecycle corrections are retained byte for byte. The root and engine Cargo
 path patches must select this 0.36.1 package together; their workspace locks

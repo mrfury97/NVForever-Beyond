@@ -1,0 +1,18 @@
+[[scenario]]
+name = "ttw-yao-guai-den-brahmin"
+source = "#9091 (player report, TTW): in YaoGuaiDen02 the two placed dead brahmin (0x0A042570, 0x0A042571, DeadBrahmin 0x0001D3CD) stood propped up inside the cave rock, still moving at their 8 s limit, trunk about 150 units over their lowest bone"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). The ragdoll probe line names the contacts: on main both brahmin end wedged against CaveEpicInsideCorner04 0x0A04208C and RockCave11 0x0A060C00, 5 to 8 units deep, with their own bodies 5 units into each other; starting them from their death pose instead of the stored pose (tried 2026-12-20) ends the same"
+areas = ["physics", "combat"]
+paths = ["engine/nvforever/src/ragdoll.rs", "engine/nvforever/src/deaths.rs", "engine/nvforever/src/authored_pose.rs"]
+data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_RAGDOLL_PROBE = "1", NVF_PLAY_TEST_GOTO = "2:2059:755:3331", NVF_PLAY_TEST_LOOK = "3:15:-15", NVF_PLAY_TEST_SHOTS = "14:yao_guai_den_brahmin.png" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--cell", "YaoGuaiDen02", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 15
+timeout = 900
+expect = [
+  { re = 'ragdoll: actor 0A042570 at rest at .*, trunk (?P<n>\d+) units over its lowest bone', label = "the first brahmin lies on the floor", range = [0, 60], known_failing = "#9091: on main both brahmin are frozen at their 8 s limit still moving, trunk 150 to 175 units over their lowest bone, wedged in the cave rock" },
+  { re = 'ragdoll: actor 0A042571 at rest at .*, trunk (?P<n>\d+) units over its lowest bone', label = "the second brahmin lies on the floor", range = [0, 60], known_failing = "#9091: on main both brahmin are frozen at their 8 s limit still moving, trunk 150 to 175 units over their lowest bone, wedged in the cave rock" },
+]
+forbid = [
+  { re = 'ragdoll: actor 0A04257[01] held at rest still moving', label = "a brahmin frozen while still moving", known_failing = "#9091: on main both brahmin are frozen at their 8 s limit still moving, trunk 150 to 175 units over their lowest bone, wedged in the cave rock" },
+]

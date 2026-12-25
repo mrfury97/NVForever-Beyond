@@ -6,7 +6,8 @@ Needs: a person at the keyboard; a save with a single-shot gun (the .357 revolve
 in sight; video of the sequence
 Spec: #6480, [vats-mode.md](../../design/vats-mode.md) §7.2 and §9.1
 
-Ours since #6480: VATS lets the player queue attacks past the rounds loaded, up to the
+Ours since #6480, in the Classic style only (Mark and Fire, NVForever's own, still stops at
+the rounds loaded: owner 2026-12-15): VATS lets the player queue attacks past the rounds loaded, up to the
 spare rounds carried (the AP still deciding first); when a queued shot finds fewer rounds
 loaded than it takes, the player reloads and the queue goes on; with nothing to load the
 queue ends there. Entering with an empty magazine and spare rounds is allowed, the first

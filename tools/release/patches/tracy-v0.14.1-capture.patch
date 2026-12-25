@@ -1,0 +1,86 @@
+diff --git a/capture/src/capture.cpp b/capture/src/capture.cpp
+--- a/capture/src/capture.cpp
++++ b/capture/src/capture.cpp
+@@ -12,6 +12,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <sys/stat.h>
++#include <thread>
+ 
+ #include "../../server/TracyFileWrite.hpp"
+ #include "../../server/TracyPrint.hpp"
+@@ -39,10 +40,20 @@
+     s_disconnect.store(true, std::memory_order_relaxed);
+ }
+ 
++// NVForever patch: with -e, the end of standard input stops the capture exactly as
++// Ctrl+C does, so a launcher that closes the pipe gets the trace saved. Without -e
++// stdin is never read, so `< /dev/null` and the like do not disconnect.
++static void StdinEofWatcher()
++{
++    char buf[256];
++    while( fread( buf, 1, sizeof( buf ), stdin ) > 0 ) {}
++    s_disconnect.store(true, std::memory_order_relaxed);
++}
++
+ [[noreturn]] void Usage()
+ {
+     printf( "tracy-capture %i.%i.%i / %s\n\n", tracy::Version::Major, tracy::Version::Minor, tracy::Version::Patch, tracy::GitRef );
+-    printf( "Usage: capture -o output.tracy [-a address] [-p port] [-f] [-s seconds] [-m memlimit]\n" );
++    printf( "Usage: capture -o output.tracy [-a address] [-p port] [-f] [-s seconds] [-m memlimit] [-e]\n" );
+     exit( 1 );
+ }
+ 
+@@ -51,8 +62,19 @@
+ #ifdef _WIN32
+     if( !AttachConsole( ATTACH_PARENT_PROCESS ) )
+     {
+-        AllocConsole();
+-        SetConsoleMode( GetStdHandle( STD_OUTPUT_HANDLE ), 0x07 );
++        // NVForever patch: with stdout and stderr absent or redirected (a pipe, a file, NUL)
++        // the launcher wants no console window; AllocConsole would flash one even under
++        // CREATE_NO_WINDOW. GetConsoleMode succeeds only on a real console handle.
++        const HANDLE out = GetStdHandle( STD_OUTPUT_HANDLE );
++        const HANDLE err = GetStdHandle( STD_ERROR_HANDLE );
++        DWORD mode = 0;
++        const bool outConsole = out != nullptr && out != INVALID_HANDLE_VALUE && GetConsoleMode( out, &mode );
++        const bool errConsole = err != nullptr && err != INVALID_HANDLE_VALUE && GetConsoleMode( err, &mode );
++        if( outConsole || errConsole )
++        {
++            AllocConsole();
++            if( outConsole ) SetConsoleMode( GetStdHandle( STD_OUTPUT_HANDLE ), 0x07 );
++        }
+     }
+ #endif
+ 
+@@ -64,9 +86,10 @@
+     int port = 8086;
+     int seconds = -1;
+     int64_t memoryLimit = -1;
++    bool stopOnStdinEof = false;
+ 
+     int c;
+-    while( ( c = getopt( argc, argv, "a:o:p:fs:m:" ) ) != -1 )
++    while( ( c = getopt( argc, argv, "a:o:p:fs:m:e" ) ) != -1 )
+     {
+         switch( c )
+         {
+@@ -88,6 +111,9 @@
+         case 'm':
+             memoryLimit = std::clamp( atoll( optarg ), 1ll, 999ll ) * tracy::GetPhysicalMemorySize() / 100;
+             break;
++        case 'e':
++            stopOnStdinEof = true;
++            break;
+         default:
+             Usage();
+             break;
+@@ -128,6 +154,8 @@
+     sigaction( SIGINT, &sigint, &oldsigint );
+ #endif
+ 
++    if( stopOnStdinEof ) std::thread( StdinEofWatcher ).detach();
++
+     const auto firstTime = worker.GetFirstTime();
+ 
+     const auto t0 = std::chrono::high_resolution_clock::now();

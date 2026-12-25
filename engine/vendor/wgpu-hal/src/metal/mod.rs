@@ -1100,7 +1100,11 @@ unsafe impl Sync for BindGroup {}
 
 #[derive(Debug)]
 pub enum ShaderModuleSource {
-    Naga(crate::NagaShader),
+    Naga {
+        shader: crate::NagaShader,
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        libraries: ShaderLibraries,
+    },
     Passthrough(PassthroughShader),
 }
 
@@ -1112,6 +1116,11 @@ pub struct PassthroughShader {
 
 #[cfg(send_sync)]
 static_assertions::assert_impl_all!(PassthroughShader: Send, Sync);
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+type ShaderLibraries = Mutex<HashMap<String, Arc<Mutex<Option<ShaderLibrary>>>>>;
+
+type ShaderLibrary = Retained<ProtocolObject<dyn MTLLibrary>>;
 
 #[derive(Debug)]
 pub struct ShaderModule {

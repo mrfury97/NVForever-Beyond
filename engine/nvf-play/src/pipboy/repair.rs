@@ -211,11 +211,11 @@ impl Offer {
     }
 }
 
-fn gear_of(forms: &FormStore, item: FormId) -> Option<(Gear, Option<String>)> {
+fn gear_of(forms: &FormStore, item: FormId) -> Option<Gear> {
     match forms.get(item).as_deref().map(|b| &b.data) {
         Some(BaseData::Item(it)) if it.health.is_some_and(|h| h > 0) => match it.kind {
-            ItemKind::Weapon => Some((Gear::Weapon, it.icon.clone())),
-            ItemKind::Armor if !it.non_playable => Some((Gear::Armor, it.icon.clone())),
+            ItemKind::Weapon => Some(Gear::Weapon),
+            ItemKind::Armor if !it.non_playable => Some(Gear::Armor),
             _ => None,
         },
         _ => None,
@@ -227,7 +227,7 @@ fn gear_of(forms: &FormStore, item: FormId) -> Option<(Gear, Option<String>)> {
 /// for it.
 pub fn offer(groups: &[(FormId, Extra, i32)], world: &World<'_>, repair_list: &[FormId], item: FormId, pick: Pick, equipped: bool) -> Option<Offer> {
     let forms = world.forms;
-    let (gear, icon) = gear_of(forms, item)?;
+    let gear = gear_of(forms, item)?;
     let mine = groups.iter().filter(|g| g.0 == item && g.1.picked(pick)).max_by_key(|g| g.1.equipped == equipped)?;
     let (target, condition) = (mine.1, mine.1.condition_or_whole());
     let mut parts: Vec<Part> = Vec::new();
@@ -242,7 +242,7 @@ pub fn offer(groups: &[(FormId, Extra, i32)], world: &World<'_>, repair_list: &[
         parts.push(Part { item: i, extra, name: if spare > 1 { format!("{name} ({spare})") } else { name }, condition: extra.condition_or_whole(), kit: false });
     }
     parts.sort_by(|a, b| a.name.cmp(&b.name).then(b.condition.total_cmp(&a.condition)));
-    Some(Offer { item, extra: target, name: crate::menu::model::display_name(world, item), gear, condition, icon, parts })
+    Some(Offer { item, extra: target, name: crate::menu::model::display_name(world, item), gear, condition, icon: world.item_icon(item), parts })
 }
 
 /// The repair list after a repair raised the item to `to`: the same unit with what can
@@ -373,7 +373,7 @@ fn dispatch_repair_commit_click(
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
     pip: Res<PipBoy>,
-    keys: crate::pad::PageKeys,
+    keys: crate::pad::TakingKeys,
     mut aid: MessageReader<RepairInput>,
     mut repair: ResMut<PipRepair>,
     mut active: ResMut<ActiveMenu>,
@@ -541,6 +541,9 @@ pub fn keys(
                                 dispatch_repair_commit_click(&mut rt.game, o.item, part.item);
                             });
                         }
+                        crate::script::with_world(rt, &mut sim, |rt| {
+                            fnv_game::repair::repaired(&mut rt.game, o.item, FormId::PLAYER_REF, fnv_game::repair::RepairKind::Normal);
+                        });
                     }
                     info!("pipboy repair: {} {}% with {} {}% -> {}% (Repair {:.0})", o.name, fnv_combat::condition::percent(o.condition), part.name, fnv_combat::condition::percent(part.condition), fnv_combat::condition::percent(to), s.skill);
                     sounds.write(UiSound { menu: UiMenu::Repair, event: UiEvent::Picked });
@@ -580,7 +583,8 @@ pub fn keys(
 }
 
 /// The ITEMS page's repair hint for the selected row's offer: its word ("Repair", or
-/// "Maintain" at full condition) and whether R does anything. With no offer (an item
+/// "Maintain" at full condition [observed: both words, docs/spec-notes/screen-strings-observed.md,
+/// `o50h_weapon_card_9474` `weap_170` and `weap_201`]) and whether R does anything. With no offer (an item
 /// nothing repairs: aid, misc, ammo) "Repair", dim (#1896). The word: its setting's text
 /// when the load order defines it (`super::labels`, #1443). The page draws it
 /// (`super::items::page_hints`).
@@ -686,7 +690,7 @@ mod tests {
     fn store(items: &[(u32, ItemKind)]) -> FormStore {
         let mut f = FormStore::default();
         for &(id, kind) in items {
-            let it = Item { kind, value: Some(10), money: None, weight: Some(1.0), slots: None, projectile: None, health: Some(100), non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: Some(5.0), weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None };
+            let it = Item { kind, value: Some(10), money: None, auto_worth: None, weight: Some(1.0), slots: None, projectile: None, health: Some(100), non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: Some(5.0), weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None };
             f.bases.insert(FormId(id), BaseForm { id: FormId(id), sig: *b"ARMO", edid: None, name: Some(format!("Item {id}")), script: None, prompt: None, voice_filter: false, data: BaseData::Item(it) });
         }
         f

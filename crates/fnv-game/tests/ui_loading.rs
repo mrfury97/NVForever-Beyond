@@ -3,6 +3,7 @@
 #[path = "ui_loading/modern_minimap.rs"]
 mod modern_minimap;
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -78,7 +79,7 @@ fn load_lifetime(g: &mut Game<'_>) {
 fn uio_uses_active_plugins_and_survives_menu_lifetime() {
     // [design] Synthetic lists exercise the real load/sync route, without installed mods.
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src = lifetime_files()
         .with(
             "uio/public/fixture.txt",
@@ -105,7 +106,7 @@ fn uio_uses_active_plugins_and_survives_menu_lifetime() {
 fn uio_builtin_conditions_and_three_line_entries_follow_load_order_and_prefabs() {
     // [design] Vanilla control: with no UIO list files, loading is completely unchanged.
     let f_vanilla = fixture();
-    let mut g_vanilla = Game::new(&f_vanilla.data, World::new(&f_vanilla.forms, &f_vanilla.refs, SimConfig::default()), GameConfig::default());
+    let mut g_vanilla = fnv_extender::new_game(&f_vanilla.data, World::new(&f_vanilla.forms, &f_vanilla.refs, SimConfig::default()), GameConfig::default());
     let vanilla_src = lifetime_files();
     let vanilla_paths = vanilla_src.files.keys().cloned().collect::<Vec<_>>();
     let vanilla_report = ui_loading::load(&mut g_vanilla, Box::new(vanilla_src), vanilla_paths);
@@ -127,7 +128,7 @@ fn uio_builtin_conditions_and_three_line_entries_follow_load_order_and_prefabs()
     let forms = FormStore::build(&lo, &schema);
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, FunctionTable::load(&p).unwrap(), &json, &refs);
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
 
     let src = lifetime_files()
         .with("menus/prefabs/DarN_Fonts/DarN_Fonts.xml", "<rect name=\"Fonts\"/>")
@@ -155,7 +156,7 @@ fn uio_builtin_conditions_and_three_line_entries_follow_load_order_and_prefabs()
 fn uio_menu_template_targets_apply_at_startup_and_across_on_demand_menu_reopen() {
     let recipe_code = fnv_ui::value::menu_class_number("RecipeMenu").unwrap();
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src = lifetime_files()
         .with(
             "menus/added/2.xml",
@@ -218,7 +219,7 @@ fn uio_menu_template_targets_apply_at_startup_and_across_on_demand_menu_reopen()
 fn open_close_and_inject_again() {
     use fnv_game::game::menus;
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     load_lifetime(&mut g);
     assert!(g.ui_tree.menu("Trade").is_none());
     g.menu = Some(menus::BARTER);
@@ -263,7 +264,7 @@ fn open_close_and_inject_again() {
 #[test]
 fn start_menu_with_pause_or_main_menu() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     load_lifetime(&mut g);
     assert!(ui_loading::sync(&mut g, false, false).changes.is_empty());
     assert_eq!(ui_loading::sync(&mut g, true, false).changes, ["built StartMenu (menus\\added\\start.xml, 1 tiles)"]);
@@ -281,7 +282,7 @@ fn start_menu_with_pause_or_main_menu() {
 fn underlying_menu_and_dialogue_stay_open() {
     use fnv_game::{dialogue::Conversation, game::menus};
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     load_lifetime(&mut g);
     g.menu = Some(menus::MESSAGE);
     g.menu_under = Some(menus::BARTER);
@@ -300,7 +301,7 @@ fn underlying_menu_and_dialogue_stay_open() {
 fn the_engines_prompt_builds_over_the_open_menu_and_drops_with_it() {
     use fnv_game::game::menus;
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src = lifetime_files().with("menus/added/quantity.xml", r#"<menu name="QuantityMenu"><class>&QuantityMenu;</class></menu>"#);
     let paths = src.files.keys().cloned().collect::<Vec<_>>();
     ui_loading::load(&mut g, Box::new(src), paths);
@@ -320,7 +321,7 @@ fn the_engines_prompt_builds_over_the_open_menu_and_drops_with_it() {
 fn the_engines_vats_screen_builds_while_it_is_up() {
     use fnv_game::game::menus;
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src = lifetime_files().with("menus/added/vats.xml", r#"<menu name="VATSMenu"><class>&VATSMenu;</class></menu>"#);
     let paths = src.files.keys().cloned().collect::<Vec<_>>();
     ui_loading::load(&mut g, Box::new(src), paths);
@@ -339,7 +340,7 @@ fn the_engines_vats_screen_builds_while_it_is_up() {
 fn missing_class_warns_once_and_side_codes_are_ignored() {
     use fnv_game::game::menus;
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     // A matching filename and menu name alone do not match a class [design].
     let src = lifetime_files().with("menus/quantity_menu.xml", r#"<menu name="QuantityMenu"/>"#);
     let paths = src.files.keys().cloned().collect::<Vec<_>>();
@@ -374,7 +375,7 @@ fn missing_class_warns_once_and_side_codes_are_ignored() {
 fn reopened_menu_does_not_repeat_mends() {
     use fnv_game::game::menus;
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src = lifetime_files().with(
         "menus/added/trade.xml",
         r#"<menu name="Trade"><class>&BarterMenu;</class><include src="PROBE.XML"/><depth><copy>1</copy><bogus/></depth></menu>"#,
@@ -396,7 +397,7 @@ fn reopened_menu_does_not_repeat_mends() {
 #[test]
 fn startup_and_rebuild() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src = files();
     let paths = src.files.keys().cloned().collect::<Vec<_>>();
     let report = ui_loading::load(&mut g, Box::new(src), paths.clone());
@@ -423,7 +424,7 @@ fn engine_menus_read_game_strings_through_the_tree_source() {
     // tree's source once loaded (the load order over NVForever's labels), the labels
     // alone before. Synthetic text for the source.
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     assert_eq!(ui_loading::game_string(&g, "sCloseButton"), fnv_ui::strings::built_in("sCloseButton").unwrap());
     assert_eq!(ui_loading::game_string(&g, "sNvfNowhere"), "");
     let mut src = files();
@@ -440,7 +441,7 @@ fn engine_menus_read_game_strings_through_the_tree_source() {
 #[test]
 fn missing_menu_and_globals_warn() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src = MemSource::default().with("menus/renamed.xml", r#"<menu name="HUDMainMenu"><depth>4</depth></menu>"#);
     let report = ui_loading::load(&mut g, Box::new(src), ["menus/renamed.xml".into()]);
     assert_eq!(report.menus, 1);
@@ -511,7 +512,7 @@ fn menu_search_bar_tiles_are_gated_by_b_menu_search_tweak() {
     };
 
     // Default / bMenuSearch=0: zero search-bar tiles injected on load or sync; vanilla tile counts stay unchanged.
-    let mut g_off = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_off = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     assert!(!ui_search_bar::menu_search_enabled(&g_off));
     assert!(g_off.mod_files.write_bytes("NVSE/Plugins/nvse_stewie_tweaks.ini", b"[Tweaks]\nbMenuSearch=0\n"));
     assert!(!ui_search_bar::menu_search_enabled(&g_off));
@@ -534,7 +535,7 @@ fn menu_search_bar_tiles_are_gated_by_b_menu_search_tweak() {
     assert!(g_off.ui_tree.find_tile("ContainerMenu/CM_SearchBar").is_none());
 
     // Unbound INI bMenuSearch=1 enables search-bar tile publication on both load and sync.
-    let mut g_ini = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_ini = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     assert!(g_ini.mod_files.write_bytes("NVSE/Plugins/nvse_stewie_tweaks.ini", b"[Tweaks]\nbMenuSearch=1\n"));
     assert!(ui_search_bar::menu_search_enabled(&g_ini));
     let src = src_with_container();
@@ -551,7 +552,7 @@ fn menu_search_bar_tiles_are_gated_by_b_menu_search_tweak() {
 
     // Bound engine settings take authority over a stale INI file: menu_search=false suppresses injection,
     // and menu_search=true enables it without needing an INI file.
-    let mut g_bound = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_bound = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     assert!(g_bound.mod_files.write_bytes("NVSE/Plugins/nvse_stewie_tweaks.ini", b"[Tweaks]\nbMenuSearch=1\n"));
     g_bound.bind_stewie_stat_settings(&Tweaks { menu_search: false, ..Default::default() });
     assert!(!ui_search_bar::menu_search_enabled(&g_bound));
@@ -579,7 +580,7 @@ fn menu_search_bar_tiles_publish_builtin_and_script_offset_copy() {
     use fnv_script::vm::XVal;
 
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     g.tweaks.menu_search = true;
     let src = lifetime_files().with(
         "menus/added/container.xml",
@@ -645,7 +646,7 @@ fn menu_search_bar_vfs_prefab_takes_precedence_and_preserves_siblings() {
     };
 
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     g.tweaks.menu_search = true;
     let src = files().with(
         "menus/prefabs/lStewieAl/MenuSearch/Inventory.xml",
@@ -694,7 +695,7 @@ fn book_menu_variants_keep_canonical_xml_and_open_cleanly() {
     use fnv_script::vm::XVal;
 
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src = files()
         .with(
             "menus/book_menu.xml",
@@ -786,7 +787,7 @@ fn text_input_menu_loads_plugin_xml_and_syncs_traits_without_affecting_vanilla()
 
     // 1. Vanilla GetPlayerName/ShowNameMenu with plugin XML present still loads vanilla
     //    `menus\dialog\texteditmenu.xml` with zero extra traits.
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src = files()
         .with("menus/dialog/texteditmenu.xml", VANILLA_TEXT_EDIT)
         .with("NVSE/Plugins/textinput/texteditmenu.xml", JIP_TEXT_INPUT);
@@ -867,7 +868,7 @@ fn text_input_menu_loads_plugin_xml_and_syncs_traits_without_affecting_vanilla()
 
     // 3. Fallback when `NVSE/Plugins/textinput/texteditmenu.xml` is absent: uses vanilla
     //    `menus\dialog\texteditmenu.xml` and syncs prompt/text without inventing user0..user3.
-    let mut g_fb = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_fb = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src_fb = files().with("menus/dialog/texteditmenu.xml", VANILLA_TEXT_EDIT);
     let paths_fb = src_fb.files.keys().cloned().collect::<Vec<_>>();
     ui_loading::load(&mut g_fb, Box::new(src_fb), paths_fb);
@@ -884,7 +885,7 @@ fn text_input_menu_loads_plugin_xml_and_syncs_traits_without_affecting_vanilla()
 
     // 4. Independent unavailable tracking: missing vanilla `texteditmenu.xml` does not block
     //    a later `ShowTextInputMenu` when `NVSE/Plugins/textinput/texteditmenu.xml` exists.
-    let mut g_only_jip = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_only_jip = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src_only_jip = files().with("NVSE/Plugins/textinput/texteditmenu.xml", JIP_TEXT_INPUT);
     let paths_only_jip = src_only_jip.files.keys().cloned().collect::<Vec<_>>();
     ui_loading::load(&mut g_only_jip, Box::new(src_only_jip), paths_only_jip);
@@ -907,7 +908,7 @@ fn text_input_menu_loads_plugin_xml_and_syncs_traits_without_affecting_vanilla()
 
     // 5. Direct switch between vanilla TextEditMenu and ShowTextInputMenu without an
     //    intervening closed frame replaces the stale root cleanly.
-    let mut g_sw = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_sw = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src_sw = files()
         .with("menus/dialog/texteditmenu.xml", VANILLA_TEXT_EDIT)
         .with("NVSE/Plugins/textinput/texteditmenu.xml", JIP_TEXT_INPUT);
@@ -917,7 +918,7 @@ fn text_input_menu_loads_plugin_xml_and_syncs_traits_without_affecting_vanilla()
     ui_loading::sync(&mut g_sw, false, false);
     assert!(g_sw.ui_tree.find_tile("TextEditMenu/TEM_MainRect").is_some());
     // Simulate ShowTextInputMenu replacing the active TextEditMenu while menu 1051 stays open.
-    g_sw.other.jip12.text_input = Some(fnv_game::nvse_jip12::TextInput {
+    g_sw.other.jip12.text_input = Some(fnv_extender::nvse_jip12::TextInput {
         callback: XVal::Num(0.0),
         title: "Switched".into(),
         size: (520.0, 260.0),

@@ -211,9 +211,10 @@ fn mouse_label(m: MouseButton) -> String {
 /// The control strings the game's texts use [observed: every `&…;` in FalloutNV.esm,
 /// 2026-10-16]: Forward, Back, Sldleft, Sldright, Use, Activate, Block, Rdyitem, Crouch,
 /// Run, ToggleRun, Jump, Togglepov, Menumode, Vats, Grab. Those that are not the INI's
-/// names are mapped here: Sldleft, Sldright, Rdyitem, Crouch (the sneak tutorial: "To
-/// sneak or crouch, &sUActnCrouch;.") and ToggleRun [hypothesis: Always Run, the INI's
-/// run toggle; its tutorial reads "To toggle between run and walk, &sUActnToggleRun;."].
+/// names are mapped here: Sldleft, Sldright, Rdyitem, Crouch (the sneak tutorial names
+/// `&sUActnCrouch;` for sneaking or crouching) and ToggleRun [hypothesis: Always Run, the
+/// INI's run toggle; its tutorial names `&sUActnToggleRun;` for changing between run and
+/// walk].
 /// The mouse strings are `&sMouseLeftButton;`, `&sMouseRightButton;` (the VATS help) and
 /// `&sDeviceMouse;` ("Look around"); their words in the executable are not known
 /// [hypothesis: "Left Mouse", "Right Mouse", "Mouse"]. The gamepad strings (`&sXB…;`)

@@ -73,6 +73,15 @@ pub fn engine_revision(source: &Path, built: Option<SystemTime>) -> Result<Strin
     Ok(revision)
 }
 
+/// How many files under `engine/`, `crates/` and the root Cargo files differ from the commit
+/// in the checkout that holds `source` (changed, staged, or new and not ignored: `git status
+/// --porcelain`), or none when git cannot say (the benchmark report's build, #5089).
+pub fn uncommitted_files(source: &Path) -> Option<usize> {
+    let toplevel = git(source, &["rev-parse", "--show-toplevel"])?;
+    let status = git(Path::new(&toplevel), &["status", "--porcelain", "--", "engine", "crates", "Cargo.toml", "Cargo.lock"])?;
+    Some(status.lines().filter(|l| !l.trim().is_empty()).count())
+}
+
 /// Whether any of `files` was written after `built` (a file whose time is unreadable
 /// counts as written).
 fn moved_since(files: &[PathBuf], built: SystemTime) -> bool {

@@ -169,7 +169,7 @@ const CREATURE_COMBAT_SKILLS: [u16; 6] = [BIG_GUNS, ENERGY_WEAPONS, EXPLOSIVES, 
 /// Actor base configuration flags (`ACBS/flags`, `u32` bitmask)
 /// [documented: GECK wiki GetActorBaseFlagsLow, GetActorBaseFlagsHigh, ActorHasBaseFlag;
 /// `schemas/fnv/gameplay.json` NPC_ and CREA ACBS].
-pub(crate) mod acbs {
+pub mod acbs {
     pub const FEMALE: u32 = 0; // NPC_ only (bit 0 on CREA is Biped)
     pub const ESSENTIAL: u32 = 1;
     pub const RESPAWN: u32 = 3;
@@ -224,7 +224,7 @@ impl<'a> Game<'a> {
     /// Resolve the target actor base for `Get/SetActorBaseFlagsLow/High`: a placed
     /// reference resolves through `LVLN`/`LVLC` carriers to its spawned `NPC_`/`CREA`
     /// base without following template links; a base form is returned as-is.
-    pub(crate) fn actor_flags_target(&self, form: FormId) -> FormId {
+    pub fn actor_flags_target(&self, form: FormId) -> FormId {
         let b = base_of(self, form).unwrap_or(form);
         if b != form {
             self.template_source(b, form, |_| false).map_or(b, |(id, _)| id)
@@ -235,11 +235,11 @@ impl<'a> Game<'a> {
 
     /// Current 32-bit `ACBS/flags` of actor base `b`: session override first, then raw
     /// decoded record field (`record_value`), then `ActorDef::authored_acbs_flags`.
-    pub(crate) fn actor_base_flags_raw(&self, b: FormId) -> u32 {
+    pub fn actor_base_flags_raw(&self, b: FormId) -> u32 {
         if let Some(flags) = self.acbs_flags_override(b) {
             return flags;
         }
-        if let Some(fnv_script::vm::XVal::Num(x)) = crate::nvse::record_value(self, b, "ACBS", "flags") {
+        if let Some(fnv_script::vm::XVal::Num(x)) = crate::live_reads::record_value(self, b, "ACBS", "flags") {
             return x as u32;
         }
         self.data.actors.get(&self.unclone(b)).map_or(0, ActorDef::authored_acbs_flags)
@@ -247,7 +247,7 @@ impl<'a> Game<'a> {
 
     /// Write the low (`high == false`) or high (`high == true`) 16 bits of actor base
     /// `b`'s `ACBS/flags` for this session, keeping the other half intact.
-    pub(crate) fn set_actor_base_flags(&mut self, b: FormId, high: bool, half: u16) {
+    pub fn set_actor_base_flags(&mut self, b: FormId, high: bool, half: u16) {
         let cur = self.actor_base_flags_raw(b);
         let new = if high { (cur & 0xFFFF) | (u32::from(half) << 16) } else { (cur & !0xFFFF) | u32::from(half) };
         self.other.acbs_flags.insert(b, new);
@@ -267,12 +267,12 @@ impl<'a> Game<'a> {
     /// the base's template while `from_template` says the template supplies that group, a
     /// leveled list on the way standing for one of its entries
     /// ([`crate::GameData::template_source`]) [documented: xEdit template flags].
-    pub(crate) fn source_following(&self, r: FormId, from_template: fn(&ActorDef) -> bool) -> Option<(FormId, &'a ActorDef)> {
+    pub fn source_following(&self, r: FormId, from_template: fn(&ActorDef) -> bool) -> Option<(FormId, &'a ActorDef)> {
         self.template_source(base_of(self, r)?, r, from_template)
     }
 
     /// The actor definition supplying one group of `r`'s data.
-    pub(crate) fn def_following(&self, r: FormId, from_template: fn(&ActorDef) -> bool) -> Option<&'a ActorDef> {
+    pub fn def_following(&self, r: FormId, from_template: fn(&ActorDef) -> bool) -> Option<&'a ActorDef> {
         self.source_following(r, from_template).map(|(_, d)| d)
     }
 
@@ -306,7 +306,7 @@ impl<'a> Game<'a> {
         if &def.sig != b"CREA" {
             return None;
         }
-        crate::nvse::record_value(self, id, "TNAM", "").and_then(|v| v.num().ok()).map(|v| v as f32)
+        crate::live_reads::record_value(self, id, "TNAM", "").and_then(|v| v.num().ok()).map(|v| v as f32)
     }
 
     /// The resolved `(base_id, ActorDef)` supplying `r`'s traits (template flag "Traits").
@@ -326,7 +326,7 @@ impl<'a> Game<'a> {
     /// actor base's along its Traits templates through NPC records, the record's own
     /// when the chain reaches a list [hypothesis, as GetRace].
     /// A class SetClass gave the actor's base wins over the records'.
-    pub(crate) fn traits_class(&self, f: FormId) -> Option<FormId> {
+    pub fn traits_class(&self, f: FormId) -> Option<FormId> {
         if let Some(c) = self.forms.classes.get(&base_of(self, f).unwrap_or(f)) {
             return Some(*c);
         }
@@ -421,13 +421,17 @@ impl<'a> Game<'a> {
     }
 
     /// Whether `r` is a creature flagged "Immobile", "prevents movement" [documented: GECK
-    /// wiki Animation Tab], from the definition supplying its base data, a leveled list's
-    /// pick included, as [`Game::is_fixture`] reads it [hypothesis: the flag goes with
-    /// "Use Base Data"; `can_knock_down` reads the actor's own record and GetIsImmobile
-    /// the spawned base, and those are left as they are] (#7069).
+    /// wiki Animation Tab]: its own record's flag, never an actor template's; a leveled
+    /// list, placed or supplying its base data, stands for its pick (#7069), as for Is
+    /// Ghost and Invulnerable (`Game::own_flags_source`). Yes Man's screen is flagged
+    /// Immobile itself and takes its base data from the walking Securitron [observed:
+    /// FalloutNV.esm, YesManMainframe 0x0016A21D and VMQTopsYesMan 0x001164F9];
+    /// [hypothesis: that the own flag counts, which a template that overruled it would
+    /// leave without effect; the owner's rule is that the screen never turns, #2150]
+    /// (#9900, actor-flags.md §11).
     pub fn is_immobile(&self, r: FormId) -> bool {
         r != FormId::PLAYER_REF
-            && self.base_data_source(r).is_some_and(|(id, d)| &d.sig == b"CREA" && self.acbs_flag(id, d, acbs::IMMOBILE, |d| d.immobile))
+            && base_of(self, r).and_then(|b| self.own_flags_source(b, r)).is_some_and(|(id, d)| &d.sig == b"CREA" && self.acbs_flag(id, d, acbs::IMMOBILE, |d| d.immobile))
     }
 
     /// `r`'s Energy level (AIDT Energy, 0 to 100) as its AI reads it now: the value

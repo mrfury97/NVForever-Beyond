@@ -818,9 +818,18 @@ impl Scene {
 
     /// Let go: its driver objects now (wgpu keeps them while submitted work uses them), its
     /// reservations once the work submitted so far is done.
-    pub(crate) fn retire(mut self, queue: &wgpu::Queue) {
+    ///
+    /// The flag returned is set once the queue is past the structure's work and its bytes have left
+    /// the budget: a structure made again in their place waits for it (#8341).
+    pub(crate) fn retire(mut self, queue: &wgpu::Queue) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         let held = std::mem::take(&mut self.held);
-        queue.on_submitted_work_done(move || drop(held));
+        let drained = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let set = drained.clone();
+        queue.on_submitted_work_done(move || {
+            drop(held);
+            set.store(true, std::sync::atomic::Ordering::Release);
+        });
+        drained
     }
 
     /// The top level structure built again into `encoder` where an instance changed (or always, the

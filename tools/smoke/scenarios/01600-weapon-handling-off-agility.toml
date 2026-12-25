@@ -1,6 +1,6 @@
 [[scenario]]
 name = "weapon-handling-off-agility"
-source = "owner 2026-11-15 (\"scaled with attributes just like in vanilla\"; docs/handoff/special-skills-audit-2026-10-23.md §2: draw and holster times 10 / (Agility + 5) [fandom]): without Weapon Handling draws play at the original's 0.5 + 0.1 x Agility, the aim at the game's own pace"
+source = "owner 2026-11-15 (\"scaled with attributes just like in vanilla\"; docs/design/player-body.md, draws and holsters [hypothesis: observer check 9672-agility-weapon-handling-times]): without Weapon Handling draws play at 0.5 + 0.1 x Agility, the aim at the game's own pace"
 areas = ["player-body", "combat"]
 paths = ["engine/nvf-play/src/inertia.rs", "engine/nvf-play/src/combat.rs", "engine/nvforever/src/player_body.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_CONSOLE = "12:player.setav agility 10;12.3:close;15:player.setav agility 1;15.3:close", NVF_PLAY_TEST_CONTROL = "10:weapon" }

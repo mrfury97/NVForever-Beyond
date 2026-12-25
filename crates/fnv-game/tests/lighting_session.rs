@@ -1,4 +1,5 @@
 //! Compiled session writes reach typed lighting; all records are authored.
+use fnv_extender::traits::*;
 use crate::common as lighting_build;
 #[path = "common/lighting_templates.rs"]
 mod fixtures;

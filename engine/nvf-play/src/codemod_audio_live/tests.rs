@@ -140,6 +140,13 @@ end
     let mut script = ScriptState::over_no_plugins();
     let rt = script.rt.as_mut().unwrap();
     rt.codemods = Session::start(Some(&launch), Default::default(), &mut rt.game);
+    // These tests check what the mod's hook does, not its time: every parallel test
+    // advances the one codemod engine's epoch, so a busy runner ran the hook past its
+    // wall-clock limit (`AUDIO_EPOCHS`) and the sound came out unchanged (#8394). The
+    // limit has its own tests in fnv-codemod.
+    if let Some(host) = rt.codemods.as_deref().and_then(|s| s.host.clone()) {
+        host.lock().unwrap().lift_audio_time_limit();
+    }
     let mut app = App::new();
     app.insert_resource(script)
         .insert_resource(bridge)

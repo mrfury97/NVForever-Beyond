@@ -53,6 +53,26 @@ fn with_flags(s: &RefState, enabled: bool, deleted: bool) -> RefState {
 }
 
 #[test]
+fn zero_esp_created_props_follow_render_and_physics_residency() {
+    use fnv_codemod::phase3b::{CODEMOD_INTERIOR_CELL_FORM_BASE as FIRST, CODEMOD_INTERIOR_CELL_FORM_END as END};
+
+    let ix = index();
+    for id in [FIRST, END - 1] {
+        let prop = state(Some(id), [1.0, 2.0, 3.0]);
+        let wanted = Placed::wanted(&ix, [(FormId(DROPPED), &prop)].into_iter());
+        let loaded = |cell| cell == RenderCell::Interior(id);
+        assert_eq!(plan(&wanted, &BTreeMap::new(), loaded).spawn, [DROPPED]);
+        assert_eq!(plan(&wanted, &wanted, |_| false).despawn, [DROPPED]);
+        assert_eq!(phys_cell(&ix, WORLD, Space::Interior(id), &prop), Some(PhysCell::Interior(id)));
+        assert_eq!(phys_cell(&ix, WORLD, Space::Interior(CELL_INT), &prop), None);
+        assert_eq!(phys_cell(&ix, WORLD, Space::Exterior, &prop), None);
+    }
+    for id in [FIRST - 1, END] {
+        assert_eq!(render_cell(&ix, &state(Some(id), [0.0; 3])), None);
+    }
+}
+
+#[test]
 fn cells_of_a_created_reference() {
     let ix = index();
     // Outdoors: the grid square containing it, whatever cell the drop recorded.
@@ -102,7 +122,7 @@ fn a_drop_becomes_a_spawn_and_a_take_a_despawn() {
 
 #[test]
 fn a_shots_reference_is_neither_drawn_nor_collided() {
-    // A shot's reference for scripts (`fnv_game::nvse_proj`, #2186): its flying model is
+    // A shot's reference for scripts (`fnv_extender::nvse_proj`, #2186): its flying model is
     // `shot_fx`'s, so the reference itself is not a dropped item; one put back from a save
     // keeps the mark.
     let ix = index();
@@ -231,9 +251,13 @@ fn a_dynamic_drop_falls_settles_and_is_written_back() {
     // When it came to rest is kept (`phys::sinking`, #2753); no terrain here, so no sinking.
     assert!(phys.created[&DROPPED].rested_at.is_some_and(|r| r > 0.0));
     assert!(!phys.created[&DROPPED].sank);
-    // At rest nothing more is written.
+    // At rest nothing more is written, and the created items' change count
+    // (`World::non_actor_created_gen`, what `sync_drawn` keys its plan on) stays: a pose
+    // compared each frame is no change.
+    let gen = sim.non_actor_created_gen();
     phys.world.step();
     assert!(phys.settle_created(&ix, WORLD, &mut sim).is_empty());
+    assert_eq!(sim.non_actor_created_gen(), gen, "a resting item is not counted as changed");
     // A snapshot keeps where it came to rest.
     let again = World::restore(sim.forms, sim.placed, &sim.snapshot()).unwrap();
     assert_eq!(again.peek(FormId(DROPPED)).unwrap().pos, s.pos);
@@ -358,6 +382,7 @@ fn a_dropped_modded_weapon_draws_its_mods_model() {
         held_world_model: None,
         grip: None,
         hide_backpack: false,
+        no_first_person_is: false,
         addons: Vec::new(),
     };
     w.mod_models[1] = Some(r"Weapons\2HandRifle\VarmintRifleScp.NIF".into());
@@ -422,7 +447,7 @@ fn temporary_scene_models_resolve_overrides_and_inherited_paths_consistently() {
     ]);
     let mut sim = crate::sim::SimState::new(play.lo, play.schema, play.index);
     let original = FormId(0xD10);
-    assert_eq!(created_model_path(&play, &sim.world, original, 0).as_deref(), Some(r"meshes\owned\original.nif"));
+    assert_eq!(created_model_path(&play, &sim.world, original, None, 0).as_deref(), Some(r"meshes\owned\original.nif"));
     let cases = [
         // Isolate the reviewed original-SPT/replacement-NIF selector case first.
         (0xD11, Some("owned/replacement.nif"), Some(r"meshes\owned\replacement.nif"), true),
@@ -443,8 +468,8 @@ fn temporary_scene_models_resolve_overrides_and_inherited_paths_consistently() {
         let alias = FormId(0xFF00_F000 + i as u32);
         let placed = sim.world.place_temporary_scene_base(alias, TemporarySceneBase { original, model_override: path.map(str::to_string) }, None, [0.0; 3], [0.0; 3], 1).unwrap();
         assert_eq!(sim.world.peek(placed).unwrap().base, alias);
-        assert_eq!(created_model_path(&play, &sim.world, alias, 0).as_deref(), expected);
-        assert_eq!(created_draws_model(&play, &sim.world, alias, 0), drawn);
+        assert_eq!(created_model_path(&play, &sim.world, alias, Some(placed), 0).as_deref(), expected);
+        assert_eq!(created_draws_model(&play, &sim.world, alias, Some(placed), 0), drawn);
         if base == 0xD40 {
             // With no asset data, add_created can distinguish an admitted path
             // awaiting collision from a path rejected before loading.
@@ -461,6 +486,29 @@ fn temporary_scene_models_resolve_overrides_and_inherited_paths_consistently() {
             );
         }
     }
+}
+
+/// One clone placed twice with a model change between (#9132, B42 Loot's hand item):
+/// each reference draws, and collides with, the model it was placed with.
+#[test]
+fn a_clone_placed_again_after_a_model_change_draws_each_placement_s_own_model() {
+    use crate::script_draw::tests::{play_over, record, sub, top};
+    use fnv_sim::world::TemporarySceneBase;
+    let string = |sig: &[u8; 4], s: &str| sub(sig, [s.as_bytes(), &[0]].concat());
+    let play = play_over(&[top(b"PROJ", &[record(b"PROJ", 0, 0xD20, &[string(b"MODL", "owned\\projectile.nif")]), record(b"PROJ", 0, 0xD21, &[string(b"MODL", "owned\\other.nif")])].concat())]);
+    let mut sim = crate::sim::SimState::new(play.lo, play.schema, play.index);
+    let (alias, original) = (FormId(0xFF00_F100), FormId(0xD20));
+    let place = |sim: &mut crate::sim::SimState, path: &str| {
+        sim.world.place_temporary_scene_base(alias, TemporarySceneBase { original, model_override: Some(path.into()) }, None, [0.0; 3], [0.0; 3], 1).unwrap()
+    };
+    let first = place(&mut sim, "owned/book.nif");
+    let second = place(&mut sim, "owned/grenade.nif");
+    assert_eq!(created_model_path(&play, &sim.world, alias, Some(first), 0).as_deref(), Some(r"meshes\owned\book.nif"));
+    assert_eq!(created_model_path(&play, &sim.world, alias, Some(second), 0).as_deref(), Some(r"meshes\owned\grenade.nif"));
+    assert_eq!(created_model_path(&play, &sim.world, alias, None, 0).as_deref(), Some(r"meshes\owned\grenade.nif"), "the next placement's model");
+    assert!(created_draws_model(&play, &sim.world, alias, Some(first), 0) && created_draws_model(&play, &sim.world, alias, Some(second), 0));
+    // Another original under the same alias is still refused.
+    assert!(sim.world.place_temporary_scene_base(alias, TemporarySceneBase { original: FormId(0xD21), model_override: None }, None, [0.0; 3], [0.0; 3], 1).is_err());
 }
 
 #[test]

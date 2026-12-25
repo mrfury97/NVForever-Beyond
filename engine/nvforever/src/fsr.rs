@@ -26,7 +26,7 @@ use std::{ops::{Deref, Range}, sync::{atomic::{AtomicBool, AtomicU32, AtomicUsiz
 
 use bevy::camera::{CameraMainTextureUsages, Hdr, MainPassResolutionOverride, Viewport};
 use bevy::core_pipeline::{
-    core_3d::{main_opaque_pass_3d, main_transparent_pass_3d, Transparent3d},
+    core_3d::{main_opaque_pass_3d, main_transparent_pass_3d, PreserveMainPassAttachments, Transparent3d},
     prepass::{DepthPrepass, MotionVectorPrepass, ViewPrepassTextures},
     Core3d, Core3dSystems,
 };
@@ -72,7 +72,7 @@ impl FsrQuality {
 pub struct FsrUpscaling {
     pub quality: FsrQuality,
     pub sharpness: f32,
-    /// MetalFX reconstructs in FSR's place (`UpscalerChoice::MetalFx`, macOS; `metalfx.rs`):
+    /// MetalFX reconstructs in FSR's place (`UpscalerChoice::MetalFx`, macOS; `apple/metalfx.rs`):
     /// FSR's preparation and pass as they are, Apple's scaler for the reconstruction.
     pub metalfx: bool,
 }
@@ -139,7 +139,7 @@ pub struct FsrSupport(pub bool);
 #[derive(Resource, Clone, Copy)]
 pub struct FsrPortSupport(pub bool);
 
-/// Whether MetalFX can be made here: macOS on the Metal renderer (`metalfx.rs`). With another
+/// Whether MetalFX can be made here: macOS on the Metal renderer (`apple/metalfx.rs`). With another
 /// backend on a Mac (`WGPU_BACKEND=vulkan`) FSR's port draws in its place, and the upscaler
 /// status says so (`upscaler::Session::metalfx`).
 #[derive(Resource, Clone, Copy, Default)]
@@ -168,9 +168,9 @@ pub fn metalfx_unavailable(pipeline: bool, support: Option<&MetalFxSupport>) -> 
 /// below 3.2). wgpu-hal asks Metal for 3.2 from macOS 15 on [documented: wgpu-hal
 /// `metal/adapter.rs`, `msl_version`], so this is the same test.
 fn metal_msl_3_2() -> bool {
-    #[cfg(target_os = "macos")]
-    return objc2::available!(macos = 15.0);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(apple_metal)]
+    return objc2::available!(macos = 15.0, ios = 18.0);
+    #[cfg(not(apple_metal))]
     false
 }
 
@@ -182,6 +182,7 @@ impl Plugin for FsrPlugin {
             .init_resource::<ReactiveEntities>()
             .add_systems(ExtractSchedule, extract_reactive)
             .add_systems(Render, prepare.in_set(RenderSystems::PrepareViews).after(prep::prepare).before(prepare_view_targets))
+            .add_systems(Render, preserve_particle_layer_depth.in_set(RenderSystems::PrepareResources))
             .add_systems(
                 Core3d,
                 capture_opaque
@@ -242,7 +243,7 @@ impl Plugin for FsrPlugin {
         }
         app.insert_resource(FsrSupport(supported));
         app.insert_resource(FsrPortSupport(port));
-        app.insert_resource(MetalFxSupport(cfg!(target_os = "macos") && metal));
+        app.insert_resource(MetalFxSupport(cfg!(apple_metal) && metal));
         if !supported {
             info!("FSR 3.1 unavailable: Vulkan native SPIR-V and the required storage/filterable texture formats are needed; using native rendering");
         }
@@ -311,8 +312,8 @@ enum Upscaler {
     /// textures the library has been given to write ([`Upscaler::first_output`]).
     Api { context: Mutex<crate::ffx_api::Upscaler>, depth: wgpu::Texture, failures: AtomicU32, outputs: Mutex<Vec<wgpu::Texture>> },
     /// Apple MetalFX, `NVF_METALFX=temporal|spatial`.
-    #[cfg(target_os = "macos")]
-    MetalFx(crate::metalfx::Scaler),
+    #[cfg(apple_metal)]
+    MetalFx(crate::apple::metalfx::Scaler),
 }
 
 impl Upscaler {
@@ -480,9 +481,9 @@ pub(crate) fn fsr_textures(render_size: UVec2, output_size: UVec2) -> [Allocatio
 /// Whether MetalFX should reconstruct the views now (no FidelityFX API library takes them):
 /// a prepared view made the other way is made again, so the setting switches at once.
 fn metalfx_asked(chosen: bool) -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(apple_metal)]
     if crate::ffx_api::library().is_none() {
-        return crate::metalfx::mode_for(chosen).is_some();
+        return crate::apple::metalfx::mode_for(chosen).is_some();
     }
     let _ = chosen;
     false
@@ -509,9 +510,9 @@ impl PreparedFsr {
 
     /// Whether Apple MetalFX reconstructs the view (macOS).
     fn through_metalfx(&self) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(apple_metal)]
         return matches!(self.upscaler, Upscaler::MetalFx(_));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(apple_metal))]
         false
     }
 
@@ -536,10 +537,10 @@ impl PreparedFsr {
                 None
             }
         });
-        #[cfg(target_os = "macos")]
+        #[cfg(apple_metal)]
         let api = api.or_else(|| {
-            let mode = crate::metalfx::mode_for(asked_metalfx).filter(|_| asked_metalfx)?;
-            match crate::metalfx::Scaler::new(device, mode, render_size, output_size) {
+            let mode = crate::apple::metalfx::mode_for(asked_metalfx).filter(|_| asked_metalfx)?;
+            match crate::apple::metalfx::Scaler::new(device, mode, render_size, output_size) {
                 Ok(scaler) => Some(Upscaler::MetalFx(scaler)),
                 Err(why) => {
                     METALFX_FAILED.store(true, Ordering::Relaxed);
@@ -646,6 +647,37 @@ fn reference_sky_and_terrain_layers(
             error!("FSR reactive reference: {all} not drawn: {error:?}");
         } else if !logged.swap(true, Ordering::Relaxed) {
             info!("FSR reactive reference: {draws} {one} draws over the opaque copy");
+        }
+    }
+}
+
+/// Returns whether [`particle_layer`] will load `ViewDepthStencilTexture` for this view.
+pub(crate) fn particle_layer_needs_depth(
+    through_metalfx: bool,
+    phase: Option<&bevy::render::render_phase::SortedRenderPhase<Transparent3d>>,
+    reactive: &bevy::platform::collections::HashSet<MainEntity>,
+) -> bool {
+    !through_metalfx
+        && phase.is_some_and(|phase| phase.items.values().any(|item| reactive.contains(&item.main_entity())))
+}
+
+/// Marks `PreserveMainPassAttachments::depth` before `Core3dSystems::MainPass` so
+/// `main_transparent_pass_3d` keeps `ViewDepthStencilTexture` stored when [`particle_layer`]
+/// attaches it afterwards.
+fn preserve_particle_layer_depth(
+    mut commands: Commands,
+    mut views: Query<(Entity, &ExtractedView, &PreparedFsr, Option<&mut PreserveMainPassAttachments>)>,
+    phases: Res<ViewSortedRenderPhases<Transparent3d>>,
+    reactive: Res<ReactiveEntities>,
+) {
+    for (entity, extracted, fsr, preserve) in &mut views {
+        if !particle_layer_needs_depth(fsr.through_metalfx(), phases.get(&extracted.retained_view_entity), &reactive.0) {
+            continue;
+        }
+        if let Some(mut preserve) = preserve {
+            preserve.depth = true;
+        } else {
+            commands.entity(entity).insert(PreserveMainPassAttachments { depth: true, msaa_color: false });
         }
     }
 }
@@ -813,7 +845,7 @@ pub(crate) fn fsr_pass(
             upscale_span.end(encoder);
             dispatched
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(apple_metal)]
         Upscaler::MetalFx(scaler) => {
             // The render rectangle of the colour and motion, into MetalFX's render-sized inputs.
             let rect = wgpu::Extent3d { width: prepared.render_size.x, height: prepared.render_size.y, depth_or_array_layers: 1 };
@@ -1186,5 +1218,85 @@ mod tests {
         assert!(supports_size(&limits, UVec2::new(853, 480), UVec2::new(1280, 720)));
         assert!(!supports_size(&limits, UVec2::splat(32), UVec2::splat(96)));
         assert!(!supports_size(&limits, UVec2::splat(16384), UVec2::splat(16384)));
+    }
+
+    #[test]
+    fn particle_layer_preserves_main_depth_when_reactive_particles_draw_and_discards_when_terminal() {
+        use bevy::core_pipeline::core_3d::{
+            main_pass_store_ops, PreserveMainPassAttachments, TransparentSortingInfo3d,
+        };
+        use bevy::render::render_phase::{
+            Draw, DrawFunctions, PhaseItemExtraIndex,
+            SortedRenderPhase, TrackedRenderPass,
+        };
+
+        struct DummyDraw;
+        impl Draw<Transparent3d> for DummyDraw {
+            fn draw<'w>(
+                &mut self,
+                _world: &'w World,
+                _pass: &mut TrackedRenderPass<'w>,
+                _view: Entity,
+                _item: &Transparent3d,
+            ) -> Result<(), bevy::render::render_phase::DrawError> {
+                Ok(())
+            }
+        }
+
+        let draws = DrawFunctions::<Transparent3d>::default();
+        let draw_fn = draws.write().add(DummyDraw);
+        let pipeline = bevy::render::render_resource::CachedRenderPipelineId::INVALID;
+
+        let particle_main = MainEntity::from(Entity::from_raw_u32(10).unwrap());
+        let particle_render = Entity::from_raw_u32(100).unwrap();
+        let glass_main = MainEntity::from(Entity::from_raw_u32(20).unwrap());
+        let glass_render = Entity::from_raw_u32(200).unwrap();
+
+        let make_item = |entity, main| Transparent3d {
+            sorting_info: TransparentSortingInfo3d::AlwaysOnTop,
+            distance: 0.0,
+            pipeline,
+            entity: (entity, main),
+            draw_function: draw_fn,
+            batch_range: 0..1,
+            extra_index: PhaseItemExtraIndex::None,
+            indexed: false,
+        };
+
+        let mut reactive = bevy::platform::collections::HashSet::default();
+        reactive.insert(particle_main);
+
+        let mut phase = SortedRenderPhase::<Transparent3d>::default();
+        phase.items.insert((glass_render, glass_main), make_item(glass_render, glass_main));
+
+        // Without any `FsrReactive` particles in the transparent phase, `particle_layer` does
+        // not attach `ViewDepthStencilTexture`, so main depth is genuinely terminal and discards.
+        assert!(!particle_layer_needs_depth(false, Some(&phase), &reactive));
+        let prepass_source = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+        assert_eq!(
+            main_pass_store_ops(
+                true,
+                false,
+                prepass_source,
+                false,
+                true,
+                false,
+                PreserveMainPassAttachments::default(),
+            ),
+            (wgpu::StoreOp::Discard, wgpu::StoreOp::Discard)
+        );
+
+        // Once a reactive particle is queued, `particle_layer` loads `ViewDepthStencilTexture`
+        // after `main_transparent_pass_3d` without `TEXTURE_BINDING`: depth must stay stored.
+        phase.items.insert((particle_render, particle_main), make_item(particle_render, particle_main));
+        assert!(particle_layer_needs_depth(false, Some(&phase), &reactive));
+        let preserve = PreserveMainPassAttachments { depth: true, msaa_color: false };
+        assert_eq!(
+            main_pass_store_ops(true, false, prepass_source, false, true, false, preserve),
+            (wgpu::StoreOp::Store, wgpu::StoreOp::Discard)
+        );
+
+        // MetalFX reconstructs without `particle_layer`, so depth remains terminal there.
+        assert!(!particle_layer_needs_depth(true, Some(&phase), &reactive));
     }
 }

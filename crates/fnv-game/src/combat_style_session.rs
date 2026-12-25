@@ -4,13 +4,13 @@ use crate::{data::CombatStyleDef, game::Game};
 use fnv_sim::FormId;
 use std::{borrow::Cow, collections::HashMap};
 
-pub(crate) struct RawCombatStyle {
+pub struct RawCombatStyle {
     pub traits: [f64; 64],
     pub flags: u64,
 }
 
 #[derive(Default)]
-pub(crate) struct CombatStyleEdits {
+pub struct CombatStyleEdits {
     pub typed: HashMap<FormId, CombatStyleDef>,
     pub raw_clones: HashMap<FormId, RawCombatStyle>,
 }
@@ -28,7 +28,7 @@ impl<'a> Game<'a> {
     }
 
     /// A declared CSTY origin, including complete finite clone chains.
-    pub(crate) fn combat_style_origin(&self, mut style: FormId) -> Option<FormId> {
+    pub fn combat_style_origin(&self, mut style: FormId) -> Option<FormId> {
         for _ in 0..=self.clones.len() {
             match self.clones.get(&style) {
                 Some(&original) => style = original,
@@ -48,7 +48,7 @@ impl<'a> Game<'a> {
     }
 
     /// Copy on mutation, preserving defaults of typed authored fields not written.
-    pub(crate) fn edit_combat_style(&mut self, style: FormId, edit: impl FnOnce(&mut CombatStyleDef)) -> bool {
+    pub fn edit_combat_style(&mut self, style: FormId, edit: impl FnOnce(&mut CombatStyleDef)) -> bool {
         let Some(mut value) = self.combat_style_form(style).map(Cow::into_owned) else { return false };
         edit(&mut value);
         self.combat_style_edits.typed.insert(style, value);
@@ -56,9 +56,9 @@ impl<'a> Game<'a> {
     }
 
     /// Called before a new alias is installed: copy effective source values once.
-    pub(crate) fn snapshot_combat_style(&mut self, source: FormId, clone: FormId) {
+    pub fn snapshot_combat_style(&mut self, source: FormId, clone: FormId) {
         let Some(value) = self.combat_style_form(source).map(Cow::into_owned) else { return };
-        let raw = crate::nvse_jip4::combat_style_raw_snapshot(self, source);
+        let raw = (crate::ext_calls::EXTENDER.combat_style_snapshot)(self, source);
         self.combat_style_edits.typed.insert(clone, value);
         self.combat_style_edits.raw_clones.insert(clone, raw);
     }

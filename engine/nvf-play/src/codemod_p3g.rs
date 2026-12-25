@@ -38,6 +38,7 @@ pub struct RaycastDebugEntry {
 struct Phase3gInner {
     raycasts: VecDeque<RaycastDebugEntry>,
     logs: DevLogBuffer,
+    reloaded: std::collections::BTreeSet<String>,
 }
 
 /// Thread-safe bridge connecting `nvf-play` input isolation, hot-reload logging,
@@ -116,6 +117,18 @@ impl Phase3gBridge {
     /// Return active raycasts using the bridge's monotonic clock.
     pub fn active_raycasts_now(&self) -> Vec<RaycastDebugEntry> {
         self.active_raycasts(monotonic_secs())
+    }
+
+    /// [design] Coalesce successful development reloads until the engine
+    /// drops the corresponding asset handles. Log rotation cannot lose them.
+    pub fn note_reload(&self, id: &str) {
+        if self.is_dev_mode() && !id.is_empty() {
+            self.inner.lock().unwrap_or_else(|e| e.into_inner()).reloaded.insert(id.to_owned());
+        }
+    }
+
+    pub fn take_reloaded(&self) -> std::collections::BTreeSet<String> {
+        std::mem::take(&mut self.inner.lock().unwrap_or_else(|e| e.into_inner()).reloaded)
     }
 
     pub fn push_log(&self, level: DevLogLevel, mod_id: impl Into<String>, message: impl Into<String>) {

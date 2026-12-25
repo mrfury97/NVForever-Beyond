@@ -1,0 +1,20 @@
+[[scenario]]
+name = "ghost-seeker-throws-gas-tank"
+source = "#8449 (player report R-RSVCZ7F3): Dead Money's Ghost People never threw their Gas Tanks. A creature whose weapon list holds a grenade it carries holds it for a far target and throws it as people do (docs/design/combat-ai.md §20, fnv_game::rearm 'Thrown at range')"
+note = "Dead Money's Villa (NVDLC01EastTownN): Seeker 0x01010284 (a knife spear and one Gas Tank) is enabled, put 860 units along the street from the player (god mode) and set on the player, who walks left and right so that the Seeker has it detected (standing still in the Villa's light it is only noticed at that distance)"
+areas = ["combat", "creatures"]
+paths = ["crates/fnv-game/src/ghost_people.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/npc_grenades.rs", "engine/nvforever/src/outfits.rs", "crates/fnv-game/src/rearm.rs", "crates/fnv-game/src/creature_weapons.rs", "crates/fnv-game/src/style_weapon.rs", "crates/fnv-ai/src/rearm.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "5:enable:0x01010284,7:moveto:0x01010284:player:-840:175:3,9:combat:0x01010284:player", NVF_PLAY_TEST_MOVE = "10:0:1:walk,12:0:-1:walk,14:0:1:walk,16:0:-1:walk,18:0:1:walk,20:0:-1:walk,22:0:1:walk,24:0:-1:walk,26:0:1:walk,28:0:-1:walk,30:0:0" }
+args = ["--world", "NVDLC01EastTownN", "--pos=6004,9994,1797", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 50
+expect = [
+  { re = 'ETNGhost09: rearm: takes up NVDLC01WeapGhostGasBomb for its target \d+ units away', label = "the Seeker takes up its Gas Tank for a far target" },
+  { re = 'creature weapons: 01010284 \(.*ghosts.*\) holds NVDLC01WeapGhostGasBomb 0x0100119F \(Grenade Throw \(1 Hand\)\)', label = "the tank is drawn in its hand" },
+  { re = 'npc combat: ETNGhost09 0x01010284 throws NVDLC01WeapGhostGasBomb at the player \(\d+ units, blast 600\); 0 left', label = "the Seeker throws its Gas Tank" },
+  { re = 'attack anims: 01010284 plays .*ghosts.1gtattackthrow\.kf', label = "with the folder's throw clip" },
+  { re = 'combat: explosion NVDLC01GhostGasBombExplosion at', label = "the tank explodes" },
+  { re = 'ETNGhost09: rearm: takes up NVDLC01WeapKnifeSpearGhost\d+ for its target', label = "its tank thrown, it takes up its spear again" },
+]
+forbid = [
+  { re = 'npc combat: ETNGhost09 0x01010284 throws .*; [1-9]\d* left', label = "a Seeker carries one tank" },
+]

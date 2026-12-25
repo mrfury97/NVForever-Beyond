@@ -1,7 +1,7 @@
 # SUP NVSE, batch 1 (2026-11-01, #1008)
 
 Rounding, points and angles, numbers in words, the Cyrillic test, the actor finders and
-the topic getters, in `crates/fnv-game/src/nvse_sup1.rs`. Source: the GECK wiki export
+the topic getters, in `crates/fnv-extender/src/nvse_sup1.rs`. Source: the GECK wiki export
 [documented: the page named]. Checked in the original on 2026-11-08 with the `sup1`
 probe set (`tools/capture/jip_probes.py`, supNVSE in the probe game, the airport save;
 lab scenario L5.ext.sup1): a settled value is tagged `[observed: sup1 <row>]`; where a

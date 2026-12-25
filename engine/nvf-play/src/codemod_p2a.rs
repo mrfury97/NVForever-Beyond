@@ -184,6 +184,7 @@ impl Phase2aHost for Phase2aBridge {
                 | Phase2aCommand::SpawnParticleEmitter { .. }
                 | Phase2aCommand::UpdateParticleEmitter { .. }
                 | Phase2aCommand::BurstParticles { .. }
+                | Phase2aCommand::UpdateDecal { .. }
                 | Phase2aCommand::SpawnDecal { .. }
                 | Phase2aCommand::SetPostProcessLayer { .. }
                 | Phase2aCommand::ClearPostProcessLayer { .. }
@@ -367,6 +368,13 @@ pub struct CodemodAudioState {
 }
 
 impl CodemodAudioState {
+    /// Drop only package handles. The empty owner denotes shared game audio.
+    pub fn evict_mod_audio(&mut self, id: &str) {
+        if !id.is_empty() {
+            self.cached_pcm.retain(|(owner, _), _| owner != id);
+        }
+    }
+
     /// Deterministic winning music layer: highest `priority`, then lowest
     /// `(load_ordinal, mod_id, layer_name, owner)`.
     fn winning_music_layer(&self) -> Option<((OwnerScope, LayerName), &MusicLayerEntry)> {
@@ -1106,9 +1114,7 @@ fn drive_codemod_audio(
                     }
                     bridge.retire_owner_live_sounds(&owner);
                     state.music_layers.retain(|(o, _), _| o != &owner);
-                    state
-                        .cached_pcm
-                        .retain(|(mod_id, _), _| mod_id != owner.mod_id.as_ref());
+                    state.evict_mod_audio(&owner.mod_id);
                 }
             },
         }
@@ -1346,6 +1352,18 @@ mod tests {
     use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
     use fnv_codemod::owned_handles::OwnedResource;
     use fnv_codemod::RetireReason;
+
+    #[test]
+    fn dev_reload_preserves_other_packages_and_shared_audio() {
+        let mut audio = CodemodAudioState::default();
+        for owner in ["a", "ab", ""] {
+            audio.cached_pcm.insert((owner.into(), "same.ogg".into()), Handle::default());
+        }
+        audio.evict_mod_audio("a");
+        audio.evict_mod_audio("");
+        assert_eq!(audio.cached_pcm.len(), 2);
+        assert!(audio.cached_pcm.keys().all(|(owner, _)| owner != "a"));
+    }
 
     #[test]
     fn voice_envelope_tracks_the_audio_cursor_and_releases_at_eof() {

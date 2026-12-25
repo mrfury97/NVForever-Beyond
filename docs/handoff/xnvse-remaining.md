@@ -13,7 +13,7 @@ wiki export `[documented]` or the game `[observed]`.
 - **Pure functions** (strings, arrays, math, conversions) stay in the script VM,
   `crates/fnv-script/src/vm.rs` (and `vm/jip.rs` for JIP).
 - **Functions on the game** (records, inventories, lists, references, settings) go in
-  `crates/fnv-game/src/nvse.rs`, reached by name: a function the VM does not build is
+  `crates/fnv-extender/src/nvse.rs`, reached by name: a function the VM does not build is
   passed to `Host::ext_call(name, on, args)`, which the game answers from `nvse::call`.
   A new family can be its own file next to it, so two sessions do not edit one file.
 - Record fields come from `GameData::record_fields` (schema-decoded subrecords, enums as

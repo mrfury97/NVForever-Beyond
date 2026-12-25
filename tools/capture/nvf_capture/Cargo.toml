@@ -14,14 +14,20 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["plugin"]
+# The xNVSE plugin. Without it only the job format and its runner are built (`runner`,
+# `short`), which NVForever links to run the same jobs in itself (crates/fnv-game, #8759).
+plugin = ["dep:png", "dep:windows-sys"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Screenshots (shot.rs): PNG encoding, and the Win32 calls that copy the game window.
-png = "0.17"
+png = { version = "0.17", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", optional = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 debug = 1

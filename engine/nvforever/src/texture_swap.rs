@@ -50,6 +50,8 @@ pub(crate) struct Swapped {
     made: HashMap<(AssetId<NifMaterial>, String), Handle<NifMaterial>>,
     original: HashMap<AssetId<NifMaterial>, AssetId<NifMaterial>>,
     generation: u64,
+    /// The swaps of `generation`, as last put on ([`Swapping::sync`]).
+    applied: std::collections::BTreeMap<fnv_sim::FormId, Vec<(String, String)>>,
 }
 
 impl Swapped {
@@ -127,15 +129,24 @@ impl Swapping<'_, '_> {
         if swaps.by_ref.is_empty() {
             return;
         }
-        let gen_changed = swaps.generation != swapped.generation;
-        if !gen_changed
+        // Two scripts may each set their own texture on one shape every update, so the
+        // calls count up while the frame ends with the swaps it began with: those are put
+        // on already. A redo would be a whole new material each frame on a shape its clips
+        // drive, which wears a copy of the swapped one (`actor_materials`) [observed: a
+        // Securitron's screen under two scripts of a 244-plugin load order, 1,736 copies
+        // in one run].
+        let changed = swaps.generation != swapped.generation && swaps.by_ref != swapped.applied;
+        swapped.generation = swaps.generation;
+        if !changed
             && !added
                 .iter()
                 .any(|rv| rv.is_none_or(|r| swaps.by_ref.contains_key(&fnv_sim::FormId(r.0))))
         {
             return;
         }
-        swapped.generation = swaps.generation;
+        if changed {
+            swapped.applied.clone_from(&swaps.by_ref);
+        }
         for (&r, list) in &swaps.by_ref {
             let model = sim
                 .base_of(r.0)
@@ -625,6 +636,41 @@ mod tests {
         let worn = |app: &App, e| app.world().get::<MeshMaterial3d<NifMaterial>>(e).unwrap().0.id();
         assert_ne!(worn(&app, counter), own.id(), "the counter's shape wears the swapped copy");
         assert_eq!(worn(&app, arm), own.id(), "another shape of the body keeps its material");
+    }
+
+    /// Two scripts that each set their own texture on one shape every update leave the swaps
+    /// as they were at the frame's end: the copy a clip made of the swapped material
+    /// (`actor_materials`) stays on. A swap that differs at the frame's end is put on over it.
+    #[test]
+    fn swaps_that_end_a_frame_as_they_began_are_not_put_on_again() {
+        let (mut app, _files, e, _own) = overlap_app();
+        let set = |app: &mut App, shape: &str, textures: &[&str]| {
+            let mut swaps = app.world_mut().resource_mut::<Swaps>();
+            for texture in textures {
+                assert!(swaps.0.follow_host(FormId(REFERENCE), shape.into(), (*texture).into()), "{texture} is a new swap");
+            }
+        };
+        let worn = |app: &App| app.world().get::<MeshMaterial3d<NifMaterial>>(e).unwrap().0.clone();
+        set(&mut app, "testshape", &[TEXTURE]);
+        app.update();
+        let swapped = worn(&app);
+        // As a clip that drives the shape does: a copy of its own of what the shape wears.
+        let mut materials = app.world_mut().resource_mut::<Assets<NifMaterial>>();
+        let m = materials.get(&swapped).unwrap().clone();
+        assert!(m.base.base_color_texture.is_some(), "the new diffuse");
+        let clip_copy = materials.add(m);
+        app.world_mut().entity_mut(e).insert(MeshMaterial3d(clip_copy.clone()));
+        for _ in 0..3 {
+            let before = app.world().resource::<Swaps>().0.generation;
+            set(&mut app, "testshape", &["textures\\another-script.dds", TEXTURE]);
+            app.update();
+            assert_eq!(app.world().resource::<Swaps>().0.generation, before + 2);
+            assert_eq!(worn(&app), clip_copy, "nothing to put on");
+        }
+        assert_eq!(app.world().resource::<super::Swapped>().made.len(), 1);
+        set(&mut app, "othershape", &[TEXTURE]);
+        app.update();
+        assert_ne!(worn(&app), clip_copy, "a frame that ends with other swaps puts them on");
     }
 
     #[test]

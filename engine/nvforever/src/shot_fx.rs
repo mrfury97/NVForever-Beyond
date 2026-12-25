@@ -71,6 +71,7 @@
 //!   `BSRefractionStrengthController` keys play with the effect clip.
 //! - **Impact decals.** The decal an impact leaves is drawn by `crate::decals`.
 
+use fnv_extender::traits::*;
 use bevy::light::NotShadowCaster;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
@@ -548,7 +549,7 @@ fn flash(
             info!("shot fx: {} muzzle flash at its weapon's muzzle, {off:.1} units from where the shot left, its length {angle:.0} degrees off the shot", shot.shooter);
         }
         // The flash's light: the LIGH's colour, brightness and radius; none while a
-        // script's DisableMuzzleFlashLights turns this shooter's off (`fnv_game::nvse_jg10`).
+        // script's DisableMuzzleFlashLights turns this shooter's off (`fnv_extender::nvse_jg10`).
         let lit = script.as_deref().and_then(|s| s.rt.as_ref()).is_none_or(|rt| rt.game.muzzle_light_on(shot.shooter));
         let light = p.muzzle_flash_light.filter(|_| lit).zip(world.as_deref()).and_then(|(id, w)| fnv_world::lighting::light_data(w.lo, w.schema, id.0));
         if let Some(l) = light.filter(|l| l.radius > 0.0) {

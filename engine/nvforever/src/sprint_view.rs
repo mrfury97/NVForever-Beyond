@@ -6,6 +6,9 @@
 //!   eye as the Lower Weapon pose does (`weapon_lower.rs`), further: the muzzle down, turned
 //!   in across the body and canted, a little lower and nearer; heavy weapons and launchers
 //!   less, rifles a little less ([`crate::weapon_lower::weight`]), fists [`FISTS`] of it.
+//!   Upright melee weapons (`1hm`, `2hm`) are lowered and canted without the turn in
+//!   ([`crate::weapon_lower::turns_in`], #8382): the turn would carry the blade across the
+//!   middle of the view.
 //!   Part of Sprint itself (its switch); it fades through [`SprintView::pose_share`] where
 //!   the arms are not the player's (the Pip-Boy, an idle).
 //! - **The head bob** (Camera Motion, `head_bob.rs`): up to [`HEAD_BOB`] times the run's at
@@ -88,13 +91,15 @@ pub fn winded_size(winded: f32) -> f32 {
 }
 
 /// The arms' sprint pose at `share` (0–1, already eased) of `weight` (the weapon's share of
-/// it: [`crate::weapon_lower::weight`], or [`FISTS`]), in the view's frame about the eye.
-pub fn pose(share: f32, weight: f32) -> SwayPose {
+/// it: [`crate::weapon_lower::weight`], or [`FISTS`]), turned in across the body or not
+/// ([`crate::weapon_lower::turns_in`]), in the view's frame about the eye.
+pub fn pose(share: f32, weight: f32, turn_in: bool) -> SwayPose {
     let s = share.clamp(0.0, 1.0) * weight;
     if s <= 0.0 {
         return SwayPose::NONE;
     }
-    SwayPose { rotation: Quat::from_rotation_z(POSE_TURN_IN * s) * Quat::from_rotation_x(POSE_PITCH * s) * Quat::from_rotation_y(POSE_CANT * s), offset: POSE_MOVE * s }
+    let turn = if turn_in { POSE_TURN_IN * s } else { 0.0 };
+    SwayPose { rotation: Quat::from_rotation_z(turn) * Quat::from_rotation_x(POSE_PITCH * s) * Quat::from_rotation_y(POSE_CANT * s), offset: POSE_MOVE * s }
 }
 
 /// The third-person body's lean at a sprint share, as a turn of the body about its feet
@@ -207,14 +212,14 @@ mod tests {
 
     #[test]
     fn the_pose_lowers_the_gun_by_the_share_and_fades_where_the_arms_are_not_the_players() {
-        assert_eq!(pose(0.0, 1.0), SwayPose::NONE);
-        let full = pose(1.0, 1.0);
-        let half = pose(0.5, 1.0);
+        assert_eq!(pose(0.0, 1.0, true), SwayPose::NONE);
+        let full = pose(1.0, 1.0, true);
+        let half = pose(0.5, 1.0, true);
         let muzzle = |p: SwayPose| p.rotation * Vec3::Y;
         assert!(muzzle(full).z < muzzle(half).z && muzzle(half).z < 0.0, "the muzzle down, more the fuller");
         assert!(muzzle(full).x < 0.0, "turned in across the body");
         assert!(full.offset.z < 0.0);
-        assert!(pose(1.0, 0.35).rotation.angle_between(Quat::IDENTITY) < full.rotation.angle_between(Quat::IDENTITY));
+        assert!(pose(1.0, 0.35, true).rotation.angle_between(Quat::IDENTITY) < full.rotation.angle_between(Quat::IDENTITY));
         let mut v = SprintView::default();
         let on: Vec<f32> = (0..60).map(|_| v.pose_share(1.0, true, DT)).collect();
         assert!(on.windows(2).all(|w| w[1] >= w[0]) && on[59] > 0.99);
@@ -251,5 +256,77 @@ mod tests {
         }
         // The lean tips the body's up ahead.
         assert!((lean(1.0) * Vec3::Z).y > 0.05 && lean(0.0) == Quat::IDENTITY);
+    }
+
+    /// Where an upright blade crosses the view's middle height after `p`, as the view's
+    /// across over its ahead (0 the middle; the right edge is about 0.69 at 16:9).
+    fn blade_at_middle(p: SwayPose, grip: Vec3, tip: Vec3) -> f32 {
+        let (a, b) = (p.rotation * grip + p.offset, p.rotation * tip + p.offset);
+        // The point where up over ahead is 0, by bisection along the blade.
+        let height = |t: f32| {
+            let q = a.lerp(b, t);
+            q.z / q.y
+        };
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        assert!(height(lo) < 0.0 && height(hi) > 0.0, "the blade spans the middle height");
+        for _ in 0..40 {
+            let mid = 0.5 * (lo + hi);
+            if height(mid) < 0.0 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let q = a.lerp(b, lo);
+        q.x / q.y
+    }
+
+    #[test]
+    fn the_sprint_pose_keeps_an_upright_blade_out_of_the_middle_and_turns_guns_in_as_before() {
+        use crate::weapon_lower::{self, turns_in, weight};
+        // The pose the arms take per weapon kind at a full sprint, also lowered fully
+        // against a wall, as `player_body` composes them.
+        let sprint = |prefix: &str, wall: f32| {
+            let w = if prefix == "h2h" { FISTS } else { weight(prefix) };
+            weapon_lower::then(weapon_lower::pose(wall, weight(prefix), turns_in(prefix)), pose(1.0, w, turns_in(prefix)))
+        };
+        // Stand-ins for the machete held upright on the right as `1hmaim.kf` holds it: grip
+        // below the middle, tip above, about 0.35-0.41 right of the middle (#8382 worked out
+        // 0.33-0.36 from the clip and `machete.nif`) [hypothesis: a model, not the mesh].
+        let blades = [(Vec3::new(6.0, 14.0, -10.0), Vec3::new(8.0, 20.0, 12.0)), (Vec3::new(9.0, 22.0, -12.0), Vec3::new(10.0, 28.0, 16.0)), (Vec3::new(7.0, 16.0, -10.0), Vec3::new(6.0, 22.0, 14.0))];
+        for (grip, tip) in blades {
+            let rest = blade_at_middle(SwayPose::NONE, grip, tip);
+            assert!(rest > 0.3, "{rest}");
+            // Before (#8382): the gun's pose carried the blade into the middle, and the wall
+            // further.
+            let before = |wall: f32| {
+                let p = weapon_lower::then(weapon_lower::pose(wall, 1.0, true), pose(1.0, 1.0, true));
+                blade_at_middle(p, grip, tip)
+            };
+            assert!(before(0.0) < 0.05 && before(1.0) < before(0.0), "{} {}", before(0.0), before(1.0));
+            // After: the upright melee weapons keep it well right of the middle, sprinting
+            // and also next to a wall, and still lowered (the tip comes down).
+            for prefix in ["1hm", "2hm"] {
+                assert!(!turns_in(prefix));
+                for wall in [0.0, 0.5, 1.0] {
+                    let p = sprint(prefix, wall);
+                    let at = blade_at_middle(p, grip, tip);
+                    assert!(at > 0.15 && at < 0.69, "{prefix} wall {wall}: {at}");
+                    assert!((p.rotation * tip + p.offset).z < tip.z, "{prefix}: lowered");
+                }
+            }
+        }
+        // Guns and fists sprint as before: the muzzle turned in, the same pose as the gun's.
+        for prefix in ["1hp", "2ha", "2hr", "2hh", "2hl", "1gt", "1md", "1lm", "h2h"] {
+            assert!(turns_in(prefix), "{prefix}");
+            let p = sprint(prefix, 0.0);
+            let w = if prefix == "h2h" { FISTS } else { weight(prefix) };
+            let s = w;
+            let old = Quat::from_rotation_z(POSE_TURN_IN * s) * Quat::from_rotation_x(POSE_PITCH * s) * Quat::from_rotation_y(POSE_CANT * s);
+            // (Compared by the axes: an angle from a quaternion's dot is coarse near 0.)
+            let same = [Vec3::X, Vec3::Y, Vec3::Z].iter().all(|v| (p.rotation * *v - old * *v).length() < 1e-5);
+            assert!(same && (p.offset - POSE_MOVE * s).length() < 1e-4, "{prefix}");
+            assert!((p.rotation * Vec3::Y).x < 0.0, "{prefix}: turned in");
+        }
     }
 }

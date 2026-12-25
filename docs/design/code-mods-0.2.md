@@ -74,11 +74,13 @@ import checks, and per-store guards.
   token because every call can affect only layers or handles already owned by the caller's
   store. Both reject execution inside a hook (`ErrorCode::WrongStage`).
 - **Catalog rollout.** Local folders, ZIP packages, and `fnvtool codemod check/package`
-  support every API version the game takes. So do catalogs, for compiled mods: the schema
+  support every API version the game takes. So do catalogs, for compiled and script mods: the schema
   (`schemas/codemod/codemods-index.schema.json`), the launcher (`crates/nvf-launcher`) and
   the source template (`templates/codemods-repo`) list the same versions and permissions
-  as the game, and tests hold them together. A release with one the launcher doesn't know
-  can't be installed; the rest of its source can. Script mods can't be in a catalog yet.
+  as the game, and tests hold them together. Script mods support API 0.4. Motion-tier permissions
+  require a compiled component [documented: crates/fnv-codemod/src/manifest.rs].
+  A release with one the launcher doesn't know can't be installed; the rest of its source can. The same holds for an entry with a field
+  the launcher doesn't know: it is shown greyed, and none of its releases can be installed.
 
 ---
 
@@ -212,11 +214,17 @@ and Luau (`weather`, `vfx`, `audio`) strictly when `api = "0.2"`:
 - **`weather-sky` (`weather.write`):**
   - `set-weather-layer(spec, patch)`, `clear-weather-layer(name)`, `get-weather-state()`,
     `trigger-lightning(pos, intensity, color)`.
-  - Layers fold deterministically onto `SkyState` after `weather_region` +
-    `script_weather -> sky_follows_game -> sync_weather_visuals` and before `update_sky`,
+  - Layers fold deterministically onto `SkyState` after `weather_region` + the play sky chain
+    (main.rs `add_play_sky_chain`: `fade_cadence -> sync_weather_fog -> sync_weather_visuals ->
+    script_weather -> script_sky -> sky_follows_game`) and before `update_sky`,
     `update_clouds`, `FogWriters`, and `reflection_sky` (`rtgi_tint` and
     `rtgi_bounce_multiplier` are folded onto `SkyState::codemod_override` for RTGI
     consumers).
+  - `get-weather-state()` and the layers' fold base read the game's weather fade (sky.rs
+    `SkyState::prev`, `fade`), the record's length, never the drawn one, which the volumetric
+    clouds lengthen by 90 s: a mod sees the same transition, outgoing weather, fog and wind with
+    every graphics setting [design, #5492: a graphics setting does not change what scripts see,
+    the maintainer's decision of 15 Dec 2026].
   - Empty-layer fast path leaves vanilla sky, fog, clouds, wind, precipitation, and weather
     RNG untouched. Interior and underwater fog ownership are preserved.
   - `trigger-lightning` injects a bounded flash + optional dynamic light without perturbing
@@ -409,9 +417,17 @@ across Rust SDK (`nvforever_codemod::v02`) and Luau (`content`, `ai_patrols`/`ai
     `.gltf`, or `procedural:*`), `spawn-world-ref`, additive `inject-leveled-item` /
     `inject-leveled-actor`, and non-destructive layered `patch-form-layer` / `clear-form-layer`,
     including Base-Object-Swapper-style `.glb`/`.gltf` model swaps (`engine/nvforever/src/codemod_content.rs`).
-  - `define-perk` currently registers metadata only; playable perk effects, requirements,
-    icons, localized text, applied-perk ID migration, and co-op integration remain open
-    under #6540. It must not be described as a working playable perk.
+  - `define-perk` registers a PERK the engine treats as a plugin's (#6540, step 1): the
+    game's data holds it (`GameData::perk`, `perk_ids`), so the level-up list offers it
+    when it is playable and its least level is 1 or more, the Pip-Boy lists it once
+    taken, the perk functions read it, and a script or the console finds it under its
+    key where no plugin has that Editor ID. With `clone-from` naming a perk it starts
+    from that perk's picture, requirements and effects; without, it has none of the
+    three. It leaves the game's data when its mod is retired, and a save loaded with the
+    mod off drops the ranks taken (`rebind_runtime_forms_json`). Still open under #6540:
+    a picture and requirements of the perk's own, "only in co-op", text in the chosen
+    language, effects (entry points) of its own, and ids that agree between co-op
+    players.
 - **`ai-patrols` (`ai.control`):**
   - Session-owned directive layer (`fnv_ai::Ai::codemod_directives`) arbitrated ahead of
     authored `PACK` resolution while preserving `Agent::package` / `Agent::goal` progress:

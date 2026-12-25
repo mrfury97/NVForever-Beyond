@@ -1,0 +1,13 @@
+[[scenario]]
+name = "no-run-in-menu"
+source = "#9451 (engine/nvf-play/src/player.rs step): with Movement Inertia on, the Pip-Boy opened mid-run over a living world leaves the player standing: no run clip on the spot and no footsteps until it closes"
+note = "The player runs 3 s, and the Pip-Boy opens while W is held and stays open 14 s. Footsteps [observed 2026-12-21]: 14 before the fix, 6 with Movement Inertia off, 5 with the fix"
+areas = ["player-body", "anim-sounds"]
+paths = ["engine/nvf-play/src/player.rs", "engine/nvf-play/src/inertia.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_KEYS = "5:w:4,8:tab" }
+args = ["--play", "--pos=-70720,-85587,6500", "--heading", "90", "--hour", "12", "--no-voice", "--no-messages", "--movement-inertia", "--menu-pause", "living"]
+run_seconds = 22
+expect = [
+  "movement inertia: a menu or a conversation is open: the player stands",
+  { re = 'anim sounds summary:.*\((?P<n>\d+) by the player', range = [3, 8], label = "footsteps from the 3 s run only, none in the menu" },
+]

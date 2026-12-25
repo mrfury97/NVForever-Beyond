@@ -69,12 +69,44 @@ pub struct WantsEmittance(pub u32);
 #[derive(Component, Clone, Debug)]
 pub struct ScriptDrawnModel(pub String);
 
-/// On the rig root of a door that opens in place drawn here: what nvforever's door
-/// drawing (`nvforever::doors::DoorRig`) needs to pose it from `crate::doors::Doors`,
-/// as for one render streaming drew (#2420).
+/// What a placed reference's own node hierarchy is posed by, beyond its idle: the one
+/// rule render streaming (nvforever world.rs) and this module both draw by, so a
+/// reference a script enables is rigged as one enabled from the start (#2420, #9139).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RigRole {
+    /// A door that opens in place (no XTEL) and has Open/Close sequences, posed from its
+    /// state in `crate::doors` (nvforever `doors::DoorRig`). A container whose model has
+    /// them (a locker, a safe) is drawn and timed the same way (`crate::container_anim`),
+    /// and so is a terminal whose keyboard and screen come out (`crate::terminal`, #1532).
+    /// Teleport doors stay static.
+    Door,
+    /// An activator with Open/Close or an idle (a radio, a jukebox): its on and off looks
+    /// follow its state (nvforever `activators::ActivatorRig`).
+    Activator,
+}
+
+/// The [`RigRole`] of a reference of a base of record type `sig` whose model has `rig`;
+/// `teleport` is whether the placement has XTEL.
+pub fn rig_role(sig: &[u8; 4], rig: &nvf_assets::model::Rig, teleport: bool) -> Option<RigRole> {
+    match sig {
+        b"DOOR" if !teleport && rig.door.is_some() => Some(RigRole::Door),
+        b"CONT" | b"TERM" if rig.door.is_some() => Some(RigRole::Door),
+        b"ACTI" if rig.door.is_some() || rig.idle.is_some() => Some(RigRole::Activator),
+        _ => None,
+    }
+}
+
+/// On the rig root of a reference drawn here that has a [`RigRole`]: what nvforever
+/// needs to attach the door or activator rig it attaches to one render streaming drew
+/// (#2420: Ranger Station Charlie's door, enabled with its enable parent, stayed drawn
+/// shut while it opened; #9139: the Arlington house radio, enabled by a script, never
+/// lit its dial when switched on).
 #[derive(Component, Clone, Debug)]
-pub struct ScriptDrawnDoor {
+pub struct ScriptDrawnRole {
+    pub role: RigRole,
     pub reference: u32,
+    /// The base form (an activator's receiver is looked up by it).
+    pub base: u32,
     pub path: String,
     /// The rig's node entities by name.
     pub nodes: HashMap<String, Entity>,
@@ -85,7 +117,9 @@ pub struct ScriptDrawnDoor {
 /// On the rig root of a model drawn here whose rig has named sequences (`Forward`,
 /// `Left`, …): its node entities by name, so the engine can play the groups scripts
 /// ask for on it as on one render streaming drew (`nvforever::object_anims`). VMS15's
-/// rising bomber is enabled by the detonator and then plays `Forward`.
+/// rising bomber is enabled by the detonator and then plays `Forward`. A reference a
+/// script creates (PlaceAtMe, `crate::dropped`) whose rig has them carries it too
+/// (#8293: Mothership Zeta's beam-up effect).
 #[derive(Component, Clone, Debug)]
 pub struct ScriptDrawnRig {
     pub reference: u32,
@@ -286,12 +320,11 @@ pub(crate) fn sync(
                             }
                             // Its nodes by name, for what follows one (`crate::RefNodes`): the
                             // map spawn_nodes made, kept rather than dropped.
-                            // A door that opens in place: nvforever's door drawing poses it
-                            // as it does render streaming's (#2420: Ranger Station
-                            // Charlie's door, enabled with its enable parent, stayed drawn
-                            // shut while it opened and its collision swung away).
-                            if rig.door.is_some() {
-                                commands.entity(r).insert(ScriptDrawnDoor { reference: id, path: d.path.clone(), nodes: nodes.clone(), open_by_default: d.placement.open_by_default });
+                            // A door that opens in place or an activator with sequences:
+                            // nvforever rigs it as it does render streaming's (#2420, #9139).
+                            if let Some(role) = rig_role(&d.sig, rig, d.placement.teleport) {
+                                let base = d.placement.base.unwrap_or_default();
+                                commands.entity(r).insert(ScriptDrawnRole { role, reference: id, base, path: d.path.clone(), nodes: nodes.clone(), open_by_default: d.placement.open_by_default });
                             }
                             if loose {
                                 commands.entity(r).insert(ScriptDrawnLoose { reference: id, path: d.path.clone(), nodes: nodes.clone() });
@@ -585,5 +618,43 @@ pub(crate) mod tests {
         assert!(!falls_loose(b"MSTT", &lamp), "joined by constraints: held");
         assert!(!falls_loose(b"MSTT", &PreparedModel::default()), "one body (or none): as before");
         assert!(!falls_loose(b"MSTT", &PreparedModel { loose: true, ..Default::default() }), "no rig: nothing to move");
+    }
+
+    /// Issue #9139: one rule rigs a reference whether render streaming drew it or a script
+    /// enabled it. A radio (an activator with Open/Close) and a jukebox (an activator with
+    /// an idle) get the activator rig, not a door's; a door that opens in place, a
+    /// container and a terminal with Open/Close get the door rig; a teleport door and
+    /// other record types get neither.
+    #[test]
+    fn a_script_drawn_activator_with_sequences_is_rigged_as_an_activator() {
+        use nvf_assets::anim_play::Clip;
+        use nvf_assets::model::{DoorClips, Rig};
+        let clip = |name: &str| {
+            let mut c = Clip::from_controllers(Vec::new(), Vec::new(), Vec::new());
+            c.name = name.into();
+            c
+        };
+        let rig = |door: bool, idle: bool| Rig {
+            nodes: Vec::new(),
+            shapes: Vec::new(),
+            idle: idle.then(|| clip("Idle")),
+            door: door.then(|| DoorClips { open: clip("Open"), close: clip("Close") }),
+            groups: Vec::new(),
+            effect: None,
+        };
+        let (open_close, idle, none) = (rig(true, false), rig(false, true), rig(false, false));
+        assert_eq!(rig_role(b"ACTI", &open_close, false), Some(RigRole::Activator), "a radio: not posed as a door");
+        assert_eq!(rig_role(b"ACTI", &idle, false), Some(RigRole::Activator), "a jukebox");
+        assert_eq!(rig_role(b"ACTI", &none, false), None);
+        assert_eq!(rig_role(b"DOOR", &open_close, false), Some(RigRole::Door));
+        assert_eq!(rig_role(b"DOOR", &open_close, true), None, "a teleport door stays static");
+        assert_eq!(rig_role(b"DOOR", &idle, false), None);
+        for sig in [b"CONT", b"TERM"] {
+            assert_eq!(rig_role(sig, &open_close, false), Some(RigRole::Door));
+            assert_eq!(rig_role(sig, &open_close, true), Some(RigRole::Door));
+        }
+        for sig in [b"STAT", b"MSTT", b"MISC"] {
+            assert_eq!(rig_role(sig, &open_close, false), None);
+        }
     }
 }

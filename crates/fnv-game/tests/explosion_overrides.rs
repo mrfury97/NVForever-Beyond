@@ -5,6 +5,7 @@
 //! `Game::add_explosion_radiation_zone`, `Game::explosion_placed`,
 //! `Game::explosion_hit_damage`, and `PlaceAtMe` of an `EXPL`).
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -12,7 +13,7 @@ use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::actor_values;
 use fnv_game::combat::CombatRequest;
 use fnv_game::game::{Game, GameConfig, RunCtx};
-use fnv_game::nvse_jip7::{
+use fnv_extender::nvse_jip7::{
     EXPL_FLAG_ALWAYS_WORLD_ORIENTATION, EXPL_FLAG_IGNORE_IMAGE_SPACE_SWAP, EXPL_FLAG_IGNORE_LOS_CHECK, EXPL_FLAG_KNOCK_DOWN_ALWAYS, EXPL_FLAG_KNOCK_DOWN_BY_FORMULA,
     EXPL_FLAG_PUSH_SOURCE_REF_ONLY, EXPL_FLAG_RADIUS_BS_UNITS,
 };
@@ -156,7 +157,7 @@ fn fixture() -> Fixture {
 fn game(f: &Fixture) -> Game<'_> {
     let mut world = World::new(&f.forms, &f.refs, SimConfig::default());
     let _ = world.get(FormId::PLAYER_REF).map(|p| p.cell = Some(FormId(ROOM)));
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -485,8 +486,9 @@ fn live_explosion_overrides_reach_effect_pickpocket_radiation_placement_and_hit_
     q(&mut g, "player.PlaceAtMe OwnedBlastExpl 1");
     assert!(matches!(
         g.combat_requests.as_slice(),
-        [CombatRequest::Explode { explosion, source, .. }]
+        [CombatRequest::Explode { explosion, source, placed, .. }]
             if *explosion == FormId(EXPL_A) && *source == Some(FormId::PLAYER_REF)
+                && g.world.peek(*placed).is_some_and(|s| s.base == FormId(EXPL_A) && !s.deleted())
     ));
 }
 
@@ -545,4 +547,119 @@ fn showoff_on_explosion_hit_passes_explosion_ref_as_self_and_source_actor() {
     assert_eq!(out2, 42.5);
     assert_eq!(q(&mut g, "SetFunctionValue (Player.AuxVarGetRef \"*eh_self\")"), XVal::Ref(expl_ref.0));
     assert_eq!(q(&mut g, "SetFunctionValue (Player.AuxVarGetFlt \"*eh_src_zero\")"), XVal::Num(1.0));
+}
+
+/// One frame of a script that sets an explosion off every frame (#9550: Mothership Zeta's
+/// hangar), with the engine's part played: the blast of each request goes off, on the
+/// reference PlaceAtMe returned.
+fn blast_frame(g: &mut Game) -> FormId {
+    let XVal::Ref(r) = q(g, "SetFunctionValue (player.PlaceAtMe OwnedBlastExpl 1)") else { panic!("a reference") };
+    for req in std::mem::take(&mut g.combat_requests) {
+        let CombatRequest::Explode { explosion, at, source, placed } = req else { panic!("{req:?}") };
+        assert_eq!(placed.0, r, "the request names what PlaceAtMe returned");
+        assert_eq!(g.placed_explosion_goes_off(placed, explosion, source, at, 400.0), Some(placed), "one reference, not two");
+    }
+    g.tick();
+    FormId(r)
+}
+
+fn save_text(g: &Game) -> String {
+    serde_json::to_string(&g.checked_snapshot().unwrap()).unwrap()
+}
+
+/// #9550: a script placing an EXPL every frame leaves the save as large as it was, before
+/// and after a save and load, and the value PlaceAtMe returned works during the blast.
+#[test]
+fn explosions_placed_every_frame_leave_no_references_behind() {
+    let f = fixture();
+    let mut g = game(&f);
+    g.tick();
+    let live = |g: &Game| g.world.created().filter(|(_, s)| !s.deleted()).count();
+    let counts = |g: &Game| {
+        let s = g.snapshot();
+        (s.sim.refs.len(), s.sim.deleted_created.len(), s.extra.len())
+    };
+    let before = counts(&g);
+
+    // During the blast the returned value is the live explosion.
+    let XVal::Ref(r) = q(&mut g, "SetFunctionValue (player.PlaceAtMe OwnedBlastExpl 1)") else { panic!("a reference") };
+    let r = FormId(r);
+    g.combat_requests.clear();
+    assert_eq!(g.placed_explosion_goes_off(r, FormId(EXPL_A), Some(FormId::PLAYER_REF), [0.0; 3], 400.0), Some(r));
+    let on = |g: &mut Game, expr: &str| g.run_query(&format!("Begin Function {{ }}\nSetFunctionValue ({expr})\nEnd\n"), RunCtx { self_ref: Some(r), ..RunCtx::default() }).unwrap();
+    assert_eq!(on(&mut g, "GetExplosionRefRadius"), XVal::Num(400.0));
+    assert_eq!(on(&mut g, "GetExplosionRefSource"), XVal::Ref(FormId::PLAYER_REF.0));
+    assert_eq!(on(&mut g, "GetBaseObject"), XVal::Ref(EXPL_A));
+    for _ in 0..2 {
+        g.tick();
+    }
+    assert!(g.world.peek(r).unwrap().deleted(), "gone once the blast is over");
+    assert_eq!(g.take_removed_explosions(), vec![r], "the engine is told once");
+    assert_eq!(on(&mut g, "GetBaseObject"), XVal::Ref(EXPL_A), "a script still holding it can ask");
+
+    for _ in 0..300 {
+        blast_frame(&mut g);
+        assert!(live(&g) <= 2, "{} live", live(&g));
+    }
+    for _ in 0..2 {
+        g.tick();
+    }
+    assert_eq!(live(&g), 0);
+    assert_eq!(counts(&g), before);
+
+    // Through a save and a load, and again.
+    let next = g.snapshot().sim.next_dynamic;
+    let mut snap: fnv_game::game::GameSnapshot = serde_json::from_str(&save_text(&g)).unwrap();
+    assert_eq!(snap.drop_explosions(&f.forms), 0, "none was saved");
+    let mut back = fnv_extender::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), g.cfg, &snap).unwrap();
+    assert_eq!(counts(&back), before);
+    let last = (0..300).map(|_| blast_frame(&mut back)).min().unwrap();
+    assert!(last.0 >= next, "FormIDs are not given again");
+    for _ in 0..2 {
+        back.tick();
+    }
+    assert_eq!(counts(&back), before);
+}
+
+/// #9550: a blast that is dropped before it goes off (a door travel) takes its reference
+/// with it, and one whose reference the script removed first still goes off.
+#[test]
+fn a_dropped_blast_and_a_removed_reference() {
+    let f = fixture();
+    let mut g = game(&f);
+    let XVal::Ref(r) = q(&mut g, "SetFunctionValue (player.PlaceAtMe OwnedBlastExpl 1)") else { panic!("a reference") };
+    g.remove_placed_explosion(FormId(r));
+    assert!(g.world.peek(FormId(r)).unwrap().deleted());
+    let own = g.placed_explosion_goes_off(FormId(r), FormId(EXPL_A), None, [0.0; 3], 400.0).unwrap();
+    assert_ne!(own.0, r, "a blast of its own");
+    assert_eq!(g.explosion_radius(own), Some(400.0));
+}
+
+/// #9550: a save an earlier build swelled shrinks on load: created references of an EXPL
+/// base go, live or deleted, with what is kept by their FormIDs; nothing else does.
+#[test]
+fn a_swollen_save_shrinks_on_load() {
+    let f = fixture();
+    let mut g = game(&f);
+    let room = Some(FormId(ROOM));
+    let kept = g.world.place(FormId(STAT_A), room, [0.0; 3], [0.0; 3], 1).unwrap();
+    let clean = save_text(&g).len();
+    let old: Vec<FormId> = (0..1000).map(|_| g.world.place(FormId(EXPL_A), room, [0.0; 3], [0.0; 3], 1).unwrap()).collect();
+    for &r in &old {
+        g.extra.entry(r).or_default();
+        g.moved.insert(r);
+    }
+    let mut snap: fnv_game::game::GameSnapshot = serde_json::from_str(&save_text(&g)).unwrap();
+    assert!(old.iter().all(|r| snap.sim.refs.contains_key(r)), "the old save's whole entries");
+    // The tombstones an earlier build wrote for blasts that were over.
+    let tomb = FormId(snap.sim.next_dynamic);
+    snap.sim.next_dynamic += 1;
+    snap.sim.deleted_created.insert(tomb, FormId(EXPL_A));
+    assert_eq!(snap.drop_explosions(&f.forms), old.len() + 1);
+    let back = fnv_extender::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), g.cfg, &snap).unwrap();
+    assert!(back.world.peek(kept).is_some());
+    assert!(old.iter().chain([&tomb]).all(|r| back.world.peek(*r).is_none() && back.world.deleted_base(*r).is_none()));
+    let shrunk = save_text(&back);
+    assert!(shrunk.len() < clean + 200, "{} bytes, {clean} without the blasts", shrunk.len());
+    assert!(back.snapshot().sim.next_dynamic > tomb.0, "FormIDs are not given again");
 }

@@ -59,6 +59,24 @@ harness problem — never a crash). Each failure has a stable ID: SHA-1 of
 and mean scores, regressions, `next_work` (lowest layer first, then worst score; holdouts
 never listed), details per scenario. A timestamped copy goes to `runs/history/`.
 
+**What a regression is** (#8794). Against `runs/baseline.json`, per scenario: a worse
+status, a lower score, or a **new failing row**: a failure the baseline did not have,
+whatever the score did. A probe set of 90 rows in which one function was fixed and
+another broken keeps its score; the broken row is the regression, listed with its path,
+expected and actual value. Rows are told apart by the failure IDs, which the baseline
+keeps for the `keyed` and `exact` comparators (independent rows) when the scenario ran
+and every failure was recorded (at most 200 a scenario). Not for `sequence` (one failure,
+the first divergence, and it moving on is progress), `image`, `distribution`, holdouts
+(their details are not in the run a baseline is made from) or errors: those are judged by
+status and score. The baseline's failures that are gone are listed as newly passing rows.
+A baseline from before this holds no IDs; the report says for how many scenarios the row
+check is off until a human takes a new baseline.
+
+**Which commit.** The report and the baseline record the commit of the checkout the lab
+stands in and whether tracked files differed from it (the candidates are built by hand,
+so build them from that checkout). A report with regressions lists the first-parent
+commits since the baseline's.
+
 Exit codes: 0 ok · 1 regression vs `runs/baseline.json` · 2 `--strict` and not all pass ·
 3 configuration error.
 

@@ -65,6 +65,16 @@ Built in `fnv_game::creature_weapons` (`Game::creature_may_fight_with`,
 hand shoots with (`npc_combat::embedded_gun`). Weapons drawn in hand (super mutants'
 guns, `outfits::arm_creatures`) are not limited yet.
 
+A grenade one of the Ghost People takes up to throw (#8449, docs/design/combat-ai.md §20;
+no other creature takes one up, owner decision 2026-12-19) must be in its list, and there
+the list of the record that supplies its traits counts as well as the inventory record's
+(`Game::weapon_list_holds` in `fnv_game::rearm`) [observed: DeadMoney.esm, `fnvtool esm
+decode`: the Ghost Seekers' Gas Tank is in the inventory of `NVDLC01CrGhostSeeker`, which
+has no LNAM and does not template its inventory; the list `NVDLC01GhostWeapons` that holds the tank is on
+the `NVDLC01CrGhostSeekerHealthNN` records it takes Traits and Stats from. Hypothesis:
+which template flag carries the list is still not documented here; this case says it is
+not Inventory alone].
+
 So golden geckos bite (with their radiation, `GoldenGeckoRadiation` 0x00133056) and do
 not breathe fire; the South Vegas fire ant queen no longer breathes fire either, and the
 X-8 cyberdogs do not bark with the sonic weapon. Observer check

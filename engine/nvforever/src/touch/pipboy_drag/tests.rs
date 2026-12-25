@@ -14,6 +14,7 @@ fn scene() -> (App, Entity) {
         kind: fnv_sim::forms::ItemKind::Armor,
         value: None,
         money: None,
+        auto_worth: None,
         weight: None,
         slots: Some(1 << 6),
         projectile: None,

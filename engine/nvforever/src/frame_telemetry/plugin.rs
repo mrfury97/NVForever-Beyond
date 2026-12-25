@@ -1,6 +1,6 @@
 //! Main-world collection and lifecycle (docs/design/frame-telemetry.md §§1–4).
 
-use super::capture::{Capture, Shutdown};
+use super::capture::{Capture, EndHandle, Shutdown};
 use super::records::{Diagnostic, DiagnosticKind, DiagnosticReason, DisplaySync, Header, HeaderMetadata, Marker, MarkerKind, Phase, StopReason};
 use super::{parse_aids, Config};
 use crate::frame_pace::{self, FramePace, Refresh};
@@ -13,6 +13,7 @@ use bevy::window::{PresentMode, PrimaryWindow};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CURSOR_PATHS: usize = 4_096;
@@ -187,8 +188,32 @@ pub fn finish_for_exit(world: &mut World) {
     drop(world.remove_resource::<Telemetry>());
 }
 
+/// The running capture's [`EndHandle`], for [`finish_at_process_end`].
+static END: Mutex<Option<EndHandle>> = Mutex::new(None);
+
+/// How long a process end with no teardown waits for the capture's trailer [our choice: the
+/// teardown's own wait is 2 s (`SHUTDOWN_GRACE`); a lost device's end is already late, and
+/// the writer only has the queued frames and one line left to write].
+pub const PROCESS_END_WAIT: Duration = Duration::from_millis(500);
+
+/// Close a running capture when the process ends without the app's teardown (#8480: the
+/// panic hook's lost-device end and the lost device's watchdog, `crash::end_process`), so
+/// its file still gets a trailer. `None` when no capture runs (or another thread is closing
+/// it); otherwise whether the writer ended within [`PROCESS_END_WAIT`]. Callable from any
+/// thread: it takes no lock but its own, and that one without waiting.
+pub fn finish_at_process_end() -> Option<bool> {
+    let end = match END.try_lock() {
+        Ok(mut end) => end.take(),
+        Err(TryLockError::Poisoned(end)) => end.into_inner().take(),
+        Err(TryLockError::WouldBlock) => None,
+    }?;
+    Some(end.finish_within(PROCESS_END_WAIT))
+}
+
 impl Drop for Telemetry {
     fn drop(&mut self) {
+        // Closed here: nothing is left for a later process end to do.
+        END.lock().unwrap_or_else(PoisonError::into_inner).take();
         // App/world teardown is outside the Update collector. This is the only bounded
         // wait; it also handles exits whose AppExit message arrived after our Last system.
         if let Some(session) = &mut self.session {
@@ -280,6 +305,7 @@ fn start(pending: Pending, inputs: &Inputs<'_, '_>) -> Result<Session, String> {
     }
     let header = Header::new(&pending.id, pending.config.clone(), metadata).map_err(|e| e.to_string())?;
     let capture = Capture::create(&pending.path, header, pending.epoch).map_err(|e| e.to_string())?;
+    *END.lock().unwrap_or_else(PoisonError::into_inner) = Some(capture.end_handle());
     info!(
         "frame telemetry: capturing {} s to {} (frames{})",
         pending.config.duration.as_secs_f64(),

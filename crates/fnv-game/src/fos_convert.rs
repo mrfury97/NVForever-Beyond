@@ -12,7 +12,7 @@ use crate::actor_values::{CARRY_WEIGHT, HEALTH, LIMB_CONDITIONS, SPECIALS};
 use crate::aid::{grows as av_grows, ChangeKind, RAD_LEVEL, USAGE_MONITOR};
 use crate::chargen::Look;
 use crate::game::{ActiveEffect, Game, GameConfig, GameSnapshot, InstKey};
-use crate::nvse_jip10::ADDED_VAR_BASE;
+use crate::ext_state::nvse_jip10::ADDED_VAR_BASE;
 use crate::GameData;
 use fnv_save::fos::{
     Fos, FosCreatedActor, FosItem, FosItemEntry, FosScriptVars, VarValue, FORM_DEAD, FORM_DELETED,
@@ -1140,7 +1140,7 @@ pub fn convert_fos_with_cosave(
                     continue;
                 }
                 match raw_perk.ok_or("not in save form ID array").and_then(map_id) {
-                    Ok(pid) if data.perks.contains_key(&pid) || data.sig(pid).as_ref() == Some(b"PERK") => {
+                    Ok(pid) if data.is_perk(pid) || data.sig(pid).as_ref() == Some(b"PERK") => {
                         g.player.perks.insert(pid, rank);
                         inc_ok("player_perks");
                     }
@@ -1154,7 +1154,7 @@ pub fn convert_fos_with_cosave(
                     continue;
                 }
                 match raw_perk.ok_or("not in save form ID array").and_then(map_id) {
-                    Ok(pid) if data.perks.contains_key(&pid) || data.sig(pid).as_ref() == Some(b"PERK") => {
+                    Ok(pid) if data.is_perk(pid) || data.sig(pid).as_ref() == Some(b"PERK") => {
                         g.player.teammate_perks.insert(pid);
                         inc_ok("player_teammate_perks");
                     }
@@ -1241,7 +1241,7 @@ pub fn convert_fos_with_cosave(
                         }
                     }
                 }
-                let script = mgef.as_ref().and_then(|m| m.script).filter(|s| data.scripts.contains_key(s));
+                let script = mgef.as_ref().and_then(|m| m.script).filter(|s| data.enabled_script(*s).is_some());
                 let usage = if eff_item.effect == USAGE_MONITOR { f64::from(mag_u32) } else { 0.0 };
                 let id = g.next_effect;
                 g.next_effect += 1;
@@ -1261,6 +1261,7 @@ pub fn convert_fos_with_cosave(
                     usage,
                     worn: None,
                     inactive,
+                    aid_state: Default::default(),
                 });
                 inc_ok("player_active_effects");
             }
@@ -2390,7 +2391,9 @@ pub fn convert_fos_with_cosave(
     }
 
     // Build validated GameSnapshot, SaveBody, SaveHeader, and optional PNG thumbnail.
-    let snapshot = g.checked_snapshot()?;
+    let mut snapshot = g.checked_snapshot()?;
+    // The conversion does not read which radios are on: the load works it out (#8284).
+    snapshot.radios_switched = None;
     let mut header = SaveHeader::new(opts.kind);
     header.plugins = opts.plugins.clone();
     header.play_seconds = if snapshot.time.is_finite() { snapshot.time } else { 0.0 };
@@ -3201,13 +3204,13 @@ fn apply_ref_script_vars(
     let script_id = sv
         .script
         .and_then(|raw| map_id(raw).ok())
-        .filter(|&sid| data.script(sid).is_some())
+        .filter(|&sid| data.enabled_script(sid).is_some())
         .or_else(|| {
             refs.get(rid)
                 .map(|r| r.base)
                 .or_else(|| g.world.peek(rid).map(|s| s.base))
                 .and_then(|base| data.script_of_base(base))
-                .filter(|&sid| data.script(sid).is_some())
+                .filter(|&sid| data.enabled_script(sid).is_some())
         });
     let Some(sid) = script_id else {
         if !sv.vars.is_empty() {

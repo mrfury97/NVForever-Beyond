@@ -1,5 +1,6 @@
 use crate::{EsmCmd, LoadOrderArgs};
 use anyhow::{bail, Context};
+use fnv_install::plugins::PluginList;
 use rayon::prelude::*;
 use fnv_esm::decode::{decode_record, formid_str, Coverage};
 use fnv_esm::inventory::{header_json, inventory_json, stats_json};
@@ -147,12 +148,70 @@ fn check_record(r: &fnv_esm::Record) -> RecordCheck {
 }
 
 pub(crate) fn open_load_order(args: &LoadOrderArgs) -> anyhow::Result<Vec<Plugin>> {
-    args.plugins
+    args.resolved()?
         .iter()
         .map(|n| {
             let p = args.data_dir.join(n);
             Plugin::open(&p).with_context(|| p.display().to_string())
         })
+        .collect()
+}
+
+impl LoadOrderArgs {
+    /// The plugin names the arguments stand for, with any load-order text file
+    /// (#8446) expanded into the plugins it lists, so every command that takes a
+    /// load order sees plugin names rather than the text file's own name. A name
+    /// that is not a plugin file and not a load-order text file is refused.
+    pub fn resolved(&self) -> anyhow::Result<Vec<String>> {
+        let mut names = Vec::with_capacity(self.plugins.len());
+        for n in &self.plugins {
+            let path = self.data_dir.join(n);
+            if is_load_order_text(n) {
+                let text = std::fs::read_to_string(&path)
+                    .with_context(|| format!("{} is a load-order text file", path.display()))?;
+                names.extend(load_order_names(&text));
+                continue;
+            }
+            if !is_plugin_arg(n) {
+                bail!(
+                    "{} is not a plugin: expected a file name ending in .esm, .esp or .esl, or a load-order text file",
+                    n
+                );
+            }
+            names.push(n.clone());
+        }
+        Ok(names)
+    }
+}
+
+/// Whether a plugin argument names a load-order text file rather than a plugin:
+/// `plugins.txt`, `loadorder.txt`, or any argument ending in `.txt` (#8446).
+fn is_load_order_text(arg: &str) -> bool {
+    let name = Path::new(arg)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    name.ends_with(".txt")
+}
+
+/// Whether a plugin argument is a plugin file name (`.esm`, `.esp` or `.esl`).
+fn is_plugin_arg(arg: &str) -> bool {
+    let l = arg.to_ascii_lowercase();
+    l.ends_with(".esm") || l.ends_with(".esp") || l.ends_with(".esl")
+}
+
+/// The plugin names a load-order text file lists, in order, read with the engine's
+/// own rule ([`PluginList::parse`]): blank lines and `#`/`;` comments are skipped and
+/// a leading `*` marks a line on. When any line is starred, only the starred lines
+/// load (NVForever's and MO2's rule); a manager's plain list has no stars, so all of
+/// its lines load.
+fn load_order_names(text: &str) -> Vec<String> {
+    let list = PluginList::parse(text);
+    let starred = list.entries.iter().any(|e| e.active);
+    list.entries
+        .iter()
+        .filter(|e| !starred || e.active)
+        .map(|e| e.name.clone())
         .collect()
 }
 
@@ -436,4 +495,133 @@ fn edit_move(paths: &[std::path::PathBuf], schema: &Schema, refs: &[u32], dx: f3
     let w = write_placements(&lo, schema, &NewPlugin { name, ..Default::default() }, &edits).map_err(anyhow::Error::msg)?;
     std::fs::write(out, &w.bytes)?;
     Ok(json!({"out": out.display().to_string(), "bytes": w.bytes.len(), "masters": w.masters, "references": w.references, "warnings": w.warnings}))
+}
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use fnv_esm::raw::{write_subrecords, Subrecord};
+
+    pub(crate) fn sub(sig: &[u8; 4], data: &[u8]) -> Subrecord {
+        Subrecord { sig: *sig, data: data.to_vec(), extended: false }
+    }
+
+    pub(crate) fn record(sig: &[u8; 4], flags: u32, fid: u32, payload: &[u8]) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(sig);
+        v.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        v.extend_from_slice(&flags.to_le_bytes());
+        v.extend_from_slice(&fid.to_le_bytes());
+        v.extend_from_slice(&0u32.to_le_bytes());
+        v.extend_from_slice(&15u16.to_le_bytes());
+        v.extend_from_slice(&0u16.to_le_bytes());
+        v.extend_from_slice(payload);
+        v
+    }
+
+    /// A minimal valid plugin: a TES4 header with one GLOB record.
+    pub(crate) fn minimal_plugin() -> Vec<u8> {
+        let hedr = {
+            let mut h = Vec::new();
+            h.extend_from_slice(&1.34f32.to_le_bytes());
+            h.extend_from_slice(&1i32.to_le_bytes());
+            h.extend_from_slice(&0x800u32.to_le_bytes());
+            h
+        };
+        let tes4 = record(b"TES4", 1, 0, &write_subrecords(&[sub(b"HEDR", &hedr)]));
+        let edid = b"GlobA\0".to_vec();
+        let glob = record(
+            b"GLOB",
+            0,
+            0x0000_1000,
+            &write_subrecords(&[sub(b"EDID", &edid), sub(b"FNAM", b"f"), sub(b"FLTV", &1.0f32.to_le_bytes())]),
+        );
+        let mut v = tes4;
+        v.extend(group(b"GLOB", 0, &glob));
+        v
+    }
+
+    pub(crate) fn group(label: &[u8; 4], gtype: i32, body: &[u8]) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(b"GRUP");
+        v.extend_from_slice(&((24 + body.len()) as u32).to_le_bytes());
+        v.extend_from_slice(label);
+        v.extend_from_slice(&gtype.to_le_bytes());
+        v.extend_from_slice(&[0u8; 4]);
+        v.extend_from_slice(&[0u8; 4]);
+        v.extend_from_slice(body);
+        v
+    }
+
+    fn fixture() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Base.esm"), minimal_plugin()).unwrap();
+        std::fs::write(dir.path().join("Addon.esp"), minimal_plugin()).unwrap();
+        dir
+    }
+
+    fn args(dir: &Path, plugins: &[&str]) -> LoadOrderArgs {
+        LoadOrderArgs {
+            data_dir: dir.to_path_buf(),
+            plugins: plugins.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_load_order_text_file_is_read_as_a_list() {
+        let dir = fixture();
+        std::fs::write(
+            dir.path().join("plugins.txt"),
+            "# a manager's plain list\nBase.esm\nAddon.esp\n\n; comment\nBase.esm\n",
+        )
+        .unwrap();
+        let plugins = open_load_order(&args(dir.path(), &["plugins.txt"])).unwrap();
+        let names: Vec<&str> = plugins.iter().map(|p| p.name.as_str()).collect();
+        // Duplicates collapse; the `*` is stripped; comments and blanks skipped.
+        assert_eq!(names, ["Base.esm", "Addon.esp"]);
+    }
+
+    #[test]
+    fn a_plugin_argument_is_opened_directly() {
+        let dir = fixture();
+        let plugins = open_load_order(&args(dir.path(), &["Base.esm", "Addon.esp"])).unwrap();
+        let names: Vec<&str> = plugins.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Base.esm", "Addon.esp"]);
+    }
+
+    #[test]
+    fn a_non_plugin_argument_is_refused_by_name() {
+        let dir = fixture();
+        let err = open_load_order(&args(dir.path(), &["notes.md"])).err().expect("a non-plugin argument is refused");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("notes.md"), "{msg}");
+        assert!(msg.contains(".esm"), "{msg}");
+    }
+
+    #[test]
+    fn load_order_names_skips_comments_blanks_and_stars() {
+        // A plain list (no `*` anywhere): every line loads, duplicates collapse.
+        assert_eq!(
+            load_order_names("; c\r\n# d\r\n\r\nFalloutNV.esm\nFoo.esp\nfalloutnv.esm\n"),
+            ["FalloutNV.esm", "Foo.esp"]
+        );
+        // A list with any `*` (NVForever's / MO2's rule): only the starred lines load.
+        assert_eq!(
+            load_order_names("*FalloutNV.esm\nFoo.esp\n*Bar.esp\n"),
+            ["FalloutNV.esm", "Bar.esp"]
+        );
+    }
+
+    #[test]
+    fn resolved_expands_a_load_order_text_file() {
+        let dir = fixture();
+        std::fs::write(
+            dir.path().join("plugins.txt"),
+            "# a manager's plain list\nBase.esm\nAddon.esp\n",
+        )
+        .unwrap();
+        // The text file expands into the plugins it lists, so every command sees names.
+        assert_eq!(args(dir.path(), &["plugins.txt"]).resolved().unwrap(), ["Base.esm", "Addon.esp"]);
+        assert_eq!(args(dir.path(), &["Base.esm", "Addon.esp"]).resolved().unwrap(), ["Base.esm", "Addon.esp"]);
+        assert!(args(dir.path(), &["notes.md"]).resolved().is_err());
+    }
 }

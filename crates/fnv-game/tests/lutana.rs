@@ -175,7 +175,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -590,7 +590,7 @@ fn set_password_note_reaches_terminal_opening_prompt_player_has_key_and_session(
     // 5a. Fresh-run restore (without Session transfer) reverts to authored TestNote (which player holds).
     let snap: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.checked_snapshot().unwrap()).unwrap()).unwrap();
     let fresh_world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let mut fresh = Game::restore(&f.data, fresh_world, GameConfig::default(), &snap).unwrap();
+    let mut fresh = fnv_extender::restore(&f.data, fresh_world, GameConfig::default(), &snap).unwrap();
     fresh.tweaks.terminal_password_prompt = true;
     assert_eq!(n(&mut fresh, "GetPasswordNote TestTerminal"), f64::from(NOTE));
     assert_eq!(n(&mut fresh, "TestTerminalRef.PlayerHasKey"), 1.0);
@@ -602,7 +602,7 @@ fn set_password_note_reaches_terminal_opening_prompt_player_has_key_and_session(
     let world_session = g.world.take_session();
     let mut same_world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
     same_world.put_session(world_session);
-    let mut same_run = Game::restore(&f.data, same_world, GameConfig::default(), &snap).unwrap();
+    let mut same_run = fnv_extender::restore(&f.data, same_world, GameConfig::default(), &snap).unwrap();
     same_run.put_session(session);
     same_run.tweaks.terminal_password_prompt = true;
     assert_eq!(n(&mut same_run, "GetPasswordNote TestTerminal"), f64::from(NOTE2));
@@ -655,7 +655,7 @@ fn cell_water_height_loaded_vs_unloaded_exterior_and_interior() {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut g = Game::new(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..GameConfig::default() });
 
     // Interior cell reads XCLW sentinel directly.
     assert_eq!(n(&mut g, "GetCellWaterHeight TestIntRoom"), f64::from(-2147483648.0_f32));

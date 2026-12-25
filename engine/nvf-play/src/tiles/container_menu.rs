@@ -149,7 +149,7 @@ impl Snapshot {
     /// [`TAKE_ALL_HINT`]'s text.
     pub fn of(m: &MenuModel, info: Option<&Info>, note: Option<String>, take_all_hint: String) -> Snapshot {
         let list = |side: Side| ListShown {
-            rows: rows_shown(&m.list(side).rows),
+            rows: rows_shown(&m.list(side).rows, m.quantity_suffix),
             category: m.category[side as usize],
             selected: (m.focus == side && m.selected_row(side).is_some()).then_some(m.selected[side as usize]),
             filtered: m.filtered[side as usize],
@@ -314,7 +314,7 @@ mod tests {
         Snapshot {
             lists: [list(right, Side::Container), list(left, Side::Player)],
             titles: ["Footlocker".into(), "ITEMS".into()],
-            weight: "Weight   52/200".into(),
+            weight: "Wg   52/200".into(),
             focus,
             pointer_pick: false,
             asking: false,
@@ -330,9 +330,9 @@ mod tests {
 
     #[test]
     fn the_weight_cuts_off_to_whole_units() {
-        assert_eq!(weight_text(52.0, 200.0), "Weight   52/200");
-        assert_eq!(weight_text(49.5, 200.0), "Weight   49/200");
-        assert_eq!(weight_text(289.5, 200.0), "Weight   289/200");
+        assert_eq!(weight_text(52.0, 200.0), "Wg   52/200");
+        assert_eq!(weight_text(49.5, 200.0), "Wg   49/200");
+        assert_eq!(weight_text(289.5, 200.0), "Wg   289/200");
     }
 
     /// A frame as the writer does it: what changed written, then [`settle`].
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(at(&ui, &format!("{left}/_scroll_delta")), OWN_DELTA);
         // The strings, the arrow, the picture, the figures.
         assert_eq!(ui.get_string(&format!("{}/string", TITLES[0])).as_deref(), Some("Footlocker"));
-        assert_eq!(ui.get_string(&format!("{WEIGHT}/string")).as_deref(), Some("Weight   52/200"));
+        assert_eq!(ui.get_string(&format!("{WEIGHT}/string")).as_deref(), Some("Wg   52/200"));
         assert_eq!((at(&ui, &format!("{ARROW}/visible")), at(&ui, &format!("{ARROW}/user0"))), (1.0, 1.0));
         assert_eq!(at(&ui, &format!("{ICON}/visible")), 1.0);
         assert_eq!(ui.get_string(&format!("{CARD}/WeightInfo/_Value")).as_deref(), Some("5.00"));

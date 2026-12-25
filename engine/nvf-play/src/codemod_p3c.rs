@@ -10,6 +10,7 @@
 //! - Retires every resource cleanly on `HandlesReleased`, `LayersCleared`, and
 //!   `OwnerRetired` with zero vanilla impact when no render mod is active.
 
+use bevy::math::{EulerRot, Quat, Vec3};
 use bevy::prelude::Resource;
 use fnv_codemod::modifiers::{LayerName, OwnerScope};
 use fnv_codemod::owned_handles::{HandleKind, HandleToken};
@@ -39,6 +40,7 @@ pub enum Phase3cEngineOp {
         owner: OwnerScope,
         token: HandleToken,
     },
+    CameraShader { owner: OwnerScope, camera: HandleToken, shader: HandleToken },
     CreateRenderCamera {
         owner: OwnerScope,
         token: HandleToken,
@@ -90,8 +92,38 @@ pub struct ActiveMaterialLayer {
     pub spec: MaterialOverrideSpec,
 }
 
+/// [design] Per-layer interpolation in the same game-space camera frame as
+/// the arms lens. Updates replace the target without restarting the motion.
+#[derive(Default)]
+struct ViewmodelLayer {
+    translation: Vec3,
+    rotation: Quat,
+    target: Vec3,
+    turn: Quat,
+}
+
+impl ViewmodelLayer {
+    fn set(&mut self, spec: &fnv_codemod::phase3c::ViewmodelOffset) {
+        let [x, y, z] = spec.rotation_deg.map(f32::to_radians);
+        self.target = Vec3::from_array(spec.offset) * spec.blend;
+        self.turn = Quat::IDENTITY.slerp(Quat::from_euler(EulerRot::XYZ, x, y, z), spec.blend);
+    }
+
+    fn advance(&mut self, weight: f32) {
+        self.translation = self.translation.lerp(self.target, weight);
+        self.rotation = self.rotation.slerp(self.turn, weight).normalize();
+    }
+}
+
 #[derive(Default)]
 struct Inner {
+    view: Option<fnv_codemod::phase3c::PlayerView>,
+    // [design] Latest live binding wins. Removing it reveals the preceding owner.
+    pipboy: Vec<(OwnerScope, HandleToken)>,
+    capture: Option<OwnerScope>,
+    hidden: std::collections::BTreeSet<(OwnerScope, &'static str)>,
+    viewmodel: BTreeMap<(OwnerScope, LayerName), ViewmodelLayer>,
+    suppress_scope: std::collections::BTreeSet<OwnerScope>,
     shader_budget: ShaderBudget,
     post_shaders: BTreeMap<(OwnerScope, HandleToken), String>,
     render_cameras: BTreeMap<(OwnerScope, HandleToken), String>,
@@ -108,6 +140,60 @@ pub struct Phase3cBridge {
 }
 
 impl Phase3cBridge {
+    /// [design] Independent layers cannot dry each other out.
+    pub fn global_wetness(&self) -> f32 {
+        self.lock().material_layers.values()
+            .filter(|spec| spec.target == MaterialTarget::GlobalWetness)
+            .filter_map(|spec| spec.wetness)
+            .fold(0.0, f32::max).clamp(0.0, 1.0)
+    }
+
+    pub fn publish_player_view(&self, view: Option<fnv_codemod::phase3c::PlayerView>) {
+        self.lock().view = view;
+    }
+
+    pub fn hud_hidden(&self, element: &str) -> bool {
+        self.lock().hidden.iter().any(|(_, part)| *part == element)
+    }
+
+    pub fn captured_owner(&self, open: bool) -> Option<OwnerScope> {
+        let mut inner = self.lock();
+        if !open || inner.pipboy.last().map(|(o, _)| o) != inner.capture.as_ref() {
+            inner.capture = None;
+        }
+        inner.capture.clone()
+    }
+
+    pub fn pipboy_camera(&self) -> Option<(OwnerScope, HandleToken)> {
+        self.lock().pipboy.last().cloned()
+    }
+
+    /// [design] Once per first-person pose. A 40 ms time constant smooths
+    /// stepped input without depending on refresh rate. Clearing is immediate.
+    pub fn step_viewmodel(&self, dt: f32) -> Option<(Vec3, Quat)> {
+        let mut inner = self.lock();
+        if inner.viewmodel.is_empty() {
+            return None;
+        }
+        let weight = 1.0 - (-dt.max(0.0) / 0.04).exp();
+        let mut offset = Vec3::ZERO;
+        let mut turn = Quat::IDENTITY;
+        for layer in inner.viewmodel.values_mut() {
+            layer.advance(weight);
+            offset += layer.translation;
+            turn = layer.rotation * turn;
+        }
+        Some((offset.clamp_length_max(fnv_codemod::phase3c::MAX_VIEWMODEL_OFFSET), turn.normalize()))
+    }
+
+    pub fn suppresses_scope_for(&self, owner: &OwnerScope) -> bool {
+        self.lock().suppress_scope.contains(owner)
+    }
+
+    pub fn suppress_vanilla_scope(&self) -> bool {
+        !self.lock().suppress_scope.is_empty()
+    }
+
     pub fn set_shader_budget(&self, budget: ShaderBudget) {
         self.lock().shader_budget = budget;
     }
@@ -130,6 +216,7 @@ impl Phase3cBridge {
     pub fn report_finished_handle(&self, owner: OwnerScope, token: HandleToken) {
         let mut inner = self.lock();
         inner.post_shaders.remove(&(owner.clone(), token));
+        inner.pipboy.retain(|(o, t)| o != &owner || *t != token);
         inner.render_cameras.remove(&(owner.clone(), token));
         inner.hud_rtts.remove(&(owner.clone(), token));
         inner.finished_handles.push((owner, token));
@@ -164,6 +251,10 @@ impl Phase3cBridge {
 }
 
 impl Phase3cHost for Phase3cBridge {
+    fn player_view(&self) -> Option<fnv_codemod::phase3c::PlayerView> {
+        self.lock().view.clone()
+    }
+
     fn shader_budget(&self) -> ShaderBudget { self.lock().shader_budget }
 
     fn apply_actions(&self, actions: &[Phase3cAction]) {
@@ -245,6 +336,44 @@ impl Phase3cHost for Phase3cBridge {
                                 rect: rect.clone(),
                             });
                     }
+                    Phase3cCommand::CameraShader { camera, shader } => {
+                        inner.engine_ops.push(Phase3cEngineOp::CameraShader {
+                            owner: owner.clone(), camera: *camera, shader: *shader,
+                        });
+                    }
+                    Phase3cCommand::HudHidden { element, hidden } => {
+                        let key = (owner.clone(), *element);
+                        if *hidden { inner.hidden.insert(key); } else { inner.hidden.remove(&key); }
+                    }
+                    Phase3cCommand::CapturePipboy(capture) => {
+                        if inner.pipboy.last().is_some_and(|(o, _)| o == owner) {
+                            inner.capture = capture.then(|| owner.clone());
+                        }
+                    }
+                    Phase3cCommand::PipboyCamera(camera) => {
+                        if camera.is_none() && inner.capture.as_ref() == Some(owner) {
+                            inner.capture = None;
+                        }
+                        inner.pipboy.retain(|(o, _)| o != owner);
+                        if let Some(token) = camera {
+                            inner.pipboy.push((owner.clone(), *token));
+                        }
+                    }
+                    Phase3cCommand::ViewmodelOffset { layer, spec } => {
+                        let key = (owner.clone(), layer.clone());
+                        if let Some(spec) = spec {
+                            inner.viewmodel.entry(key).or_default().set(spec);
+                        } else {
+                            inner.viewmodel.remove(&key);
+                        }
+                    }
+                    Phase3cCommand::SuppressVanillaScope(suppress) => {
+                        if *suppress {
+                            inner.suppress_scope.insert(owner.clone());
+                        } else {
+                            inner.suppress_scope.remove(owner);
+                        }
+                    }
                     Phase3cCommand::BindRenderCameraToMesh {
                         cam_token,
                         mesh_token,
@@ -260,6 +389,7 @@ impl Phase3cHost for Phase3cBridge {
                             });
                     }
                     Phase3cCommand::DestroyRenderCamera { token } => {
+                        inner.pipboy.retain(|(o, t)| o != owner || t != token);
                         inner.render_cameras.remove(&(owner.clone(), *token));
                         let dependent_huds: Vec<HandleToken> = inner
                             .hud_rtts
@@ -305,6 +435,9 @@ impl Phase3cHost for Phase3cBridge {
                         name,
                         targets,
                     } => {
+                        if targets.iter().any(|t| t == fnv_codemod::phase3c::VIEWMODEL_TARGET) {
+                            inner.viewmodel.remove(&(owner.clone(), name.clone()));
+                        }
                         if targets
                             .iter()
                             .any(|t| t.starts_with(MATERIAL_LAYER_TARGET_PREFIX))
@@ -331,6 +464,7 @@ impl Phase3cHost for Phase3cBridge {
                                     }
                                 }
                                 HandleKind::RenderCamera => {
+                                    inner.pipboy.retain(|(o, t)| o != owner || t != token);
                                     if inner
                                         .render_cameras
                                         .remove(&(owner.clone(), *token))
@@ -374,6 +508,11 @@ impl Phase3cHost for Phase3cBridge {
                         }
                     }
                     ScopeEvent::OwnerRetired { owner, .. } => {
+                        inner.pipboy.retain(|(o, _)| o != owner);
+                        inner.viewmodel.retain(|(o, _), _| o != owner);
+                        inner.suppress_scope.remove(owner);
+                        inner.hidden.retain(|(o, _)| o != owner);
+                        if inner.capture.as_ref() == Some(owner) { inner.capture = None; }
                         let had_any = inner.post_shaders.keys().any(|(o, _)| o == owner)
                             || inner.render_cameras.keys().any(|(o, _)| o == owner)
                             || inner.hud_rtts.keys().any(|(o, _)| o == owner)
@@ -440,6 +579,82 @@ mod tests {
     use super::*;
     use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
     use fnv_codemod::owned_handles::OwnedResource;
+
+    #[test]
+    fn viewmodel_layers_smooth_replace_and_clear_per_owner() {
+        let a = OwnerScope::new(SessionEpoch::FIRST, "a", InstanceGeneration(1), TierKind::Gameplay);
+        let b = OwnerScope::new(SessionEpoch::FIRST, "b", InstanceGeneration(1), TierKind::Gameplay);
+        let key = LayerName::new("pose").unwrap();
+        let set = |owner: &OwnerScope, x| Phase3cAction::Command {
+            owner: owner.clone(),
+            command: Phase3cCommand::ViewmodelOffset {
+                layer: key.clone(),
+                spec: Some(fnv_codemod::phase3c::ViewmodelOffset {
+                    offset: [x, 0.0, 0.0], rotation_deg: [0.0, 0.0, 90.0], blend: 0.5,
+                }),
+            },
+        };
+        let fx = Phase3cBridge::new();
+        assert!(fx.step_viewmodel(1.0).is_none());
+        fx.apply_actions(&[set(&a, 4.0)]);
+        let (first, _) = fx.step_viewmodel(0.01).unwrap();
+        assert!(first.x > 0.0 && first.x < 2.0);
+        fx.apply_actions(&[set(&a, 4.0)]);
+        assert!(fx.step_viewmodel(0.01).unwrap().0.x > first.x);
+        fx.apply_actions(&[set(&a, 6.0), set(&b, 2.0)]);
+        let (offset, turn) = fx.step_viewmodel(1.0).unwrap();
+        assert!((offset.x - 4.0).abs() < 1e-5);
+        assert!((turn * Vec3::X).distance(Vec3::Y) < 1e-5);
+        fx.apply_actions(&[Phase3cAction::Scope(ScopeEvent::LayersCleared {
+            owner: b, name: key, targets: vec![fnv_codemod::phase3c::VIEWMODEL_TARGET.to_owned()],
+        })]);
+        assert_eq!(fx.step_viewmodel(1.0).unwrap().0.x, 3.0);
+        fx.apply_actions(&[Phase3cAction::Scope(ScopeEvent::OwnerRetired {
+            owner: a, reason: fnv_codemod::RetireReason::Reload, targets: vec![], released: vec![],
+        })]);
+        assert!(fx.step_viewmodel(1.0).is_none());
+    }
+
+    #[test]
+    fn display_ownership_survives_other_owners_and_retires_by_generation() {
+        let bridge = Phase3cBridge::new();
+        let a = OwnerScope::new(SessionEpoch::FIRST, "a", InstanceGeneration(1), TierKind::Gameplay);
+        let b = OwnerScope::new(SessionEpoch::FIRST, "b", InstanceGeneration(2), TierKind::Gameplay);
+        let token = HandleToken::new(42).unwrap();
+        let command = |owner: &OwnerScope, command| Phase3cAction::Command { owner: owner.clone(), command };
+        for owner in [&a, &b] {
+            bridge.apply_actions(&[
+                command(owner, Phase3cCommand::PipboyCamera(Some(token))),
+                command(owner, Phase3cCommand::SuppressVanillaScope(true)),
+            ]);
+        }
+        bridge.apply_actions(&[
+            command(&b, Phase3cCommand::CapturePipboy(true)),
+            command(&b, Phase3cCommand::HudHidden { element: "ammo", hidden: true }),
+        ]);
+        assert!(bridge.hud_hidden("ammo"));
+        assert_eq!(bridge.captured_owner(true), Some(b.clone()));
+        assert!(bridge.captured_owner(false).is_none());
+        assert!(bridge.captured_owner(true).is_none());
+        assert_eq!(bridge.pipboy_camera(), Some((b.clone(), token)));
+        bridge.apply_actions(&[Phase3cAction::Scope(ScopeEvent::OwnerRetired {
+            owner: b.clone(),
+            reason: fnv_codemod::RetireReason::Reload,
+            targets: vec![],
+            released: vec![],
+        })]);
+        assert!(bridge.suppresses_scope_for(&a));
+        assert!(!bridge.suppresses_scope_for(&b));
+        assert!(!bridge.hud_hidden("ammo"));
+        assert_eq!(bridge.pipboy_camera(), Some((a.clone(), token)));
+        assert!(bridge.suppress_vanilla_scope());
+        bridge.apply_actions(&[
+            command(&a, Phase3cCommand::DestroyRenderCamera { token }),
+            command(&a, Phase3cCommand::SuppressVanillaScope(false)),
+        ]);
+        assert!(bridge.pipboy_camera().is_none());
+        assert!(!bridge.suppress_vanilla_scope());
+    }
 
     #[test]
     fn mesh_instance_release_emits_unbind_mesh_rtt() {

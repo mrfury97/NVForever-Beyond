@@ -28,11 +28,27 @@
 //!   log line says whether the process was DPI aware. Only a display above 100 % shows the
 //!   difference, so it is checked by hand there: a load from a full-screen game logs the
 //!   cover at the window's full size, with no shrunken picture.
+//! - **The old run's own place.** A load from borderless full screen at 1920x1080 still
+//!   logged the cover at 1280x720 at 0,0 (#8040: 1920x1080 read at 150 % [hypothesis: a
+//!   build from before #6166's manifest; its log line has no "DPI aware" part]), most of
+//!   the screen uncovered, and the load looked like the game closing and opening again.
+//!   So the old run gives its window's mode and area itself (`--handoff-window`,
+//!   `crate::handoff::OldWindow`: its outer rectangle in a window, its display's in full
+//!   screen, in physical pixels from winit), and the cover takes that area over the one
+//!   read here; the window read here only says the old window is showing. The screen is
+//!   copied and the cover made with the thread per-monitor DPI aware
+//!   (`SetThreadDpiAwarenessContext`, where Windows has it), so physical pixels hold
+//!   whatever the process's own awareness; the log line names the area's source, and the
+//!   window's read size when the two differ.
 //!
 //! The cover belongs to the new run's process: if that run dies, the cover goes with it.
 //! Elsewhere than Windows there is no cover (the gap shows as before).
 
 use std::sync::atomic::{AtomicIsize, Ordering};
+
+use bevy::math::{IVec2, UVec2};
+
+use super::OldWindow;
 
 /// The cover's window while it is up (0: none).
 static COVER: AtomicIsize = AtomicIsize::new(0);
@@ -43,9 +59,26 @@ pub fn is_up() -> bool {
 }
 
 /// Puts the cover up over the old run's window (process `pid`) and returns once it is on
-/// the screen: where it is, or why there is none.
-pub fn up_over(pid: u32) -> Result<String, String> {
-    imp::up_over(pid)
+/// the screen: where it is, or why there is none. `given`: the old window's mode and area
+/// as the old run gave them (`--handoff-window`), which the cover takes ([`area`]).
+pub fn up_over(pid: u32, given: Option<OldWindow>) -> Result<String, String> {
+    imp::up_over(pid, given)
+}
+
+/// Where the cover goes, for the old window found showing here at `found` (outer top-left
+/// and size, as this process reads it): the area the old run gave (`given`, physical
+/// pixels), else the one read. With the reason for the log: the area and where it came
+/// from, and the read one when it differs (a read scaled by the display, #8040). None when
+/// no old window is showing: there is nothing to cover.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub fn area(given: Option<OldWindow>, found: Option<(IVec2, UVec2)>) -> Option<((IVec2, UVec2), String)> {
+    let (fat, fsize) = found?;
+    let text = |at: IVec2, size: UVec2| format!("{}x{} at {},{}", size.x, size.y, at.x, at.y);
+    Some(match given {
+        Some(g) if (g.at, g.size) == (fat, fsize) => ((g.at, g.size), format!("{}, as the old run gave it", g.describe())),
+        Some(g) => ((g.at, g.size), format!("{}, as the old run gave it; its window read here as {}", g.describe(), text(fat, fsize))),
+        None => ((fat, fsize), format!("{}, as its window read here", text(fat, fsize))),
+    })
 }
 
 /// Takes the cover down.
@@ -104,7 +137,40 @@ mod imp {
         WM_MOUSEACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
-    use super::COVER;
+    use super::{OldWindow, COVER};
+    use bevy::math::{IVec2, UVec2};
+
+    /// `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`, the handle value -4 [documented:
+    /// Microsoft Learn, "DPI_AWARENESS_CONTEXT handle"].
+    const PER_MONITOR_AWARE_V2: isize = -4;
+
+    /// This thread per-monitor DPI aware while `f` runs, so the screen's and windows'
+    /// coordinates are physical pixels whatever the process's awareness [documented:
+    /// Microsoft Learn, SetThreadDpiAwarenessContext, Windows 10 1607 and later; looked up
+    /// at run time, as winit does, so an older Windows runs `f` as it is].
+    /// Also whether the thread was made so.
+    fn per_monitor_aware<T>(f: impl FnOnce() -> T) -> (T, bool) {
+        use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+        type SetContext = unsafe extern "system" fn(isize) -> isize;
+        let user32 = wide("user32.dll");
+        // SAFETY: a NUL-terminated wide string; user32 is loaded in this process (its
+        // window functions are linked), and GetModuleHandleW takes no reference.
+        let module = unsafe { GetModuleHandleW(user32.as_ptr()) };
+        // SAFETY: a valid module handle and a NUL-terminated ANSI name.
+        let found = if module.is_null() { None } else { unsafe { GetProcAddress(module, c"SetThreadDpiAwarenessContext".as_ptr().cast()) } };
+        let Some(found) = found else { return (f(), false) };
+        // SAFETY: `DPI_AWARENESS_CONTEXT SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT)`,
+        // a handle in and out [documented: Microsoft Learn].
+        let set = unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SetContext>(found) };
+        // SAFETY: a documented context value; the call changes this thread only.
+        let before = unsafe { set(PER_MONITOR_AWARE_V2) };
+        let out = f();
+        if before != 0 {
+            // SAFETY: the context this thread had, given back.
+            unsafe { set(before) };
+        }
+        (out, before != 0)
+    }
 
     /// `MA_NOACTIVATE`: a click on the cover never takes the focus.
     const MA_NOACTIVATE: LRESULT = 3;
@@ -228,14 +294,19 @@ mod imp {
         }
     }
 
-    pub fn up_over(pid: u32) -> Result<String, String> {
-        let Some((_, r)) = window_of(pid) else {
-            return Err(format!("the old run (process {pid}) has no window showing"));
-        };
-        put_up(r)
+    pub fn up_over(pid: u32, given: Option<OldWindow>) -> Result<String, String> {
+        let (covered, thread_aware) = per_monitor_aware(|| {
+            let found = window_of(pid).map(|(_, r)| (IVec2::new(r.left, r.top), UVec2::new((r.right - r.left) as u32, (r.bottom - r.top) as u32)));
+            let Some(((at, size), source)) = super::area(given, found) else {
+                return Err(format!("the old run (process {pid}) has no window showing"));
+            };
+            let r = RECT { left: at.x, top: at.y, right: at.x + size.x as i32, bottom: at.y + size.y as i32 };
+            put_up(r, source)
+        });
+        covered.map(|at| if thread_aware { format!("{at}, this thread per-monitor aware") } else { at })
     }
 
-    fn put_up(r: RECT) -> Result<String, String> {
+    fn put_up(r: RECT, source: String) -> Result<String, String> {
         if super::is_up() {
             return Err("a cover is up already".into());
         }
@@ -244,7 +315,7 @@ mod imp {
         };
         PICTURE.store(bmp as isize, std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = mpsc::channel::<Option<isize>>();
-        let spawned = std::thread::Builder::new().name("handoff cover".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("handoff cover".into()).spawn(move || { per_monitor_aware(move || {
             let class = wide("NVForeverHandoffCover");
             let title = wide("NVForever");
             // SAFETY: a window class and a window of this thread, whose messages the loop
@@ -271,7 +342,7 @@ mod imp {
                     DeleteObject(picture as HGDIOBJ);
                 }
             }
-        });
+        }); });
         if let Err(e) = spawned {
             return Err(format!("no thread for it: {e}"));
         }
@@ -282,8 +353,8 @@ mod imp {
                 // A DPI-unaware process reads the old window's place, and copies the screen,
                 // scaled down on a scaled display (#6166): say which, for a report's log.
                 // SAFETY: a plain query of this process's state.
-                let aware = if unsafe { IsProcessDPIAware() } != 0 { "DPI aware" } else { "not DPI aware: scaled coordinates" };
-                Ok(format!("{}x{} at {},{}, {aware}", r.right - r.left, r.bottom - r.top, r.left, r.top))
+                let aware = if unsafe { IsProcessDPIAware() } != 0 { "process DPI aware" } else { "process not DPI aware" };
+                Ok(format!("{source}; {aware}"))
             }
             Ok(None) => Err("its window could not be made".into()),
             Err(_) => Err(format!("not painted within {} ms", PAINT_WAIT.as_millis())),
@@ -406,7 +477,7 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn up_over(_pid: u32) -> Result<String, String> {
+    pub fn up_over(_pid: u32, _given: Option<super::OldWindow>) -> Result<String, String> {
         Err("not made on this system".into())
     }
     pub fn close(_h: isize) {}

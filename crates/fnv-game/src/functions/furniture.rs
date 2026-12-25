@@ -73,10 +73,25 @@ pub(crate) fn bed(u: &FurnitureUse) -> bool {
 /// GetSitting's and GetSleeping's state while on the furniture [observed: furniture.md §3].
 pub(crate) const SEATED: u8 = 3;
 
+/// The marker ID of a standing work spot (a bar, a stove, a workbench, a terminal)
+/// [observed: furniture.md §2; `fnv_actor::furniture::WORK_SPOT_MARKER`].
+pub(crate) const WORK_SPOT_MARKER: u8 = 22;
+
+/// The state scripts read for a use (`GetSitting`, `GetSleeping`, and through it
+/// `GetCurrentAIProcedure`): its own, but 4 while on a work spot [observed: Gomorrah's
+/// bartenders on their BarKeep spots read GetFurnitureMarkerID 22, GetSitting 4 and
+/// procedure 21 in about 2,700 of 2,745 samples each, npc-behaviour-compare.md §15.8;
+/// #5550]. The use itself stays 3 (on it): what the game keeps for a save, the AI and
+/// the idle picker [design, furniture.md §7, Work spots].
+pub(crate) fn shown_state(u: &FurnitureUse) -> u8 {
+    if u.marker_id == WORK_SPOT_MARKER && u.state == SEATED { 4 } else { u.state }
+}
+
 /// 0 when not on a seat; else 2 while getting on, 3 while on it, 4 while getting off
-/// [observed: the IDLE tree and the AI observer, furniture.md §3].
+/// [observed: the IDLE tree and the AI observer, furniture.md §3]; 4 while on a work spot
+/// ([`shown_state`]).
 pub fn get_sitting(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
-    Ok(Value::Num(using(g, ctx)?.filter(|u| !bed(u)).map_or(0.0, |u| u.state as f64)))
+    Ok(Value::Num(using(g, ctx)?.filter(|u| !bed(u)).map_or(0.0, |u| shown_state(&u) as f64)))
 }
 
 /// As [`get_sitting`], for beds.
@@ -190,4 +205,28 @@ pub fn get_is_used_item_equip_type(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<
 pub fn get_used_item_activate(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
     let s = ctx.subject()?;
     yes(used(g, s).is_some() || (g.activate_walk == Some(s) && g.activating(s).is_some()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::functions::ai_state::package_procedure;
+    use crate::package::PackageType;
+
+    /// A work spot's user reads 4 while on it, and so procedure 21 (GET_UP) under its
+    /// package, as Gomorrah's bartenders did [observed: npc-behaviour-compare.md §15.8,
+    /// #5550]; getting on, getting off and seats read their own state.
+    #[test]
+    fn a_work_spot_reads_four_and_get_up_while_on() {
+        let at = |marker_id, state| FurnitureUse { reference: FormId(0x00122BC4), marker_id, state };
+        assert_eq!(shown_state(&at(22, SEATED)), 4);
+        assert_eq!(shown_state(&at(22, 2)), 2);
+        assert_eq!(shown_state(&at(22, 4)), 4);
+        assert_eq!(shown_state(&at(14, SEATED)), 3);
+        assert_eq!(shown_state(&at(1, SEATED)), 3);
+        for t in [PackageType::Travel, PackageType::UseItemAt, PackageType::Sandbox] {
+            let u = at(22, SEATED);
+            assert_eq!(package_procedure(t, None, Some((shown_state(&u), bed(&u))), false), 21, "{t:?}");
+        }
+    }
 }

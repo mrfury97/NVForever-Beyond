@@ -1,0 +1,13 @@
+[[scenario]]
+name = "radio-save-write"
+source = "issue #8284: radios that start switched on were silent after any load; the first half of the round trip, radio-save-load reads what this run saves, so run them together"
+areas = ["radio", "save"]
+paths = ["crates/fnv-game/src/radio.rs", "crates/fnv-game/src/game.rs", "engine/nvf-play/src/save.rs", "engine/nvf-play/src/radio.rs"]
+env = { NVFOREVER_HOME = "radio-save-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "20:save smoke-radio;21:close" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice"]
+run_seconds = 26
+expect = [
+  { re = 'radio: 00107D73 \(vCountryRadio\) switched on', label = "the jukebox's script switches it on" },
+  "00107D73 tuned to vCountryRadio playing",
+  { re = 'save: wrote .*smoke-radio\.nvfsave \(manual, ', label = "the save is written" },
+]

@@ -154,6 +154,11 @@ the actor jumps or drops over them (actor-jumps.md §3).
   locked [hypothesis, as `fnv_sim::world` assumes]. Paths go through a locked door only
   for an actor holding its key (or allowed to open locks). Example: the Freeside gate to
   the Strip (0x00116425) has lock level 255 and key 0x00119875 [observed].
+  Whether the original lets an actor through a lock it has no key for is open: Fallout 3's
+  `CG04AmataCower` (TTW) sends Amata behind the Overseer's office door, Very Easy, whose
+  key she never carries and which no script unlocks; its OnActivate block also activates
+  the door for the player only, so our door-script rule (doors.md §5.2) would hold her
+  as well. Observer check 6065-amata-at-the-overseers-office-door (#6065).
 - **Disabled load doors**: a teleport door that is not in the world (disabled by its own
   "Initially Disabled" flag, by its enable parent, or by a script's Disable, or deleted)
   takes no part in paths, for any actor, keys or not [hypothesis: the original's actors do
@@ -188,8 +193,37 @@ the actor jumps or drops over them (actor-jumps.md §3).
   [observed: `nav near`]. A closed locked one closes passing triangles to actors without
   its key [design, #2716; endpoint and open-state exceptions below]. Their
   models and animation: docs/spec-notes/doors.md.
-- **Endpoints beside an in-place door** [design, #2716]: overlap with OBND tags a whole
-  triangle (`crates/fnv-nav/src/doors.rs::set_in_place_doors`), but the original path's
+- **The triangles a door closes are those its line meets** [design, #6065]: the line runs
+  the bounds' whole width through the model's origin on their thin axis (kept within the
+  bounds), 1 unit either side (`InPlaceDoor::line_footprint`); a way through the doorway
+  crosses it. Only a door whose line meets no triangle stands where its whole bounds do,
+  as before (12 of FalloutNV.esm's 1,043, mostly a bounds corner over the navmesh's edge).
+  Where the closed leaf stands is not in the records; the origin is taken for it.
+  [observed: `fnvtool esm decode`, `world refs`, `nav near`, `nav path`, TTW load order]
+  Point Lookout's `DLC04MDoorBig01` (PointLookout.esm DOOR, OBND x -16..111, y -142..123)
+  has bounds 111 units deep on one side of its origin and 16 on the other. In
+  `DLC04Mansion01` the locked door 0x0E0035CF (x -896) reached over a vertex of the east
+  room's floor at (-1004, -2206), so a fan of five large triangles round it was closed:
+  the third final wave's tribal 0x0E0102B7, placed there, was shut in 2 triangles after
+  `DLC04ManMasterTrigREF`'s script opened its wave's door 0x0E0035B0, and the wave never
+  ended (the player's report: tribals stuck behind doors, one killed with the console).
+  With the line, it runs to its patrol point (1,738 units); with 0x0E0035B0 still
+  locked and closed the room stays shut (69 triangles). In FalloutNV.esm 174 doors meet
+  fewer triangles (1,031 to 434 between them); `fnvtool ai reach`'s verdicts are all
+  unchanged (54 pairs still "only through a locked door the actor has no key for"), while
+  22 doors leave its routes and 5 join them (e.g. Ringo's way from Goodsprings to
+  `CCRingoMarker` now goes overland, no longer through the Outer Vegas sewers). Smoke
+  `ttw-mansion-wave-door-line`.
+- **A wave held by a door its script opens** [observed: game runs, TTW load order,
+  2026-12-13]: the mansion's final waves are enabled 2 to 3 s before the master
+  trigger's script opens their door with `SetOpenState 1` (never `Unlock`), e.g. the
+  boss wave (0x0E00CFC0, 0x0E00CFC2, 0x0E00CFC3, enable parent 0x0E012683) behind the
+  front door 0x0E00CFB6 (locked 255). They log "cannot reach … the way is closed by door
+  0x0E00CFB6 (locked, level 255)" once and take up their patrol through it as it opens
+  (`Ai::apply_doors_opened`, #2405); the line in report R-BVX3FV2C is that moment, not
+  the stall.
+- **Endpoints beside an in-place door** [design, #2716]: overlap with the door's line
+  (#6065; with OBND before) tags a whole triangle (`crates/fnv-nav/src/doors.rs::set_in_place_doors`), but the original path's
   snapped start and goal triangles are exempt from door refusal when their respective
   points lie outside every refusing door's oriented footprint. A point on the footprint's
   boundary is inside. Intermediate triangles retain the refusal; unrelated endpoints of
@@ -243,8 +277,9 @@ the actor jumps or drops over them (actor-jumps.md §3).
   supplies live state to both triangle refusal and approach stops; `fnv_ai::Ai::path_params`
   includes script-opened and untouched default-open locked doors. [hypothesis, #2716]
   Runtime passage also permits an already-open in-place door despite a cached or fresh
-  activation refusal. [design / `fnv_ai::Ai::ask_door`] The activation attempt still runs
-  for crossing events; live state afterward decides whether a refusal cancels movement.
+  activation refusal. [hypothesis, #8298 / `fnv_ai::Ai::ask_door`] A door standing open
+  is not activated by the actor walking through it (doors.md §5.4); a closed one is, and
+  live state after its script decides whether a refusal cancels movement.
   [design, #2716 / `fnv_ai::Ai::ask_door`] A door closed after planning must pass
   its live lock permission check after activation: current inventory key or its own
   ownership, plus configured path permission overrides. Cell ownership does not
@@ -349,7 +384,8 @@ All commands take `<data_dir> <plugins>... --schema <dir>` and print one JSON do
   its ends are outline vertices, doors, `in_place_doors`: the doors that open in place
   standing on it).
 - `fnvtool nav path --from <ref|x,y,z> --to <ref|x,y,z> [--space S] [--clearance R]
-  [--ledges] [--no-doors] [--large] [--open-locked] [--keys K,...] [--open-door D]` → `fnv.nav.path/1`:
+  [--ledges] [--safe-drop H] [--water-cost C] [--max-expanded N] [--no-doors] [--large] [--open-locked] [--keys K,...] [--open-door D]
+  [--obstacle R]` → `fnv.nav.path/1`:
   the resolved ends, params, `door_route` (the doors to go through, with the space each
   leads into and its lock, or an error) and its time, and `path` (length, triangles
   expanded, snap distances, legs: space, polyline points, corridor size, navmeshes

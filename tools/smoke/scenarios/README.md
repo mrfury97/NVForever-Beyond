@@ -44,11 +44,19 @@ smoke command refuses to run.
 - Carry every expectation over; never loosen one to make a run pass (the parity-lab
   rules apply in spirit). A check that fails on main stays, marked
   `known_failing = "why"` on the expectation, or `known_failing = { linux = "why" }`
-  when the check fails on named platforms only.
+  when the check fails on named platforms only. The reason names the issue that follows it
+  up (`"#1234, why"`, in each platform's reason; `exit_known_failing` too): a self-test
+  fails on one that does not (#7916). The marks from before that rule that no issue covers
+  are listed in [known-failing-no-issue.toml](../known-failing-no-issue.toml), which only
+  shrinks.
 - "about N" in the prose is N ± 25 % (rounded outwards); "a dozen" is 9–15; counts
   the prose says vary are not checked beyond "at least one".
 - `paths` are globs over the files a branch changed (`**` any depth); `areas` are
-  names for `--area`.
+  names for `--area`. A changed file no scenario's `paths` match still selects some:
+  tools/smoke/fallback.toml's rules and per-crate baselines (#7893; its header says how).
+  `python tools/smoke plan --uncovered` lists those files; name a new source file in the
+  `paths` of the scenarios that test it (the smoke self-tests fail for a source file the
+  branch adds that no `paths` match, counted from the merge base with origin/main).
 - `launch = "<name>"`: scenarios that share one game run (same arguments; test aids
   in suite.toml's `[timed]` are joined, others must agree). Only shares checked by running both ways
   are written down. `offset` moves a member's timed test aids in a shared run.
@@ -56,6 +64,7 @@ smoke command refuses to run.
   are set (NVIDIA's files: NVF_DLSS_DIR); `"!VAR"` skips it when that one is set.
   NVF_SMOKE_NVIDIA=1 says the machine runs NVIDIA's driver: checks of a known failure in
   that driver require it (a pass elsewhere would wrongly say the mark can go).
+  NVF_SMOKE_HDR=1 says the game's screen has HDR on, for checks that need an HDR surface.
 - `exit_known_failing` with `known_exit = <code>`: that exit code is a known bug (KNOWN,
   same syntax as `known_failing`); any other wrong code still fails (#5282).
 - `xpass_note = "…"`: printed beside each "now passes, drop its known_failing" line, for a
@@ -73,6 +82,11 @@ smoke command refuses to run.
   window's foreground is logged beside the run log (`<launch>.front.txt`).
 - `expect_file = "expected/<file>.toml"`: a path from tools/smoke/ (totals that many
   branches change, in a file of their own; tools/smoke/smoke/scenarios.py).
+- Script misses (#7896): every game launch's log ends with the calls of functions not built
+  and the units that fell back after a compile error; the runner prints them under the
+  launch and fails its first scenario on a rise above the launch's ceiling in
+  `expected/script-misses.toml` (tools/smoke/smoke/misses.py). A launch with no ceiling
+  there is not judged: write its numbers in from a run of the game, never by guess.
 - Expectation syntax: tools/smoke/smoke/expect.py. "run finished" and exit code 0 are
   always expected of a game run.
 - Test-aid times: the runner sets NVF_PLAY_AIDS_FROM_SCRIPTS=1 for every `--play`

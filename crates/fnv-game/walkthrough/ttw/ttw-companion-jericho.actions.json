@@ -1,0 +1,47 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "Headless TTW Jericho Companion Hire (FollowersHireJericho): recruit Jericho in Moriarty's Saloon with evil karma and 1000 caps",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "quest", "quest": "MQ01", "running": true, "completed": false, "stage": 10, "done": [10]},
+    {"kind": "actor_value", "of": "player", "av": "Karma", "value": -300},
+    {"kind": "item_count", "of": "player", "item": "Caps001", "count": 1000}
+  ],
+  "actions": [
+    {"op": "note", "text": "Given: Capital Wasteland start past CG04 (200) with Karma -300 and 1000 caps. Clean-room chain covering Fallout3.esm FollowersHireJericho (0x0A02FA33)."},
+    {"op": "go_to_cell", "cell": "MegatonMoriartysSaloon"},
+    {"op": "move_player", "to": "JerichoRef"},
+    {"op": "talk", "actor": "JerichoRef", "label": "jericho greeting"},
+    {"op": "choose", "topic": "FollowersJerichoAboutYou", "label": "jericho about you"},
+    {"op": "choose", "topic": "FollowersJerichoHire", "label": "jericho hire topic"},
+    {"op": "choose", "topic": "FollowersJerichoHire1", "label": "jericho hire 1"},
+    {"op": "choose", "topic": "FollowersJerichoHire1a", "label": "jericho hire 1a"},
+    {"op": "choose", "topic": "FollowersJerichoHire1a1", "label": "jericho hire 1a1"},
+    {"op": "choose", "topic": "FollowersJerichoHire1a1a", "label": "jericho hire 1a1a"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "get_quest", "quest": "Followers", "fields": ["var.JerichoHired"], "label": "final: Jericho hired"}
+  ]
+}

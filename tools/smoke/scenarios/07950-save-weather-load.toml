@@ -3,7 +3,7 @@ name = "save-weather-load"
 source = "#1609: a held weather is what the sky shows and holds after a load"
 note = "Goodsprings' list holds not this weather, so the start's roll is made, which is right: under the hold it only decides what shows after a release (docs/spec-notes/world.md section 6). So no count of roll lines here: the check is that the sky never changes to the rolled weather"
 areas = ["save", "sky", "weather"]
-paths = ["engine/nvforever/src/sky.rs", "engine/nvforever/src/main.rs", "engine/nvf-play/src/save.rs"]
+paths = ["engine/nvforever/src/sky.rs", "engine/nvforever/src/main.rs", "engine/nvf-play/src/save.rs", "engine/nvforever/src/surface_sim.rs", "engine/nvforever/src/surface_weather.rs", "engine/nvforever/src/weather_curtains.rs"]
 env = { NVFOREVER_HOME = "save-weather-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "14:GetIsCurrentWeather NVHooverDamWeather;15:close" }
 args = ["--play", "--load", "smoke-weather", "--no-voice"]
 run_seconds = 19

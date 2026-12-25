@@ -1,0 +1,40 @@
+[[scenario]]
+name = "physical-scene-reflections-capture"
+source = "[design, #6467 slice 3a; #6035] docs/spec-notes/pbr-materials.md \"The captured scene\": under Physical lighting with an authored set in the mount, outdoors at Goodsprings at noon, Reflections on authored materials on Scene installs the scene capture (scene_cube.rs `run_mode`, no lighting argument since slice 3a); the capture camera holds the sky's light and the bound capture takes the synthetic cube's specular place beside the sky's diffuse light on the world camera (environment_light.rs `table`); generated sets only (the reflection field's fixture written into a fresh folder of the run and mounted over every loose layer, as physical-authored-reflections-sky), no game-derived file"
+areas = ["renderer", "textures", "sky", "graphics"]
+paths = ["engine/nvforever/src/scene_cube.rs", "engine/nvforever/src/scene_cube_blend.wesl", "engine/nvforever/src/environment_light.rs", "engine/nvforever/src/physical_ibl.rs", "engine/nvforever/src/reflection_sky.rs", "engine/nvf-assets/src/reflection_cube.rs", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/", "engine/nvf-assets/src/nif_material.wesl", "engine/vendor/bevy_pbr/src/light_probe/", "engine/nvforever/src/world.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "physical-reflect-home", NVF_PLAY_TEST_GOD = "1" }
+# Physical lighting, Authored materials and Reflections on authored materials on Scene pinned (a given switch wins over a saved row in a timed run).
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720", "--graphics-only", "physical-pbr,authored-materials,authored-reflections-scene"]
+run_seconds = 20
+timeout = 180
+expect = [
+  { re = 'pbr mount pack: \d+ generated files written under ', count = 1, label = "the generated sets are in the run's own fresh folder, mounted with the game's" },
+  { text = "physical PBR: on", count = 1, label = "the run's Physical lighting is on" },
+  { text = "authored reflections: on (authored materials reflect the world camera's cube; under Physical lighting every surface keeps the sky's diffuse image-based light and the rest reflect the sky's diffuse cube)", count = 1, label = "Scene is the reflections row on, with an `_orm` set in the mount (#5131)" },
+  { text = "lights: physical PBR reflection pairing installed (", count = 1, label = "the pairing: without it no capture is shown (environment_light.rs `Avail::has` asks the gate)" },
+  { text = "physical PBR: the sky's image-based light is attached to a world camera", count = 1, label = "the sky's diffuse light reaches the world camera" },
+  { text = "scene cube: switched on by the Scene choice of Reflections on authored materials (", count = 1, label = "the row's Scene read at the start adds the capture under Physical lighting too (scene_cube.rs `run_mode`)" },
+  { text = "scene cube: on (", count = 1, label = "the capture camera and textures made once the synthetic cube's specular is on the world camera" },
+  { re = "scene cube: bound on the world camera \\S+ \\(refresh [1-9]\\d*\\), in place of the synthetic cube's specular", count = 1, label = "the first filtered capture takes the synthetic cube's specular place" },
+  { re = 'environment light: world camera \S+: diffuse sky, specular captured, intensity [\d.]+ \(was diffuse sky, specular analytic\)', label = "the capture beside the sky's diffuse light, at the unit (environment_light.rs `table`, `intensity`)" },
+  { re = 'scene cube summary: [1-9]\d* refreshes finished \([1-9]\d* first, ', count = 1, label = "the exit summary counts the captures" },
+  { re = 'environment light summary: pair changes by view: world camera [1-9]\d*, scope \d+, mod RTT 0, water mirror \d+, scene capture 1, room probe 0, own cube 0;', count = 1, label = "the capture camera is lit once (the sky's pair) and no room probe exists under Physical lighting" },
+]
+order = [["lights: physical PBR reflection pairing installed", "scene cube: on (", "scene cube: bound on the world camera", "scene cube summary:"]]
+forbid = [
+  { re = 'pbr mount pack: FAIL' },
+  { re = 'scene cube: off \(', label = "no start line saying why there is no capture (the Physical lighting line is gone since #6467 slice 3a)" },
+  { text = "scene cube: falls back to the synthetic cube", label = "no fall-back in a plain Goodsprings start" },
+  { text = "scene cube: still", label = "neither the wait for the synthetic cube, the filter's, nor the capture camera's wait for its light (scene_cube.rs `drive`) ran long" },
+  { text = "a filter pipeline failed" },
+  { text = "the blend pipeline failed", label = "the fade's compute pass compiled (scene_cube_blend.wesl)" },
+  { re = 'reflection cube: attached to \S+ \(generation \d+, intensity [\d.]+\)$', label = "never the synthetic pair in place of the sky's diffuse light (environment_light.rs `table`)" },
+  { re = 'environment light: world camera \S+: diffuse black', label = "the world camera never loses the sky's diffuse light to the black one" },
+  { text = "another 3D camera active (Scene cube camera)", label = "streaming does not count the capture camera (world.rs)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the capture under Physical lighting" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "DeviceLost", label = "the GPU device was lost with the capture under Physical lighting" },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error' },
+]
+note = "Written 2026-12-17 for #6467 slice 3a, not yet run. As scene-reflections-capture for the display-value lighting, under Physical lighting: the synthetic cube's specular pairs beside the sky's diffuse light first, then the capture camera (which holds the sky's diffuse and specular cubes at light_unit(), a design choice) draws the six faces, Bevy's filter runs, and the shown cube is bound in the synthetic specular's place, the sky's diffuse light kept. The per-view line for the world camera is info; the capture camera's is debug, so only the summary's count of 1 shows it. Log lines only: nothing in the scene is authored, so no picture changes; pictures of a real pack (Sky and room against Scene, NVF_PBR_VIEW=reflection) are the main session's."

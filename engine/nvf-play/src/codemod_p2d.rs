@@ -41,6 +41,21 @@ pub struct PartTransform {
     pub local_scale: [f32; 3],
 }
 
+pub(crate) struct VehicleSeatSnapshot {
+    pub name: String,
+    pub pos: [f32; 3],
+    pub rot: [f32; 4],
+    pub half_extents: [f32; 3],
+    pub has_trunk: bool,
+    pub seats: Vec<SeatSnapshot>,
+}
+
+pub(crate) struct SeatSnapshot {
+    pub role: fnv_codemod::phase2d::SeatRole,
+    pub local_pos: [f32; 3],
+    pub occupant: Option<u32>,
+}
+
 #[derive(Clone, Debug)]
 pub struct VehicleRenderItem {
     pub token: HandleToken,
@@ -421,6 +436,21 @@ pub struct Phase2dBridge {
 }
 
 impl Phase2dBridge {
+    pub(crate) fn vehicles_snapshot(&self) -> Vec<VehicleSeatSnapshot> {
+        self.lock().vehicles.values().map(|v| VehicleSeatSnapshot {
+            name: v.spec.name.clone(),
+            pos: v.last_state.pos,
+            rot: v.last_state.rot,
+            half_extents: v.spec.half_extents,
+            has_trunk: v.spec.trunk_capacity.is_some(),
+            seats: v.spec.seats.iter().zip(&v.seats).map(|(seat, &occupant)| SeatSnapshot {
+                role: seat.role,
+                local_pos: seat.local_pos,
+                occupant,
+            }).collect(),
+        }).collect()
+    }
+
     #[cfg(test)]
     pub(crate) fn test_trunk_id(&self, token: HandleToken) -> Option<u32> {
         self.lock().vehicles.get(&token).and_then(|v| v.trunk_id)
@@ -1347,13 +1377,14 @@ pub struct CodemodPhase2dPlugin;
 
 impl Plugin for CodemodPhase2dPlugin {
     fn build(&self, app: &mut App) {
+        crate::ScriptStep::CodeModVehicles.configure(app);
         app.add_systems(
             Update,
             (
                 pre_physics_vehicles
                     .in_set(crate::PlaySet::Input),
                 post_physics_vehicles
-                    .in_set(crate::PlaySet::Scripts)
+                    .in_set(crate::ScriptStep::CodeModVehicles)
                     .after(crate::PlaySet::Physics),
             )
                 .run_if(crate::codemods::host_active_or_standalone),
@@ -1476,7 +1507,7 @@ mod tests {
             use fnv_sim::forms::{Item, ItemKind};
             sim.forms.upsert_runtime_base(BaseForm {
                 id: FormId(0x1234), sig: *b"MISC", edid: None, name: None, script: None, prompt: None, voice_filter: false,
-                data: BaseData::Item(Item { kind: ItemKind::Misc, value: Some(1), money: None, weight: Some(0.5),
+                data: BaseData::Item(Item { kind: ItemKind::Misc, value: Some(1), money: None, auto_worth: None, weight: Some(0.5),
                     slots: None, projectile: None, health: None, non_playable: false, cant_drop: false,
                     armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None,
                     weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false,
@@ -1551,7 +1582,7 @@ mod tests {
         let mut sim = world.resource_mut::<crate::sim::SimState>();
         sim.forms.upsert_runtime_base(BaseForm {
             id: item_id, sig: *b"MISC", edid: None, name: None, script: None, prompt: None, voice_filter: false,
-            data: BaseData::Item(Item { kind: ItemKind::Misc, value: Some(1), money: None, weight: Some(0.5),
+            data: BaseData::Item(Item { kind: ItemKind::Misc, value: Some(1), money: None, auto_worth: None, weight: Some(0.5),
                 slots: None, projectile: None, health: None, non_playable: false, cant_drop: false,
                 armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None,
                 weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false,

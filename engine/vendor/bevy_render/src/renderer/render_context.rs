@@ -710,6 +710,7 @@ impl<'w> FlushCommands<'w> {
     pub fn flush(&mut self) {
         let mut buffers = self.pending.finish().peekable();
         if buffers.peek().is_some() {
+            let _inside = crate::nvf_waits::SUBMIT.enter();
             self.queue.submit(buffers);
         }
     }

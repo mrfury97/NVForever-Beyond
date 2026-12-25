@@ -184,7 +184,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(CELL));
     g.player_entered(Some(FormId(CELL)));
     g

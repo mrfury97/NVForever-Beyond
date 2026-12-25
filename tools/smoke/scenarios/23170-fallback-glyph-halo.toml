@@ -1,0 +1,13 @@
+[[scenario]]
+name = "fallback-glyph-halo"
+source = "[design] docs/spec-notes/fallback-glyph-halo.md: fallback glyphs in HUD subtitles and quest notifications get a cached, fading halo; primary glyphs do not."
+note = "Requires a disposable NVF_CJK_HALO_SMOKE_HOME with a Hangul font configured and a locally authored fixture that gives INFO 0010B755 (the GREETING said to reference 0010588E) and quest VCG02 objective 3 synthetic mixed Hangul/Latin text. Keep all game data, fixture and screenshots outside the checkout."
+areas = ["ui", "hud", "dialogue", "quest-messages"]
+paths = ["engine/nvf-play/src/cjk_font.rs", "engine/nvf-play/src/interface.rs", "engine/nvf-play/src/tiles/notices.rs", "engine/nvf-play/src/quest_messages.rs", "docs/spec-notes/fallback-glyph-halo.md"]
+requires = ["NVF_CJK_HALO_SMOKE_HOME"]
+env = { NVFOREVER_HOME = "{env:NVF_CJK_HALO_SMOKE_HOME}", NVF_CODE_PAGE = "65001", NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:objective:VCG02:3,14:say_to:SunnyRef:0x0010588E:GREETING", NVF_PLAY_TEST_SHOTS = "6:fallback-quest-tile.png,11.5:fallback-objective-tile.png,14.45:fallback-subtitle-tile.png,16:fallback-subtitle-cleared.png" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--size", "1280x720"]
+run_seconds = 24
+expect = [{ text = "interface: CJK fallback font ", count = 1, label = "the fixture uses a fallback font" }, { re = 'tiles: Subtitles text ".*[가-힣].*"', label = "the fixture speaks a mixed subtitle" }]
+forbid = ["interface: CjkFontPath cannot be read as a font:"]
+manual = "Check the mixed lines in the quest and subtitle shots: a soft even black halo under the fallback characters only, Latin spacing and baseline unchanged; match the halo to the ink as it fades or clears. Repeat in Original and Sharp, with and without tile menus. Talk's spoken line should match the overheard subtitle; dialogue choices, corner messages, discoveries, Pip-Boy and terminal text should keep their old appearance."

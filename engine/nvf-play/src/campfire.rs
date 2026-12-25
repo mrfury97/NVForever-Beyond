@@ -4,7 +4,7 @@
 //! With the NVF Features switch `light-campfires` on (off by default, kept in the INI), a
 //! campfire under the crosshair with no fire at it ([`fnv_game::game::Game::is_campfire`],
 //! [`fnv_game::game::Game::campfire_burns`]) gets a second action: the prompt reads
-//! "[E] Craft   [R] Light fire" (both through `tr`, `lang/`), the keys as Activate and Ready Item are bound
+//! "E) Craft   R) Light fire" (both through `tr`, `lang/`), the keys as Activate and Ready Item are bound
 //! (`crate::reticle`, [`prompt_actions`]). Activate still runs the campfire's own script
 //! (the recipe menu). Ready Item lights it ([`fnv_game::game::Game::light_campfire`]: a
 //! fire and its light placed at it) and does not draw, reload or holster the weapon that
@@ -54,7 +54,7 @@ pub fn actions(cold: bool, key: impl FnOnce() -> String) -> Option<(&'static str
 /// crosshair ([`actions`]).
 pub fn prompt_actions(campfires: Option<&Campfires>, form_id: u32, bindings: Option<&Bindings>) -> Option<(&'static str, (String, String))> {
     let c = campfires?;
-    actions(c.on && c.cold == Some(form_id), || bindings.map(|b| b.prompt(SECOND)).unwrap_or_else(|| "[R]".into()))
+    actions(c.on && c.cold == Some(form_id), || bindings.map(|b| b.prompt(SECOND)).unwrap_or_else(|| "R)".into()))
 }
 
 /// The switch into the running game ([`fnv_game::game::Game::light_campfires`]), each
@@ -97,7 +97,7 @@ fn light(
     mut took: ResMut<SecondAction>,
     mut sim: ResMut<SimState>,
     script: Option<ResMut<ScriptState>>,
-    (locks, crossing): (Option<Res<crate::control::ControlLocks>>, Option<Res<crate::seamless::fade::Held>>),
+    (locks, crossing, idle_hold): crate::seamless::fade::LockSources,
 ) {
     took.took = false;
     if *state.get() != PlayState::Playing || campfires.cold.is_none() || !input.just_pressed(SECOND) || crate::quick_loot::holds_input() {
@@ -108,7 +108,7 @@ fn light(
     // As Activate: nothing while a script (or a seamless door's crossing) has the player's
     // movement off.
     if locks.is_some_and(|l| l.movement) {
-        let by = crate::seamless::fade::lock_holder(crossing.as_deref(), crate::control::group::MOVEMENT);
+        let by = crate::seamless::fade::lock_holder(crossing.as_deref(), idle_hold.as_deref(), crate::control::group::MOVEMENT);
         info!("campfire: 0x{id:08X} not lit: {} (movement)", by.why());
         return;
     }
@@ -152,11 +152,11 @@ mod tests {
 
     #[test]
     fn only_a_cold_campfire_with_the_switch_on_takes_a_second_action() {
-        let key = || "[R]".to_string();
-        assert_eq!(actions(true, key), Some(("Craft", ("[R]".to_string(), "Light fire".to_string()))));
+        let key = || "R)".to_string();
+        assert_eq!(actions(true, key), Some(("Craft", ("R)".to_string(), "Light fire".to_string()))));
         assert_eq!(actions(false, key), None, "not a cold campfire: its own prompt");
         let on = Campfires { on: true, cold: Some(0x0000_4242) };
-        assert_eq!(prompt_actions(Some(&on), 0x0000_4242, None).map(|(a, (k, w))| (a, k, w)), Some(("Craft", "[R]".to_string(), "Light fire".to_string())));
+        assert_eq!(prompt_actions(Some(&on), 0x0000_4242, None).map(|(a, (k, w))| (a, k, w)), Some(("Craft", "R)".to_string(), "Light fire".to_string())));
         assert_eq!(prompt_actions(Some(&on), 0x0000_1234, None), None, "another reference");
         let off = Campfires { on: false, cold: Some(0x0000_4242) };
         assert_eq!(prompt_actions(Some(&off), 0x0000_4242, None), None, "switch off: the prompt as on main");

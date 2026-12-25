@@ -82,7 +82,7 @@ impl<'a> Game<'a> {
     /// and seed, rather than the script world's between-turn stand-in.
     pub fn runtime_template_source(&self, base: FormId, seed: FormId, at: LevelAt, from_template: fn(&ActorDef) -> bool) -> Option<(FormId, &'a ActorDef)> {
         let data: &'a crate::data::GameData = self.data;
-        data.template_source_at_with(base, seed, at, from_template, &|id| self.actor_list_override(id))
+        data.template_source_at_with_pinned(base, seed, at, from_template, &|id| self.actor_list_override(id), self.pinned_actor_picks.get(&seed))
     }
 
     /// Like [`Game::template_source`], returning only the resolved FormID so
@@ -93,15 +93,16 @@ impl<'a> Game<'a> {
 
     /// Like [`Game::runtime_template_source`], returning only the resolved FormID.
     pub fn runtime_template_source_id(&self, base: FormId, seed: FormId, at: LevelAt, from_template: fn(&ActorDef) -> bool) -> Option<FormId> {
-        self.data.template_source_id_at_with(base, seed, at, from_template, &|id| self.actor_list_override(id))
+        self.data.template_source_id_at_with_pinned(base, seed, at, from_template, &|id| self.actor_list_override(id), self.pinned_actor_picks.get(&seed))
     }
 
-    /// The creature whose own Is Ghost and Invulnerable flags `r` (placed with `base`)
-    /// has, its leveled lists read at its level with its pick seed
+    /// The creature whose own Is Ghost, Invulnerable and Immobile flags `r` (placed with
+    /// `base`) has, its leveled lists read at its level with its pick seed
     /// ([`crate::data::GameData::own_flags_source_at_with`]).
     pub fn own_flags_source(&self, base: FormId, r: FormId) -> Option<(FormId, &'a ActorDef)> {
         let data: &'a crate::data::GameData = self.data;
-        data.own_flags_source_at_with(base, self.pick_seed(r), self.leveled_at(r), &|id| self.actor_list_override(id))
+        let seed = self.pick_seed(r);
+        data.own_flags_source_at_with_pinned(base, seed, self.leveled_at(r), &|id| self.actor_list_override(id), self.pinned_actor_picks.get(&seed))
     }
 
     /// The actor base whose name `r` (placed with `base`) is shown by, at its level.
@@ -114,16 +115,18 @@ impl<'a> Game<'a> {
     /// the session's SetActorBaseFlags overrides.
     pub fn runtime_minor_flags(&self, base: FormId, seed: FormId, at: LevelAt) -> crate::templates::MinorFlags {
         use crate::actor_values::acbs;
-        self.data.template_source_resolved_at_with(base, seed, at, |d| d.template_model, &|id| self.actor_list_override(id)).map_or(Default::default(), |(id, d)| {
-            let crea = &d.sig == b"CREA";
-            crate::templates::MinorFlags {
-                not_pushable: self.acbs_flag(id, &d, acbs::NOT_PUSHABLE, |d| d.not_pushable),
-                no_head_track: self.acbs_flag(id, &d, acbs::NO_HEAD_TRACK, |d| d.no_head_track),
-                no_head: crea && self.acbs_flag(id, &d, acbs::NO_HEAD, |d| d.no_head),
-                no_right_arm: crea && self.acbs_flag(id, &d, acbs::NO_RIGHT_ARM, |d| d.no_right_arm),
-                no_left_arm: crea && self.acbs_flag(id, &d, acbs::NO_LEFT_ARM, |d| d.no_left_arm),
-            }
-        })
+        self.data
+            .template_source_resolved_at_with_pinned(base, seed, at, |d| d.template_model, &|id| self.actor_list_override(id), self.pinned_actor_picks.get(&seed))
+            .map_or(Default::default(), |(id, d)| {
+                let crea = &d.sig == b"CREA";
+                crate::templates::MinorFlags {
+                    not_pushable: self.acbs_flag(id, &d, acbs::NOT_PUSHABLE, |d| d.not_pushable),
+                    no_head_track: self.acbs_flag(id, &d, acbs::NO_HEAD_TRACK, |d| d.no_head_track),
+                    no_head: crea && self.acbs_flag(id, &d, acbs::NO_HEAD, |d| d.no_head),
+                    no_right_arm: crea && self.acbs_flag(id, &d, acbs::NO_RIGHT_ARM, |d| d.no_right_arm),
+                    no_left_arm: crea && self.acbs_flag(id, &d, acbs::NO_LEFT_ARM, |d| d.no_left_arm),
+                }
+            })
     }
 
     /// Whether actor `r` has ACBS Not Pushable (bit 27) as it runs now (its template chain
@@ -152,7 +155,160 @@ impl<'a> Game<'a> {
         // ResurrectActor rolled its picks again, so a resurrected actor speaks with the
         // voice of the entry it now shows.
         let seed = fnv_sim::leveled::roll_seed(r, self.extra.get(&r).map_or(0, |e| e.rolls));
-        self.data.template_source_id_at_with(base, seed, at, |d| d.template_traits, &|id| self.actor_list_override(id)).unwrap_or(base)
+        self.data
+            .template_source_id_at_with_pinned(base, seed, at, |d| d.template_traits, &|id| self.actor_list_override(id), self.pinned_actor_picks.get(&seed))
+            .unwrap_or(base)
+    }
+
+    /// Merge `picks` into `self.pinned_actor_picks[seed]`, preserving any existing list
+    /// pins for `seed` and bumping `actor_picks_gen` only when at least one list is newly
+    /// pinned.
+    fn merge_pinned_picks(&mut self, seed: FormId, picks: crate::templates::ActorPicks) {
+        if picks.is_empty() {
+            return;
+        }
+        let entry = self.pinned_actor_picks.entry(seed).or_default();
+        let mut changed = false;
+        for (list, pick) in picks {
+            entry.entry(list).or_insert_with(|| {
+                changed = true;
+                pick
+            });
+        }
+        if changed {
+            self.actor_picks_gen += 1;
+        }
+    }
+
+    /// Record and pin every leveled actor list pick met along `base`'s linear `TPLT` chain
+    /// for `seed` at `at` (no-op for non-leveled actors).
+    pub fn pin_actor_picks_at(&mut self, base: FormId, seed: FormId, at: LevelAt) {
+        let existing = self.pinned_actor_picks.get(&seed);
+        let picks = self.data.record_actor_picks_at_with(base, seed, at, &|id| self.actor_list_override(id), existing);
+        self.merge_pinned_picks(seed, picks);
+    }
+
+    /// Collect `(base, seed, at)` for every loaded actor in `world` (placed actors in
+    /// `self.loaded_cells`, placed actors relocated into `self.loaded_cells`, and live
+    /// created actors).
+    fn collect_loaded_actor_pins(&self, world: &fnv_sim::World) -> Vec<(FormId, FormId, LevelAt)> {
+        let player_level = self.list_player_level();
+        let lock = !self.tweaks.no_lock_encounter_zone_levels;
+        let mut out = Vec::new();
+        if !self.loaded_cells.is_empty() {
+            for &cell in &self.loaded_cells {
+                let Some(refs) = world.placed.by_cell.get(&cell) else { continue };
+                for &r in refs {
+                    // A reference with live state (deleted, or moved to another cell) is the
+                    // next loop's, which reads where it is now [design: jojokengly's review
+                    // of #8911].
+                    if world.peek(r).is_some() {
+                        continue;
+                    }
+                    let Some(p) = world.placed.get(r) else { continue };
+                    if !matches!(&p.sig, b"ACHR" | b"ACRE") {
+                        continue;
+                    }
+                    let at = world.level_at_with_zone_lock(r, player_level, lock);
+                    out.push((p.base, self.pick_seed(r), at));
+                }
+            }
+            for (r, s) in world.changed() {
+                if r >= FormId::FIRST_DYNAMIC || s.deleted() || !s.cell.is_some_and(|c| self.loaded_cells.contains(&c)) {
+                    continue;
+                }
+                let Some(p) = world.placed.get(r).filter(|p| matches!(&p.sig, b"ACHR" | b"ACRE")) else {
+                    continue;
+                };
+                let at = world.level_at_with_zone_lock(r, player_level, lock);
+                out.push((p.base, self.pick_seed(r), at));
+            }
+        }
+        for (r, s) in world.created() {
+            if s.deleted() || !matches!(self.data.sig(s.base).as_ref(), Some(b"NPC_" | b"CREA" | b"LVLN" | b"LVLC")) {
+                continue;
+            }
+            let at = world.level_at_with_zone_lock(r, player_level, lock);
+            out.push((s.base, self.pick_seed(r), at));
+        }
+        out
+    }
+
+    /// Pin leveled picks for every actor currently loaded in `self.world` that has none
+    /// yet; lists an actor already has a pin for keep it (a saved pin among them).
+    pub fn pin_loaded_actors(&mut self) {
+        let targets = self.collect_loaded_actor_pins(&self.world);
+        for (base, seed, at) in targets {
+            self.pin_actor_picks_at(base, seed, at);
+        }
+    }
+
+    /// The pins of [`Game::pinned_actor_picks`] by reference, for a save
+    /// (`GameSnapshot::actor_picks`): each pick seed goes back to the reference whose seed
+    /// it is now ([`Game::pick_seed`], from its `extra` rolls, which the save keeps too), so
+    /// the saved key is a FormID a load order remap can move. A seed no reference has now
+    /// (a roll ResurrectActor 0 replaced) is left out, and so is a reference `kept` refuses
+    /// (one the save does not hold) [design].
+    pub(crate) fn saved_actor_picks(&self, kept: impl Fn(FormId) -> bool) -> std::collections::BTreeMap<FormId, crate::templates::ActorPicks> {
+        if self.pinned_actor_picks.is_empty() {
+            return Default::default();
+        }
+        let rolled: std::collections::HashMap<FormId, FormId> =
+            self.extra.iter().filter(|(_, e)| e.rolls > 0).map(|(&r, e)| (fnv_sim::leveled::roll_seed(r, e.rolls), r)).collect();
+        self.pinned_actor_picks
+            .iter()
+            .filter(|(_, picks)| !picks.is_empty())
+            .filter_map(|(&seed, picks)| {
+                let r = rolled.get(&seed).copied().or_else(|| (self.pick_seed(seed) == seed).then_some(seed))?;
+                kept(r).then(|| (r, picks.clone()))
+            })
+            .collect()
+    }
+
+    /// Put a save's pins back (`GameSnapshot::actor_picks`), each under its reference's
+    /// pick seed: `Game::restore` calls this once the saved `extra` (the rolls) is in
+    /// place and before anything reads a template chain or pins again, so an actor whose
+    /// carried items were rolled from its pick before a list edit keeps that pick for its
+    /// body, name and stats too (#8384) [design].
+    pub(crate) fn restore_actor_picks(&mut self, saved: &std::collections::BTreeMap<FormId, crate::templates::ActorPicks>) {
+        for (&r, picks) in saved.iter().filter(|(_, picks)| !picks.is_empty()) {
+            let seed = self.pick_seed(r);
+            self.pinned_actor_picks.insert(seed, picks.clone());
+        }
+        if !saved.is_empty() {
+            self.actor_picks_gen += 1;
+        }
+    }
+
+    /// Merge leveled picks recorded when the renderer drew an actor's body before the game
+    /// saw its cell (`ActorWorld::drawn_picks`).
+    pub fn pin_drawn_actor_picks(&mut self, seed: FormId, picks: crate::templates::ActorPicks) {
+        self.merge_pinned_picks(seed, picks);
+    }
+
+    /// Forget the pinned picks of `r`'s current pick seed (a cell reset respawning a dead
+    /// actor with the Respawn flag, `crate::respawn`). Only that and ResurrectActor 0
+    /// forget a pin: an actor whose cell unloads keeps its pins, and they are saved; a
+    /// living actor keeps them for the rest of the game [design].
+    pub fn unpin_actor_picks(&mut self, r: FormId) {
+        self.unpin_seed(self.pick_seed(r));
+    }
+
+    /// Forget the pinned picks of `seed`, bumping `actor_picks_gen` if present.
+    pub fn unpin_seed(&mut self, seed: FormId) {
+        if self.pinned_actor_picks.remove(&seed).is_some() {
+            self.actor_picks_gen += 1;
+        }
+    }
+
+    /// Pinned leveled actor picks keyed by actor pick seed.
+    pub fn pinned_actor_picks(&self) -> &std::collections::HashMap<FormId, crate::templates::ActorPicks> {
+        &self.pinned_actor_picks
+    }
+
+    /// Generation bumped whenever [`Game::pinned_actor_picks`] changes.
+    pub fn actor_picks_gen(&self) -> u64 {
+        self.actor_picks_gen
     }
 
     /// `cell` comes into the loaded area: its encounter zone gets its level if it has none,
@@ -164,7 +320,7 @@ impl<'a> Game<'a> {
         let player_level = self.list_player_level();
         let placed = self.world.placed;
         // A script's zone for the cell or its worldspace first (`nvse_jg5::cell_zone`).
-        let mut zones: Vec<FormId> = crate::nvse_jg5::cell_zone(self, cell).into_iter().collect();
+        let mut zones: Vec<FormId> = self.world.cell_zone_of(cell).into_iter().collect();
         let refs: Vec<FormId> = placed.by_cell.get(&cell).cloned().unwrap_or_default();
         for &r in &refs {
             zones.extend(self.world.ref_own_zone(r));
@@ -191,30 +347,46 @@ impl<'a> Game<'a> {
         if !actor && self.world.forms.sig(p.base) != Some(*b"CONT") {
             return;
         }
-        let Some(at) = self.world.fix_level(r, player_level) else { return };
+        let base = p.base;
+        let fixed = self.world.fix_level(r, player_level);
         if !actor {
             return;
         }
+        let at = fixed.unwrap_or_else(|| self.leveled_at(r));
+        let seed = self.pick_seed(r);
+        self.pin_actor_picks_at(base, seed, at);
+        let Some(at) = fixed else { return };
         // Carried items not rolled yet come from the pick at this level.
         if reroll || self.world.peek(r).is_none() {
-            let source = self.template_source_id(p.base, r, |d| d.template_inventory).filter(|&s| s != p.base);
+            let source = self.template_source_id(base, r, |d| d.template_inventory).filter(|&s| s != base);
             self.world.set_inventory_source(r, source);
         }
-        let (base, list) = self.chain_end(p.base, crate::templates::Picks::at(self.pick_seed(r), at));
+        let (resolved, list) = self.chain_end(base, crate::templates::Picks::at(seed, at), self.pinned_actor_picks.get(&seed));
         if let Some(list) = list {
-            let (at_display, _) = self.chain_end(p.base, crate::templates::Picks::new(self.pick_seed(r)));
-            self.push_level_news(LevelNews::Actor { actor: r, list, at, base, at_display, zone: self.world.zone_of(r) });
+            let (at_display, _) = self.chain_end(base, crate::templates::Picks::new(seed), None);
+            self.push_level_news(LevelNews::Actor { actor: r, list, at, base: resolved, at_display, zone: self.world.zone_of(r) });
         }
     }
 
     /// The actor at the end of `base`'s template chain (every `TPLT` followed, whatever the
     /// flags), with `picks`; and the first leveled list met on the way (`None`: the chain
     /// meets none, the level does not matter to it).
-    fn chain_end(&self, base: FormId, mut picks: crate::templates::Picks) -> (Option<FormId>, Option<FormId>) {
+    fn chain_end(
+        &self,
+        base: FormId,
+        mut picks: crate::templates::Picks,
+        pinned: Option<&crate::templates::ActorPicks>,
+    ) -> (Option<FormId>, Option<FormId>) {
         let lists = |id| self.actor_list_override(id);
-        let mut id = self.data.actor_base_with(base, &mut picks, &lists);
+        let mut id = self.data.actor_base_with_pinned(base, &mut picks, &lists, pinned);
         for _ in 0..16 {
-            let Some(next) = id.and_then(|i| self.data.runtime_actor(i)).and_then(|d| d.template).and_then(|t| self.data.actor_base_with(t, &mut picks, &lists)) else { break };
+            let Some(next) = id
+                .and_then(|i| self.data.runtime_actor(i))
+                .and_then(|d| d.template)
+                .and_then(|t| self.data.actor_base_with_pinned(t, &mut picks, &lists, pinned))
+            else {
+                break;
+            };
             if Some(next) == id {
                 break;
             }

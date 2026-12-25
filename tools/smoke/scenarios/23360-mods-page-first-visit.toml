@@ -1,0 +1,16 @@
+[[scenario]]
+name = "mods-page-first-visit"
+source = "issue #7901, the cause of #5446 (docs/spec-notes/mcm.md 6): the first visit to the Mods page opens MCM's window: its trigger is clicked within the first frames, with the mod already in the list"
+note = "needs no mod in Data: the plugins, menu files and UIO list are the fixture home (its README.md). Run on 2026-12-24; engine/nvf-play/src/pause/mods_page_smoke_fixture.rs plays the same mod and clicks headless"
+areas = ["ui", "menus", "scripts"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/mods_page_smoke_fixture.rs", "engine/nvf-play/src/script.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-game/src/ui_functions.rs", "crates/fnv-ui/src/**", "tools/smoke/fixtures/mods-page-home/**", "tools/smoke/smoke/esp.py"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/mods-page-home", NVF_PLAY_TEST_MOD_LOG = "1", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PAUSE = "16:30", NVF_PLAY_TEST_PAUSE_MENU = "17:mods,25:shot,27:back" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "NVFModsPage.esp", "NVFModsPageMod.esp"]
+run_seconds = 32
+expect = [
+  { re = 'pause menu: the column draws Continue, Save, Load, .*Mods, Quit', label = "the pause column is drawn, the Mods entry in it" },
+  { re = "tiles: MCM's trigger clicked: its window opens with the Mods page \\(1 mods in MCM's list, page frame \\d\\)", label = "the trigger is clicked as soon as it stands" },
+  { text = "tiles: MCM's window is open on the Mods page", count = 1, label = "MCM's window opens" },
+  { re = "MCM's list: .*rows on: Mod1 \"Smoke Mod\"", label = "the mod's row is on the page" },
+  { text = "MCM's window did not open", count = 0, label = "no click is lost" },
+]

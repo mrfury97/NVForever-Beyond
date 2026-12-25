@@ -30,6 +30,9 @@ pub enum TextureUsage {
     /// Material normal maps. Unsigned BC5 keeps its two channels when the device can
     /// sample its blocks. Signed BC5 and the unsigned fallback expand to RGBA [design].
     Normal,
+    /// Offscreen Metal prototype: only terrain may discard the normal's alpha.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    TerrainNormalBc1,
     /// An authored set's `_n` (#2981, docs/spec-notes/pbr-materials.md): unsigned BC5 on the
     /// block grid goes to the GPU as it is (`Bc5RgUnorm`), so Bevy rebuilds Z from the two
     /// channels (`TWO_COMPONENT_NORMAL_MAP`, with the vendored clamp, engine/vendor/README.md);
@@ -56,6 +59,8 @@ impl TextureUsage {
             Self::Color => fnv_dds::Usage::Color,
             Self::Linear => fnv_dds::Usage::Linear,
             Self::Normal | Self::AlphaHeight => fnv_dds::Usage::Normal,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            Self::TerrainNormalBc1 => fnv_dds::Usage::Normal,
             Self::NormalTwoChannel => fnv_dds::Usage::NormalTwoChannel,
         }
     }
@@ -143,6 +148,12 @@ pub struct TextureCache {
     generation: u64,
     /// Mean linear diffuse RGB per loaded 2D texture handle (computed from the smallest mip at load time).
     mean_rgb: HashMap<AssetId<Image>, [f32; 3]>,
+    /// Original normal handles seen in successful, fully prepared mesh materials. IDs
+    /// only, so the detector doesn't keep the images alive.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    mesh_normals: HashMap<AssetId<Image>, bool>, // true once the render world confirmed upload
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    mesh_normals_changed: bool,
     pub failures: Vec<String>,
     /// The residency record of each flat texture held, by the same key as `map` and
     /// `clamped` ([`Self::residency`]); dropped with the last of its entries.
@@ -189,6 +200,36 @@ impl TextureCache {
     }
 }
 
+/// Decode a bounded DDS texture payload into tightly packed RGBA8 pixels for
+/// Code Mods 0.4 `vfx-render-v04` / `codemod_gltf`.
+pub fn decode_dds_rgba8(bytes: &[u8], max_dim: u32) -> Result<(u32, u32, Vec<u8>), String> {
+    let dds = Dds::parse(bytes).map_err(|e| format!("DDS parse failed: {e}"))?;
+    let (w, h) = (dds.header.width, dds.header.height);
+    if w == 0 || h == 0 || w > max_dim || h > max_dim {
+        return Err(format!(
+            "DDS texture {w}x{h} exceeds {max_dim}x{max_dim} budget"
+        ));
+    }
+    let top = *dds
+        .levels
+        .first()
+        .and_then(|face| face.first())
+        .ok_or_else(|| "DDS texture has no mip level 0".to_owned())?;
+    let rgba = to_rgba8(dds.format, top)
+        .ok_or_else(|| format!("DDS format {:?} cannot be decoded to RGBA8", dds.format))?;
+    let expected = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "DDS RGBA8 size overflow".to_owned())?;
+    if rgba.len() != expected {
+        return Err(format!(
+            "DDS RGBA8 byte length {} != expected {expected}",
+            rgba.len()
+        ));
+    }
+    Ok((w, h, rgba))
+}
+
 /// Seconds a texture read ahead waits to be loaded before it is dropped.
 const AHEAD_KEEP_SECS: f64 = 30.0;
 
@@ -223,6 +264,12 @@ pub struct WorkerTextures {
     /// ([`stream_scope`]), which therefore load at their floor and are never streamed
     /// ([`Self::stream_request`]). Empty while streaming is off.
     pinned: Mutex<std::collections::HashSet<(String, TextureUsage)>>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn terrain_bc1_prototype() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("NVF_TERRAIN_BC1_PROTOTYPE").is_some_and(|v| v == "1"))
 }
 
 struct WorkerTexture {
@@ -519,10 +566,27 @@ impl WorkerTextures {
 }
 
 /// The archive path a NIF texture path loads from: normalised, the PC's own form of it if
-/// any ([`pc_texture`]).
+/// any ([`pc_texture`]), and the `1stperson` twin when the named file is in no archive or
+/// loose folder and the twin is ([`missing_texture_twin`]).
 pub fn resolved_path(raw_path: &str, exists: impl Fn(&str) -> bool) -> String {
     let path = fnv_vfs::texture_path(raw_path);
-    pc_texture(&path, exists).unwrap_or(path)
+    let path = pc_texture(&path, &exists).unwrap_or(path);
+    missing_texture_twin(&path, &exists).unwrap_or(path)
+}
+
+/// The `1stperson` twin ([`first_person_texture`]) of a texture a model names, when the named
+/// file itself exists nowhere and the twin does; `None` when the named file exists (it is
+/// used) or neither does (the name stays, and fails to load as before). [observed (#9133):
+/// `OldWorldBlues - Main.bsa` holds only `1stpersonnvdlc03handteleporter.dds` and its
+/// maps, while the Transportalponder's world model names `nvdlc03handteleporter.dds`;
+/// hypothesis: the original draws the third-person and world model with the twin;
+/// docs/spec-notes/first-person-textures.md §5]
+pub fn missing_texture_twin(path: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    let path = fnv_vfs::texture_path(path);
+    if exists(&path) {
+        return None;
+    }
+    first_person_texture(&path, exists)
 }
 
 fn resolved_texture_key(raw_path: &str, exists: impl Fn(&str) -> bool) -> String {
@@ -572,6 +636,28 @@ static STREAMING: AtomicBool = AtomicBool::new(false);
 /// Turn texture streaming's start rule on or off for textures loaded from now on.
 pub fn set_streaming(on: bool) {
     STREAMING.store(on, Ordering::Relaxed);
+}
+
+/// Serialize changes to the process-wide setting and restore it before unlocking.
+#[cfg(test)]
+pub(crate) fn streaming_for_test(on: bool) -> impl Drop {
+    use std::sync::{MutexGuard, PoisonError};
+
+    static STREAMING_LOCK: Mutex<()> = Mutex::new(());
+    struct Restore {
+        prev: bool,
+        _lock: MutexGuard<'static, ()>,
+    }
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_streaming(self.prev);
+        }
+    }
+
+    let lock = STREAMING_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let restore = Restore { prev: streaming(), _lock: lock };
+    set_streaming(on);
+    restore
 }
 
 /// Whether texture streaming's start rule is on ([`set_streaming`]).
@@ -691,6 +777,29 @@ fn skip_levels(width: u32, height: u32, levels: u32, requested: u8, blocks: bool
         skip -= 1;
     }
     skip as usize
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn terrain_bc1(levels: &[&[u8]]) -> Vec<u8> {
+    let mut data = Vec::with_capacity(levels.iter().map(|level| level.len() / 2).sum());
+    for block in levels.iter().flat_map(|level| level.as_chunks::<16>().0) {
+        // BC2/BC3 store alpha first and use four RGB palette entries unconditionally.
+        // BC1 needs descending endpoints for that palette. Swapping the endpoints
+        // swaps both pairs of indices (0↔1, 2↔3). Equal endpoints use opaque entry 0.
+        let mut a = u16::from_le_bytes([block[8], block[9]]);
+        let mut b = u16::from_le_bytes([block[10], block[11]]);
+        let mut indices = u32::from_le_bytes(block[12..16].try_into().unwrap());
+        if a == b {
+            indices = 0;
+        } else if a < b {
+            std::mem::swap(&mut a, &mut b);
+            indices ^= 0x5555_5555;
+        }
+        data.extend(a.to_le_bytes());
+        data.extend(b.to_le_bytes());
+        data.extend(indices.to_le_bytes());
+    }
+    data
 }
 
 /// Which of a flat texture's largest levels a load leaves out: the Texture size setting's
@@ -844,9 +953,21 @@ fn decode_levels(t: &DdsLevels, usage: TextureUsage, bc_supported: bool, top_onl
     let levels = if top_only { &t.levels[..1] } else { &t.levels[skip - first..] };
     // The GPU takes block formats only when the top level's sides are multiples of 4.
     let aligned = w >= 4 && h >= 4 && w.is_multiple_of(4) && h.is_multiple_of(4);
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let usage = if usage == TextureUsage::TerrainNormalBc1
+        && !(bc_supported && aligned && matches!(t.format, Format::Dxt3 | Format::Dxt5))
+    {
+        TextureUsage::Normal
+    } else {
+        usage
+    };
     // The colour space follows the role, never a DX10 header's `_SRGB` code (#2981,
     // dds.md §6): legacy files state none, and the hint is only reported.
     let (format, data) = match t.format {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        Format::Dxt3 | Format::Dxt5 if usage == TextureUsage::TerrainNormalBc1 => {
+            (TextureFormat::Bc1RgbaUnorm, terrain_bc1(levels))
+        }
         Format::Dxt1 | Format::Dxt3 | Format::Dxt5 => {
             if !bc_supported || !aligned {
                 // Reuse the bounded DDS decoder when BC sampling is unavailable, or
@@ -1451,6 +1572,8 @@ impl TextureCache {
             worker_copies(&workers)
         };
         let entries: Vec<_> = handles.into_iter().map(|(k, h)| (k, held_beyond(h, 1 + copies.get(&h.id()).copied().unwrap_or(0)))).collect();
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        self.mesh_normals.retain(|id, _| canonical.contains(id) || copies.contains_key(id));
         let drop = idle.sweep_timed(now, entries, keep.secs, keep.max, |k| ids.get(k).and_then(|&id| hints.since(id)));
         for (k @ (p, usage, clamp), _) in &drop {
             if let Some(id) = ids.get(k) {
@@ -1691,6 +1814,86 @@ impl TextureCache {
         self.load(raw_path, TextureUsage::Normal, false, data, images, formats)
     }
 
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub(crate) fn record_mesh_normals(&mut self, normals: impl Iterator<Item = AssetId<Image>>) {
+        let before = self.mesh_normals.len();
+        for id in normals {
+            self.mesh_normals.entry(id).or_default();
+        }
+        self.mesh_normals_changed |= self.mesh_normals.len() != before;
+    }
+
+    /// Resolve an original that a prepared mesh actually uses, including a worker handle
+    /// that lost the canonical-key race. A miss must not load the original.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    fn ready_mesh_normal(&self, path: String, images: &Assets<Image>) -> Option<Handle<Image>> {
+        if self.mesh_normals.is_empty() {
+            return None;
+        }
+        let key = (path, TextureUsage::Normal);
+        let confirmed = |h: &Handle<Image>| self.mesh_normals.contains_key(&h.id()) && images.contains(h);
+        self.map.get(&key).and_then(Option::as_ref)
+            .map(|(h, _, _)| h).filter(|h| confirmed(h)).cloned()
+            .or_else(|| {
+                let workers = self.workers.entries.lock().expect("worker textures");
+                workers.get(&key).map(|w| &w.handle).filter(|h| confirmed(h)).cloned()
+            })
+    }
+
+    /// Existing terrain variants whose mesh originals have arrived since the last check.
+    /// The caller checks GPU readiness before replacing any live material's binding.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn terrain_normal_replacements(&mut self, images: &Assets<Image>) -> Vec<(AssetId<Image>, Handle<Image>)> {
+        if !std::mem::take(&mut self.mesh_normals_changed) {
+            return Vec::new();
+        }
+        self.map.iter().filter_map(|((path, usage), variant)| {
+            if *usage != TextureUsage::TerrainNormalBc1 {
+                return None;
+            }
+            let old = variant.as_ref()?.0.id();
+            Some((old, self.ready_mesh_normal(path.clone(), images)?))
+        }).collect()
+    }
+
+    /// The cache no longer needs these variants once terrain has rebound. Other readers
+    /// (for example an extracted material) keep their own handles until done.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn retire_terrain_normals(&mut self, rebound: &HashMap<AssetId<Image>, Handle<Image>>) {
+        for image in rebound.values() {
+            if let Some(uploaded) = self.mesh_normals.get_mut(&image.id()) {
+                *uploaded = true;
+            }
+        }
+        self.map.retain(|(_, usage), v| {
+            *usage != TextureUsage::TerrainNormalBc1
+                || !v.as_ref().is_some_and(|(h, _, _)| rebound.contains_key(&h.id()))
+        });
+        self.prune_residency();
+    }
+
+    /// Terrain can reuse a prepared mesh's original normal, including a worker handle
+    /// that lost the canonical-key race. Otherwise keep the BC1 path without loading an
+    /// original just to check for sharing.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn terrain_normal_bc1(
+        &mut self,
+        raw_path: &str,
+        data: &GameData,
+        images: &mut Assets<Image>,
+        formats: Option<&CompressedImageFormatSupport>,
+    ) -> Option<Handle<Image>> {
+        let path = resolved_texture_key(raw_path, |p| data.vfs.exists(p));
+        if let Some(original) = self.ready_mesh_normal(path.clone(), images) {
+            if self.mesh_normals[&original.id()] {
+                return Some(original);
+            }
+            // The mesh can arrive first. Queue its upload check when terrain joins it.
+            self.mesh_normals_changed = true;
+        }
+        self.load_key(path, TextureUsage::TerrainNormalBc1, false, data, images, formats).map(|(image, _, _)| image)
+    }
+
     /// Load (once) the file at exactly `path` in role `usage`: normalised only, never turned
     /// to another file by [`resolved_path`]. For an authored set's members, by the path the
     /// index names (#2981).
@@ -1915,6 +2118,12 @@ impl TextureCache {
                     }
                 }
                 image.texture_descriptor.label = Some(folder_label(file));
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                if usage == TextureUsage::TerrainNormalBc1 && matches!(source, Some(Format::Dxt3 | Format::Dxt5))
+                    && image.texture_descriptor.format == TextureFormat::Bc1RgbaUnorm
+                {
+                    bevy::log::info!("terrain BC1 prototype: converted {file} ({source:?}, {} bytes)", image.data.as_ref().map_or(0, Vec::len));
+                }
                 crate::authored::srgb_warning(&self.workers.authored, file, usage, srgb_code);
                 // The file's own size, not the one left after the texture size setting.
                 crate::authored::note_source(&self.workers.authored, file, source, file_size);
@@ -2955,7 +3164,13 @@ mod tests {
         // A border of 230 on three blocks of 255 is the edge of what is solid.
         assert_eq!(solidity(&[dxt5_block(255), dxt5_block(255), dxt5_block(255), dxt5_block(230)].concat(), 16), Some(SolidTexels::Mostly));
         assert_eq!(super::alpha_solidity(&dds(b"DXT1", 4, 4, &dxt1)), Some(SolidTexels::Mostly));
-        assert_eq!((SolidTexels::None.cut(), SolidTexels::Some.cut(), SolidTexels::Mostly.cut()), (None, Some(0.98), Some(0.85)));
+        assert_eq!((SolidTexels::None.cut(), SolidTexels::Some.cut(), SolidTexels::Mostly.cut()), (None, Some(0.98), Some(0.88)));
+        // #9783: a lamp post with a glass globe in one texture, 87 % solid and 13 % at 217: the
+        // cut is the solid part's, and the glass is under it, so the bulb behind it stays in
+        // view. The water tank's border texels (226 and up, #3032) stay over it.
+        let lamp = [vec![dxt5_block(255); 87], vec![dxt5_block(217); 13]].concat().concat();
+        let cut = solidity(&lamp, 400).and_then(SolidTexels::cut).expect("the post has its core");
+        assert!(217.0 / 255.0 < cut && cut <= 226.0 / 255.0, "{cut}");
         // A 1 texel wide pane of 230 in a block padded with 255: the first column of each row.
         let mut pane = dxt5_block(255);
         pane[..8].copy_from_slice(&{
@@ -2985,6 +3200,27 @@ mod tests {
         assert_eq!(first_person_texture(r"textures\weapons\2handrifle\LaserRifle02.dds", exists), None);
         // Already a first-person texture: kept.
         assert_eq!(first_person_texture(r"textures\weapons\2handrifle\1stPersonLaserRifle01.dds", |_| true), None);
+    }
+
+    #[test]
+    fn a_missing_texture_falls_back_to_its_first_person_twin() {
+        use super::{missing_texture_twin, resolved_path};
+        let plain = r"textures\nvdlc03\weapons\1handpistol\nvdlc03handteleporter.dds";
+        let twin = r"textures\nvdlc03\weapons\1handpistol\1stpersonnvdlc03handteleporter.dds";
+        let named = r"NVDLC03\Weapons\1handpistol\NVDLC03HandTeleporter.dds";
+        // Plain present (twin too): the plain file is used.
+        let both = |p: &str| p == plain || p == twin;
+        assert_eq!(missing_texture_twin(named, both), None);
+        assert_eq!(resolved_path(named, both), plain);
+        // Plain missing, twin present: the twin.
+        let twin_only = |p: &str| p == twin;
+        assert_eq!(missing_texture_twin(named, twin_only).as_deref(), Some(twin));
+        assert_eq!(resolved_path(named, twin_only), twin);
+        // Both missing: the name is unchanged.
+        assert_eq!(missing_texture_twin(named, |_| false), None);
+        assert_eq!(resolved_path(named, |_| false), plain);
+        // A missing first-person name has no twin of its own.
+        assert_eq!(resolved_path(twin, |_| false), twin);
     }
     // Authored BC blocks, not game data: colour index zero selects the first RGB565
     // endpoint. DXT3 uses explicit 8/15 alpha, DXT5 endpoint96, DXT1 opaque colour.
@@ -3410,6 +3646,70 @@ pub(crate) mod bc5_tests {
         cache.take_workers(&mut images, 4.0);
         assert_eq!(cache.failures.len(), 1);
         assert_eq!(cache.normal("signed.dds", &owned.data, &mut images, None).unwrap(), normal);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[test]
+    fn terrain_bc1_normal_keeps_shared_alpha_and_bc5_fallback() {
+        let owned = OwnedData::new();
+        let mut cache = TextureCache::default();
+        let mut images = Assets::<Image>::default();
+        let terrain = cache.terrain_normal_bc1("old.dds", &owned.data, &mut images, None).unwrap();
+        let (shared, lacks_alpha) = cache.normal("old.dds", &owned.data, &mut images, None).unwrap();
+        assert_ne!(terrain, shared);
+        assert!(lacks_alpha, "all-white alpha is unpainted");
+        let terrain = images.get(&terrain).unwrap();
+        let shared = images.get(&shared).unwrap();
+        assert_eq!(terrain.texture_descriptor.format, TextureFormat::Bc1RgbaUnorm);
+        assert_eq!(terrain.data.as_deref(), Some([255, 255, 255, 255, 0, 0, 0, 0].as_slice()));
+        assert_eq!(shared.texture_descriptor.format, TextureFormat::Bc3RgbaUnorm);
+        assert_eq!(shared.data.as_deref(), Some([255; 16].as_slice()));
+
+        // Ascending endpoints and all four source indices (0, 1, 2, 3 in each row).
+        let bc2 = dds(b"DXT3", 4, 4, 1, &[0, 0, 0, 0, 0, 0, 0, 0, 31, 0, 0, 248, 228, 228, 228, 228]);
+        let terrain = dds_texture(&bc2, TextureUsage::TerrainNormalBc1, true, false).unwrap().image;
+        assert_eq!(terrain.texture_descriptor.format, TextureFormat::Bc1RgbaUnorm);
+        // The BC1 block must use descending endpoints and indices 1, 0, 3, 2.
+        assert_eq!(terrain.data.as_deref(), Some([0, 248, 31, 0, 177, 177, 177, 177].as_slice()));
+
+        let terrain = cache.terrain_normal_bc1("signed.dds", &owned.data, &mut images, None).unwrap();
+        let (shared, _) = cache.normal("signed.dds", &owned.data, &mut images, None).unwrap();
+        let terrain = images.get(&terrain).unwrap();
+        let shared = images.get(&shared).unwrap();
+        assert_eq!(terrain.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+        assert_eq!(terrain.data, shared.data);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[test]
+    fn terrain_reuses_the_confirmed_mesh_handle_not_the_first_cached_copy() {
+        let owned = OwnedData::new();
+        let mut cache = TextureCache::default();
+        let mut images = Assets::<Image>::default();
+        let (canonical, _) = cache.normal("old.dds", &owned.data, &mut images, None).unwrap();
+        let fallback = cache.terrain_normal_bc1("old.dds", &owned.data, &mut images, None).unwrap();
+        assert_eq!(images.get(&fallback).unwrap().texture_descriptor.format, TextureFormat::Bc1RgbaUnorm);
+        let snapshot = cache.snapshot(&images);
+        assert_eq!(snapshot.get(&("textures\\old.dds".into(), TextureUsage::Normal)).unwrap().0, canonical);
+        assert!(cache.terrain_normal_replacements(&images).is_empty(), "a cached normal alone isn't proof of mesh use");
+        // A worker with an older snapshot can decode a second handle for this key.
+        let (mesh, _, _) = worker_texture("old.dds", TextureUsage::Normal, &owned.data,
+            &TextureSnapshot::new(), &cache.workers, &images.get_handle_provider(), true).unwrap();
+        assert_ne!(mesh, canonical);
+        assert_eq!(cache.take_workers(&mut images, 1.0), 1);
+        cache.record_mesh_normals(std::iter::once(mesh.id()));
+        let ready: HashMap<_, _> = cache.terrain_normal_replacements(&images).into_iter().collect();
+        assert_eq!(ready, HashMap::from([(fallback.id(), mesh.clone())]));
+        let count = images.len();
+        assert_eq!(cache.terrain_normal_bc1("Textures/OLD.DDS", &owned.data, &mut images, None), Some(fallback.clone()));
+        assert_eq!(images.len(), count, "terrain must not allocate a BC1 copy");
+        cache.retire_terrain_normals(&ready);
+        assert_eq!(cache.normal("old.dds", &owned.data, &mut images, None).unwrap().0, canonical);
+        assert_eq!(cache.terrain_normal_bc1("old.dds", &owned.data, &mut images, None), Some(mesh));
+        assert!(images.contains(&fallback), "retirement must not remove an image another reader still holds");
+
+        cache.mesh_normals.clear();
+        assert_ne!(cache.terrain_normal_bc1("old.dds", &owned.data, &mut images, None), Some(fallback));
     }
 
     #[test]

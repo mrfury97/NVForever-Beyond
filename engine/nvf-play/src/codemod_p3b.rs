@@ -575,6 +575,37 @@ impl Phase3bBridge {
         s.interior_cells.get(key).cloned()
     }
 
+    /// Build a canonical persistent `PlaceKey` from the active engine `Location`
+    /// and any occupied Zero-ESP interior cell.
+    pub fn active_place_key(
+        &self,
+        location: &Location,
+        chunk_key: Option<String>,
+    ) -> fnv_codemod::phase4c_world::PlaceKey {
+        if let Some(cell_id) = location.interior {
+            if let Some(rec) = self.interior_cell_by_form(cell_id) {
+                return fnv_codemod::phase4c_world::PlaceKey {
+                    mod_id: rec.owner.mod_id.to_string(),
+                    world_key: "interior".to_owned(),
+                    cell_key: rec.spec.cell_key,
+                    chunk_key,
+                };
+            }
+            return fnv_codemod::phase4c_world::PlaceKey {
+                mod_id: "vanilla".to_owned(),
+                world_key: "interior".to_owned(),
+                cell_key: format!("{cell_id:#010x}"),
+                chunk_key,
+            };
+        }
+        fnv_codemod::phase4c_world::PlaceKey {
+            mod_id: "vanilla".to_owned(),
+            world_key: format!("{:#010x}", location.world),
+            cell_key: "exterior".to_owned(),
+            chunk_key,
+        }
+    }
+
     /// Return the explicit environment/sky policy configured on `cell_form_id` (`A4`).
     pub fn environment_of(&self, cell_form_id: u32) -> EnvironmentSpec {
         let s = self.lock();
@@ -1475,6 +1506,63 @@ end
         })]);
         assert!((bridge.evaluate_terrain_sculpt(100.0, 100.0, 50.0) - 50.0).abs() < 1e-3);
         assert!(!bridge.has_sculpt_layers());
+    }
+
+    #[test]
+    fn named_interaction_tracks_only_its_owners_live_interior() {
+        let bridge = Phase3bBridge::new();
+        let owner = test_owner("mod.bunker");
+        let prompt = || Interaction {
+            key: "@cell/bunker/switch".into(),
+            label: "Switch".into(),
+            action: "Use".into(),
+            world: 0,
+            interior: Some(0),
+            rig: None,
+            position: [4., 0., 0.],
+            radius: 2.,
+        };
+        let foreign = bridge.register_interactable(&test_owner("other"), prompt()).unwrap();
+        let id = bridge.register_interactable(&owner, prompt()).unwrap();
+        let location = |interior| Location { world: 0, interior };
+        let pick = |cell| bridge.pick_interaction(location(cell), [0.; 3], [1., 0., 0.], 10., |_| true).map(|p| p.0);
+        assert_eq!(pick(None), None);
+        assert_eq!(pick(Some(CODEMOD_INTERIOR_CELL_FORM_BASE)), None);
+        let cell_tok = HandleToken::new(1).unwrap();
+        bridge.apply_actions(&[
+            Phase3bAction::Command {
+                owner: owner.clone(),
+                command: Phase3bCommand::DefineInteriorCell {
+                    token: cell_tok,
+                    spec: InteriorCellSpec {
+                        cell_key: "bunker".into(),
+                        name: "Vault Bunker".into(),
+                        bounds_min: [-256.0, -256.0, -64.0],
+                        bounds_max: [256.0, 256.0, 256.0],
+                        ambient_color: Rgba { r: 0.2, g: 0.3, b: 0.4, a: 1.0 },
+                        ambient_intensity: 1.0,
+                        fog_color: Rgba { r: 0.05, g: 0.08, b: 0.1, a: 1.0 },
+                        fog_near: 64.0,
+                        fog_far: 512.0,
+                        ambient_audio: None,
+                        default_spawn: SpawnPoint { pos: [0.0, 0.0, 4.0], yaw: 45.0 },
+                        shell_asset: None,
+                        allow_fast_travel: false,
+                    },
+                },
+            },
+        ]);
+        let cell = bridge.snapshot_interiors().1[0].form_id;
+        assert_eq!(pick(Some(cell)), Some(id));
+        assert_eq!(pick(Some(cell + 1)), None);
+        bridge.activate_interaction(foreign, location(Some(cell)), [0.; 3], 10.);
+        bridge.activate_interaction(id, location(None), [0.; 3], 10.);
+        assert!(bridge.drain_v031_events().is_empty());
+        bridge.activate_interaction(id, location(Some(cell)), [0.; 3], 10.);
+        assert!(matches!(bridge.drain_v031_events().as_slice(),
+            [ExtensionEvent::InteractableActivated { handle, .. }] if *handle == id));
+        bridge.lock().remove_handle(cell_tok);
+        assert_eq!(pick(Some(cell)), None);
     }
 
     #[test]

@@ -64,6 +64,7 @@ rapier3d = { version = "=0.36.1", features = ["enhanced-determinism"] }
 fnv-nav.workspace = true
 fnv-ai.workspace = true
 fnv-game.workspace = true
+fnv-extender.workspace = true
 fnv-script.workspace = true
 fnv-voice.workspace = true
 clap.workspace = true
@@ -114,6 +115,14 @@ mimalloc = { version = "0.1", default-features = false, optional = true }
 # player reports (NVF_REPORTS=0) and does not link system OpenSSL.
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+# MetalFX upscaling on the Metal renderer, macOS and iPadOS (apple/metalfx.rs, NVF_METALFX), on
+# the objc2 versions wgpu-hal 30's Metal backend already uses. Target tables cannot use
+# build.rs's `apple_metal`, so this spells the same platforms out.
+objc2 = "0.6"
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice", "MTLTexture", "MTLPixelFormat", "MTLResource", "MTLCommandBuffer"] }
+objc2-metal-fx = { version = "0.3", default-features = false, features = ["std", "MTLFXSpatialScaler", "MTLFXTemporalScaler"] }
+
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 # Player reports' CPU and memory lines (reports/mod.rs). [observed] sysinfo 0.39's Apple CPU
 # reader uses macOS-only libc symbols, so iOS builds leave it out and the iOS summary omits
@@ -156,11 +165,6 @@ libc = "0.2"
 # (MIT/Apache-2.0).
 libc = "0.2"
 core-foundation-sys = "0.8"
-# MetalFX upscaling (metalfx.rs, NVF_METALFX), on the
-# objc2 versions wgpu-hal 30's Metal backend already uses.
-objc2 = "0.6"
-objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice", "MTLTexture", "MTLPixelFormat", "MTLResource", "MTLCommandBuffer"] }
-objc2-metal-fx = { version = "0.3", default-features = false, features = ["std", "MTLFXSpatialScaler", "MTLFXTemporalScaler"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 bevy = { workspace = true, features = ["android-native-activity"] }

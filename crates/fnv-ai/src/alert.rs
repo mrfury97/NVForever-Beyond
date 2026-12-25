@@ -129,10 +129,10 @@ pub fn combat_turn(off: f32) -> f32 {
     combat_turn_rate(off) / fnv_nav::follow::SPOT_TURN_RATE
 }
 
-/// Whether `actor` is a creature by its record (`fnv_game::nvse_nx::is_creature`); an
+/// Whether `actor` is a creature by its record (`fnv_game::live_reads::is_creature`); an
 /// actor of no known record counts as a person.
 pub fn creature(game: &Game, actor: FormId) -> bool {
-    fnv_game::nvse_nx::is_creature(game, actor) == Some(true)
+    fnv_game::live_reads::is_creature(game, actor) == Some(true)
 }
 
 /// When a person went into Combat (`Awareness::combat_began`), for the moment it stands
@@ -493,9 +493,28 @@ impl Ai {
         at.space == post.space && flat(post.pos, at.pos) > game.guard_combat_radius(def)
     }
 
+    /// Track awareness transitions into and out of combat (`was_in_combat`) and clear
+    /// `no_way_to` / `reach_fails` once on entering `State::Normal` from a combat state
+    /// (`Alert`, `Combat`, `Lost`). Running this before early returns ensures overriding
+    /// states (rooted, AI disabled, code-mod directive, restrained, quiet update, walk-up,
+    /// continuing scripted weapon order) never skip combat-to-`Normal` cleanup, while
+    /// preserving a continuing scripted melee order's own `no_way_to` backoff across
+    /// subsequent `State::Normal` updates [design].
+    pub(crate) fn sync_combat_reach_retry(&mut self, game: &Game, actor: FormId) {
+        let in_combat = game.awareness.state(actor).in_combat();
+        if let Some(a) = self.agents.get_mut(&actor) {
+            if !in_combat && a.was_in_combat {
+                a.no_way_to = None;
+                a.reach_fails = None;
+            }
+            a.was_in_combat = in_combat;
+        }
+    }
+
     /// One update of an actor in a combat state (module notes). Returns whether the state
     /// holds the actor: its package's own doings wait meanwhile.
     pub(crate) fn alert_step(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, dt: f32) -> bool {
+        self.sync_combat_reach_retry(game, actor);
         let state = game.awareness.state(actor);
         let held = state.in_combat() && self.package_holds(game, actor);
         let a = self.agents.get_mut(&actor).expect("listed");
@@ -552,6 +571,13 @@ impl Ai {
         let now = game.time;
         let a = &self.agents[&actor];
         let space = a.walker.space;
+        // Following the player through the load door it saw them take
+        // (`fnv_game::door_pursuit`, #5580): it runs to the door, and the game moves it
+        // through once it is due.
+        if let Some(door) = game.door_pursuit(actor).and_then(|d| goal::place_of_ref(game, d)).filter(|d| d.space == space) {
+            self.door_pursuit_step(game, nav, actor, door.pos);
+            return true;
+        }
         if state == State::Combat {
             // Just in combat it stands a moment on its heading before it turns and sets
             // off ([`COMBAT_REACTION_SECONDS`]).
@@ -566,7 +592,9 @@ impl Ai {
             // The target it detects; just after losing it, the one detected last.
             let latest = aw.targets.iter().filter(|(_, t)| t.detected.is_some()).max_by(|x, y| x.1.detected.unwrap_or(0.0).total_cmp(&y.1.detected.unwrap_or(0.0)));
             let Some((target, at)) = aw.combat_target().or(latest.map(|(id, t)| (*id, t))).map(|(id, t)| (id, t.at)) else { return true };
-            let sees = aw.combat_target().is_some();
+            // One it only still knows of (`fnv_game::awareness::TARGET_HOLD`) it follows to
+            // where it last knew it to be, not to where it is.
+            let sees = aw.perceives(target);
             // A target it detects now is followed where it is, not where it was when
             // it was last measured [design: owner's playtest 2026-11-11, #2163: a player
             // backing away was never hit. Detection is measured a few times a second; a
@@ -787,6 +815,61 @@ impl Ai {
         true
     }
 
+    /// A fighter noted to follow the player through the load door at `door`
+    /// (`fnv_game::door_pursuit`; docs/spec-notes/combat-door-pursuit.md §2): it runs
+    /// there, at its combat run, and stands once within
+    /// `fnv_game::door_pursuit::DOOR_PURSUIT_REACH` or at the end of its walk there,
+    /// telling the game it is at the door.
+    /// Without a way there it stands and tries again after [`NO_WAY_RETRY_SECONDS`]; the
+    /// game moves it through at the pursuit's latest time all the same [design].
+    fn door_pursuit_step(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, door: [f32; 3]) {
+        let now = game.time;
+        let player = FormId::PLAYER_REF;
+        let a = &self.agents[&actor];
+        let space = a.walker.space;
+        // There: near the door, or at the end of its walk to it (the navmesh may end
+        // short of a door set in a wall).
+        let walked = a.activity != Activity::Travelling && matches!(a.search, Some(Search::Closing { target, to, .. }) if target == player && goal::dist(to, door) < 1.0);
+        if walked || flat(a.walker.feet, door) <= fnv_game::door_pursuit::DOOR_PURSUIT_REACH {
+            let a = self.agents.get_mut(&actor).expect("listed");
+            if a.activity == Activity::Travelling {
+                a.walker.follower = None;
+                a.activity = Activity::There;
+            }
+            game.door_pursuit_reached(actor);
+            return;
+        }
+        let on_way = a.activity == Activity::Travelling && matches!(a.search, Some(Search::Closing { target, to, .. }) if target == player && goal::dist(to, door) < 1.0);
+        let retry_later = a.no_way_to.is_some_and(|(t, until, _)| t == player && now < until);
+        if on_way || retry_later {
+            return;
+        }
+        let params = self.path_params(game, actor);
+        let speed = self.alert_speeds(actor).run * game.awareness.pace_of(actor);
+        let in_combat = game.awareness.state(actor).in_combat();
+        let a = self.agents.get_mut(&actor).expect("listed");
+        if in_combat {
+            a.was_in_combat = true;
+        }
+        (a.walker.speed, a.walk_pace) = (speed, None);
+        let point = nav.nearest(space, door, 512.0).map(|(_, p)| p);
+        let path = point.and_then(|p| a.walker.go_to(nav, Place { space, pos: p }, &params).ok());
+        match path {
+            Some(path) => {
+                a.no_way_to = None;
+                a.activity = Activity::Travelling;
+                a.search = Some(Search::Closing { target: player, to: door, since: now, drift: Drift::begin(door, now) });
+                let length = path.length;
+                self.log(game, actor, AiEvent::ToDoor { target: player, length });
+            }
+            None => {
+                a.walker.follower = None;
+                a.activity = Activity::There;
+                a.no_way_to = Some((player, now + NO_WAY_RETRY_SECONDS, NO_WAY_RETRY_SECONDS));
+            }
+        }
+    }
+
     /// An actor giving aggro radius or trespass warnings (`Game::warning_to`) stops where
     /// it is and turns to whom it warns, at the standing turn rate, until the warning is
     /// over; then it goes back to its package as after a search [hypothesis: the
@@ -870,7 +953,11 @@ impl Ai {
         // (smoke `ncr-fiends`) kept theirs about 190 units above the rock they stood on,
         // and a fiend counted them out of its reach on open ground (#7316).
         let target_walks = self.agents.contains_key(&target);
+        let in_combat = game.awareness.state(actor).in_combat();
         let a = self.agents.get_mut(&actor).expect("listed");
+        if in_combat {
+            a.was_in_combat = true;
+        }
         let space = a.walker.space;
         // A target on the move: where it will be shortly (`lead`).
         let drift = match a.search {
@@ -1032,6 +1119,9 @@ impl Ai {
         // door into another space to reach them [design, #3224].
         params.doors = false;
         let speed = self.post_speed(game, actor, post);
+        // A Ghost's dodge is a step, the Ghost facing its target ([`Ai::sidesteps`]); so is
+        // its step back from a target too near. Everyone else turns to its way as before.
+        let sidestep = matches!(post.kind, PostKind::Dodge | PostKind::BackOff) && self.sidesteps(actor);
         let a = self.agents.get_mut(&actor).expect("listed");
         let from = a.walker.feet;
         let point = nav.nearest(space, post.at, 256.0).map(|(_, p)| p);
@@ -1050,6 +1140,7 @@ impl Ai {
         });
         match (point, path) {
             (Some(p), Some(length)) => {
+                a.walker.sidestep = sidestep;
                 a.activity = Activity::Travelling;
                 a.trip_started = now;
                 a.trip_from = a.walker.travelled;

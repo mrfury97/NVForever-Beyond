@@ -1,0 +1,44 @@
+name: mirror-gitlab
+
+# Copies main and every tag to the GitLab mirror, gitlab.com/LootJunkieAzza/NVForever,
+# once a day (#8625). GitLab's own pull mirroring needs a paid plan, so GitHub pushes.
+# Session branches (claude/*) are not copied: they come and go by the hundred.
+#
+# It needs the repository secret GITLAB_TOKEN: a GitLab project access token with the
+# Maintainer role (pushes to the protected main) and the write_repository scope. GitLab
+# tokens last a year at most; renew it before it runs out. The push is forced, so GitLab
+# follows GitHub even after a history rewrite; GitLab's main must allow force pushes.
+#
+# The GitHub token only reads; the clone is bare and nothing from the repository runs.
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-gitlab
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: contains(fromJSON('["LootJunkieAzza/NVForever", "Forever-Engine/NVForever"]'), github.repository)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone bare
+        run: git clone --bare "https://github.com/${{ github.repository }}.git" repo.git
+
+      - name: Push main and tags to GitLab
+        working-directory: repo.git
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: |
+          if [ -z "$GITLAB_TOKEN" ]; then
+            echo "::error::The GITLAB_TOKEN secret is not set."
+            exit 1
+          fi
+          git remote add gitlab "https://oauth2:${GITLAB_TOKEN}@gitlab.com/LootJunkieAzza/NVForever.git"
+          git push --force gitlab 'refs/heads/main:refs/heads/main'
+          git push --force gitlab 'refs/tags/*:refs/tags/*'

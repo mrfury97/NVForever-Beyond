@@ -275,53 +275,58 @@ pub fn get_reputation_threshold(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Va
 
 /// Infamy for a crime someone saw, against every reputation the victim counts towards:
 /// 2 for a theft and 30 for a kill (`Kind::Murder`: any kill of its people, self-defence
-/// too) [documented: Fallout wiki "Reputation (Fallout: New
-/// Vegas)", "Negative reputation for all towns and factions": being caught stealing, −2
-/// each; killing people affiliated with a faction or town openly, −30 each (owner's copy
-/// in C:nv-privateallout fandom); hypothesis: "caught" and "openly" are the crime
-/// being seen, and the points are infamy added with [`change`], so up to the scale].
-/// Other crimes change no reputation [hypothesis: the page names only these two].
+/// too). The kill's points are added once for each of the victim's factions that names the
+/// reputation [observed: 30, 60 and 90 for one, two and three, reputation.md §2]; a
+/// theft's once per reputation [hypothesis: not measured]. The theft, that it must be
+/// seen, and that a kill in self-defence counts [hypothesis: observer check
+/// 9672-infamy-for-thefts-and-kills]. The points are added with [`change`], so up to the
+/// scale. Other crimes change no reputation [hypothesis: the same check].
 pub const THEFT_INFAMY: f64 = 2.0;
 pub const MURDER_INFAMY: f64 = 30.0;
 
-/// The reputations `who` counts towards: a faction's own (FACT WMI1), those of every
-/// faction a reference is in now, or those of the factions an actor base's record gives
-/// [documented: FACT "Reputation", xEdit wbDefinitionsFNV.pas; hypothesis: an actor counts
-/// towards each of its factions' reputations once].
-pub fn reputations_of(g: &Game, who: FormId) -> Vec<FormId> {
+/// The reputations `who` counts towards, each once, with how many of its factions name
+/// it: a faction's own (FACT WMI1), those of every faction a reference is in now, or those
+/// of the factions an actor base's record gives [documented: FACT "Reputation", xEdit
+/// wbDefinitionsFNV.pas].
+pub fn reputations_of(g: &Game, who: FormId) -> Vec<(FormId, usize)> {
     if let Some(&r) = g.data.faction_reputations.get(&who) {
-        return vec![r];
+        return vec![(r, 1)];
     }
     // An NPC owner (XOWN) is a base form: no reference, so no run-time faction changes and
     // no leveled pick. A placed reference of it would be an arbitrary choice, and it may
     // have none or several [design].
-    let factions: Vec<FormId> = if g.data.actors.contains_key(&who) {
+    let mut factions: Vec<FormId> = if g.data.actors.contains_key(&who) {
         let source = g.data.base_template_source(who, |d| d.template_factions);
         g.data.actors.get(&source).map_or(Vec::new(), |d| d.factions.iter().filter(|(_, rank)| *rank >= 0).map(|(f, _)| *f).collect())
     } else {
         super::factions_of(g, who)
     };
-    let mut out: Vec<FormId> = factions.into_iter().filter_map(|f| g.data.faction_reputations.get(&f).copied()).collect();
-    out.sort();
-    out.dedup();
-    out
+    // A faction listed twice is still one.
+    factions.sort();
+    factions.dedup();
+    let mut out = std::collections::BTreeMap::new();
+    for r in factions.iter().filter_map(|f| g.data.faction_reputations.get(f)) {
+        *out.entry(*r).or_default() += 1;
+    }
+    out.into_iter().collect()
 }
 
-/// Give the infamy of a crime (see [`THEFT_INFAMY`]); returns each reputation changed
+/// Give the infamy of a crime (see [`THEFT_INFAMY`]) if it was `seen`: for a kill, by
+/// somebody other than the victim (`Game::player_kills`). Returns each reputation changed
 /// with its infamy before and after.
 pub fn crime_infamy(g: &mut Game, kind: crate::crime::Kind, victim: FormId, seen: bool) -> Vec<(FormId, f64, f64)> {
-    let points = match kind {
-        crate::crime::Kind::Theft => THEFT_INFAMY,
-        crate::crime::Kind::Murder => MURDER_INFAMY,
+    let (points, per_faction) = match kind {
+        crate::crime::Kind::Theft => (THEFT_INFAMY, false),
+        crate::crime::Kind::Murder => (MURDER_INFAMY, true),
         _ => return Vec::new(),
     };
     if !seen {
         return Vec::new();
     }
     let mut out = Vec::new();
-    for r in reputations_of(g, victim) {
+    for (r, factions) in reputations_of(g, victim) {
         let before = values(g, r)[0];
-        change(g, r, 0, points);
+        change(g, r, 0, if per_faction { points * factions as f64 } else { points });
         out.push((r, before, values(g, r)[0]));
     }
     out

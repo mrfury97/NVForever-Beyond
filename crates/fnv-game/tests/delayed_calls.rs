@@ -109,7 +109,7 @@ fn fixture() -> Fixture {
 }
 
 fn new_game(f: &Fixture) -> Game<'_> {
-    Game::new(
+    fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, SimConfig::default()),
         GameConfig { strict: true, frame_seconds: 0.02, ..Default::default() },
@@ -118,6 +118,16 @@ fn new_game(f: &Fixture) -> Game<'_> {
 
 fn run(g: &mut Game<'_>, body: &str) {
     g.run_query(&format!("Begin Function {{}}\n{body}\nEnd\n"), RunCtx::default()).unwrap();
+}
+
+#[test]
+fn setting_time_records_the_calling_unit() {
+    let f = fixture();
+    let mut g = new_game(&f);
+    g.ui.time_multiplier_by = "previous unit".into();
+    run(&mut g, "SetGlobalTimeMultiplier 0.5");
+    assert!(!g.ui.time_multiplier_by.is_empty());
+    assert_ne!(g.ui.time_multiplier_by, "previous unit");
 }
 
 fn glob(g: &Game<'_>, id: u32) -> f32 {
@@ -458,7 +468,7 @@ fn repeated_lambda_creation_reclaims_and_bounds_capture_slots() {
 
     // Save/load round-trip preserves determinism and keeps capture slots bounded post-load.
     let snap = g.snapshot();
-    let mut restored = Game::restore(
+    let mut restored = fnv_extender::restore(
         &f.data,
         World::new(&f.forms, &f.refs, SimConfig::default()),
         GameConfig { strict: true, frame_seconds: 0.02, ..Default::default() },

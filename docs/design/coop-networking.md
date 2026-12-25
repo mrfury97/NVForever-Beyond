@@ -444,6 +444,23 @@ Each phase is its own pull request with an issue first (CLAUDE.md), once this le
    `nvf-relay` for self-hosters (section 9).
 2. ~~Join approval on by default?~~ **Decided 2026-11-24: on** for online codes (players on the
    host's network join at once); the Ask before players join row turns it off.
+   A guest whose load restarts its game is not asked about again (issue #5972): the run the
+   load starts does not go through the matchmaking service. The old run hands it the host's
+   address, the key the host proved and its own local ports (`nvf_coop::stack::Resume`), and the
+   new run shakes hands with that address again from the same port, as guests do after a host's
+   own load; only a host that proves the same key is taken, and the host knows the player by its
+   key and gives it its place back. When nothing answers there within 5 s (a router that forgot
+   the path, or a host reached through another player or a relay, which is no address to go
+   back to) the new run joins by the lobby's code as before, and the host is asked. The host
+   never skips its question on a key that is only claimed. Wire format unchanged.
+   [design] The load after a main-menu join uses the same handoff once welcomed. If the
+   successor fails to start, the surviving run tries the saved direct route before the
+   code. Direct return uses the IPv4 port that reached the host, including a kept NAT
+   punch socket. When a kick or lobby closure is received while the guest waits for the
+   autosave before loading, the autosave completes and the lobby-ended flow takes over.
+   A guest that comes back this way keeps its slot, so the host keeps what it knows of its
+   trades: each trade numbers its buys from a random start, so the new run's first buys are
+   not taken for the old run's.
 3. ~~Where the Worker lives~~ **Decided 2026-11-24:** a repository of its own, like the other
    Cloudflare applications.
 4. ~~Peer relay default~~ **Decided 2026-11-24: on** (the Relay for other players row).
@@ -485,7 +502,7 @@ networking was ported onto that seam [design]:
   `Msg::Kicked` kind 40). Protocol version 140 (main's 139 + 1).
 - The game side is on main's Co-op screens (`engine/nvforever/src/coop/connect.rs`,
   `engine/nvf-play/src/lobby.rs`: Let In / Turn Away, Kick, Ban) and the settings rows of
-  the branch (Gameplay › Co-op, `coop/net_settings.rs`).
+  the branch (the Co-op tab, `coop/net_settings.rs`).
 - Not ported in #4901, then ported in §17: the lobby browser, a host's online code kept
   across a load's restart (`host_again`), the per-guest path and ping line, the join
   password, and the load order hash. Split screen's relay waits for split screen itself
@@ -542,7 +559,21 @@ The follow-ups §16 listed, ported onto main's seam and Co-op screens [design]:
   and takes its online code back from the service with the secret (`Stack::go_online_again`,
   `Online::host_again`); an address code is kept as it was. The guests' sessions start again
   by themselves: the host started again answers their data with the unknown-session hint
-  (`noise.rs`). A new run that fails leaves this run hosting again. `NVF_COOP_HOST=<port>`
+  (`noise.rs`). A new run that fails leaves this run hosting again.
+  **The guests are told** (#5908, optional feature 5908, `features/host-restart.wire`):
+  before its link goes, the old run sends each guest that agreed to the feature
+  `Msg::Restarting` (an empty body on the kind 32 lane, from the host only, three copies as a
+  goodbye's; `Link::hand_over`). A guest without the feature is not told and finds the host
+  lost, as before. A guest's corner says "<host> is loading a save: waiting for their
+  game" [design: our own words]; it takes nothing more of the old run, is not told the host
+  was lost as well, and says Hello until the new run welcomes it ("Reconnected to <host>:
+  back in their game"), when it is taken beside the host again under the syncing screen,
+  wherever the save put the host (`coop/rejoin.rs`). A new run that never comes back ends
+  the lobby for the guest after `GRACE` as a host that left does, with "<host>'s lobby
+  ended: their game did not come back from loading the save" and the main menu's box. A new
+  run that cannot host the handed-over lobby again (its port taken) says so on the host's
+  lobby screen and forgets the lobby. **Not run**: a host's load with real guests on two
+  machines (this change was made without game data). `NVF_COOP_HOST=<port>`
   set by hand opens a lobby on that port at start (the smoke scenario's way in).
 - **Test aids** (`coop/test_service.rs`): `NVF_COOP_SIGNAL=local` runs the matchmaking
   service in the game (`nvf-signal-server`), and `NVF_COOP_TEST_GUEST=<name>` joins the

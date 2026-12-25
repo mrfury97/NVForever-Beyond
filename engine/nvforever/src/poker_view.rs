@@ -540,6 +540,7 @@ struct Built {
     hidden: Vec<(Entity, Visibility)>,
     layer: RenderLayers,
     casino: Casino,
+    table_ref: Option<fnv_sim::FormId>,
     card_front: Handle<Mesh>,
     card_back: Handle<Mesh>,
     chips_material: Handle<NifMaterial>,
@@ -563,6 +564,22 @@ fn material(models: &mut ModelCtx, path: &str, tint: Color, alpha: AlphaMode) ->
     Some(models.materials.add(nif_material(StandardMaterial { base_color: tint, base_color_texture: Some(texture), perceptual_roughness: 0.85, reflectance: 0.2, alpha_mode: alpha, ..default() })))
 }
 
+fn teardown_built(
+    mut b: Built,
+    commands: &mut Commands,
+    visibility: &mut Query<&mut Visibility>,
+    table_camera: &mut ResMut<crate::roulette_view::TableCamera>,
+) {
+    for e in b.entities {
+        commands.entity(e).despawn();
+    }
+    crate::roulette_view::unhide(&mut b.hidden, visibility);
+    if b.world.is_some() {
+        table_camera.set_if_neq(crate::roulette_view::TableCamera(None));
+    }
+    commands.remove_resource::<PokerView>();
+}
+
 #[allow(clippy::too_many_arguments)]
 fn show(
     mut commands: Commands,
@@ -577,24 +594,14 @@ fn show(
     (sim, play, world_root, refs, mut visibility, mut table_camera, player_camera): InWorld,
 ) {
     let Some(s) = screen.0.as_ref() else {
-        if let Some(mut b) = drawn.built.take() {
-            for e in b.entities {
-                commands.entity(e).despawn();
-            }
-            crate::roulette_view::unhide(&mut b.hidden, &mut visibility);
-            if b.world.is_some() {
-                table_camera.set_if_neq(crate::roulette_view::TableCamera(None));
-            }
-            commands.remove_resource::<PokerView>();
+        if let Some(b) = drawn.built.take() {
+            teardown_built(b, &mut commands, &mut visibility, &mut table_camera);
         }
         return;
     };
-    if drawn.built.as_ref().is_some_and(|b| b.casino != s.casino) {
-        if let Some(mut b) = drawn.built.take() {
-            for e in b.entities {
-                commands.entity(e).despawn();
-            }
-            crate::roulette_view::unhide(&mut b.hidden, &mut visibility);
+    if drawn.built.as_ref().is_some_and(|b| b.casino != s.casino || b.table_ref != s.table_ref) {
+        if let Some(b) = drawn.built.take() {
+            teardown_built(b, &mut commands, &mut visibility, &mut table_camera);
         }
     }
     if drawn.built.is_none() {
@@ -605,7 +612,7 @@ fn show(
             info!("poker view: at the world's table {t}: the table scaled {:.3}; {} things at the table hidden", a.matrix3.x_axis.length(), staff.len());
             Some((root, a, staff))
         });
-        let Some(b) = build(&mut commands, &mut models, s.casino, window.single().ok(), world.as_ref().map(|w| (w.0, w.1)), player_camera.single().ok()) else {
+        let Some(b) = build(&mut commands, &mut models, s.casino, s.table_ref, window.single().ok(), world.as_ref().map(|w| (w.0, w.1)), player_camera.single().ok()) else {
             if !drawn.warned {
                 warn!("poker view: the table's pictures are not in the archives; the table is drawn without them");
                 drawn.warned = true;
@@ -769,7 +776,7 @@ pub fn table_place(sim: &nvf_play::sim::SimState, play: &nvf_play::PlayWorld, mo
     Some(place * f * height)
 }
 
-fn build(commands: &mut Commands, models: &mut ModelCtx, casino: Casino, window: Option<&Window>, world: Option<(Entity, bevy::math::Affine3A)>, player_camera: Option<Entity>) -> Option<Built> {
+fn build(commands: &mut Commands, models: &mut ModelCtx, casino: Casino, table_ref: Option<fnv_sim::FormId>, window: Option<&Window>, world: Option<(Entity, bevy::math::Affine3A)>, player_camera: Option<Entity>) -> Option<Built> {
     let world = world.zip(player_camera);
     let layer = if world.is_some() { RenderLayers::layer(0) } else { RenderLayers::layer(POKER_LAYER) };
     // A picture that does not load leaves its part a plain colour, never the whole table
@@ -859,6 +866,7 @@ fn build(commands: &mut Commands, models: &mut ModelCtx, casino: Casino, window:
             hidden: Vec::new(),
             layer,
             casino,
+            table_ref,
             card_front,
             card_back,
             chips_material,
@@ -909,6 +917,7 @@ fn build(commands: &mut Commands, models: &mut ModelCtx, casino: Casino, window:
         hidden: Vec::new(),
         layer,
         casino,
+        table_ref,
         card_front,
         card_back,
         chips_material,
@@ -947,5 +956,267 @@ mod tests {
         assert!(out.iter().any(|s| s.count == STACK_MAX), "{out:?}");
         // Side by side, one gap apart.
         assert!(out.windows(2).all(|w| (w[1].at.x - w[0].at.x - STACK_GAP).abs() < 1e-4));
+    }
+
+    const SYNTH_BASE_TABLE: u32 = 0x0009_0001;
+    const SYNTH_BASE_STOOL: u32 = 0x0009_0002;
+    const SYNTH_PLAYER_BASE: u32 = 0x0009_0003;
+    const SYNTH_CELL: u32 = 0x0009_0010;
+    const SYNTH_TABLE_REF_1: u32 = 0x0009_0021;
+    const SYNTH_STOOL_REF_1: u32 = 0x0009_0022;
+    const SYNTH_TABLE_REF_2: u32 = 0x0009_0023;
+    const SYNTH_MISSING_REF: u32 = 0x0009_0099;
+
+    fn synthetic_world_tables() -> (
+        &'static fnv_esm::LoadOrder<'static>,
+        &'static fnv_esm::Schema,
+        &'static fnv_sim::FormStore,
+        &'static fnv_sim::RefTable,
+    ) {
+        use crate::authored_test_records::*;
+        let data24 = |x: f32| [x, 0.0, 0.0, 0.0, 0.0, 0.0].into_iter().flat_map(f32::to_le_bytes).collect::<Vec<u8>>();
+        let raw = [
+            tes4(),
+            top(b"MISC", &record(b"MISC", 0, nvf_play::poker::CAPS.0, &[sub(b"EDID", z("SynthCaps"))])),
+            top(b"NPC_", &record(b"NPC_", 0, SYNTH_PLAYER_BASE, &[sub(b"EDID", z("SynthPlayer"))])),
+            top(b"STAT", &record(b"STAT", 0, SYNTH_BASE_TABLE, &[sub(b"EDID", z("SynthTable")), sub(b"MODL", z("bare.nif"))])),
+            top(b"FURN", &record(b"FURN", 0, SYNTH_BASE_STOOL, &[sub(b"EDID", z("SynthStool")), sub(b"MODL", z("bare.nif"))])),
+            top(
+                b"CELL",
+                &group(
+                    [0; 4],
+                    2,
+                    &group(
+                        [0; 4],
+                        3,
+                        &[
+                            record(b"CELL", 0, SYNTH_CELL, &[]),
+                            group(
+                                SYNTH_CELL.to_le_bytes(),
+                                6,
+                                &group(
+                                    SYNTH_CELL.to_le_bytes(),
+                                    9,
+                                    &[
+                                        record(b"REFR", 0, SYNTH_TABLE_REF_1, &[sub(b"NAME", u32s(&[SYNTH_BASE_TABLE])), sub(b"DATA", data24(0.0))]),
+                                        record(b"REFR", 0, SYNTH_STOOL_REF_1, &[sub(b"NAME", u32s(&[SYNTH_BASE_STOOL])), sub(b"DATA", data24(10.0))]),
+                                        record(b"REFR", 0, SYNTH_TABLE_REF_2, &[sub(b"NAME", u32s(&[SYNTH_BASE_TABLE])), sub(b"DATA", data24(500.0))]),
+                                        record(b"ACHR", 0, fnv_sim::FormId::PLAYER_REF.0, &[sub(b"NAME", u32s(&[SYNTH_PLAYER_BASE])), sub(b"DATA", data24(0.0))]),
+                                    ]
+                                    .concat(),
+                                ),
+                            ),
+                        ]
+                        .concat(),
+                    ),
+                ),
+            ),
+        ]
+        .concat();
+        let plugins: &'static Vec<fnv_esm::Plugin> = Box::leak(Box::new(vec![fnv_esm::Plugin::parse(&raw, "SynthPoker.esm".into()).unwrap()]));
+        let lo: &'static fnv_esm::LoadOrder = Box::leak(Box::new(fnv_esm::LoadOrder::new(plugins).unwrap()));
+        let schema: &'static fnv_esm::Schema = Box::leak(Box::new(fnv_esm::Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap()));
+        let forms: &'static fnv_sim::FormStore = Box::leak(Box::new(fnv_sim::FormStore::build(lo, schema)));
+        let refs: &'static fnv_sim::RefTable = Box::leak(Box::new(fnv_sim::RefTable::build(lo, schema)));
+        (lo, schema, forms, refs)
+    }
+
+    fn synthetic_sim(forms: &'static fnv_sim::FormStore, refs: &'static fnv_sim::RefTable) -> nvf_play::sim::SimState {
+        let mut sim = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        sim.world.add_item(fnv_sim::FormId::PLAYER_REF, nvf_play::poker::CAPS, 500).unwrap();
+        sim
+    }
+
+    fn synthetic_session(forms: &'static fnv_sim::FormStore, refs: &'static fnv_sim::RefTable, casino: Casino, table_ref: Option<fnv_sim::FormId>) -> Session {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(nvf_play::PlayState::Playing)
+            .init_resource::<nvf_play::pause::Paused>()
+            .init_resource::<nvf_play::pause::PlayClock>()
+            .init_resource::<nvf_play::pad::PadGlyphs>()
+            .init_resource::<nvf_play::radio::TableStation>()
+            .init_resource::<Assets<Image>>()
+            .add_message::<nvf_play::sfx::LoopSound>()
+            .add_message::<nvf_play::sfx::PlaySound>()
+            .insert_resource(synthetic_sim(forms, refs))
+            .add_plugins(nvf_play::poker::PokerPlugin);
+        app.world_mut().write_message(nvf_play::poker::OpenPoker { casino, table: table_ref });
+        app.update();
+        app.world_mut().resource_mut::<PokerScreen>().0.take().unwrap()
+    }
+
+    struct PokerAppFixture {
+        app: App,
+        _files: crate::outfits::tests::TestFiles,
+        forms: &'static fnv_sim::FormStore,
+        refs: &'static fnv_sim::RefTable,
+        staff_entity: Entity,
+    }
+
+    impl PokerAppFixture {
+        fn new() -> Self {
+            let (lo, schema, forms, refs) = synthetic_world_tables();
+            let empty = crate::outfits::tests::empty_world_data();
+            let (mut app, files) = crate::outfits::tests::asset_fixture();
+            app.add_plugins(MinimalPlugins)
+                .init_resource::<nvf_play::pause::PlayClock>()
+                .init_resource::<crate::roulette_view::TableCamera>()
+                .insert_resource(PokerScreen(None))
+                .insert_resource(synthetic_sim(forms, refs))
+                .insert_resource(nvf_play::PlayWorld(nvf_play::PlayData {
+                    lo,
+                    schema,
+                    index: empty.index,
+                    world: 0,
+                    interior: Some(SYNTH_CELL),
+                    eye: [0.0; 3],
+                    heading_deg: 0.0,
+                    pitch_deg: 0.0,
+                    auto_walk: 0.0,
+                    start_at_cell_spot: false,
+                    packages: false,
+                }))
+                .add_systems(Update, show);
+            app.world_mut().spawn((crate::world::WorldRoot, Transform::IDENTITY, Visibility::Inherited));
+            app.world_mut().spawn((nvf_play::PlayerCamera, Transform::IDENTITY));
+            let staff_entity = app.world_mut().spawn((nvf_play::RefVisual(SYNTH_STOOL_REF_1), Visibility::Inherited)).id();
+            Self { app, _files: files, forms, refs, staff_entity }
+        }
+
+        fn open(&mut self, casino: Casino, table_ref: Option<fnv_sim::FormId>) {
+            let s = synthetic_session(self.forms, self.refs, casino, table_ref);
+            self.app.world_mut().resource_mut::<PokerScreen>().0 = Some(s);
+        }
+
+        fn close(&mut self) {
+            self.app.world_mut().resource_mut::<PokerScreen>().0 = None;
+        }
+
+        fn table_camera(&self) -> crate::roulette_view::TableCamera {
+            *self.app.world().resource::<crate::roulette_view::TableCamera>()
+        }
+
+        fn staff_visibility(&self) -> Visibility {
+            *self.app.world().get::<Visibility>(self.staff_entity).unwrap()
+        }
+    }
+
+    #[test]
+    fn mismatch_from_world_to_menu_only_resets_table_camera_and_unhides() {
+        let mut f = PokerAppFixture::new();
+        f.open(Casino::Tops, Some(fnv_sim::FormId(SYNTH_TABLE_REF_1)));
+        f.app.update();
+        f.app.update();
+        assert!(f.table_camera().0.is_some());
+        assert_eq!(f.staff_visibility(), Visibility::Hidden);
+        assert!(f.app.world().resource::<PokerView>().image.is_none());
+
+        // Switch directly to a different casino with table_ref: None (no intermediate None frame).
+        f.open(Casino::Gomorrah, None);
+        f.app.update();
+        assert_eq!(f.table_camera(), crate::roulette_view::TableCamera(None));
+        assert_eq!(f.staff_visibility(), Visibility::Inherited);
+        assert!(f.app.world().resource::<PokerView>().image.is_some());
+
+        // TableCamera stays None on subsequent frames and after closing the second screen.
+        f.app.update();
+        assert_eq!(f.table_camera(), crate::roulette_view::TableCamera(None));
+        f.close();
+        f.app.update();
+        assert_eq!(f.table_camera(), crate::roulette_view::TableCamera(None));
+        assert!(f.app.world().get_resource::<PokerView>().is_none());
+    }
+
+    #[test]
+    fn same_casino_table_ref_change_tears_down_and_resets_table_camera() {
+        let mut f = PokerAppFixture::new();
+        f.open(Casino::Tops, Some(fnv_sim::FormId(SYNTH_TABLE_REF_1)));
+        f.app.update();
+        f.app.update();
+        assert!(f.table_camera().0.is_some());
+        assert_eq!(f.staff_visibility(), Visibility::Hidden);
+
+        // Same casino, switching from world table to menu-only (None).
+        f.open(Casino::Tops, None);
+        f.app.update();
+        assert_eq!(f.table_camera(), crate::roulette_view::TableCamera(None));
+        assert_eq!(f.staff_visibility(), Visibility::Inherited);
+        assert!(f.app.world().resource::<PokerView>().image.is_some());
+
+        // Switching from menu-only to another world table builds the world view cleanly.
+        f.open(Casino::Tops, Some(fnv_sim::FormId(SYNTH_TABLE_REF_2)));
+        f.app.update();
+        assert!(f.app.world().resource::<PokerView>().image.is_none());
+        f.app.update();
+        assert!(f.table_camera().0.is_some());
+    }
+
+    #[test]
+    fn normal_close_clears_camera_and_missing_table_fallback_does_not_loop() {
+        let mut f = PokerAppFixture::new();
+        f.open(Casino::Tops, Some(fnv_sim::FormId(SYNTH_TABLE_REF_1)));
+        f.app.update();
+        f.app.update();
+        assert!(f.table_camera().0.is_some());
+        assert_eq!(f.staff_visibility(), Visibility::Hidden);
+
+        f.close();
+        f.app.update();
+        assert_eq!(f.table_camera(), crate::roulette_view::TableCamera(None));
+        assert_eq!(f.staff_visibility(), Visibility::Inherited);
+        assert!(f.app.world().get_resource::<PokerView>().is_none());
+
+        // Fallback: table_ref is Some(missing_ref) where table_place returns None -> world: None.
+        // Subsequent frames must not tear down and rebuild endlessly.
+        f.open(Casino::Tops, Some(fnv_sim::FormId(SYNTH_MISSING_REF)));
+        f.app.update();
+        let first_image = f.app.world().resource::<PokerView>().image.clone().expect("fallback menu image");
+        let holder_entity = f.app.world_mut().query_filtered::<Entity, With<Name>>().iter(f.app.world()).find(|&e| f.app.world().get::<Name>(e).is_some_and(|n| n.as_str() == "Poker table")).expect("spawned fallback table");
+        f.app.update();
+        f.app.update();
+        assert_eq!(f.app.world().resource::<PokerView>().image.as_ref(), Some(&first_image));
+        assert!(f.app.world().get_entity(holder_entity).is_ok());
+        assert_eq!(f.table_camera(), crate::roulette_view::TableCamera(None));
+    }
+
+    #[test]
+    fn teardown_built_removes_poker_view_and_resets_camera_without_rebuild() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.init_resource::<crate::roulette_view::TableCamera>();
+        app.world_mut().resource_mut::<crate::roulette_view::TableCamera>().0 = Some((Transform::IDENTITY, FOV_DEG));
+        app.insert_resource(PokerView { image: None, anchors: Vec::new() });
+        let holder = app.world_mut().spawn_empty().id();
+        let hidden = app.world_mut().spawn(Visibility::Hidden).id();
+        let built = Built {
+            entities: vec![holder],
+            space: holder,
+            camera: holder,
+            world: Some((bevy::math::Affine3A::IDENTITY, Transform::IDENTITY)),
+            hidden: vec![(hidden, Visibility::Inherited)],
+            layer: RenderLayers::layer(0),
+            casino: Casino::Tops,
+            table_ref: Some(fnv_sim::FormId(SYNTH_TABLE_REF_1)),
+            card_front: Handle::default(),
+            card_back: Handle::default(),
+            chips_material: Handle::default(),
+            button: holder,
+            cards: HashMap::new(),
+            textures: HashMap::new(),
+            back: Handle::default(),
+            stacks: Vec::new(),
+            stack_entities: Vec::new(),
+            slots: Vec::new(),
+        };
+        let mut built_slot = Some(built);
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands, mut visibility: Query<&mut Visibility>, mut table_camera: ResMut<crate::roulette_view::TableCamera>| {
+                teardown_built(built_slot.take().unwrap(), &mut commands, &mut visibility, &mut table_camera);
+            })
+            .unwrap();
+        assert!(app.world().get_entity(holder).is_err());
+        assert_eq!(*app.world().get::<Visibility>(hidden).unwrap(), Visibility::Inherited);
+        assert_eq!(*app.world().resource::<crate::roulette_view::TableCamera>(), crate::roulette_view::TableCamera(None));
+        assert!(app.world().get_resource::<PokerView>().is_none());
     }
 }

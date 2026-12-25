@@ -56,7 +56,7 @@ original does there is not known]. The other rewards:
 | --- | --- | --- |
 | Picked lock | `iXPRewardPickLock<class>` 20, 30, 40, 50, 60 by the lock's level [observed; documented: wiki] | `lockpick::opened` |
 | Hacked terminal | `iXPRewardHackComputer<class>` 20 to 60 [observed; documented: wiki]; the class is the first whose `iXPLevelHackComputer<class>` (0 to 4 by the wiki, not in the master) the terminal's difficulty code does not pass [documented: wiki] | `terminal::hacked`, on success only |
-| Disarmed mine | `iMineDisarmExperience` 5 [observed]; given "on a successful deactivation" of a projectile that Can be Disabled [documented: wiki Projectile] | `Game::default_activation`, the player's Disarmed outcome, and the engine's hand activation (`nvf_play::script`, which skipped it until playtest list 7 item 23); trap scripts give theirs by `RewardXP` (traps.md §3) |
+| Disarmed mine | `iMineDisarmExperience` 5 [observed]; given "on a successful deactivation" of a projectile that Can be Disabled [documented: wiki Projectile] | `Game::default_activation`, the player's Disarmed outcome, and the engine's hand activation (`nvf_play::script`, which skipped it until playtest list 7 item 23); trap scripts give theirs by `RewardXP` (traps.md §3). A mine the player put down (its reference's owner is the player) gives no XP, no Mines Disarmed and so no challenge progress when the player disarms it, so mines cannot be farmed [hypothesis, #9239; observer check 9239-own-mine-disarm-xp] |
 | Speech challenge | `iXPRewardSpeechChallenge<class>` by the line's DNAM (1 Very Easy … 5 Very Hard): only VeryEasy (5) is in any master, and the wiki lists none [observed]; a class without a setting gives nothing [design] | `Game::choose`, a line with the Speech Challenge flag |
 | You have discovered | `iXPRewardDiscoverMapMarker` 10 [observed; documented: wiki] | the engine's compass |
 | Scripts | `RewardXP <n>` (quests, challenges, dialogue result scripts) | `functions::player::reward_xp` |
@@ -193,8 +193,9 @@ XP factor on every load with `RewardXP -1000` and gives it back (#6977). Logged
   conversations).
 - **Sounds** [owner: a sound for each gain, one for a level up, a music-like one on the
   level-up screen; observed: the records and their files' lengths]: each gain
-  `UIPopUpExperienceUp` (`ui_popup_experienceup.wav`, 3.6 s); LEVEL UP (the bar filled,
-  `FADE + SLIDE` = 4.0 s after the gain) `UILevelUpText` (`ui_leveluptext.wav`, 4.9 s);
+  `UIPopUpExperienceUp` (`ui_popup_experienceup.wav`, 3.6 s); LEVEL UP (with the LEVEL UP
+  word, `LEVEL_UP_START` = 7.2 s after the last gain, #8579) `UILevelUpText`
+  (`ui_leveluptext.wav`, 4.9 s);
   the level-up menu opening `MUSSuccess` (`fx\mus\mus_success.wav`, the archives' `.ogg`;
   SOUN 0x00078594) [owner, 2026-10-24: "when the xp bar is filled it should play the
   ui_leveluptext.wav", and mus_success on the level-up screen; observed: the records].
@@ -203,13 +204,18 @@ XP factor on every load with `RewardXP -1000` and gives it back (#6977). Logged
   closes) [design]. When `No XP Meter in Combat` defers showing gains in combat, the
   level-up sound waits for combat to end with the meter [design]. The short `UILevelUp`
   (`ui_levelup.wav`, 0.9 s) is not played.
-- [owner, 2026-10-24; observed: private job hud_xp_limbs2, x9_level_up_long; design: #3438]
-  Keep `UILevelUpText` at the filled pointer (4.0 s into the meter) and set
-  `LEVEL_UP_DELAY = 5.35 s` after the sound (previously 5.0 s), so the level-up menu opens
-  at `9.35 s` after the gain — matching the original's measured `9.35 s` menu opening
-  (`x9_level_up_long`, about 2 s after `LEVEL UP` appears; the original's audio moment was
-  not read) and letting both `ui_leveluptext.wav` (ending at 8.9 s) and the `LEVEL UP`
-  notice fade (ending at 9.18 s) finish cleanly without interruption.
+- [observed: player report R-LYFN7XAV, "in original they were appearing togehter [sic]"; observed:
+  private job hud_xp_limbs2, x9_level_up_long; design: #8579] `UILevelUpText` starts on the
+  frame the LEVEL UP word comes up (7.2 s after the last gain), never while "+n XP" is
+  drawn; a later gain puts the meter, the word and the sound back together. The menu
+  waits `LEVEL_UP_DELAY = 9.35 - 7.2 = 2.15 s` after the sound, so it still opens at the
+  measured `9.35 s`, after the `LEVEL UP` fade (9.18 s); `ui_leveluptext.wav` (4.9 s) then
+  runs on under the menu's `MUSSuccess` [hypothesis: not compared with the original].
+  The original's sound moment is not captured: observer check 8579-level-up-sound-moment.
+  History: [owner, 2026-10-24: "when the xp bar is filled it should play the
+  ui_leveluptext.wav", while LEVEL UP replaced the amount during the meter] the sound at
+  the filled pointer (4.0 s), then (#3438) kept there with a 5.35 s wait once LEVEL UP
+  moved after the meter, which put the sound 3.2 s before the text (#8579).
 - Without the game's pictures the bracket and pointer are plain blocks.
 - Log: `xp: level cap <n> (<k> story add-ons)`; `xp meter: +<n> XP (<xp> in all): level
   <l>, <p> % to <l+1>[, next level earned]`; `xp meter: sound <SOUN>`; `xp meter: LEVEL UP
@@ -240,6 +246,9 @@ XP factor on every load with `RewardXP -1000` and gives it back (#6977). Logged
   Vegas skill checks is [hypothesis: no, as their scripts carry RewardXP].
 - The mine's Explosives check and the chance to set it off are not built (disarming always
   succeeds), and the projectile's Can be Disabled flag is not read.
+- Whether the original credits the player's own mine is not known (#9239, observer check
+  9239-own-mine-disarm-xp); ours gives nothing [hypothesis]. A co-op guest's disarm that the
+  host confirms is still credited without this check (not built).
 - [observed: private job hud_xp_limbs2, x9_level_up_long] The meter's timing is now
   measured (§6); exact interpolation and concurrent gains remain open [hypothesis].
 

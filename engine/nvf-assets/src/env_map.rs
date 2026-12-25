@@ -57,8 +57,9 @@
 //!   #4392), `base` for windows.
 //! - `NVF_PLAY_DEBUG_ENV_NORMAL=vertex|mapped` (shapes without the window flag) and
 //!   `NVF_PLAY_DEBUG_ENV_NORMAL_WINDOW=…` (window shapes): the reflection is taken at the
-//!   shape's interpolated normal or at the normal-mapped one. Defaults `vertex` (#4392) and
-//!   `mapped` (#2669's lookup).
+//!   shape's interpolated normal or at the normal-mapped one. Default `vertex` for both
+//!   (#4392; window shapes since #8729: the grimy Vault 22 pane, `VGlassR01_n.dds`, drew as
+//!   pale, hard-edged blotches at the normal-mapped one).
 //! - `NVF_PLAY_DEBUG_ENV_BLEND=weighted|premultiplied` (shapes without the window flag)
 //!   and `NVF_PLAY_DEBUG_ENV_BLEND_WINDOW=weighted|premultiplied` (window shapes): a
 //!   blended reflecting shape keeps its blend, so the reflection is weighted by its alpha
@@ -185,9 +186,11 @@ pub enum Axes {
 /// The normal the view is reflected at (`NVF_PLAY_DEBUG_ENV_NORMAL`, `_NORMAL_WINDOW`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvNormal {
-    /// The interpolated vertex normal [hypothesis for shapes without the window flag, #4392].
+    /// The interpolated vertex normal: the default for every shape [hypothesis, #4392 for
+    /// shapes without the window flag; window shapes since #8729, observer check
+    /// 8729-grimy-glass-reflection].
     Vertex,
-    /// The normal-mapped one (#2669).
+    /// The normal-mapped one (#2669's lookup, window shapes' default until #8729).
     Mapped,
 }
 
@@ -241,7 +244,7 @@ impl Default for EnvAids {
             axes: Axes::SwapYZ,
             axes_window: Axes::Base,
             normal: EnvNormal::Vertex,
-            normal_window: EnvNormal::Mapped,
+            normal_window: EnvNormal::Vertex,
             blend: EnvBlend::Weighted,
             blend_window: EnvBlend::Premultiplied,
             light: EnvLight::Scene,
@@ -576,7 +579,7 @@ mod tests {
             ("NVF_PLAY_DEBUG_ENV_AXES", "flip-y"),
             ("NVF_PLAY_DEBUG_ENV_AXES_WINDOW", "flip-z"),
             ("NVF_PLAY_DEBUG_ENV_NORMAL", "mapped"),
-            ("NVF_PLAY_DEBUG_ENV_NORMAL_WINDOW", "vertex"),
+            ("NVF_PLAY_DEBUG_ENV_NORMAL_WINDOW", "mapped"),
             ("NVF_PLAY_DEBUG_ENV_BLEND", "premultiplied"),
             ("NVF_PLAY_DEBUG_ENV_BLEND_WINDOW", "weighted"),
             ("NVF_PLAY_DEBUG_ENV_LIGHT", "fade-flag"),
@@ -594,7 +597,7 @@ mod tests {
                 axes: Axes::FlipY,
                 axes_window: Axes::FlipZ,
                 normal: EnvNormal::Mapped,
-                normal_window: EnvNormal::Vertex,
+                normal_window: EnvNormal::Mapped,
                 blend: EnvBlend::Premultiplied,
                 blend_window: EnvBlend::Weighted,
                 light: EnvLight::FadeFlag,
@@ -714,14 +717,14 @@ mod tests {
         assert_eq!(scene_light(Vec3::splat(0.1), 1.0, &[Vec3::ONE], exposure), Vec3::ONE);
     }
 
-    /// The default uniforms of a window shape are #2669's (scale, mask flag, lookup, no
-    /// fade); the switches change only what they name.
+    /// The default uniforms of a window shape are #2669's (scale, mask flag, orientation, no
+    /// fade), read at the vertex normal since #8729; the switches change only what they name.
     #[test]
     fn uniforms_carry_the_set_and_the_switches() {
         let d = EnvAids::default();
         let (e, how) = env_uniforms(&env(true, false), MaskMode::Slot5, true, &d);
         assert_eq!(e, Vec4::new(1.2, 1.0, 0.0, 0.0), "no distance fade by default");
-        assert_eq!(how, Vec4::new(0.0, 0.0, 1.0, 1.0));
+        assert_eq!(how, Vec4::new(0.0, 0.0, 1.0, 2.0), "#2669's orientation, unscaled, at the vertex normal (#8729)");
         let (e, how) = env_uniforms(&env(false, true), MaskMode::Full, false, &d);
         assert_eq!(e, Vec4::new(1.2, 0.0, 0.0, 0.0));
         assert_eq!(how, Vec4::new(4.0, 2.0, 0.0, 2.0), "game axes, the vertex normal, scaled by the scene light by default");
@@ -730,9 +733,9 @@ mod tests {
         assert_eq!(e, Vec4::new(2.4, 2.0, ENV_MAP_LOD1, ENV_MAP_LOD2), "the switch turns the fade on");
         assert_eq!(how, Vec4::new(1.0, 1.0, 0.0, 1.0));
         let (_, how) = env_uniforms(&env(true, true), MaskMode::Full, true, &a);
-        assert_eq!(how, Vec4::new(0.0, 0.0, 1.0, 1.0), "the window orientation and no light: LIGHT names the other set");
+        assert_eq!(how, Vec4::new(0.0, 0.0, 1.0, 2.0), "the window orientation, no light and the vertex normal: LIGHT and NORMAL name the other set");
         let (e, how) = env_uniforms(&env(true, false), MaskMode::Full, true, &EnvAids { strength: 0.0, ..d });
-        assert_eq!((e.x, how.w), (0.0, 1.0), "strength 0 still marks the shape, so a premultiplied pane is premultiplied");
+        assert_eq!((e.x, how.w), (0.0, 2.0), "strength 0 still marks the shape, so a premultiplied pane is premultiplied");
         let (_, how) = env_uniforms(&env(false, false), MaskMode::Full, false, &a);
         assert_eq!(how.y, 0.0, "fade-flag: no light on a shape without bit 15");
         let lit_windows = EnvAids { light_window: EnvLight::Scene, light: EnvLight::Off, ..d };
@@ -749,7 +752,7 @@ mod tests {
     fn an_opaque_window_shape_is_scaled_by_the_scene_light() {
         let d = EnvAids::default();
         let (_, opaque) = env_uniforms(&env(true, false), MaskMode::Slot5, false, &d);
-        assert_eq!(opaque, Vec4::new(0.0, 2.0, 1.0, 1.0), "window lookup and mark, scaled by the scene light");
+        assert_eq!(opaque, Vec4::new(0.0, 2.0, 1.0, 2.0), "window lookup and mark, scaled by the scene light");
         let (_, glass) = env_uniforms(&env(true, false), MaskMode::Slot5, true, &d);
         assert_eq!(glass.y, 0.0, "glass keeps #2462's unscaled term");
         assert_eq!(d.light_for(true, false), d.light_for(false, false));
@@ -760,8 +763,9 @@ mod tests {
     }
 
     /// The default lookups (#4392): another shape reads the cube at the interpolated normal in
-    /// the game's axes, a window at the shading normal in #2669's. Each half alone gives a third
-    /// direction, so undoing either fails. The shader's function is the mirror's, line by line.
+    /// the game's axes, a window at the interpolated normal too (#8729) in #2669's axes. Each
+    /// half alone gives a third direction, so undoing either fails. The shader's function is the
+    /// mirror's, line by line.
     #[test]
     fn the_lookup_takes_the_vertex_normal_and_the_game_axes() {
         let d = EnvAids::default();
@@ -773,7 +777,11 @@ mod tests {
         };
         let near = |a: Vec3, b: Vec3| assert!((a - b).length() < 1e-5, "{a} is not {b}");
         near(at(false, &d), Vec3::Z);
-        near(at(true, &d), Vec3::NEG_Z);
+        // #8729: a window's bumps do not move its reflection. Vault 22's grimy pane
+        // (`VGlassR01_n.dds`, half its texels tilted more than 7.7 degrees) drew as pale,
+        // hard-edged blotches when the cube was read at the normal-mapped normal.
+        near(at(true, &d), Vec3::Y);
+        near(at(true, &EnvAids { normal_window: EnvNormal::Mapped, ..d }), Vec3::NEG_Z);
         near(at(false, &EnvAids { axes: Axes::Base, ..d }), Vec3::Y);
         near(at(false, &EnvAids { normal: EnvNormal::Mapped, ..d }), Vec3::NEG_Y);
         // The game-space direction as it is: Bevy's (x, y, z) is the game's (x, -z, y).

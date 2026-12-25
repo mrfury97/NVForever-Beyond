@@ -280,7 +280,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&functions).unwrap()).unwrap();
         let (forms, refs) = (FormStore::build(&lo, &schema), RefTable::build(&lo, &schema));
         let data = GameData::build(&lo, &schema, fnv_script::FunctionTable::load(&functions).unwrap(), &json, &refs);
-        let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+        let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
         let actor = FormId(0x0010_4E85);
         g.dialogue = Some(Conversation { actor, through: None, line: None, choices: Vec::new(), topic_list: false, lines: 0, then: None, ending: false });
         g.awareness.actors.entry(actor).or_default().state = fnv_game::awareness::State::Combat;

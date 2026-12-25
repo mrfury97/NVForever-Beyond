@@ -23,8 +23,22 @@ struct PhysicalAerialUniform {
     weather_range: vec4<f32>,
     // x: overcast [0, 1], y: rain [0, 1], z: mist extinction (km^-1), w: mist scale height (km).
     mist: vec4<f32>,
-    // x: a visual preset's sky brightness, y its sky saturation (both 1 unchanged); z, w unused.
+    // x: a visual preset's sky brightness, y its sky saturation (both 1 unchanged); z the
+    // twilight gate's lower edge for the half of the day (sky.rs `SkyState::twilight_gate_low`,
+    // #8403); w unused.
     preset: vec4<f32>,
+    // The air's description (physical_aerial.rs `PhysicalAerialUniform`, #6469). rgb: the clouds'
+    // haze colour, w: the sunbeams' g (the cloud trace's, not read here).
+    air_haze: vec4<f32>,
+    // x: Mie scattering per km, y: Mie extinction per km, z: the Cornette-Shanks g, w: the share
+    // of the direct sun the single scattering takes (physical_aerial/medium.rs `PhysicalAir`).
+    air_mie: vec4<f32>,
+    // The sunbeams below the cloud deck and their light (the cloud trace's, not read here).
+    air_beam: vec4<f32>,
+    air_sun: vec4<f32>,
+    // The far air floor below: x 1 gathers the low air along a rising ray, 0 takes the end's
+    // height alone (the floor before it, NVF_PLAY_DEBUG_LOW_AIR=0); y, z, w unused.
+    air_floor: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> aerial: PhysicalAerialUniform;
@@ -62,8 +76,9 @@ const TWILIGHT_AIR_DIM: f32 = 0.9;
 // the same arithmetic): under clear air the air hides at least AIR_FLOOR_SHARE of what the
 // weather's own fog curve (WTHR fog near, far and power) hides at that distance, from
 // AIR_FLOOR_START game units (none) to AIR_FLOOR_FULL (all of the share, a smoothstep), and
-// only in the low air: none once the ray has risen AIR_FLOOR_RISE_END units above the eye,
-// all of it below AIR_FLOOR_RISE_START (a smoothstep) [design].
+// only in the low air: none of a stretch once the ray has risen AIR_FLOOR_RISE_END units above
+// the eye, all of it below AIR_FLOOR_RISE_START (a smoothstep), what a rising ray crossed lower
+// down kept (`gather_low_air`) [design].
 const AIR_FLOOR_SHARE: f32 = 0.6;
 const AIR_FLOOR_START: f32 = 30000.0;
 const AIR_FLOOR_FULL: f32 = 80000.0;
@@ -134,27 +149,31 @@ fn aerial_lut_compute(@builtin(global_invocation_id) gid: vec3<u32>) {
     let fog_power = max(aerial.weather_range.y, 0.01);
     let h0 = max(aerial.weather_range.z, 0.05);
     let overcast_amt = clamp(aerial.mist.x, 0.0, 1.0);
-    let rain_amt = clamp(aerial.mist.y, 0.0, 1.0);
     let mist_density = max(aerial.mist.z, 0.0);
     let mist_scale_h = max(aerial.mist.w, 0.15);
     let aerial_strength = 1.0;
 
     let cos_t = clamp(dot(ray_dir, s), -1.0, 1.0);
-    // Hazy and clear-day Mie scattering: the same two values as atmo_luts.rs `MIE_HAZY`,
-    // `MIE_CLEAR` and sky.wesl (test `shared_literals_match_the_shaders`).
-    let beta_m_s = mix(18.0e-3, 2.7e-3, clearness);
-    let beta_m_e = beta_m_s * 1.11;
+    // The air's Mie terms, written by the CPU (physical_aerial/medium.rs `PhysicalAir::from_sky`,
+    // #6469): scattering by the clearness between atmo_luts.rs `MIE_HAZY` and `MIE_CLEAR` (the
+    // same ends as sky.wesl), extinction 1.11 times it, the asymmetry g lower under overcast, and
+    // the share of the direct solar beam an overcast or storm deck leaves.
+    let beta_m_s = aerial.air_mie.x;
+    let beta_m_e = aerial.air_mie.y;
     let phase_r = (3.0 / (16.0 * SKY_PI)) * (1.0 + cos_t * cos_t);
-    let g = mix(0.68 + 0.10 * clearness, 0.35, overcast_amt);
+    let g = aerial.air_mie.z;
     let hg_d = max(1.0 + g * g - 2.0 * g * cos_t, 0.025);
     let phase_m = (3.0 / (8.0 * SKY_PI)) * ((1.0 - g * g) * (1.0 + cos_t * cos_t)) / ((2.0 + g * g) * hg_d * sqrt(hg_d));
-    // Under heavy overcast/storm decks the direct solar beam is diffused behind clouds.
-    let direct_vis = 1.0 - 0.70 * clamp(overcast_amt + 0.5 * rain_amt, 0.0, 1.0);
+    let direct_vis = aerial.air_mie.w;
     let clear_air = phys_weight * (1.0 - overcast_amt);
     // The sun-elevation gate of sky.wesl's twilight glow (zero below a sun elevation sine of
-    // -0.11, about -6.3 degrees, and above 0.11; full from -0.01 to 0.015), times clearness
-    // and (1 - overcast). Gates the air's lean toward the horizon colour below [design].
-    let twilight = smoothstep(-0.11, -0.01, s.y) * (1.0 - smoothstep(0.015, 0.11, s.y)) * clearness * (1.0 - overcast_amt);
+    // `aerial.preset.z`, sky.rs `SkyState::twilight_gate_low`: -0.15, about -8.6 degrees, in
+    // the evening, -0.11 in the morning and before #8403, so this gate is unchanged before
+    // sunrise; the colour the air leans toward, `weather_fog_rgb`, is not: it takes the night
+    // floor's blend and the dawn hold's glow; zero above 0.11; full from -0.01 to 0.015), times
+    // clearness and (1 - overcast). Gates the air's lean toward the horizon colour below
+    // [design].
+    let twilight = smoothstep(aerial.preset.z, -0.01, s.y) * (1.0 - smoothstep(0.015, 0.11, s.y)) * clearness * (1.0 - overcast_amt);
     // A look choice, not physics [design]: only with a short authored weather fog (far under
     // 45,000 units fully, none from 110,000) does the weather fog's own cutoff still darken
     // far geometry below the physical transmittance (`base_t`, 0.85 of phys_weight as it was
@@ -167,6 +186,11 @@ fn aerial_lut_compute(@builtin(global_invocation_id) gid: vec3<u32>) {
     var trans_v = vec3<f32>(1.0);
     var mist_od = 0.0;
     var prev_d = 0.0;
+    // The far air floor gathered along a rising ray (below): the level reached so far and the
+    // share of it the ray has crossed in the low air.
+    let gather_low_air = aerial.air_floor.x > 0.5 && ray_dir.y > 0.0;
+    var prev_level = 0.0;
+    var gathered = 0.0;
 
     for (var z: u32 = 0u; z < LUT_Z; z++) {
         let w_end = (f32(z) + 0.5) / f32(LUT_Z);
@@ -236,9 +260,22 @@ fn aerial_lut_compute(@builtin(global_invocation_id) gid: vec3<u32>) {
         let floor_fog_t = clamp((cur_d * aerial_strength - fog_near) / max(fog_far - fog_near, 1.0), 0.0, 1.0);
         let rise = max(ray_dir.y, 0.0) * cur_d;
         let low_air = 1.0 - smoothstep(AIR_FLOOR_RISE_START, AIR_FLOOR_RISE_END, rise);
-        let floor_hidden = select(0.0, pow(floor_fog_t, fog_power), floor_fog_t > 0.0) * fog_alpha * AIR_FLOOR_SHARE
-            * smoothstep(AIR_FLOOR_START, AIR_FLOOR_FULL, cur_d) * low_air * clear_air;
-        let floor_t = 1.0 - floor_hidden;
+        let floor_level = select(0.0, pow(floor_fog_t, fog_power), floor_fog_t > 0.0) * fog_alpha * AIR_FLOOR_SHARE
+            * smoothstep(AIR_FLOOR_START, AIR_FLOOR_FULL, cur_d);
+        var floor_t = 1.0 - floor_level * low_air * clear_air;
+        // A rising ray keeps the low air it has crossed [design, #6469]: by the end's height
+        // alone (above), a sightline whose end climbs out of the low air (a low cloud over a
+        // ridge) lost its whole floor. Here only the increase of the level across this slice is
+        // weighted by the low air at the slice's middle and added to what the ray gathered
+        // before, held at the level: it never falls back as the ray climbs, and is never less
+        // than the end's floor. Level and falling rays, and `air_floor.x` 0, keep the line above.
+        if gather_low_air {
+            let mid_rise = ray_dir.y * (cur_d - 0.5 * seg_d);
+            let crossed = 1.0 - smoothstep(AIR_FLOOR_RISE_START, AIR_FLOOR_RISE_END, mid_rise);
+            gathered += max(floor_level - prev_level, 0.0) * crossed;
+            prev_level = floor_level;
+            floor_t = 1.0 - min(gathered, floor_level) * clear_air;
+        }
         // The added part takes the dome's horizon colour (`air_rgb`: `weather_fog_rgb`, dimmed
         // at twilight), not the thin air's own in-scatter scaled up: over a short path that is
         // a saturated blue, and scaled to the floor it drew far ranges brighter and bluer than

@@ -4,7 +4,7 @@ source = "[documented: GECK wiki SetUIFloatGradual, GetUIFloatGradualMode] T9: a
 areas = ["ui", "scripts", "console"]
 paths = [
   "crates/fnv-game/src/ui_gradients.rs", "crates/fnv-game/src/ui_more.rs",
-  "crates/fnv-game/src/nvse.rs", "crates/fnv-game/tests/ui_more.rs",
+  "crates/fnv-extender/src/nvse.rs", "crates/fnv-game/tests/ui_more.rs",
   "engine/nvf-play/src/tiles/mod.rs",
 ]
 env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "10:SetUIFloatGradual \"HUDMainMenu/depth\" 0 100 2;10.5:PrintC \"nvf gradual mode %g\", (GetUIFloatGradualMode \"HUDMainMenu/depth\");13:PrintC \"nvf gradual %g %g\", (GetUIFloat \"HUDMainMenu/depth\"), (GetUIFloatGradualMode \"HUDMainMenu/depth\")" }

@@ -702,6 +702,19 @@ impl Window {
         let mut window_state_lock = window_state.lock().unwrap();
         let old_fullscreen = window_state_lock.fullscreen.clone();
 
+        // NVForever invalid monitor handle: a mode of a monitor that is gone cannot be set;
+        // borderless on the window's own monitor instead of a panic.
+        let fullscreen = match fullscreen {
+            Some(Fullscreen::Exclusive(ref video_mode))
+                if old_fullscreen != fullscreen
+                    && monitor::get_monitor_info(video_mode.monitor.hmonitor()).is_err() =>
+            {
+                warn!("The monitor of the exclusive video mode is gone; borderless instead");
+                Some(Fullscreen::Borderless(None))
+            },
+            fullscreen => fullscreen,
+        };
+
         match (&old_fullscreen, &fullscreen) {
             // Return if we already are in the same fullscreen mode
             _ if old_fullscreen == fullscreen => return,
@@ -725,23 +738,25 @@ impl Window {
             match (&old_fullscreen, &fullscreen) {
                 (_, Some(Fullscreen::Exclusive(video_mode))) => {
                     let monitor = video_mode.monitor();
-                    let monitor_info = monitor::get_monitor_info(monitor.hmonitor()).unwrap();
+                    // NVForever invalid monitor handle: gone since the check above, the mode
+                    // stays as it is and the window covers the primary monitor below.
+                    if let Ok(monitor_info) = monitor::get_monitor_info(monitor.hmonitor()) {
+                        let res = unsafe {
+                            ChangeDisplaySettingsExW(
+                                monitor_info.szDevice.as_ptr(),
+                                &*video_mode.native_video_mode,
+                                0,
+                                CDS_FULLSCREEN,
+                                ptr::null(),
+                            )
+                        };
 
-                    let res = unsafe {
-                        ChangeDisplaySettingsExW(
-                            monitor_info.szDevice.as_ptr(),
-                            &*video_mode.native_video_mode,
-                            0,
-                            CDS_FULLSCREEN,
-                            ptr::null(),
-                        )
-                    };
-
-                    debug_assert!(res != DISP_CHANGE_BADFLAGS);
-                    debug_assert!(res != DISP_CHANGE_BADMODE);
-                    debug_assert!(res != DISP_CHANGE_BADPARAM);
-                    debug_assert!(res != DISP_CHANGE_FAILED);
-                    assert_eq!(res, DISP_CHANGE_SUCCESSFUL);
+                        debug_assert!(res != DISP_CHANGE_BADFLAGS);
+                        debug_assert!(res != DISP_CHANGE_BADMODE);
+                        debug_assert!(res != DISP_CHANGE_BADPARAM);
+                        debug_assert!(res != DISP_CHANGE_FAILED);
+                        assert_eq!(res, DISP_CHANGE_SUCCESSFUL);
+                    }
                 },
                 (Some(Fullscreen::Exclusive(_)), _) => {
                     let res = unsafe {

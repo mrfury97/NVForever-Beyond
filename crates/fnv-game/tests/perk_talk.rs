@@ -387,7 +387,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.new_game();
     g.player_entered(Some(FormId(CELL)));
     g
@@ -427,8 +427,8 @@ fn activate_entries_are_read() {
 }
 
 /// Devour is offered on a corpse to a player with the perk; picking it runs the perk's
-/// script on the corpse: the player in the act for a while, the corpse eaten when it is
-/// over; it is not offered again; the default action is the last button.
+/// script on the corpse: the player in the act for 8.5 s, the corpse eaten from its start
+/// on; it is not offered again; the default action is the last button.
 #[test]
 fn cannibal_devours_a_corpse() {
     let f = fixture();
@@ -446,11 +446,14 @@ fn cannibal_devours_a_corpse() {
     assert!(matches!(picked, Some(Picked::Choice(ref c)) if c.label == "Devour"));
     assert_eq!(g.menu, None);
     no_errors(&g);
-    // Eaten when the act is over (capture ac4: still 0 while it lasts).
-    assert_eq!(call(&mut g, victim, OP_HAS_BEEN_EATEN, &[]), 0.0);
+    // Eaten from the start (capture p52l_cannibal_ai_on_9523).
+    assert_eq!(call(&mut g, victim, OP_HAS_BEEN_EATEN, &[]), 1.0);
     assert_eq!(call(&mut g, P, OP_GET_CANNIBAL, &[]), 1.0);
     assert!(g.activate_choices(victim).is_empty(), "not offered during the act");
-    g.time += 10.0;
+    g.time += 8.4;
+    g.tick();
+    assert_eq!(call(&mut g, P, OP_GET_CANNIBAL, &[]), 1.0, "the act outlasts the 7.667 s clip");
+    g.time += 0.2;
     g.tick();
     assert_eq!(call(&mut g, P, OP_GET_CANNIBAL, &[]), 0.0);
     assert_eq!(call(&mut g, victim, OP_HAS_BEEN_EATEN, &[]), 1.0);

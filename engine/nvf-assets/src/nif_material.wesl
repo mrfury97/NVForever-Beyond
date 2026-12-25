@@ -79,7 +79,8 @@ import bevy_pbr::{
 };
 @if(VISIBILITY_RANGE_DITHER) import bevy_pbr::render::pbr_functions::visibility_range_dither;
 @if(PREPASS_COVERAGE) import nvf_assets::coverage::{edge_share, sample_mask};
-@if(TERRAIN_ANTI_TILING) import nvf_assets::terrain_pbr::{terrain_footprint, terrain_pbr_standard};
+@if(NVF_SURFACE_WEATHER && !PREPASS_PIPELINE) import nvf_assets::terrain_pbr::{wet_ground, wet_clothing};
+@if(TERRAIN_ANTI_TILING) import nvf_assets::terrain_pbr::{terrain_footprint_from_derivatives, terrain_pbr_standard};
 @if(NVF_TERRAIN_MACRO && !PREPASS_PIPELINE) import nvf_assets::terrain_macro::terrain_macro_apply;
 
 @if(PREPASS_PIPELINE) import bevy_pbr::{
@@ -95,6 +96,11 @@ import bevy_pbr::{
     render::mesh_view_types::FOG_MODE_ATMOSPHERIC,
     render::view_transformations::{position_ndc_to_world, depth_ndc_to_view_z},
 };
+// The fragment's camera-relative position (bevy_pbr pbr_fragment.wesl, #8261), only in the
+// variants that take screen derivatives of the position (`camera_p` in nif_fragment, and
+// soft_fade's two surfaces). Landscape anti-tiling runs in the main pass only. Never in a
+// shader with the ray-traced lighting compiled in (#8437; nif_fragment's `camera_p`).
+@if((TERRAIN_ANTI_TILING || (!PREPASS_PIPELINE && (MESH_TERRAIN_BLEND || (NVF_SKIN_SSS && !VERTEX_UVS_B) || ((NVF_SKIN_SSS || NVF_EYE || NVF_HAIR || NVF_OUTFIT) && VERTEX_UVS_A) || (NVF_SOFT_FADE && DEPTH_PREPASS)))) && !NVF_RT_SHADOWS && !NVF_RTGI_VOLUME) import bevy_pbr::render::pbr_fragment::parallax_camera_relative_position;
 @if(!PREPASS_PIPELINE && BLEND_MULTIPLY && DISTANCE_FOG && NVF_PHYSICAL_PBR) import bevy_pbr::render::pbr_functions::apply_fog;
 // The surface buffer's writer (#6151, Phase G2): general G-buffer outputs on all opaque
 // main-pass NIFs plus reflection cube weight/mark (`nvf_surface_cube_weight` below) on
@@ -123,8 +129,8 @@ import bevy_pbr::{
 import nvf_assets::nif_surface_bindings::{NifSurface, nif_surface, standard_material, holes_alpha, facegen_size, facegen_texel, base_color_texel, base_color_texel_level, base_color_size, normal_map_texel};
 @if(NVF_PBR_VIEW_OCCLUSION && !PREPASS_PIPELINE) import nvf_assets::nif_surface_bindings::occlusion_texel;
 @if(NVF_PBR_VIEW_OCCLUSION && !PREPASS_PIPELINE) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_OCCLUSION_TEXTURE_BIT;
-@if(NVF_PBR_VIEW_HEIGHT && !PREPASS_PIPELINE) import nvf_assets::nif_surface_bindings::height_texel;
-@if(NVF_PBR_VIEW_HEIGHT && !PREPASS_PIPELINE) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_DEPTH_MAP_BIT;
+@if((NVF_PBR_VIEW_HEIGHT || NVF_SURFACE_WEATHER) && !PREPASS_PIPELINE) import nvf_assets::nif_surface_bindings::height_texel;
+@if((NVF_PBR_VIEW_HEIGHT || NVF_SURFACE_WEATHER) && !PREPASS_PIPELINE) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_DEPTH_MAP_BIT;
 @if((NVF_SKIN_SSS || NVF_OUTFIT || NVF_PHYSICAL_PBR) && !PREPASS_PIPELINE) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_SPECULAR_TEXTURE_BIT;
 @if(NVF_PBR_PARALLAX_MASK && !PREPASS_PIPELINE) import bevy_pbr::render::pbr_types as parallax_mask_types;
 @if(MESH_TERRAIN_BLEND) import nvf_assets::nif_surface_bindings::{mesh_terrain_lookup, mesh_terrain_view, mesh_terrain_shading, mesh_terrain_unlit_view, mesh_terrain_diagnostic, mesh_terrain_blend_normal, mesh_terrain_target_colour, mesh_terrain_target_normal, mesh_terrain_face_up, MeshTerrainInputs, LOOKUP_SUCCESS, LAND_ROUGHNESS, LAND_REFLECTANCE};
@@ -556,14 +562,48 @@ fn blend_colour_scale(a: f32) -> f32 {
 // some 40 to 60 units out, keeps all of itself].
 const NEAR_FADE_GONE: f32 = 8.0;
 const NEAR_FADE_FULL: f32 = 32.0;
+// nif_material.rs SOFT_DISTANCE, SOFT_SIZE_SHARE, SOFT_SCALE_SAME, SOFT_SCALE_UNIFORM.
+const SOFT_DISTANCE: f32 = 160.0;
+const SOFT_SIZE_SHARE: f32 = 0.25;
+const SOFT_SCALE_SAME: f32 = 0.001;
+const SOFT_SCALE_UNIFORM: f32 = 0.01;
 
-@if(!PREPASS_PIPELINE) fn soft_fade(frag_coord: vec4<f32>, world_pos: vec3<f32>, distance: f32) -> f32 {
+// The fade distance of the soft shape drawn as instance `ii` (nif_material.rs
+// `placed_soft_distance`, #8385): `soft.x` at the size its model gives it; with its largest
+// side (`soft.y`) and its model's own scale of it (`soft.z`) known, a quarter of that side
+// times the drawn scale over the model's scale, held to 1..SOFT_DISTANCE. Within
+// SOFT_SCALE_SAME of the model's scale (a reference placed at scale 1), or drawn with
+// axes that differ by more than SOFT_SCALE_UNIFORM (a stretched beam) or a volume short of
+// the longest axis cubed (a sheared one), `soft.x` as it is.
+@if(!PREPASS_PIPELINE && NVF_SOFT_FADE) fn placed_soft_distance(soft: vec4<f32>, ii: u32) -> f32 {
+    let m = get_world_from_local(ii);
+    let axes = vec3(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz));
+    let scale = max(axes.x, max(axes.y, axes.z));
+    let volume = abs(determinant(mat3x3(m[0].xyz, m[1].xyz, m[2].xyz)));
+    let uniform = min(axes.x, min(axes.y, axes.z)) >= scale * (1.0 - SOFT_SCALE_UNIFORM) && volume >= scale * scale * scale * (1.0 - 3.0 * SOFT_SCALE_UNIFORM);
+    let ratio = scale / max(soft.z, 1e-6);
+    let placed = clamp(soft.y * ratio * SOFT_SIZE_SHARE, 1.0, SOFT_DISTANCE);
+    return select(soft.x, placed, soft.x > 0.0 && soft.y > 0.0 && soft.z > 0.0 && uniform && abs(ratio - 1.0) > SOFT_SCALE_SAME);
+}
+
+@if(!PREPASS_PIPELINE) fn soft_fade(frag_coord: vec4<f32>, world_pos: vec3<f32>, soft: vec4<f32>, ii: u32) -> f32 {
+    // The distance as drawn (`placed_soft_distance`).
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE) let distance = placed_soft_distance(soft, ii);
     // A first-person shape's depth as it was before it was squeezed, so the fade is
     // measured against where it is (nif_material.rs "First-person depth").
     @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let depth = first_person_depth::unsqueeze(prepass_utils::prepass_depth(frag_coord, 0u));
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let scene = position_ndc_to_world(frag_coord_to_ndc(vec4(frag_coord.xy, max(depth, 1e-7), 1.0)));
+    // The two facings are of camera-relative positions (#8261's siblings): the surface behind
+    // rebuilt at the prepass depth and the shape's own at its frag coord, both through the
+    // view's own inverse projection; an absolute f32 position steps 0.0078 units at x ~
+    // 70,000, so its per-pixel differences close up came out in blocks. A shader with the
+    // ray-traced lighting compiled in keeps the absolute positions (no rebuild there, #8437;
+    // nif_fragment's `camera_p`).
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_RT_SHADOWS && !NVF_RTGI_VOLUME) let scene = parallax_camera_relative_position(vec4(frag_coord.xy, max(depth, 1e-7), 1.0));
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_RT_SHADOWS && !NVF_RTGI_VOLUME) let own = parallax_camera_relative_position(frag_coord);
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && (NVF_RT_SHADOWS || NVF_RTGI_VOLUME)) let scene = position_ndc_to_world(frag_coord_to_ndc(vec4(frag_coord.xy, max(depth, 1e-7), 1.0)));
     @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let scene_n = cross(dpdx(scene), dpdy(scene));
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let own_n = cross(dpdx(world_pos), dpdy(world_pos));
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_RT_SHADOWS && !NVF_RTGI_VOLUME) let own_n = cross(dpdx(own), dpdy(own));
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && (NVF_RT_SHADOWS || NVF_RTGI_VOLUME)) let own_n = cross(dpdx(world_pos), dpdy(world_pos));
     @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let lengths = length(scene_n) * length(own_n);
     @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let along = select(0.0, abs(dot(scene_n, own_n)) / lengths, lengths > 1e-12);
     @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let gap = depth_ndc_to_view_z(frag_coord.z) - depth_ndc_to_view_z(max(depth, 1e-7));
@@ -963,7 +1003,29 @@ fn nif_fragment(
     in: VertexOutput,
     is_front: bool,
 ) -> FragmentOutput {
-    // [design] Mesh terrain blend: the derivatives of the fragment's world position, for
+    // The standard material keeps its displaced UV private. Use its transformed
+    // input footprint without a second parallax march.
+    @if((NVF_PBR_VIEW_HEIGHT || NVF_SURFACE_WEATHER) && !PREPASS_PIPELINE && VERTEX_UVS_A) let map_uv = (standard_material(in.instance_index).uv_transform * vec3(in.uv, 1.0)).xy;
+    @if((NVF_PBR_VIEW_HEIGHT || NVF_SURFACE_WEATHER) && !PREPASS_PIPELINE && VERTEX_UVS_A) let map_dx = dpdx(map_uv) * exp2(view.mip_bias);
+    @if((NVF_PBR_VIEW_HEIGHT || NVF_SURFACE_WEATHER) && !PREPASS_PIPELINE && VERTEX_UVS_A) let map_dy = dpdy(map_uv) * exp2(view.mip_bias);
+    // [design, #8261's siblings] The fragment's position relative to the camera, on world
+    // axes (bevy_pbr pbr_fragment.wesl `parallax_camera_relative_position`: the frag coord
+    // and depth through the view's own inverse projection), for every screen derivative of
+    // the position below, the anti-tiled landscape's coordinate change included (soft_fade
+    // rebuilds its own two, where its derivatives are taken). The absolute f32 `in.world_position` steps 0.0078 units at x ~
+    // 70,000, against a few hundredths of a unit per pixel close up, so its per-pixel
+    // differences came out in blocks of a pixel or two; the camera's position cancels in a
+    // difference, so the derivatives mean what they did. Taken first, before any discard,
+    // and only in the variants that take such a derivative.
+    // Not in a shader with the ray-traced lighting compiled in (NVF_RT_SHADOWS, NVF_RTGI_VOLUME;
+    // #8437, as pbr_fragment.wesl's `parallax_p`): [observed] a Radeon 780M under AMD's own
+    // Vulkan driver lost the device with the rebuild beside the ray queries, and the rebuild
+    // does not go into these shaders without a run on that driver. There `camera_p` is the
+    // absolute position, so with the ray-traced rows on these sites keep the old precision.
+    @if((TERRAIN_ANTI_TILING || (!PREPASS_PIPELINE && (MESH_TERRAIN_BLEND || (NVF_SKIN_SSS && !VERTEX_UVS_B) || ((NVF_SKIN_SSS || NVF_EYE || NVF_HAIR || NVF_OUTFIT) && VERTEX_UVS_A)))) && !NVF_RT_SHADOWS && !NVF_RTGI_VOLUME) let camera_p = parallax_camera_relative_position(in.position);
+    @if((TERRAIN_ANTI_TILING || (!PREPASS_PIPELINE && (MESH_TERRAIN_BLEND || (NVF_SKIN_SSS && !VERTEX_UVS_B) || ((NVF_SKIN_SSS || NVF_EYE || NVF_HAIR || NVF_OUTFIT) && VERTEX_UVS_A)))) && (NVF_RT_SHADOWS || NVF_RTGI_VOLUME)) let camera_p = in.world_position.xyz;
+    // [design] Mesh terrain blend: the derivatives of the fragment's position (camera-relative,
+    // above: the same world-axis change per pixel as the world position's), for
     // the face's geometric normal (the steepness fade, nif_surface_bindings.wesl
     // `mesh_terrain_face_up`), and of its game xy (Bevy (x, -z), the same differences
     // picked out) for the landscape layers' explicit-gradient reads, the colour level and
@@ -971,36 +1033,38 @@ fn nif_fragment(
     // flow while every fragment of the quad still runs, before the visibility dither and
     // every discard below (terrain.wesl's order); the blend itself stays after the coverage
     // tests. Only the blend variant has these lines.
-    @if(MESH_TERRAIN_BLEND && !PREPASS_PIPELINE) let terrain_wdx = dpdx(in.world_position.xyz);
-    @if(MESH_TERRAIN_BLEND && !PREPASS_PIPELINE) let terrain_wdy = dpdy(in.world_position.xyz);
+    @if(MESH_TERRAIN_BLEND && !PREPASS_PIPELINE) let terrain_wdx = dpdx(camera_p);
+    @if(MESH_TERRAIN_BLEND && !PREPASS_PIPELINE) let terrain_wdy = dpdy(camera_p);
     @if(MESH_TERRAIN_BLEND && !PREPASS_PIPELINE) let terrain_dx = vec2(terrain_wdx.x, -terrain_wdx.z);
     @if(MESH_TERRAIN_BLEND && !PREPASS_PIPELINE) let terrain_dy = vec2(terrain_wdy.x, -terrain_wdy.z);
     // The probe volume's reads are moved off the surface along its geometric normal, taken
     // here for the same reason.
     @if(NVF_RTGI_VOLUME && !PREPASS_PIPELINE) nvf_rtgi_face(in.world_position.xyz);
-    // Landscape anti-tiling's footprint, while every fragment of the quad still runs.
-    @if(TERRAIN_ANTI_TILING) let terrain_fp = terrain_footprint(in.world_position, nif_surface(in.instance_index).terrain.x, standard_material(in.instance_index).uv_transform);
+    // Landscape anti-tiling's footprint, while every fragment of the quad still runs: its
+    // coordinate's change across a pixel from the camera-relative position's (terrain_pbr.wesl
+    // `terrain_footprint_from_derivatives`), not from a coordinate made of the absolute one.
+    @if(TERRAIN_ANTI_TILING) let terrain_fp = terrain_footprint_from_derivatives(in.world_position, dpdx(camera_p), dpdy(camera_p), nif_surface(in.instance_index).terrain.x, standard_material(in.instance_index).uv_transform);
     // Pre-integrated skin curvature (NVF_SKIN_SSS). A skin mesh carries its own, per vertex,
     // in mm^-1 (UV_1 x, nvf-assets skin_curvature.rs); one without falls back to a
     // screen-space estimate, taken in uniform control flow before any discard
     // (1 game unit ≈ 14.3 mm).
     @if(NVF_SKIN_SSS && !PREPASS_PIPELINE && !VERTEX_UVS_B) let skin_n_len = length(in.world_normal);
     @if(NVF_SKIN_SSS && !PREPASS_PIPELINE && !VERTEX_UVS_B) let skin_n_unit = select(vec3(0.0, 1.0, 0.0), in.world_normal / skin_n_len, skin_n_len > 1e-6);
-    @if(NVF_SKIN_SSS && !PREPASS_PIPELINE && !VERTEX_UVS_B) let skin_curv_raw = length(fwidth(skin_n_unit)) / max(length(fwidth(in.world_position.xyz)), 1e-4);
+    @if(NVF_SKIN_SSS && !PREPASS_PIPELINE && !VERTEX_UVS_B) let skin_curv_raw = length(fwidth(skin_n_unit)) / max(length(fwidth(camera_p)), 1e-4);
     // An eye's iris shift (eye_iris_shift), its derivatives likewise before any discard.
     @if(NVF_EYE && VERTEX_UVS_A && !PREPASS_PIPELINE) let eye_n = normalize(in.world_normal);
     @if(NVF_EYE && VERTEX_UVS_A && !PREPASS_PIPELINE) let eye_v = normalize(view.world_position - in.world_position.xyz);
-    @if(NVF_EYE && VERTEX_UVS_A && !PREPASS_PIPELINE) let eye_shift = eye_iris_shift(in.uv, dpdx(in.world_position.xyz), dpdy(in.world_position.xyz), dpdx(in.uv), dpdy(in.uv), select(-eye_n, eye_n, is_front), eye_v);
+    @if(NVF_EYE && VERTEX_UVS_A && !PREPASS_PIPELINE) let eye_shift = eye_iris_shift(in.uv, dpdx(camera_p), dpdy(camera_p), dpdx(in.uv), dpdy(in.uv), select(-eye_n, eye_n, is_front), eye_v);
     // A hair-shader shape's strand direction (hair_strand): its texture coordinates and
     // their change, and the position's, across a view pixel, before any discard.
     @if(NVF_HAIR && VERTEX_UVS_A && !PREPASS_PIPELINE) let hair_uv = (standard_material(in.instance_index).uv_transform * vec3(in.uv, 1.0)).xy;
     @if(NVF_HAIR && VERTEX_UVS_A && !PREPASS_PIPELINE) let hair_duv_dx = dpdx(hair_uv);
     @if(NVF_HAIR && VERTEX_UVS_A && !PREPASS_PIPELINE) let hair_duv_dy = dpdy(hair_uv);
-    @if(NVF_HAIR && VERTEX_UVS_A && !PREPASS_PIPELINE) let hair_dp_dx = dpdx(in.world_position.xyz);
-    @if(NVF_HAIR && VERTEX_UVS_A && !PREPASS_PIPELINE) let hair_dp_dy = dpdy(in.world_position.xyz);
+    @if(NVF_HAIR && VERTEX_UVS_A && !PREPASS_PIPELINE) let hair_dp_dx = dpdx(camera_p);
+    @if(NVF_HAIR && VERTEX_UVS_A && !PREPASS_PIPELINE) let hair_dp_dy = dpdy(camera_p);
     // Micro-pore / fabric / leather grain derivatives captured in uniform control flow.
-    @if((NVF_SKIN_SSS || NVF_OUTFIT) && VERTEX_UVS_A && !PREPASS_PIPELINE) let detail_dp_dx = dpdx(in.world_position.xyz);
-    @if((NVF_SKIN_SSS || NVF_OUTFIT) && VERTEX_UVS_A && !PREPASS_PIPELINE) let detail_dp_dy = dpdy(in.world_position.xyz);
+    @if((NVF_SKIN_SSS || NVF_OUTFIT) && VERTEX_UVS_A && !PREPASS_PIPELINE) let detail_dp_dx = dpdx(camera_p);
+    @if((NVF_SKIN_SSS || NVF_OUTFIT) && VERTEX_UVS_A && !PREPASS_PIPELINE) let detail_dp_dy = dpdy(camera_p);
     @if((NVF_SKIN_SSS || NVF_OUTFIT) && VERTEX_UVS_A && !PREPASS_PIPELINE) let detail_duv_dx = dpdx(in.uv);
     @if((NVF_SKIN_SSS || NVF_OUTFIT) && VERTEX_UVS_A && !PREPASS_PIPELINE) let detail_duv_dy = dpdy(in.uv);
     @if((NVF_SKIN_SSS || NVF_OUTFIT) && VERTEX_UVS_A && !PREPASS_PIPELINE) let detail_uv_fw = length(fwidth(in.uv));
@@ -1304,8 +1368,7 @@ fn nif_fragment(
     // reads), at the unshifted coordinates; dark blue where the material has none.
     @if(NVF_PBR_VIEW_HEIGHT && !PREPASS_PIPELINE) pbr_view = vec3(0.0, 0.0, 0.3);
     @if(NVF_PBR_VIEW_HEIGHT && !PREPASS_PIPELINE && VERTEX_UVS_A) if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_DEPTH_MAP_BIT) != 0u {
-        let height_uv = (standard_material(in.instance_index).uv_transform * vec3(in.uv, 1.0)).xy;
-        pbr_view = vec3(height_texel(in.instance_index, height_uv, view.mip_bias));
+        pbr_view = vec3(height_texel(in.instance_index, map_uv, map_dx, map_dy));
     }
     @if(NVF_PBR_VIEW_AUTHORED && !PREPASS_PIPELINE) {
         let view_brightness = 0.25 + 0.75 * dot(pbr_input.material.base_color.rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -1377,7 +1440,7 @@ fn nif_fragment(
     // shapes; abs() also covers single-sided ones seen edge-on.
     let cos_angle = abs(dot(normalize(pbr_input.world_normal), pbr_input.V));
     @if(PREPASS_PIPELINE) let falloff = falloff_opacity(cos_angle, surface.falloff);
-    @if(!PREPASS_PIPELINE) let falloff = falloff_opacity(cos_angle, surface.falloff) * soft_fade(in.position, pbr_input.world_position.xyz, surface.soft.x);
+    @if(!PREPASS_PIPELINE) let falloff = falloff_opacity(cos_angle, surface.falloff) * soft_fade(in.position, pbr_input.world_position.xyz, surface.soft, in.instance_index);
     // The alpha before the falloff, as the depth prepass tests it (nif_prepass.wesl leaves
     // the view-angle falloff out): the PREPASS_COVERAGE drop below must agree with the
     // samples the prepass wrote.
@@ -1431,7 +1494,8 @@ fn nif_fragment(
     @if(MESH_TERRAIN_BLEND && !PREPASS_PIPELINE) let terrain_unlit = mesh_terrain_unlit_view(mesh_terrain_view(in.instance_index));
     // [design] Round 10a: the lookup's inputs, with the game-xy derivatives captured at the
     // top of nif_fragment (before any discard), passed in for the lookup's branches; #2661
-    // review: the face's steepness from the world-position derivatives captured there.
+    // review: the face's steepness from the position derivatives captured there (of
+    // `camera_p`, #8261's siblings).
     @if(MESH_TERRAIN_BLEND && !PREPASS_PIPELINE) let terrain_inputs = MeshTerrainInputs(distance(view.world_position, in.world_position.xyz), terrain_dx, terrain_dy, view.mip_bias, mesh_terrain_shading(in.instance_index), mesh_terrain_face_up(terrain_wdx, terrain_wdy, pbr_input.world_normal));
     // [design] Reflections (NVF_PBR_REFLECT, below): the mesh's share of the reflection, 1
     // unless full mesh terrain shading moves the material towards the landscape's, and the
@@ -1471,8 +1535,8 @@ fn nif_fragment(
     // [design] Reflections on authored materials (#2981 reflections, slice 1; nvf_assets
     // reflection_cube.rs). NVF_PBR_REFLECT is set on every NIF main-pass pipeline while the
     // run's switch is on; ENVIRONMENT_MAP is the view's (bevy_pbr sets it once the view's
-    // EnvironmentMapLight has both its images on the GPU, which reflection_cube.rs attaches
-    // only after the cube's content is written). An authored material's metallic is the
+    // EnvironmentMapLight has both its images on the GPU, which nvforever environment_light.rs
+    // attaches only after the cube's content is written). An authored material's metallic is the
     // ORM's blue (NVF_PBR_VIEW=metallic, taken above, shows it); a view without a cube holds
     // it at 0, so the water mirror, the scope, the minigame views and the first frames before
     // the cube shade it exactly as with the switch off. A view that has ENVIRONMENT_MAP only
@@ -1574,13 +1638,42 @@ fn nif_fragment(
             pbr_input.material.perceptual_roughness = tm.roughness;
         }
         @if(!PREPASS_PIPELINE && SHADE_LIGHT) pbr_input = apply_shade_light(pbr_input);
+        // [design] The existing outfit classification also covers non-physical views.
+        @if(NVF_SURFACE_WEATHER && !PREPASS_PIPELINE && !PIPBOY_SCREEN && !NVF_EYE && !NVF_HAIR && !NVF_SKIN_SSS) if globals.surface_weather != 0u && globals.weather_params.w > 0.0 && surface.terrain.z > 0.5 && surface.terrain.z < 2.5 {
+            pbr_input = wet_clothing(pbr_input);
+        }
+        // [design] Puddles share the landscape coordinates and the live view cube.
+        @if(NVF_SURFACE_WEATHER && !FIRST_PERSON_DEPTH && !SKINNED && !NVF_SKIN_SSS && !NVF_OUTFIT && !NVF_EYE && !NVF_HAIR && (!NVF_BLENDED || TERRAIN_LAYER) && !PIPBOY_SCREEN && !PREPASS_PIPELINE) if globals.surface_weather != 0u && (globals.weather_params.w <= 0.0 || surface.terrain.z < 0.5) {
+            var sky_weight = pbr_input.specular_occlusion;
+            @if(NVF_PBR_REFLECT && ENVIRONMENT_MAP) if nvf_view_has_cube() { sky_weight = reflect_occ; }
+            var relief = vec2(0.0);
+            @if(VERTEX_UVS_A) if globals.weather_params.w > 0.0 && globals.weather_params.x > 0.0 && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_DEPTH_MAP_BIT) != 0u {
+                relief = vec2(0.5 - height_texel(in.instance_index, map_uv, map_dx, map_dy), 1.0);
+            }
+            // [design] Only a local difference from a coarser mip provides
+            // relief. Uniform dark and uniform light textures both give zero.
+            var colour_depth = 0.0;
+            @if(VERTEX_UVS_A) if globals.weather_params.w > 0.0 && globals.weather_params.y > 0.0
+                && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_DEPTH_MAP_BIT) == 0u
+                && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u
+                && all(abs((pbr_input.world_position.xz - globals.weather_grid.xy) * globals.weather_grid.z - 7.5) < vec2(7.5)) {
+                let size = vec2<f32>(base_color_size(in.instance_index));
+                let lod = log2(max(1.0, max(length(map_dx * size), length(map_dy * size))));
+                let fine = base_color_texel_level(in.instance_index, map_uv, lod).rgb;
+                let coarse = base_color_texel_level(in.instance_index, map_uv, lod + 2.0).rgb;
+                colour_depth = dot(coarse - fine, vec3(0.2126, 0.7152, 0.0722));
+            }
+            pbr_input = wet_ground(pbr_input, sky_weight, relief, colour_depth);
+        }
         out.color = apply_pbr_lighting(pbr_input);
         // [design, #6151] The thin surface buffer (nvf_assets surface_buffer.wesl), where the
         // reflection gate let the call above read the cube (its weight above 0): the normal,
-        // roughness and cube weight that call used; the weight's fog share at the end.
+        // roughness and cube weight that call used; the weight's fog share at the end. Target
+        // 1's alpha (8-bit material flags, Phase G2) is written below and preserved through
+        // the fog-share pass.
         @if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE && !FIRST_PERSON_DEPTH && NVF_PBR_REFLECT && ENVIRONMENT_MAP && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY) if pbr_input.specular_occlusion > 0.0 {
             out.nvf_surface_0 = nvf_surface_0(pbr_input.N, pbr_input.material.perceptual_roughness, nvf_surface_cube_mark());
-            out.nvf_surface_1 = vec4(nvf_surface_cube_weight(pbr_input.material.base_color.rgb, pbr_input.material.metallic, pbr_input.material.reflectance, pbr_input.material.perceptual_roughness, pbr_input.N, pbr_input.V, pbr_input.specular_occlusion), 0.0);
+            out.nvf_surface_1 = vec4(nvf_surface_cube_weight(pbr_input.material.base_color.rgb, pbr_input.material.metallic, pbr_input.material.reflectance, pbr_input.material.perceptual_roughness, pbr_input.N, pbr_input.V, pbr_input.specular_occlusion), out.nvf_surface_1.a);
         }
         // Bevy's ambient specular, with the same inputs as in apply_pbr_lighting and
         // bevy_pbr::ambient::ambient_light (no lightmaps are used here). Not under Physical

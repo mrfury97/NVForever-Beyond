@@ -1,0 +1,25 @@
+{
+ "format": "fnv.state/1",
+ "name": "silver_rush_before",
+ "title": "What the campaign silver_rush_intro takes for granted about its save (#8759, #8767): Birds of a Feather not begun and the entrance scene's actors still there. Nothing is set; both games are asked. The Editor IDs are from the issues' text (#2520, #5127, #5514, #7212) and are resolved with --data, which is their check.",
+ "base_save": "nvfstrip",
+ "forms": {
+  "vms29a": "VMS29a",
+  "customer": "VFSVanGraffCustomerREF",
+  "jean": "VFSJeanBaptisteCuttingREF",
+  "thug1": "VFSVanGraffThug01REF",
+  "thug2": "VFSVanGraffThug02REF",
+  "thug3": "VFSVanGraffThug03REF"
+ },
+ "set": [],
+ "expect": [
+  {"field": "vms29a.stage", "read": "GetStage @vms29a", "expect": 0},
+  {"field": "vms29a.failed", "read": "GetStageDone @vms29a 200", "expect": 0},
+  {"field": "customer.disabled", "read": "@customer.GetDisabled", "expect": 0},
+  {"field": "customer.dead", "read": "@customer.GetDead", "expect": 0},
+  {"field": "jean.dead", "read": "@jean.GetDead", "expect": 0},
+  {"field": "thug1.dead", "read": "@thug1.GetDead", "expect": 0},
+  {"field": "thug2.dead", "read": "@thug2.GetDead", "expect": 0},
+  {"field": "thug3.dead", "read": "@thug3.GetDead", "expect": 0}
+ ]
+}

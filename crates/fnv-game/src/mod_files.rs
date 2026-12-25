@@ -100,6 +100,12 @@ pub fn roots_generation() -> u64 {
     ROOTS_GEN.load(Ordering::Acquire)
 }
 
+/// What a memo of files looked up on disk stands on: it moves when the roots change, when
+/// NVForever writes, deletes or makes a file ([`DISK_WRITES`]) and on [`files_changed`].
+pub fn files_revision() -> (u64, u64) {
+    (roots_generation(), DISK_WRITES.load(Ordering::Acquire))
+}
+
 /// Set the roots for the games made after this (the engine, `fnvtool --config`).
 pub fn set_roots(r: Roots) {
     if let Ok(mut g) = ROOTS.lock() {
@@ -336,7 +342,7 @@ fn cell_text(v: &XVal) -> String {
 /// part must be a plain name (`Component::Normal`), so a script's path stays under the
 /// folder it is meant for (CLAUDE.md charter; PR #1291 review). A part that Windows
 /// would not take as a file of that name is refused too ([`windows_safe_part`], #7911).
-fn on_disk(base: &Path, rel: &str) -> Option<PathBuf> {
+pub(crate) fn on_disk(base: &Path, rel: &str) -> Option<PathBuf> {
     if rel.starts_with(['\\', '/']) || rel.contains(':') {
         return None;
     }
@@ -440,13 +446,16 @@ fn walk_files(dir: &Path, prefix: &str, deep: bool, open: &mut Vec<PathBuf>, see
         let name = e.file_name().to_string_lossy().to_string();
         let rel = if prefix.is_empty() { name } else { format!("{prefix}\\{name}") };
         let path = e.path();
-        if path.is_dir() {
+        // The listing already says what a plain file or folder is; only a link's target
+        // has to be asked (a system call each).
+        let kind = e.file_type().ok();
+        let linked = kind.is_none_or(|t| !t.is_dir());
+        if kind.filter(|t| t.is_dir() || t.is_file()).map_or_else(|| path.is_dir(), |t| t.is_dir()) {
             if !deep {
                 continue;
             }
             // A plain folder's real path is its parent's with its name; only a link is
             // resolved (a system call each).
-            let linked = e.file_type().map_or(true, |t| !t.is_dir());
             let real = match open.last() {
                 Some(parent) if !linked => parent.join(e.file_name()),
                 _ => match path.canonicalize() {
@@ -628,7 +637,7 @@ impl ModFiles {
 
     /// [`ModFiles::read`] for the other files of the crate: a Data file's text, this
     /// session's write first.
-    pub(crate) fn read_text(&self, rel: &str) -> Option<String> {
+    pub fn read_text(&self, rel: &str) -> Option<String> {
         self.read(rel)
     }
 
@@ -704,7 +713,7 @@ impl ModFiles {
         }
         // The stamp before the read: a change during it leaves an entry that the next
         // call's newer stamp drops.
-        let stamp = (roots_generation(), DISK_WRITES.load(Ordering::Acquire));
+        let stamp = files_revision();
         let key = rel.replace('/', "\\");
         {
             let mut c = self.ini_texts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -724,19 +733,42 @@ impl ModFiles {
         text
     }
 
-    /// A file under the game's own folder (JIP's array files): this session's write,
-    /// else NVForever's copy (its layer's `GameRoot` folder), else the game folder's.
+    /// The text of a file under the game's own folder (JIP's array and string files, SUP's
+    /// INI readers, ppNVSE's lines), in [`ModFiles::root_source`]'s order: a `Data\...`
+    /// file that only a Mod Organizer 2 mod folder holds is found too (#9642). A file on
+    /// disk is one character a byte ([`latin1`]).
     fn read_root(&self, rel: &str) -> Option<String> {
+        self.root_source(rel, |key| self.written.get(key).cloned(), |b| latin1(&b))
+    }
+
+    /// Where a file under the game's own folder is read from, for the text and the byte
+    /// readers alike [design]: this session's write (`session`, by its key), else
+    /// NVForever's copy (its layer's `GameRoot` folder), else for a `Data\...` path the
+    /// Data the game sees (this session's write there, then [`read_data_file`]: the read
+    /// roots, the host's index with a Mod Organizer 2 merge's mod folders, the archives),
+    /// else the game folder's. Each part of the path in any case; `None` for a path
+    /// [`on_disk`] refuses. `disk` makes the answer of a file's bytes.
+    fn root_source<T>(&self, rel: &str, session: impl Fn(&str) -> Option<T>, disk: impl FnOnce(Vec<u8>) -> T) -> Option<T> {
         on_disk(Path::new(""), rel)?;
-        let key = format!("<root>\\{}", norm(rel));
-        if let Some(t) = self.written.get(&key) {
-            return Some(t.clone());
+        if let Some(t) = session(&format!("<root>\\{}", norm(rel))) {
+            return Some(t);
         }
         let rel = rel.replace('/', "\\");
         let r = roots();
-        let mine = r.write.as_ref().and_then(|w| on_disk(&w.join(GAME_ROOT), &rel));
-        let game = r.read.last().and_then(|d| d.parent()).and_then(|d| on_disk(d, &rel));
-        mine.into_iter().chain(game).find_map(|p| std::fs::read(p).ok()).map(|b| b.iter().map(|&c| c as char).collect())
+        if let Some(b) = r.write.as_ref().and_then(|w| find_file(&w.join(GAME_ROOT), &rel)).and_then(|p| std::fs::read(p).ok()) {
+            return Some(disk(b));
+        }
+        let in_data = rel.get(..5).filter(|d| d.eq_ignore_ascii_case("data\\")).map(|_| &rel[5..]);
+        if let Some(rest) = in_data.filter(|s| !s.is_empty()) {
+            if let Some(t) = session(&norm(rest)) {
+                return Some(t);
+            }
+            if let Some(b) = read_data_file(rest) {
+                return Some(disk(b));
+            }
+        }
+        let game = r.read.last().and_then(|d| d.parent()).and_then(|d| find_file(d, &rel))?;
+        std::fs::read(game).ok().map(disk)
     }
 
     /// Write a file of the game's own folder: into NVForever's layer, never the game's
@@ -850,55 +882,24 @@ impl ModFiles {
     }
 
     /// [`ModFiles::read_root`] for the other files of the crate.
-    pub(crate) fn read_root_text(&self, rel: &str) -> Option<String> {
+    pub fn read_root_text(&self, rel: &str) -> Option<String> {
         self.read_root(rel)
     }
 
     /// [`ModFiles::write_root`] for the other files of the crate.
-    pub(crate) fn write_root_text(&mut self, rel: &str, text: String) -> bool {
+    pub fn write_root_text(&mut self, rel: &str, text: String) -> bool {
         self.write_root(rel, text)
     }
 
-    /// A file under the game's own folder as raw bytes: this session's write, else
-    /// NVForever's `GameRoot` layer (case-insensitive), else for `Data\...` paths
-    /// session/layer/VFS Data files (`read_data_file`), else the game folder
-    /// (case-insensitive) [design].
-    pub(crate) fn read_root_bytes(&self, rel: &str) -> Option<Vec<u8>> {
-        on_disk(Path::new(""), rel)?;
-        let key = format!("<root>\\{}", norm(rel));
-        if let Some(b) = self.written_bytes.get(&key) {
-            return Some(b.clone());
-        }
-        if let Some(t) = self.written.get(&key) {
-            return Some(t.as_bytes().to_vec());
-        }
-        let rel = rel.replace('/', "\\");
-        let r = roots();
-        if let Some(p) = r.write.as_ref().and_then(|w| find_file(&w.join(GAME_ROOT), &rel)) {
-            if let Ok(b) = std::fs::read(p) {
-                return Some(b);
-            }
-        }
-        let lower = rel.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("data\\").map(|_| &rel[5..]).filter(|s| !s.is_empty()) {
-            let data_key = norm(rest);
-            if let Some(b) = self.written_bytes.get(&data_key) {
-                return Some(b.clone());
-            }
-            if let Some(b) = read_data_file(rest) {
-                return Some(b);
-            }
-        }
-        r.read
-            .last()
-            .and_then(|d| d.parent())
-            .and_then(|d| find_file(d, &rel))
-            .and_then(|p| std::fs::read(p).ok())
+    /// A file under the game's own folder as raw bytes, in [`ModFiles::root_source`]'s
+    /// order [design].
+    pub fn read_root_bytes(&self, rel: &str) -> Option<Vec<u8>> {
+        self.root_source(rel, |key| self.written_bytes.get(key).cloned().or_else(|| self.written.get(key).map(|t| t.as_bytes().to_vec())), |b| b)
     }
 
     /// A file under the game's own folder decoded as UTF-8 with any leading UTF-8 BOM
     /// removed, for JSON readers (`ReadFromJSON`, `WriteToJSON`, `nvse_json`) [design].
-    pub(crate) fn read_root_utf8(&self, rel: &str) -> Option<String> {
+    pub fn read_root_utf8(&self, rel: &str) -> Option<String> {
         let bytes = self.read_root_bytes(rel)?;
         let slice = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
         Some(match std::str::from_utf8(slice) {
@@ -920,7 +921,7 @@ impl ModFiles {
 
     /// Remove a Data file NVForever's layer holds (this session's write and its disk
     /// copy); never a file of the game's own Data. Whether there was one.
-    pub(crate) fn delete(&mut self, rel: &str) -> bool {
+    pub fn delete(&mut self, rel: &str) -> bool {
         if on_disk(Path::new(""), rel).is_none() {
             return false;
         }
@@ -941,9 +942,10 @@ impl ModFiles {
     }
 
     /// Size in bytes and the disk file (for its times) of a file under the game's own
-    /// folder: this session's write, else NVForever's copy, else the game folder's
-    /// ([`ModFiles::read_root`]'s order). A session-only write has no disk file.
-    pub(crate) fn root_file(&self, rel: &str) -> Option<(u64, Option<PathBuf>)> {
+    /// folder: this session's write, else NVForever's copy, else the game folder's. A
+    /// session-only write has no disk file. Unlike [`ModFiles::root_source`] it does not
+    /// ask the Data roots: a file only a Mod Organizer 2 mod folder holds has none here.
+    pub fn root_file(&self, rel: &str) -> Option<(u64, Option<PathBuf>)> {
         on_disk(Path::new(""), rel)?;
         let key = format!("<root>\\{}", norm(rel));
         if let Some(b) = self.written_bytes.get(&key) {
@@ -1742,7 +1744,7 @@ fn json_file(g: &Game, path: &str, mode: i32, use_cache: bool) -> Option<serde_j
 }
 
 /// The functions of this file; `None` for any other name.
-pub(crate) fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVal, String>> {
+pub fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVal, String>> {
     let zero = XVal::Num(0.0);
     let v = match name {
         // ---- SUP's INI readers, any file under the game's folder ----

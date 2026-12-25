@@ -38,7 +38,9 @@
 //! - While the Pip-Boy is up only the page's button glows [observed: the owner's
 //!   screenshots: the button of the page shown is bright, the other two dimmer]; the
 //!   pointer lights none (a player's comparison with the original, #1516). Down, all
-//!   three glow, as before (owner, 2026-10-10).
+//!   three glow, as before (owner, 2026-10-10). The glance (the live Pip-Boy,
+//!   `nvf_play::pipboy::glance`) lights all three while it is up [design: the owner's
+//!   playtest, 2026-12-11: only one lit in the glance, they all should].
 //! - Under a Stealth Boy (`stealth_field.rs`) the screen's and the glare's own materials
 //!   are the field's see-through copies; the menus and the glare are built from the real
 //!   ones instead, and the field leaves both alone while the menus are on the screen, so
@@ -159,11 +161,16 @@ const START_WARM_CAP_SECS: f64 = 0.25;
 /// [design: this file] Allow cold preparation, but bound a failed shader/upload or lost rig.
 const FIRST_RAISE_CAP_SECS: f64 = 3.0;
 
+/// Extra frames held after the Pip-Boy screen camera turns off on Android so teardown
+/// spreads across submissions and never piles onto the first revealed world frame [#7981].
+const ANDROID_TEARDOWN_FRAMES: u8 = 2;
+
 #[derive(Default)]
 struct WarmState {
     root: Option<Entity>,
     start_done: bool,
     teardown: bool,
+    teardown_frames: u8,
     first_open_done: bool,
     raise_released: bool,
 }
@@ -172,6 +179,8 @@ struct WarmState {
 struct WarmUp<'w, 's> {
     pip: ResMut<'w, PipBoy>,
     loading: ResMut<'w, nvf_play::loading::Loading>,
+    streamer: Option<Res<'w, crate::world::Streamer>>,
+    drain: Option<Res<'w, crate::world::AndroidLoadDrain>>,
     gate: Res<'w, crate::pipeline_gate::PipelineGate>,
     render: Res<'w, crate::pipboy_ready::PipBoyReady>,
     body: Res<'w, PlayerBody>,
@@ -182,9 +191,27 @@ struct WarmUp<'w, 's> {
     state: Local<'s, WarmState>,
 }
 
+/// Gate covered Pip-Boy 3D warm-up on Android until initial cell streaming, deferred GPU
+/// uploads (`PrepareNextFrameAssets`), `pipeline_prewarm`, and active model reads finish
+/// draining (`world_drained`) [#7981, #8433].
+fn covered_warm_ready(
+    starting: bool,
+    world_held: bool,
+    start_done: bool,
+    has_root: bool,
+    is_android: bool,
+    world_drained: bool,
+) -> bool {
+    starting && !world_held && !start_done && has_root && (!is_android || world_drained)
+}
+
+fn teardown_ready(camera_off: bool, teardown_frames: u8, is_android: bool) -> bool {
+    camera_off && (!is_android || teardown_frames >= ANDROID_TEARDOWN_FRAMES)
+}
+
 /// [design: this file, player_body.rs] Only the renderer borrows the rig: no menu or POV change.
 fn warm_up(params: WarmUp) {
-    let WarmUp { mut pip, mut loading, gate, render, body, screen, cams, use_pipboy, sim, mut state } = params;
+    let WarmUp { mut pip, mut loading, streamer, drain, gate, render, body, screen, cams, use_pipboy, sim, mut state } = params;
     if pip.phase != Phase::Raising {
         state.raise_released = false;
     }
@@ -199,11 +226,16 @@ fn warm_up(params: WarmUp) {
     if state.teardown {
         let off = screen.as_ref().is_none_or(|s| cams.get(s.camera).map_or(true, |c| !c.is_active));
         if off {
-            state.teardown = false;
-            info!("pipboy: warm-up teardown complete (screen camera off)");
+            state.teardown_frames = state.teardown_frames.saturating_add(1);
+            if teardown_ready(true, state.teardown_frames, cfg!(target_os = "android")) {
+                state.teardown = false;
+                state.teardown_frames = 0;
+                info!("pipboy: warm-up teardown complete (screen camera off)");
+            }
         } else if pip.phase != Phase::Down && !loading.starting() {
             // [design: this file] A new real opening owns the camera after cancellation.
             state.teardown = false;
+            state.teardown_frames = 0;
         }
     }
     loading.pipboy_warming = state.teardown;
@@ -250,12 +282,22 @@ fn warm_up(params: WarmUp) {
             }
             if w.covered || cancelled {
                 state.teardown = true;
+                state.teardown_frames = 0;
             }
         }
         loading.pipboy_warming = pip.warming.is_some() || state.teardown;
         return;
     }
-    let covered = loading.starting() && !loading.world_held() && !state.start_done && root.is_some();
+    let world_drained = streamer.as_deref().is_none_or(|s| s.settled)
+        && drain.as_deref().is_none_or(|d| d.drained);
+    let covered = covered_warm_ready(
+        loading.starting(),
+        loading.world_held(),
+        state.start_done,
+        root.is_some(),
+        cfg!(target_os = "android"),
+        world_drained,
+    );
     // [design: #1803] Teardown removes the hidden rig from retained phases. Verify
     // the first real submission too, even when its pipelines were warmed at start.
     let cold = !state.raise_released && root.is_some() && pip.phase == Phase::Raising && pip.frame == Frame::Device && (!pip.warmed || !state.first_open_done);
@@ -362,10 +404,10 @@ fn copy_of(cache: &mut Option<Copied>, source: &Handle<NifMaterial>, image: Opti
     worn
 }
 
-/// Whether the glow of `page`'s button shows: the page's alone while the Pip-Boy shows on
-/// the arm, all three otherwise (module docs).
+/// Whether the glow of `page`'s button shows: the page's alone while the full Pip-Boy shows
+/// on the arm, all three otherwise, the glance's too (module docs).
 pub(crate) fn glow_lit(pip: &PipBoy, page: Page) -> bool {
-    !pip.on_arm() || page == pip.page
+    !pip.on_arm() || pip.live || page == pip.page
 }
 
 /// The glare's material while the menus are on the screen, from the shape's own: its
@@ -588,6 +630,7 @@ pub(crate) fn show_screen(
     mut materials: ResMut<Assets<NifMaterial>>,
     mut swapped: Local<Swapped>,
     worn: Option<ResMut<MenusWorn>>,
+    (fx, bridge): (Option<Res<crate::codemod_render_fx::CodemodRenderFxState>>, Option<Res<nvf_play::codemod_p3c::Phase3cBridge>>),
     (projected, claim): (Option<Res<crate::ui_project::BoundSurfaces>>, Option<Res<ModelScreenClaim>>),
 ) {
     let Some(screen) = screen else { return };
@@ -606,11 +649,34 @@ pub(crate) fn show_screen(
         })
     };
     // [design: this file] Compare Copied.source after resolving any Stealth Boy copy.
-    if wear_materials((screen.on_model, eligible, projected.as_deref()), pip.warming.is_none(), &screen.image, &mut parts, &mut field, &mut materials, &mut swapped) {
+    // [design] Only replace the claimed device texture. The menu camera and input
+    // keep running, so unbinding immediately reveals the current page.
+    let image = fx.as_deref().zip(bridge.as_deref())
+        .filter(|_| screen.on_model && pip.warming.is_none())
+        .and_then(|(fx, bridge)| fx.pipboy_image(bridge))
+        .unwrap_or(&screen.image);
+    if wear_materials((screen.on_model, eligible, projected.as_deref()), pip.warming.is_none(), image, &mut parts, &mut field, &mut materials, &mut swapped) {
         pip.invalidate_warm();
     }
+    // The menu canvas uses a padded texture. An app owns the entire image.
+    // Fit the stock screen UV bounds from the module notes to [0, 1] and
+    // preserve the camera's color grading on a private material copy.
+    if image != &screen.image {
+        if let Some(copy) = swapped.menus.as_ref().filter(|c| c.image.as_ref() == Some(image)) {
+            if materials.get(&copy.worn).is_some_and(|m| m.extension.pipboy_screen) {
+                if let Some(mut material) = materials.get_mut(&copy.worn) {
+                    let scale = Vec2::new(0.763, 0.760).recip();
+                    material.base.uv_transform = bevy::math::Affine2::from_scale_angle_translation(
+                        scale, 0.0, Vec2::new(0.010, -0.002) * scale,
+                    );
+                    material.base.base_color = Color::WHITE;
+                    material.extension.pipboy_screen = false;
+                }
+            }
+        }
+    }
     if let Some(mut worn) = worn {
-        let now = swapped.menus.as_ref().filter(|_| swapped.screen.is_some()).map(|c| c.worn.clone());
+        let now = swapped.menus.as_ref().filter(|_| image == &screen.image && swapped.screen.is_some()).map(|c| c.worn.clone());
         if worn.0 != now {
             worn.0 = now;
         }
@@ -738,6 +804,26 @@ pub(crate) fn show_screen(
 /// CPU: the drawn mesh lives on the GPU only, and Bevy's mesh ray casts do not skin.
 #[derive(Component, Clone)]
 pub struct PartMesh(pub Arc<Mesh>);
+
+/// The model a Pip-Boy part's shape is of, for the log ([`model_from`]).
+#[derive(Component, Clone)]
+pub struct PartModel(pub Arc<str>);
+
+/// `model` and what provides it: a replacement mostly has the game's own path, so the path
+/// alone does not tell one. An archive's name, or for a loose file the name of the folder it
+/// is in (a mod manager's folder of the mod, or `Data`), without where on the disk that is:
+/// the log goes into player reports.
+pub fn model_from(vfs: &fnv_vfs::Vfs, model: &str) -> String {
+    if let Some(file) = vfs.loose_path(model) {
+        let depth = model.split(['\\', '/']).filter(|p| !p.is_empty()).count();
+        let folder = file.ancestors().nth(depth).and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+        return format!("{model}, a loose file in {}", folder.as_deref().unwrap_or("the data folder"));
+    }
+    match vfs.source_of(model) {
+        Some(archive) => format!("{model} from {archive}"),
+        None => model.to_string(),
+    }
+}
 
 /// A shape posed in the world: its triangles' corners and texture coordinates.
 pub struct Posed {
@@ -1051,7 +1137,7 @@ fn face_eye(
 
 #[allow(clippy::too_many_arguments)]
 fn follow_pointer(
-    pip: Res<PipBoy>,
+    (pip, app): (Res<PipBoy>, Option<Res<nvf_play::codemod_p3c::Phase3cBridge>>),
     glance: Option<Res<nvf_play::pipboy::glance::Glance>>,
     screen: Option<ResMut<PipBoyScreen>>,
     cams: Query<(Entity, &Camera, &GlobalTransform, &bevy::camera::RenderTarget), With<PlayerCamera>>,
@@ -1088,6 +1174,9 @@ fn follow_pointer(
         return;
     }
     screen.pointer = None;
+    if !pip.live && app.is_some_and(|b| b.captured_owner(true).is_some()) {
+        return;
+    }
     // The glance's screen takes the pointer as the full Pip-Boy's does.
     if !pip.open() && !glance.as_deref().is_some_and(|g| g.open()) {
         return;
@@ -1273,6 +1362,18 @@ pub(crate) mod tests {
 
     /// A rebuilt arm (clothes put on from ITEMS > Apparel while the glance is up, or any model swap) gives the screen
     /// a new entity: it is not measured for `FaceSettle::FRAMES` posed frames, so the turn found so far holds.
+    #[test]
+    fn a_parts_model_is_named_with_the_mod_folder_it_is_in_and_no_more() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("Some Pip-Boy");
+        std::fs::create_dir_all(folder.join("Meshes").join("pipboy3000")).unwrap();
+        std::fs::write(folder.join("Meshes").join("pipboy3000").join("PipBoyArm.nif"), b"x").unwrap();
+        let vfs = fnv_vfs::Vfs::open(&folder, &[]).unwrap();
+        let model = "meshes\\pipboy3000\\pipboyarm.nif";
+        assert_eq!(model_from(&vfs, model), format!("{model}, a loose file in Some Pip-Boy"));
+        assert_eq!(model_from(&vfs, "meshes\\none.nif"), "meshes\\none.nif");
+    }
+
     #[test]
     fn a_rebuilt_arms_screen_is_left_alone_until_posed() {
         let mut world = World::new();
@@ -1901,6 +2002,25 @@ pub(crate) mod tests {
         frame(&mut app);
         assert_eq!(lit(&app, glows), [true, true, true], "down, all glow");
     }
+
+    #[test]
+    fn the_glance_lights_every_button() {
+        let (mut app, glows) = pointer_app();
+        app.world_mut().resource_mut::<PipBoy>().live = true;
+        frame(&mut app);
+        assert!(app.world().resource::<PipBoy>().on_arm(), "the glance is up on the arm");
+        assert_eq!(lit(&app, glows), [true, true, true], "the glance: all three glow");
+        for page in Page::ALL {
+            app.world_mut().resource_mut::<PipBoy>().page = page;
+            let pip = app.world().resource::<PipBoy>();
+            assert!(Page::ALL.into_iter().all(|p| glow_lit(pip, p)), "{page:?} shown: every button lit");
+        }
+        app.world_mut().resource_mut::<PipBoy>().page = Page::Items;
+        // The full Pip-Boy keeps its one.
+        app.world_mut().resource_mut::<PipBoy>().live = false;
+        frame(&mut app);
+        assert_eq!(lit(&app, glows), [false, true, false], "the full Pip-Boy: only the page shown");
+    }
     include!("pipboy_arm/pointer_pose_safety_tests.rs");
     include!("pipboy_arm/map_touch_projection_tests.rs");
 
@@ -2019,5 +2139,20 @@ pub(crate) mod tests {
         assert_eq!(*app.world().get::<Visibility>(items_mesh).unwrap(), Visibility::Inherited);
         assert!(app.world().get::<nvf_assets::NifHidden>(data_node).is_some());
         assert!(app.world().get::<nvf_assets::NifHidden>(hidden_sibling).is_some());
+    }
+
+    #[test]
+    fn android_staggers_covered_pipboy_warmup_and_paces_teardown() {
+        assert!(covered_warm_ready(true, false, false, true, false, false), "desktop warms immediately after picture hold");
+        assert!(!covered_warm_ready(true, false, false, true, true, false), "android waits for initial load drain");
+        assert!(covered_warm_ready(true, false, false, true, true, true), "android warms once cells, GPU uploads, and prewarm drain");
+        assert!(!covered_warm_ready(true, true, false, true, true, true));
+        assert!(!covered_warm_ready(true, false, true, true, true, true));
+        assert!(!covered_warm_ready(false, false, false, true, true, true));
+
+        assert!(teardown_ready(true, 1, false), "desktop completes teardown in 1 frame");
+        assert!(!teardown_ready(false, 2, true));
+        assert!(!teardown_ready(true, 1, true), "android spreads teardown across frames");
+        assert!(teardown_ready(true, ANDROID_TEARDOWN_FRAMES, true));
     }
 }

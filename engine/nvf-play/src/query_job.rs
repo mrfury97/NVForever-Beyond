@@ -9,7 +9,7 @@
 //! the order events fire in.
 //!
 //! - `NVF_PLAY_TEST_QUERIES_OUT=<file>`: where fnv.ext.probes/1 goes (the same document as
-//!   `fnvtool ext queries`, `fnv_game::ext_probes`); never inside the game folder
+//!   `fnvtool ext queries`, `fnv_extender::ext_probes`); never inside the game folder
 //!   (`fnv_install::guard_write`). Default: `<set>.probes.json` in the working folder.
 //! - `NVF_PLAY_TEST_QUERIES_AT=<seconds>`: when the first step runs on the world aids'
 //!   clock (`crate::pause::AidTime::world_secs`, from the scripts' first run with
@@ -28,7 +28,7 @@
 //! and at exit `query job: <set>: stopped after <k> of <n> steps` when time ran out.
 
 use bevy::prelude::*;
-use fnv_game::ext_probes::{probes_doc, run_step, QueryStep};
+use fnv_extender::ext_probes::{probes_doc, run_step, QueryStep};
 use fnv_game::Game;
 use serde_json::{json, Value as Json};
 use std::path::PathBuf;
@@ -62,7 +62,7 @@ impl QueryJob {
         let job = std::fs::read_to_string(&path)
             .map_err(|e| e.to_string())
             .and_then(|t| serde_json::from_str::<Json>(&t).map_err(|e| e.to_string()))
-            .and_then(|j| fnv_game::ext_probes::query_steps(&j));
+            .and_then(|j| fnv_extender::ext_probes::query_steps(&j));
         let (set, steps) = match job {
             Ok(j) => j,
             Err(e) => {
@@ -119,26 +119,7 @@ impl QueryJob {
     /// The save's state, as `fnvtool ext queries --save` gives it, but for the player's
     /// place (the run already starts there).
     fn give_save(&mut self, game: &mut Game<'_>, path: &std::path::Path) {
-        let given = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| fnv_save::fos::Fos::parse(&b).map_err(|e| e.0)).and_then(|fos| {
-            let look = fnv_game::ext_save::Loaded { data: game.data, forms: game.world.forms, refs: game.world.placed };
-            fnv_game::ext_save::save_given(&fos, &look, &game.data.load_order)
-        });
-        let (given, mut notes) = match given {
-            Ok(g) => g,
-            Err(e) => {
-                warn!("query job: {}: the save {}: {e}", self.set, path.display());
-                self.save_notes = Some(json!({"error": e}));
-                return;
-            }
-        };
-        let given: Vec<Json> = given.into_iter().filter(|g| !(g["kind"] == "place" && g["ref"] == "player")).collect();
-        let errors = fnv_game::runner::apply_given_entries(game, &given);
-        info!("query job: {}: the save's state, {} entries, {} not applied", self.set, given.len(), errors.len());
-        for e in &errors {
-            debug!("query job: save entry {}: {}", given[e["given"].as_u64().unwrap_or(0) as usize], e["error"]);
-        }
-        notes["given_errors"] = json!(errors);
-        self.save_notes = Some(notes);
+        self.save_notes = Some(give_save(game, path, &format!("query job: {}", self.set)));
     }
 
     /// The fnv.ext.probes/1 document of the steps run so far.
@@ -168,6 +149,32 @@ impl QueryJob {
             }
         }
     }
+}
+
+/// Give `game` the state of the original's save at `path`, as `fnvtool ext queries --save`
+/// gives it (`fnv_game::ext_save`), but for the player's place (the run already starts
+/// there, `NVF_PLAY_TEST_START_FOS`). Returns what was left out or could not be applied
+/// (a document's `save`); `who` starts the log lines. Shared with `crate::observe_job`.
+pub(crate) fn give_save(game: &mut Game<'_>, path: &std::path::Path, who: &str) -> Json {
+    let given = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| fnv_save::fos::Fos::parse(&b).map_err(|e| e.0)).and_then(|fos| {
+        let look = fnv_game::ext_save::Loaded { data: game.data, forms: game.world.forms, refs: game.world.placed };
+        fnv_game::ext_save::save_given(&fos, &look, &game.data.load_order)
+    });
+    let (given, mut notes) = match given {
+        Ok(g) => g,
+        Err(e) => {
+            warn!("{who}: the save {}: {e}", path.display());
+            return json!({"error": e});
+        }
+    };
+    let given: Vec<Json> = given.into_iter().filter(|g| !(g["kind"] == "place" && g["ref"] == "player")).collect();
+    let errors = fnv_game::runner::apply_given_entries(game, &given);
+    info!("{who}: the save's state, {} entries, {} not applied", given.len(), errors.len());
+    for e in &errors {
+        debug!("{who}: save entry {}: {}", given[e["given"].as_u64().unwrap_or(0) as usize], e["error"]);
+    }
+    notes["given_errors"] = json!(errors);
+    notes
 }
 
 /// The job is done: the run ends (a test aid drives it), with an error code when its

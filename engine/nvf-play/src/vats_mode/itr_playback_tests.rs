@@ -17,7 +17,7 @@ End)"#, Default::default()).unwrap();
     let mut step = |v: &VatsMode, was_firing, baseline: Option<f64>, total| {
         script.rt.as_mut().unwrap().game.player.misc_stats.insert(fnv_game::misc_stats::PEOPLE_KILLED, total);
         let exit = baseline.map(|kill_baseline| FiringExit { kill_baseline: Some(kill_baseline) });
-        tell_itr_playback(v, was_firing, exit, Some(&mut script), &mut sim);
+        tell_itr_playback(v, was_firing, exit, Some(&mut script), &mut sim, None);
         std::mem::take(&mut script.rt.as_mut().unwrap().game.console_out)
     };
     let mut vats = VatsMode { phase: Phase::Marking, queue: MarkQueue::new(20.0, 1, 100), ..Default::default() };
@@ -35,4 +35,19 @@ End)"#, Default::default()).unwrap();
     assert_eq!(step(&vats, true, Some(7.0), 10.0), ["leave 3"]);
     assert_eq!(step(&vats, true, Some(7.0), 6.0), ["leave 0"]);
     assert!(step(&vats, false, None, 7.0).is_empty());
+}
+
+/// #7915: VATS' playback events reach the world as the frame's scripts do.
+#[test]
+fn itr_vats_handlers_reach_the_world_as_under_run_scripts() {
+    use crate::script::world_reach_tests::{as_run_scripts, scripts, walled, REACHED};
+    let (mut reference, mut ref_sim) = scripts(&["ITR:OnVATSEnter"]);
+    let (mut phys, place) = walled();
+    let expected = as_run_scripts(&mut reference, &mut ref_sim, &mut phys, place, "ITR:OnVATSEnter");
+    assert_eq!(expected, [REACHED]);
+    let (mut script, mut sim) = scripts(&["ITR:OnVATSEnter"]);
+    let mut vats = VatsMode { phase: Phase::Firing, queue: MarkQueue::new(20.0, 1, 100), ..Default::default() };
+    vats.queue.push(FormId::PLAYER_REF, None, 100.0).unwrap();
+    tell_itr_playback(&vats, false, None, Some(&mut script), &mut sim, crate::script::WorldReach::new(Some(&mut phys), Some(place)));
+    assert_eq!(std::mem::take(&mut script.rt.as_mut().unwrap().game.console_out), expected);
 }

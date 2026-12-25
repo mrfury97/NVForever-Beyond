@@ -1,0 +1,15 @@
+[[scenario]]
+name = "ncrcf-scout-on-the-slope"
+source = "#8354 (player report): the Brotherhood scout outside the NCR Correctional Facility crouched half inside the gravel slope"
+note = "VMS55 (Still in the Dark) set to stage 30 enables HVScout01REF; with detection off he sneaks to his marker (-27922, -20074). One navmesh triangle about 400 units across spans the slope there, 27 units under the landscape (6122 against 6149); the walker leaves him on it, and with no physics character he was drawn there, in the gravel. He is now drawn on the landscape: the log says so once, and his reference keeps the navmesh height (GetPos z about 6122)"
+areas = ["actors", "physics"]
+paths = ["engine/nvf-play/src/phys.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_LOOK = "3:225:-8", NVF_PLAY_TEST_CONSOLE = "4:tdetect;4.5:setstage 0015D79D 30;5.5:close;14:0015D9E3.issneaking;14.5:close" }
+args = ["--world", "WastelandNV", "--pos", "-27622,-19774,6200", "--play", "--no-voice", "--no-messages"]
+run_seconds = 18
+timeout = 900
+order = [[
+  { re = 'script: HVScout01REF enabled' },
+  { re = 'standing: 0015D9E3 stands (2[0-9]|3[0-2])\.\d units under the landscape at \(-27[89]\d\d, -20[01]\d\d, 61\d\d\) \(a navmesh height\): drawn on it', label = "the scout is drawn on the slope, not in it" },
+  { re = 'IsSneaking on HVScout01REF >> 1\.00' },
+]]

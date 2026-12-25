@@ -29,7 +29,88 @@ pub struct Report {
     /// custom` or a folder scene's id, #5088); empty for every other run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scene_files: Vec<String>,
+    /// What built the engine that ran [design: #5089]. Absent in reports written before the
+    /// field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<BuildInfo>,
     pub presets: Vec<PresetReport>,
+}
+
+/// What built the engine that ran: who made it, from which commit and with which Cargo
+/// profile, so results of official builds stay apart from those of local, modified or
+/// unoptimised ones [design: #5089].
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct BuildInfo {
+    /// `nvf_build::Provenance::label`: `official release`, `official nightly`, `fork build`
+    /// or `local build`.
+    pub provenance: String,
+    /// The project's own release or nightly workflow made it (`Provenance::is_official`:
+    /// `NVF_OFFICIAL_BUILD` and `NVF_BUILD_ORIGIN`, which `.github/workflows/build.yml` sets).
+    /// Self-reported by build-time variables: a label, never proof (nvf-build, #4939).
+    pub official: bool,
+    /// `nvf_build::ORIGIN`: the repository whose workflow built it, or `source`.
+    pub origin: String,
+    /// The commit stamped into the executable when it was built (build.rs `commit_file`,
+    /// #7894); absent when the build did not record one.
+    pub commit: Option<String>,
+    /// Cargo's `PROFILE` for the build script: `release` or `debug`, the profile the build's
+    /// own profile inherits from [documented: The Cargo Book, "Environment variables Cargo
+    /// sets for build scripts"]; `unknown` when not set.
+    pub profile: String,
+    /// Cargo's `OPT_LEVEL` for the engine crate (same source): `3` for `--release`, `1` for
+    /// `cargo quick` and the dev profile (engine/Cargo.toml).
+    pub opt_level: String,
+    pub debug_assertions: bool,
+    /// Files under `engine/`, `crates/` and the root Cargo files that differ from the commit
+    /// (changed, or new and not ignored) in the engine's source checkout when the benchmark
+    /// ran; absent when there is no checkout of the build's commit or git could not say.
+    /// Whether the executable was built with them is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncommitted_files: Option<usize>,
+}
+
+impl BuildInfo {
+    /// An official release or nightly, optimised as `--release` builds it, with no
+    /// uncommitted source known: the results that may stand beside other official ones.
+    pub fn official_unmodified(&self) -> bool {
+        self.official
+            && self.profile == "release"
+            && self.opt_level == "3"
+            && !self.debug_assertions
+            && self.uncommitted_files.unwrap_or(0) == 0
+    }
+
+    /// The summary's build line.
+    fn line(&self) -> String {
+        let mut parts = vec![escape(&self.provenance)];
+        if self.origin != "source" && !self.official {
+            parts.push(format!("from {}", escape(&self.origin)));
+        }
+        parts.push(self.commit.as_deref().map_or_else(
+            || "commit not recorded".to_owned(),
+            |c| format!("commit {}", escape(&c.chars().take(12).collect::<String>())),
+        ));
+        parts.push(format!(
+            "{} profile (opt-level {}){}",
+            escape(&self.profile),
+            escape(&self.opt_level),
+            if self.debug_assertions { ", debug assertions" } else { "" }
+        ));
+        match self.uncommitted_files {
+            Some(0) => parts.push("source checkout clean".into()),
+            Some(n) => parts.push(format!(
+                "{n} uncommitted engine source file{} in the checkout",
+                if n == 1 { "" } else { "s" }
+            )),
+            None => {}
+        }
+        let verdict = if self.official_unmodified() {
+            "an official unmodified build"
+        } else {
+            "not an official unmodified build: keep these numbers apart from official results"
+        };
+        format!("Build: {} · {verdict}\n\n", parts.join(" · "))
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -256,7 +337,7 @@ impl Stats {
         let ms = |ns: u64| ns as f64 / 1_000_000.0;
         let total = |ns: &[u64]| ns.iter().map(|&v| u128::from(v)).sum::<u128>() as f64;
         let mean = |ns: &[u64]| total(ns) / (ns.len().max(1) as f64 * 1_000_000.0);
-        let fps = |ms: f64| (ms > 0.0).then(|| 1_000.0 / ms);
+        let fps = |ms: f64| (ms > 0.0).then_some(1_000.0 / ms);
         let rank = |p: usize| {
             times
                 .get((n * p).div_ceil(100).saturating_sub(1))
@@ -322,19 +403,46 @@ impl Report {
         stock.then_some(1)
     }
 
+    /// The summary's list of the plugins the scenes ran with, in load order and by file name
+    /// (a `--plugins` given with a path is named as the upload names it) [design: #5089]. One
+    /// list when every scene had the same; else where to find each scene's.
+    fn plugins_line(&self) -> String {
+        let mut lists = self
+            .presets
+            .iter()
+            .flat_map(|p| &p.scenes)
+            .map(|s| &s.conditions.plugins);
+        let Some(first) = lists.next() else {
+            return String::new();
+        };
+        if lists.any(|l| l != first) {
+            return "\nPlugins: they differ between scenes (each scene's load order is listed in benchmark.json)\n".into();
+        }
+        let names: Vec<String> = first
+            .iter()
+            .map(|p| escape(p.rsplit(['/', '\\']).next().unwrap_or(p)))
+            .collect();
+        format!(
+            "\nPlugins ({}, in load order): {}\n",
+            names.len(),
+            if names.is_empty() { "none".into() } else { names.join(", ") }
+        )
+    }
+
     pub fn markdown(&self) -> String {
         let suite = self
             .suite_version()
             .map_or_else(String::new, |v| format!(" · stock suite {v}"));
         let mut out = format!(
-            "# NVForever benchmark\n\nEngine {} ({}) · actors {}{suite}\n\n",
+            "# NVForever benchmark\n\nEngine {} ({}) · actors {}{suite}\n\n{}",
             escape(&self.engine_version),
             escape(
                 self.engine_revision
                     .as_deref()
                     .unwrap_or("revision unavailable")
             ),
-            if self.actors { "on" } else { "off" }
+            if self.actors { "on" } else { "off" },
+            self.build.as_ref().map_or_else(String::new, BuildInfo::line)
         );
         if !self.scene_files.is_empty() {
             let files: Vec<String> = self.scene_files.iter().map(|f| escape(f)).collect();
@@ -508,6 +616,7 @@ impl Report {
                 c.height_px,
                 escape(&c.present_mode)
             );
+            out.push_str(&self.plugins_line());
             match (&c.settings, c.no_stored_rows) {
                 (Some(rows), false) => {
                     let _ = writeln!(
@@ -706,6 +815,7 @@ mod tests {
             suite_version: Some(super::super::path::STOCK_SUITE_VERSION),
             skipped: Vec::new(),
             scene_files: Vec::new(),
+            build: None,
             presets: presets
                 .iter()
                 .map(|name| {
@@ -1111,5 +1221,122 @@ Drawn without the performance overlay (--benchmark-overlay off).
         assert!(md.contains("Scenes from the scene folder: a-route.toml, b\\|odd.json\n"), "{md}");
         assert!(md.contains("Skipped vanilla-far-view — no worldspace Elsewhere."), "{md}");
         assert!(custom.compare(&custom).unwrap_err().contains("skipped scenes"));
+    }
+
+    /// A made-up official release's build: optimised, from the project's workflow.
+    fn official_build() -> BuildInfo {
+        BuildInfo {
+            provenance: "official release".into(),
+            official: true,
+            origin: "LootJunkieAzza/NVForever".into(),
+            commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+            profile: "release".into(),
+            opt_level: "3".into(),
+            debug_assertions: false,
+            uncommitted_files: None,
+        }
+    }
+
+    /// #5089: the report records what built the engine, the summary names it and says
+    /// whether it is an official unmodified build; reports from before the field still load.
+    #[test]
+    fn the_build_is_recorded_and_modified_builds_are_marked() {
+        let old = fixture(&["vanilla"], 10_000_000);
+        let json = serde_json::to_string(&old).unwrap();
+        assert!(!json.contains("\"build\""), "{json}");
+        assert!(!old.markdown().contains("Build:"));
+        assert_eq!(serde_json::from_str::<Report>(&json).unwrap().build, None);
+
+        let mut release = fixture(&["vanilla"], 10_000_000);
+        release.build = Some(official_build());
+        let json = serde_json::to_string(&release).unwrap();
+        assert!(json.contains("\"official\":true"), "{json}");
+        assert!(!json.contains("uncommitted_files"), "absent when not known: {json}");
+        let back: Report = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.build, release.build);
+        assert!(release.build.as_ref().unwrap().official_unmodified());
+        let md = release.markdown();
+        assert!(
+            md.contains("Build: official release · commit 0123456789ab · release profile (opt-level 3) · an official unmodified build\n"),
+            "{md}"
+        );
+
+        // Each of these keeps a build apart from official results.
+        type Change = fn(&mut BuildInfo);
+        let modified: [(&str, Change); 5] = [
+            ("local", |b| {
+                b.provenance = "local build".into();
+                b.official = false;
+                b.origin = "source".into();
+            }),
+            ("fork", |b| {
+                b.provenance = "fork build".into();
+                b.official = false;
+                b.origin = "someone/nvforever".into();
+            }),
+            ("quick", |b| b.opt_level = "1".into()),
+            ("debug", |b| {
+                b.profile = "debug".into();
+                b.debug_assertions = true;
+            }),
+            ("dirty", |b| b.uncommitted_files = Some(3)),
+        ];
+        for (name, change) in modified {
+            let mut b = official_build();
+            change(&mut b);
+            assert!(!b.official_unmodified(), "{name}");
+            assert!(
+                b.line().contains("not an official unmodified build: keep these numbers apart from official results"),
+                "{name}: {}",
+                b.line()
+            );
+        }
+        let mut local = official_build();
+        local.provenance = "local build".into();
+        local.official = false;
+        local.origin = "source".into();
+        local.commit = None;
+        local.uncommitted_files = Some(1);
+        assert_eq!(
+            local.line(),
+            "Build: local build · commit not recorded · release profile (opt-level 3) · 1 uncommitted engine source file in the checkout · not an official unmodified build: keep these numbers apart from official results\n\n"
+        );
+        local.uncommitted_files = Some(0);
+        assert!(local.line().contains(" · source checkout clean · "), "{}", local.line());
+        let mut fork = official_build();
+        fork.provenance = "fork build".into();
+        fork.official = false;
+        fork.origin = "someone/nvforever".into();
+        assert!(fork.line().starts_with("Build: fork build · from someone/nvforever · commit "), "{}", fork.line());
+    }
+
+    /// #5089: the summary (which the launcher's results view shows) lists the plugins the
+    /// scenes ran with, in load order and by file name.
+    #[test]
+    fn the_summary_lists_the_plugins() {
+        let mut report = fixture(&["vanilla", "enhanced"], 10_000_000);
+        assert!(report.markdown().contains("\nPlugins (1, in load order): FalloutNV.esm\n"));
+        let order = vec![
+            "FalloutNV.esm".to_string(),
+            r"C:\mods\Made Up.esp".into(),
+            "/home/someone/mods/Other|Odd.esm".into(),
+        ];
+        for p in &mut report.presets {
+            for s in &mut p.scenes {
+                s.conditions.plugins = order.clone();
+            }
+        }
+        let md = report.markdown();
+        assert!(md.contains("\nPlugins (3, in load order): FalloutNV.esm, Made Up.esp, Other\\|Odd.esm\n"), "{md}");
+        // The full paths stay in benchmark.json, as before.
+        assert!(serde_json::to_string(&report).unwrap().contains("Made Up.esp"));
+        report.presets[1].scenes[0].conditions.plugins.pop();
+        assert!(report.markdown().contains("\nPlugins: they differ between scenes"));
+        for p in &mut report.presets {
+            for s in &mut p.scenes {
+                s.conditions.plugins.clear();
+            }
+        }
+        assert!(report.markdown().contains("\nPlugins (0, in load order): none\n"));
     }
 }

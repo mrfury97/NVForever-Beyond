@@ -21,10 +21,18 @@ total = 1405
 # fail-benny-fled: talked out of the ambush, Benny is disabled by his line's script and only
 # his flee package unlocks the passage's elevator, so a player on that path finds it locked
 # (the chain's note); the passage's end in 2EOVault21 has no navmesh either. #3522.
-reached = 940
+# 940 -> 941 (missing_settable 103 -> 102; results stage 830 -> 831, info 1681 -> 1689;
+# lines.said 2512 -> 2558): #8178. The Think Tank's closing choice now says its shared Say
+# Once scene line, so old-world-blues-sink (and the new old-world-blues-emitter-handover)
+# walk the first talk as the data lays it out: the technologies chain, the emitter scene and
+# its 15-line hand-over, the force-field lines whose last end script sets
+# NVDLC03SonicEmitterQuest 10. 46 lines more in old-world-blues-sink, none lost in any chain
+# [measured: fnvtool script cover --log-dir, this branch against a build with main's rule,
+# 2026-12-19; companion-boone draws another line of one Random Death pool].
+reached = 941
 settable = 1043
 by_variable = 0
-missing_settable = 103
+missing_settable = 102
 missing_by_variable = 0
 reached_unsettable = 0
 set_calls_quest_by_variable = 0
@@ -99,7 +107,8 @@ total = 28896
 # old engine logged each as line_started then line_ended cut in the next frame [measured:
 # fnvtool script run on b93e6d606 against c47bd5779]. fail-killed-givers-2 now says
 # 0x00175180 where it said 0x00175187 (same count).
-said = 2512
+# 2512 -> 2558: #8178, the Think Tank's first talk (under summary.stages).
+said = 2558
 
 [summary.actors]
 with_lines = 704
@@ -118,7 +127,8 @@ total = 8639
 # 1675 -> 1681 (#5948): main dbe5def64 runs more since 3c64e25a9, merged through dialogue,
 # runner and walkthrough changes (#5761 the Hoover Dam panel's dead actor, #5479 Crocker's
 # force greet, #5482 Edwards's escort, #5494, #5472 and others); not traced line by line.
-run = 1681
+# 1681 -> 1689: #8178, the Think Tank's first talk (under summary.stages).
+run = 1689
 
 [summary.results.package]
 total = 558
@@ -126,7 +136,8 @@ run = 30
 
 [summary.results.stage]
 total = 1040
-run = 830
+# 830 -> 831: #8178, NVDLC03SonicEmitterQuest 10 (under summary.stages).
+run = 831
 
 [summary.results.terminal]
 total = 384

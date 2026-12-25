@@ -60,6 +60,9 @@ the settings page row `difficulty` and the console's `SetGameDifficulty` /
    | Hard | 0.75 | 1.5 |
    | Very Hard | 0.5 | 2.0 |
 
+   Damage taken on Normal and Very Hard is [observed: campaign `creature_blows`, 2026-12-24,
+   #9454]: a mole rat's and a gecko's blows took 30 from an unarmoured player on Normal
+   (setting 2) and 60 on Very Hard (4), a critical 120. The other rows:
    [hypothesis: the commonly reported figures for the Fallout 3 / New Vegas engine; no
    source in the wiki export. A capture can settle them: `GetNumericGameSetting
    fDiffMultHPByPCVH` and the rest in the original, docs/owner-review.md.]

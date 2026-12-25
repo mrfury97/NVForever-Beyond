@@ -72,6 +72,8 @@ pub mod render_phase;
 pub mod render_resource;
 pub mod renderer;
 pub mod settings;
+// NVForever (#9254): what the stall watch reads.
+pub mod nvf_waits;
 pub mod slab_allocator;
 pub mod storage;
 pub mod sync_component {

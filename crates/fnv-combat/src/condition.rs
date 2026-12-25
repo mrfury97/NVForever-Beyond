@@ -6,7 +6,8 @@
 //!
 //! - **A weapon** loses `fDamageToWeaponValue` health points per attack (0.2 in
 //!   FalloutNV.esm [observed]), or its record's Damage to Weapon Mult instead when the
-//!   record overrides it, with the ammunition's Weapon Condition effects applied
+//!   record overrides it, or a script's SetWeaponDegradationMult for the weapon's base
+//!   before both ([`weapon_wear_with`]), with the ammunition's Weapon Condition effects applied
 //!   [documented: GECK wiki SetWeaponDegradationMult (ppNVSE), the override "overrides
 //!   the fDamageToWeaponValue when calculating the per shot degradation"; its example's
 //!   0.5 "will degrade 0.5 per shot"]. It fits the published figure the owner quoted
@@ -40,7 +41,19 @@ use crate::tuning::{CombatTuning, Rules};
 
 /// Health points the weapon loses for one attack (see the module notes).
 pub fn weapon_wear(r: &Rules, w: &WeaponStats, ammo_effects: &[&AmmoEffect]) -> f32 {
-    let per_shot = w.damage_to_weapon_mult.unwrap_or(r.damage_to_weapon_value);
+    weapon_wear_with(r, w, ammo_effects, None)
+}
+
+/// [`weapon_wear`] with a script's multiplier for the weapon's base
+/// (SetWeaponDegradationMult, `fnv_game::Game::pp_degradation_override`): when set it
+/// takes the place of the record's Damage to Weapon Mult and of `fDamageToWeaponValue`
+/// [documented: GECK wiki SetWeaponDegradationMult, it "overrides the
+/// fDamageToWeaponValue when calculating the per shot degradation"; hypothesis: it also
+/// takes the place of the record's own override, which the page does not name], and the
+/// ammunition's Weapon Condition effects still apply to it [hypothesis: the page names
+/// none; they apply to the value it replaces].
+pub fn weapon_wear_with(r: &Rules, w: &WeaponStats, ammo_effects: &[&AmmoEffect], script_mult: Option<f32>) -> f32 {
+    let per_shot = script_mult.or(w.damage_to_weapon_mult).unwrap_or(r.damage_to_weapon_value);
     apply_effects(per_shot, ammo_effects, "Weapon Condition Mod").max(0.0)
 }
 

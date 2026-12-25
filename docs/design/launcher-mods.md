@@ -19,6 +19,11 @@ No settings row is added. If one is added later it follows
 
 ## The page layout
 
+[design] On first entry a warning sits over both panes while the sidebar stays usable.
+The dialog fits the page width and scrolls its text above the buttons. Windows suggests
+Mod Organizer 2 and Linux suggests Fallout Linux Manager (FOLM). Other systems show
+only the warning. See the [dismissal rules](../spec-notes/mod-manager.md#first-visit-to-mods).
+
 The Mods page follows Mod Organizer 2's arrangement, as the maintainer suggested on
 [#3122](https://github.com/LootJunkieAzza/NVForever/pull/3122). The layout and ideas
 come from MO2; its code does not. Only this page changes.
@@ -153,6 +158,55 @@ come from MO2; its code does not. Only this page changes.
 The page is `mods_page` in `src/app.rs`; the tabs, the split and the log's line count are
 its constants there.
 
+### Large mod lists (X3)
+
+To size the Mods page data path and per-frame row cost before the column table (X4) and
+Milestone 2 views (#7235, relates to #4589), `crates/nvf-launcher/src/mods_bench.rs` builds a
+synthetic 1,800-mod home in a temporary folder at run time (no game data or binary art
+committed) and times the launcher's own code in `src/app.rs` in three stages: `load_mod_rows`
+and `scan_mod_folders` (the folder scan of `refresh_plugin_notes`), `clash_notes`, and the
+per-row work `mods_page` does each frame (`shared_paths_text` among it). The module is
+compiled into tests only. Setting `NVF_MODS_BENCH_HOME`
+lets the ignored benchmark measure an existing home read-only.
+
+**[observed: 2026-12-11, Linux x86_64, `--release` build (`cargo +1.100.1 test -p nvf-launcher --release --locked -- --ignored measure_1800_mod_list --nocapture`), hot NVMe cache]:**
+
+- **Synthetic fixture shape:** 1,836 rows (1,800 mod folders, 1,620 enabled, 36 separators —
+  one every 50 mods), 14,850 loose files (~8.25 files/mod across `meshes`, `textures`,
+  `scripts`, and `config`, mixing unique paths with per-group and cross-list shared paths, plus
+  top-level `meta.ini` ignored by `mod_file_keys`), 450 synthetic `.esp` header stubs (every
+  4th mod), and 360 `mod-meta/<mod>/note.txt` files (every 5th mod). Produces 1,620 clashing
+  mods and 11,004 clash pairs.
+- **Stage 1 (`mod-order.txt` + full folder scan):** `240.46 ms` total
+  - `load_mod_rows` (`read_dir` + `mod-order.txt` reconcile): `26.36 ms`
+  - `refresh_plugin_notes` folder scan (`mod_file_keys`, `top_level_names`, `folder_type`,
+    `note.txt`, `plugins_in_tree`): `214.09 ms` (`118.9 us/mod`)
+- **Stage 2 (`clash_notes` across enabled mods):** `7.08 ms`
+- **Stage 3 (per-frame row preparation across all 1,800 mod rows):** `2.88 ms` total (`1.6 us/mod`)
+  - `modlist::folder_kind`: `0.25 ms`
+  - `conflict_counts`: `0.75 ms`
+  - `shared_paths` (allocated, sorted, and joined per row even when no context menu is open): `1.55 ms`
+  - Priority column O(N^2) prefix count (when enabled): `0.33 ms`
+
+**Recommendations `[design]`:**
+
+1. **Move the folder scan off the UI thread.** Even on a warm Linux NVMe cache with only
+   ~8 files per mod, Stage 1 blocks the UI thread for `240.46 ms` (`214.09 ms` in the folder
+   scan plus `26.36 ms` in `load_mod_rows`'s O(N^2) reconciliation). On a real 1,800-mod
+   instance with cold disk cache, large texture/mesh packs, or Windows NTFS metadata latency,
+   this scan will stall the window for seconds `[hypothesis]`: not measured. Run `load_mod_rows`, `refresh_plugin_notes`,
+   and `clash_notes` on a worker thread (replacing the O(N^2) scans in `load_mod_rows` with
+   hash lookups) and publish the snapshot back to `App` when ready.
+2. **Virtualize the mod list rows in X4 and stop doing per-row work for off-screen rows.**
+   `2.88 ms` is only the Rust data preparation before `egui` lays out and tessellates 1,836
+   row widgets every frame; together they push past a 60 Hz (`16.67 ms`) frame budget
+   `[hypothesis]`: the egui layout was not measured. The X4
+   column table should virtualize visible rows (e.g. `ScrollArea::show_rows` / `egui_extras`
+   table body), compute `shared_paths` lazily only when a row's context menu is opened (saving
+   `1.55 ms` — over half of Stage 3), precompute `folder_kind`, `conflict_counts`, and priority
+   indices once per scan/reorder instead of per frame, and avoid the O(N^2) priority prefix
+   count.
+
 ## New, missing and refreshed mods
 
 - A listed mod whose folder is not in `mods` keeps its row, marked "missing", on the page,
@@ -167,6 +221,29 @@ its constants there.
 - **Refresh** finds new folders and their plugins, drops the lines of plugins whose files are
   gone (not a missing mod's) and reads the launcher's profiles again. If the open profile's
   folder is gone, no profile is open afterwards and the lists stay on the page [design].
+
+## Refresh by itself
+
+When the launcher window gets focus back while the Mods page is open, the page does what
+**Refresh** does, without the button [design]:
+
+- The scan of the mods folder runs on a thread of its own and the list on screen stays until
+  it is ready (`app/scan.rs`). Reading the profiles is quick and happens when the scan is
+  taken [design].
+- It waits while the game, the benchmark or an install runs, a row is being dragged, or a
+  rename, removal, separator, profile deletion or Apply question is open, or the home folder
+  is being copied; it runs after. Selected mods stay selected [design].
+- Coming back to the Mods page from another page does the same, so a refresh deferred while
+  the page was shut is not lost [design].
+- A scan that found what the page already shows changes nothing and says nothing. Otherwise
+  one line says what changed (for example "Mods refreshed: 2 new, 1 missing."). An error
+  message already on the page is left alone [design].
+- If the rows changed while it ran (a rename, an install), its result is dropped and it
+  scans again [design].
+- A scan whose thread sends nothing, and one that cannot read the mods folder, are tried
+  again after a pause a few times, then wait for the next focus [design].
+- There is no setting for it. The list files (`modlist.txt`, `plugins.txt`) are not watched
+  for outside edits [design].
 
 ## A profile is a name and two lists
 

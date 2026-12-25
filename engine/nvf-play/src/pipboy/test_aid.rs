@@ -22,7 +22,8 @@
 //!   menu's keys (`super::item_mod`);
 //! - `travel=<marker FormID>`: what a click on that map marker of the World Map does (the
 //!   fast-travel question, docs/spec-notes/fast-travel.md); `key=use` takes the chosen
-//!   answer (Yes at first), `key=down` moves to No.
+//!   answer (Yes at first), `key=down` moves to No. `travel=mate` asks about the first other
+//!   co-op player's head instead.
 //! - `note=<note FormID>`: on the DATA page's Notes tab, select that note and use it as a
 //!   click on its row would (a holotape plays or stops, `crate::holotape`).
 //! - `placemarker`: on the DATA page's maps, Place Marker (X, a click on its hint): the
@@ -56,6 +57,8 @@ enum Step {
     Click(AidTarget, bool),
     Drag(Vec2),
     Travel(u32),
+    /// Travel to the first other co-op player's head (`travel=mate`).
+    TravelMate,
     Note(u32),
     PlaceMarker,
     Repair(super::repair::RepairInput),
@@ -96,6 +99,7 @@ fn step(s: &str) -> Option<Step> {
             ("point", "off") => Step::Point(None),
             ("point", p) => Step::Point(Some(page(p).map(AidTarget::Button).or_else(|| canvas(p).map(AidTarget::Canvas))?)),
             ("drag", p) => Step::Drag(canvas(p)?),
+            ("travel", "mate") => Step::TravelMate,
             ("travel", m) => Step::Travel(u32::from_str_radix(m.trim().trim_start_matches("0x"), 16).ok()?),
             ("note", m) => Step::Note(u32::from_str_radix(m.trim().trim_start_matches("0x"), 16).ok()?),
             ("click", p) => Step::Click(page(p).map(AidTarget::Button).or_else(|| canvas(p).map(AidTarget::Canvas))?, false),
@@ -178,6 +182,7 @@ fn run(
     mut hold: ResMut<super::hotkey_panel::HotkeyHold>,
     mut use_pipboy: ResMut<super::UsePipBoy>,
     mut change: ResMut<super::transition::PageChange>,
+    mates: Option<Res<crate::coop_mates::SocialMates>>,
 ) {
     let Some(now) = time.world_secs() else { return };
     while let Some(&(t, s)) = script.0.first() {
@@ -221,6 +226,12 @@ fn run(
             Step::Travel(m) => {
                 ask.write(FastTravelAsk(m));
             }
+            Step::TravelMate => match mates.as_deref().and_then(|m| m.mates.first()) {
+                Some(m) => {
+                    ask.write(FastTravelAsk(m.reference));
+                }
+                None => warn!("NVF_PLAY_TEST_PIPBOY: travel=mate: no other player"),
+            },
             Step::Note(n) => {
                 aid.note = Some(n);
             }

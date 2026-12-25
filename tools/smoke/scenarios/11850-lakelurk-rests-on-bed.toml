@@ -8,8 +8,8 @@ env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_MOVE = "10:1:0,14:0:0", NVF_PLAY_
 args = ["--play", "--pos=56992,37536,2745", "--heading", "90", "--hour", "12", "--no-voice", "--no-messages"]
 run_seconds = 30
 expect = [
-  { re = 'swimming: [0-9A-F]{8} rests on the bed under water: it stands on its standing clips', label = "a lakelurk with a character comes to rest on the bed", known_failing = "dependent: needs a lakelurk to stand still while it keeps its character (a holder loses it, residents.rs); not run yet" },
-  { re = 'pose watch: Creature [0-9A-F]{8} \w*[Ll]akelurk\w*: layer 0 \S*mirelurkking.mtidle\.kf \(weight 1\.0\) from its \w+ set; idle layers .*; a character, swimming, resting on the bed', label = "resting on the bed, once the fade is done, the standing idle alone at full weight on its base layer (#2980)", known_failing = "dependent: as above" },
+  { re = 'swimming: [0-9A-F]{8} rests on the bed under water: it stands on its standing clips', label = "a lakelurk with a character comes to rest on the bed", known_failing = "#2980, dependent: needs a lakelurk to stand still while it keeps its character (a holder loses it, residents.rs); 0 of 10 runs alone passed on 2026-12-02, one pass in a full run was chance (#5351)" },
+  { re = 'pose watch: Creature [0-9A-F]{8} \w*[Ll]akelurk\w*: layer 0 \S*mirelurkking.mtidle\.kf \(weight 1\.0\) from its \w+ set; idle layers .*; a character, swimming, resting on the bed', label = "resting on the bed, once the fade is done, the standing idle alone at full weight on its base layer (#2980)", known_failing = "#2980, dependent: as above" },
 ]
 forbid = [
   { re = 'pose watch: Creature [0-9A-F]{8} \w*[Ll]akelurk\w*: layer 0 \S*swimidle\.kf .*resting on the bed', label = "never its swimming idle on the base layer while it rests on the bed" },

@@ -29,7 +29,8 @@ impl Channel {
     pub fn this() -> Channel {
         match nvf_build::channel() {
             nvf_build::Channel::Nightly => Channel::Nightly,
-            nvf_build::Channel::Stable => Channel::Stable,
+            // The launcher has no profiler channel yet (a later phase of #8602).
+            nvf_build::Channel::Stable | nvf_build::Channel::Profiler => Channel::Stable,
         }
     }
 

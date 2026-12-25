@@ -1368,7 +1368,7 @@ pub fn ambient_colour(parts: &[(f32, [f32; 3])]) -> [f32; 3] {
 fn cloud_parts(sky: &SkyState, layer_cover: &[[f32; 4]; 2], layer_weathers: &[Option<u32>; 2]) -> Vec<(f32, [f32; 3])> {
     // Each set's weather by the ID it had when the cover was composed: a fade started or
     // turned round since renames today's sets, a weather gone since counts for nothing.
-    let by_id = |id: Option<u32>| [Some(&sky.weather), sky.prev.as_ref()].into_iter().flatten().find(|w| Some(w.form_id) == id);
+    let by_id = |id: Option<u32>| [Some(&sky.weather), sky.look.prev.as_ref()].into_iter().flatten().find(|w| Some(w.form_id) == id);
     let mut parts = Vec::with_capacity(8);
     for (set, id) in layer_weathers.iter().enumerate() {
         let Some(w) = by_id(*id) else { continue };
@@ -2668,7 +2668,7 @@ fn follow_volume(
         composer_entity: state.entity,
         distance_scale: params.slab.z,
         noise: noise_set.as_ref().and_then(|n| n.ids()),
-        weather: sky.prev.is_none().then_some(sky.weather.form_id),
+        weather: sky.look.prev.is_none().then_some(sky.weather.form_id),
     });
     if shown.0 && !state.told_on {
         state.told_on = true;
@@ -2789,11 +2789,11 @@ const UNUSABLE: &str = "a weather value the volume cannot use (not a finite numb
 /// scale, drift, plane and shares. A weather with any other is shown flat, never repaired into a volume;
 /// finite values keep their bounds in [`uniform`] ([`MAX_LIGHT`]) with no range guessed.
 pub fn usable_values(sky: &SkyState, c: &CloudCoverOutput, i: &VolumeInputs) -> bool {
-    let fading = sky.prev.as_ref().filter(|_| sky.fade < 1.0);
+    let fading = sky.look.prev.as_ref().filter(|_| sky.look.fade < 1.0);
     let fog = std::iter::once(&sky.weather).chain(fading).all(|w| w.fog.iter().all(|v| v.is_finite()))
         && sky.fog_override.is_none_or(|(near, far)| near.is_finite() && far.is_finite());
     let rgb = |v: [f32; 3]| v.iter().all(|x| x.is_finite());
-    fog && sky.fade.is_finite()
+    fog && sky.look.fade.is_finite()
         && i.plane_height.is_finite()
         && i.above_ground.is_finite()
         && i.drift.iter().all(|v| v.is_finite())
@@ -2832,7 +2832,7 @@ fn count_sky_jumps(
     let Some(s) = sky.as_deref() else { return };
     let mark = crate::medium::SkyMark {
         weather: s.weather.form_id,
-        fading_from: s.prev.as_ref().filter(|_| s.fade < 1.0).map(|w| w.form_id),
+        fading_from: s.look.prev.as_ref().filter(|_| s.look.fade < 1.0).map(|w| w.form_id),
         indoors: crate::sky::indoors(streamer.as_deref(), Some(s)),
         // The simulation's continuous game time (its days passed, a float) where there is one.
         game_hours: sim.as_ref().and_then(|sim| sim.world.calendar().ok()).map(|c| c.days_passed * 24.0),
@@ -2899,7 +2899,7 @@ fn inputs(sky: &SkyState, c: &CloudCoverOutput, blended: &BlendedCover, temporal
             .as_deref()
             .and_then(|o| o.cloud_coverage)
             .unwrap_or(blended.amount),
-        bias: sky_bias(sky.weather.classification, sky.prev.as_ref().filter(|_| sky.fade < 1.0).map(|w| w.classification), sky.fade),
+        bias: sky_bias(sky.weather.classification, sky.look.prev.as_ref().filter(|_| sky.look.fade < 1.0).map(|w| w.classification), sky.look.fade),
         light_dir,
         light_strength,
         sunlight: scale_rgb(daylight.map_or_else(|| sky.color(ColorType::Sunlight), |d| d.sun), sun_mult),
@@ -4192,14 +4192,14 @@ pub(crate) mod tests {
     fn volume_colours_follow_the_composed_weathers() {
         let tinted = |id: u32, c: [u8; 3]| fnv_world::sky::Weather { form_id: id, cloud_colors: vec![vec![c; 4]; 4], ..Default::default() };
         let mut sky = SkyState::default();
-        (sky.weather, sky.prev, sky.fade) = (tinted(1, [255, 0, 0]), Some(tinted(2, [0, 0, 255])), 0.1);
+        (sky.weather, sky.look.prev, sky.look.fade) = (tinted(1, [255, 0, 0]), Some(tinted(2, [0, 0, 255])), 0.1);
         let cover = [[1.0, 0.0, 0.0, 0.0], [0.0; 4]];
         let blue = ambient_colour(&cloud_parts(&sky, &cover, &[Some(2), None]));
         assert!(blue[2] > blue[0], "the old weather's cover keeps the old weather's colour: {blue:?}");
         let red = ambient_colour(&cloud_parts(&sky, &cover, &[Some(1), Some(2)]));
         assert!(red[0] > red[2], "{red:?}");
         // A weather no longer shown counts for nothing.
-        sky.prev = None;
+        sky.look.prev = None;
         assert_eq!(ambient_colour(&cloud_parts(&sky, &cover, &[Some(2), None])), [0.0; 3]);
     }
 
@@ -4367,7 +4367,7 @@ pub(crate) mod tests {
         };
         let sky = {
             let mut sky = crate::sky::SkyState::default();
-            (sky.weather, sky.prev, sky.fade) = (day, Some(night), 0.5);
+            (sky.weather, sky.look.prev, sky.look.fade) = (day, Some(night), 0.5);
             sky
         };
         let cover = CloudCoverOutput {
@@ -4396,14 +4396,14 @@ pub(crate) mod tests {
         assert!(!on_aux(&app, backdrop), "the starfield stays in the main view, behind the volume");
         assert!(others.iter().all(|&e| on_aux(&app, e)), "the layers the volume replaces leave the main view");
         // The fade over (the night gone): the day's layer 0 is no backdrop.
-        app.world_mut().resource_mut::<crate::sky::SkyState>().prev = None;
+        app.world_mut().resource_mut::<crate::sky::SkyState>().look.prev = None;
         app.update();
         assert!(on_aux(&app, backdrop) && others.iter().all(|&e| on_aux(&app, e)), "set 1 shows nothing: hidden with the rest");
         // The night again, its cover no longer published: nothing is kept.
         let night = app.world().resource::<CloudCoverPublished>().0.clone();
         {
             let mut sky = app.world_mut().resource_mut::<crate::sky::SkyState>();
-            sky.prev = Some(fnv_world::sky::Weather { form_id: 7, cloud_textures: [Some(star.into()), None, None, None], ..Default::default() });
+            sky.look.prev = Some(fnv_world::sky::Weather { form_id: 7, cloud_textures: [Some(star.into()), None, None, None], ..Default::default() });
         }
         app.world_mut().resource_mut::<CloudCoverPublished>().0 = None;
         app.update();
@@ -4901,19 +4901,19 @@ pub(crate) mod tests {
         assert!(!usable_values(&sky, &cover, &VolumeInputs { moon_extra: f32::NAN, ..ok }));
         assert!(!usable_values(&sky, &cover, &VolumeInputs { moon_extra: f32::INFINITY, ..ok }));
         assert!(usable_values(&sky, &CloudCoverOutput { drift: [-1.0e6, 3.0e6], ..cover.clone() }, &ok), "a long drift is finite: kept");
-        let fade = sky.fade;
-        sky.fade = f32::NAN;
+        let fade = sky.look.fade;
+        sky.look.fade = f32::NAN;
         assert!(!usable_values(&sky, &cover, &ok), "a fade that is not a number");
-        sky.fade = fade;
+        sky.look.fade = fade;
         // The weather fading out has a broken fog distance: refused while the fade runs.
         let mut broken = sky.weather.clone();
         broken.fog[2] = f32::NAN;
-        sky.prev = Some(broken.clone());
-        sky.fade = 0.5;
+        sky.look.prev = Some(broken.clone());
+        sky.look.fade = 0.5;
         assert!(!usable_values(&sky, &cover, &ok), "one side of a fade");
-        sky.fade = 1.0;
+        sky.look.fade = 1.0;
         assert!(usable_values(&sky, &cover, &ok), "the fade is over");
-        sky.prev = None;
+        sky.look.prev = None;
         sky.weather = broken;
         assert!(!usable_values(&sky, &cover, &ok), "the shown weather");
     }

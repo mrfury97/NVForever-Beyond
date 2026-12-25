@@ -1012,6 +1012,29 @@ pub struct SpecializedPrepassMaterialViewPipelineCache {
 #[derive(Resource, Deref, DerefMut, Default, Clone)]
 pub struct ViewKeyPrepassCache(HashMap<RetainedViewEntity, MeshPipelineKey>);
 
+fn prepass_view_key(
+    msaa_samples: u32,
+    depth_prepass: bool,
+    normal_prepass: bool,
+    motion_vector_prepass: bool,
+    invert_culling: bool,
+) -> MeshPipelineKey {
+    let mut view_key = MeshPipelineKey::from_msaa_samples(msaa_samples);
+    if depth_prepass {
+        view_key |= MeshPipelineKey::DEPTH_PREPASS;
+    }
+    if normal_prepass {
+        view_key |= MeshPipelineKey::NORMAL_PREPASS;
+    }
+    if motion_vector_prepass {
+        view_key |= MeshPipelineKey::MOTION_VECTOR_PREPASS;
+    }
+    if invert_culling {
+        view_key |= MeshPipelineKey::INVERT_CULLING;
+    }
+    view_key
+}
+
 pub fn check_prepass_views_need_specialization(
     mut view_key_cache: ResMut<ViewKeyPrepassCache>,
     mut dirty_specializations: ResMut<DirtySpecializations>,
@@ -1024,16 +1047,13 @@ pub fn check_prepass_views_need_specialization(
     )>,
 ) {
     for (view, msaa, depth_prepass, normal_prepass, motion_vector_prepass) in views.iter_mut() {
-        let mut view_key = MeshPipelineKey::from_msaa_samples(msaa.samples());
-        if depth_prepass.is_some() {
-            view_key |= MeshPipelineKey::DEPTH_PREPASS;
-        }
-        if normal_prepass.is_some() {
-            view_key |= MeshPipelineKey::NORMAL_PREPASS;
-        }
-        if motion_vector_prepass.is_some() {
-            view_key |= MeshPipelineKey::MOTION_VECTOR_PREPASS;
-        }
+        let view_key = prepass_view_key(
+            msaa.samples(),
+            depth_prepass.is_some(),
+            normal_prepass.is_some(),
+            motion_vector_prepass.is_some(),
+            view.invert_culling,
+        );
 
         if let Some(current_key) = view_key_cache.get_mut(&view.retained_view_entity) {
             if *current_key != view_key {
@@ -1795,5 +1815,16 @@ mod tests {
             Some(Transform::from_xyz(10.0, 11.0, 12.0).compute_affine())
         );
         let _ = Vec3::ZERO;
+    }
+
+    #[test]
+    fn prepass_view_key_propagates_invert_culling() {
+        let normal = prepass_view_key(1, true, false, false, false);
+        assert!(normal.contains(MeshPipelineKey::DEPTH_PREPASS));
+        assert!(!normal.contains(MeshPipelineKey::INVERT_CULLING));
+
+        let mirrored = prepass_view_key(1, true, false, false, true);
+        assert!(mirrored.contains(MeshPipelineKey::DEPTH_PREPASS));
+        assert!(mirrored.contains(MeshPipelineKey::INVERT_CULLING));
     }
 }

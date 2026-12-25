@@ -187,9 +187,8 @@ pub fn npc_clip_timing(clips: &ClipTiming, automatic: bool) -> ClipTiming {
 
 /// How fast an actor reloads, as a multiple of the reload clip's own speed, before its
 /// perks' Reload Speed entry point: 0.5 + 0.1 × Agility, so 1 at Agility 5, 0.6 at 1 and
-/// 1.5 at 10 [documented: Fallout Wiki, Agility (Fallout: New Vegas): the reload time is
-/// the weapon's ÷ ((0.5 + Agility × 0.1) × Rapid Reload's 1.25); no setting in the
-/// masters names it, observed]. Agility is read within 1 to 10.
+/// 1.5 at 10 [hypothesis: observer check 9672-agility-weapon-handling-times; no setting in
+/// the masters names it, observed]. Agility is read within 1 to 10.
 pub fn reload_rate(agility: f32) -> f32 {
     0.5 + 0.1 * agility.clamp(1.0, 10.0)
 }
@@ -393,6 +392,12 @@ impl Cycle {
     }
 
     pub fn step(&mut self, t: &CombatTuning, i: Input) -> Vec<Event> {
+        self.step_through(t, i, u32::MAX)
+    }
+
+    /// Replay a tick only through the shot that interrupted the attack.
+    pub fn step_through(&mut self, t: &CombatTuning, i: Input, shot_limit: u32) -> Vec<Event> {
+        let mut fired = 0;
         let mut out = Vec::new();
         let fresh = i.trigger && !self.held;
         let mut pulled = fresh || (i.trigger && self.automatic);
@@ -498,6 +503,10 @@ impl Cycle {
                     self.magazine -= rounds;
                     out.push(Event::Fired { rounds });
                     self.phase = Phase::Cooldown { left: (self.timing.interval - self.timing.fire_delay).max(0.0) };
+                    fired += 1;
+                    if fired >= shot_limit {
+                        break;
+                    }
                 }
                 Phase::Cooldown { left } => {
                     // The tweaks [design: docs/design/tweaks.md]: a reload cuts the recovery short, and a

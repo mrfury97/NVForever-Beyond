@@ -4,9 +4,8 @@
 //! physics sees.
 //!
 //! - **Switch**: the console's `tcg` (ToggleCollisionGeometry), the original's command
-//!   for "a color-coded view of the collision geometry" [documented: Fallout Wiki,
-//!   "Fallout: New Vegas console commands", `tcg`; GECK wiki ToggleCollisionGeometry, seen
-//!   in search summaries]; `tcg <radius>` switches it on with that radius. The original
+//!   for a view of the collision shapes in colours [documented: GECK wiki,
+//!   Category:Designer Debug Tools]; `tcg <radius>` switches it on with that radius. The original
 //!   colours by the layer a modeller gave the shape; ours colour by what the shape is in
 //!   our physics [design]. At start: `NVF_COLLISION_VIEW` (`1` the default radius, a
 //!   number above 1 that radius in game units).

@@ -130,7 +130,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.new_game();
     g.player_entered(Some(FormId(CELL)));
     g
@@ -196,7 +196,7 @@ fn the_masters_tree_picks_hit_and_miss_cameras() {
     let read: usize = data.camera_paths.values().map(|p| p.conditions.len()).sum();
     assert!(read > 500, "{read} conditions read");
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut g = Game::new(&data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, world, GameConfig::default());
     g.new_game();
     let under = |g: &Game, mut p: FormId, root: u32| loop {
         if p == FormId(root) {

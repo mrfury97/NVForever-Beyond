@@ -13,11 +13,14 @@
 //! [design: a proxy DLL is found in the program's folder before System32's].
 //!
 //! Only names under the program folder are written, never the folder itself (crash.rs,
-//! Privacy). Code loaded from elsewhere (an overlay from its own install, a driver) is not
-//! listed here; the crash lines name it when a crash is in it (crash.rs `KNOWN_OVERLAYS`).
+//! Privacy). Of the code loaded from elsewhere only the known overlays are named (crash.rs
+//! `KNOWN_OVERLAYS`: ReShade, RivaTuner), each once in a line of its own (#9767): a crash they
+//! cause in the driver or in the game has no frame of theirs, and a report's log can be cut
+//! short before its crash lines. That one is loaded does not say it draws anything.
 //!
 //! Log: `foreign modules: <n> loaded from the program folder that NVForever does not ship:
-//! <name>[ (stands in for Windows' own)], …`.
+//! <name>[ (stands in for Windows' own)], …` and `overlay loaded in the game: <name>, in
+//! <module>. <advice>`.
 
 use bevy::prelude::*;
 use std::collections::HashSet;
@@ -79,6 +82,15 @@ pub fn foreign(dir: &Path, paths: &[std::path::PathBuf]) -> Vec<String> {
         .collect()
 }
 
+/// Whether this run has written a `foreign modules` line (the native crash lines point at
+/// it only then, crash.rs, #9503).
+static WRITTEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a `foreign modules` line is in this run's log.
+pub fn line_written() -> bool {
+    WRITTEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The run log's line for newly seen foreign modules.
 pub fn line(names: &[String]) -> String {
     let shown = names.iter().take(LIST_AT_MOST).cloned().collect::<Vec<_>>().join(", ");
@@ -87,16 +99,31 @@ pub fn line(names: &[String]) -> String {
     format!("foreign modules: {} loaded from the program folder that NVForever does not ship: {shown}{more}", names.len())
 }
 
-fn watch(time: Res<Time<Real>>, mut next: Local<f32>, mut seen: Local<HashSet<String>>) {
+/// The run log's lines for the known overlays among `paths` not in `seen` yet (by module).
+fn overlay_lines(paths: &[std::path::PathBuf], seen: &mut HashSet<&'static str>) -> Vec<String> {
+    paths
+        .iter()
+        .filter_map(|p| crate::crash::overlay_of(&p.to_string_lossy()))
+        .filter(|o| seen.insert(o.module))
+        .map(|o| format!("overlay loaded in the game: {}, in {}. {}", o.name, o.module, o.advice))
+        .collect()
+}
+
+fn watch(time: Res<Time<Real>>, mut next: Local<f32>, mut seen: Local<HashSet<String>>, mut overlays: Local<HashSet<&'static str>>) {
     let now = time.elapsed_secs();
     if now < *next {
         return;
     }
     *next = now + EVERY;
+    let loaded = loaded();
+    for l in overlay_lines(&loaded, &mut overlays) {
+        info!("{l}");
+    }
     let Some(dir) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf())) else { return };
-    let new: Vec<String> = foreign(&dir, &loaded()).into_iter().filter(|n| seen.insert(n.clone())).collect();
+    let new: Vec<String> = foreign(&dir, &loaded).into_iter().filter(|n| seen.insert(n.clone())).collect();
     if !new.is_empty() {
         warn!("{}", line(&new));
+        WRITTEN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -170,6 +197,18 @@ mod tests {
         );
         // A file of a Windows DLL's name in a folder under it stands in for nothing.
         assert_eq!(foreign(&dir, &[PathBuf::from(r"C:\Games\NVForever\mods\dxgi.dll")]), [r"mods\dxgi.dll"]);
+    }
+
+    #[test]
+    fn a_known_overlay_is_named_once_without_its_folder() {
+        let paths: Vec<PathBuf> = [r"C:\Windows\System32\dxgi.dll", r"C:\ProgramData\ReShade\ReShade64.dll", r"C:\Users\name\RTSS\RTSSHooks64.dll"].iter().map(PathBuf::from).collect();
+        let mut seen = HashSet::new();
+        let lines = overlay_lines(&paths, &mut seen);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].starts_with("overlay loaded in the game: ReShade, in reshade64.dll. NVForever does not support ReShade"), "{lines:?}");
+        assert!(lines[1].contains("RivaTuner Statistics Server"), "{lines:?}");
+        assert!(lines.iter().all(|l| !l.contains("Users") && !l.contains("ProgramData")), "{lines:?}");
+        assert!(overlay_lines(&paths, &mut seen).is_empty(), "each once");
     }
 
     #[test]

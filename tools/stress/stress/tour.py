@@ -174,7 +174,7 @@ def slice_points(points: list, spec: str) -> list:
     return points[lo - 1:hi]
 
 
-ROUTE_KEYS = ("world", "step", "dwell", "laps")
+ROUTE_KEYS = ("world", "step", "dwell", "laps", "move")
 
 
 def is_route_point(line: str) -> bool:
@@ -192,9 +192,14 @@ def slice_route_text(text: str, spec: str) -> str:
     return "".join(ln + "\n" for i, ln in enumerate(lines) if i in keep or not is_route_point(ln))
 
 
-def route_text(world: str, points, step: float, dwell: float, laps: int) -> str:
-    return (f"# tools/stress tour\nworld {world}\nstep {step:g}\ndwell {dwell:g}\nlaps {laps}\n"
-            + "".join(f"{x:g} {y:g}\n" for x, y in points))
+def route_text(world: str, points, step: float, dwell: float, laps: int, move: str | None = None) -> str:
+    """The route file (`nvf-play stress.rs:parse_route`); `move` is `walk` or `run` for a
+    tour that walks or runs the route holding the movement keys instead of teleporting
+    along it (`None`: the teleporting tour)."""
+    head = f"# tools/stress tour\nworld {world}\nstep {step:g}\ndwell {dwell:g}\nlaps {laps}\n"
+    if move:
+        head += f"move {move}\n"
+    return head + "".join(f"{x:g} {y:g}\n" for x, y in points)
 
 
 def parse_sample(line: str) -> dict | None:
@@ -352,6 +357,27 @@ def world_bounds(ctx: lib.Ctx, world: str):
     raise SystemExit(f"no worldspace {world} in fnvtool's world list")
 
 
+def memory_trend(samples: list[dict], fields=("working set", "private bytes", "gpu allocated", "gpu reserved")) -> dict:
+    """Process and GPU memory over a run: for each count with two samples or more, the
+    first and last value, their change, and the least-squares slope (bytes a second, or
+    units a second for GPU counts that are not bytes) over the samples' time (`t`, seconds).
+    A trend is a description, not a leak verdict: a short run's slope says little."""
+    out = {}
+    for f in fields:
+        pts = [(s["t"], s[f]) for s in samples if f in s]
+        if len(pts) < 2:
+            continue
+        n = len(pts)
+        mt = sum(t for t, _ in pts) / n
+        mv = sum(v for _, v in pts) / n
+        den = sum((t - mt) ** 2 for t, _ in pts)
+        slope = sum((t - mt) * (v - mv) for t, v in pts) / den if den > 0 else None
+        out[f] = {"first": pts[0][1], "last": pts[-1][1], "change": pts[-1][1] - pts[0][1],
+                  "span_seconds": round(pts[-1][0] - pts[0][0], 1),
+                  "per_second": None if slope is None else round(slope, 2), "samples": n}
+    return out
+
+
 def run(ctx: lib.Ctx, route: str, laps: int, every: float, hang: float, start_args: list[str], est_seconds: float,
         aids: dict[str, str] | None = None) -> dict:
     """`aids`: further test aids for the game (`--aid`)."""
@@ -392,6 +418,8 @@ def run(ctx: lib.Ctx, route: str, laps: int, every: float, hang: float, start_ar
                                            "frame_mean_ms": float(actors.group(5)), "frame_worst_ms": float(actors.group(6)),
                                            "over_100": int(actors.group(7))},
         "peak": {f: max((s[f] for s in samples if f in s), default=None) for f in WATCHED},
+        "memory_trend": memory_trend(samples),
+        "seconds": r.seconds,
         "possible_leaks": growth(samples),
         "not_released": not_released(samples),
         "startup": startup,
@@ -447,6 +475,14 @@ def report(res: dict) -> list[str]:
     for k, v in res["peak"].items():
         if v is not None:
             out.append(f"| {k} | {lib.mb(v) if k in ('working set', 'private bytes') else f'{v:g}'} |")
+    if res.get("memory_trend"):
+        out += ["", "## Memory trend", "",
+                "Least-squares slope over the samples (`t`, seconds): a description of this run, not a leak verdict.", "",
+                "| count | first | last | change | seconds | per second |", "|---|---:|---:|---:|---:|---:|"]
+        for k, t in res["memory_trend"].items():
+            size = lib.mb if k in ("working set", "private bytes") else (lambda v: f"{v:g}")
+            out.append(f"| {k} | {size(t['first'])} | {size(t['last'])} | {'+' if t['change'] >= 0 else '-'}{size(abs(t['change']))} "
+                       f"| {t['span_seconds']:g} | {t['per_second'] if t['per_second'] is not None else ''} |")
     out += ["", "## Possible leaks", ""]
     if not res["possible_leaks"]:
         out.append("None: no count grew lap over lap or stayed up on coming back to a waypoint.")

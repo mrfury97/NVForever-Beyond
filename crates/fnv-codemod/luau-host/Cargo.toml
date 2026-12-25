@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 mlua = { version = "0.12.3", default-features = false, features = ["luau", "vendored"] }
-nvforever-codemod = { path = "../../nvforever-codemod", features = ["v031"] }
+nvforever-codemod = { path = "../../nvforever-codemod", features = ["v04"] }
 wit-bindgen = "=0.64.0"
 
 [profile.release]

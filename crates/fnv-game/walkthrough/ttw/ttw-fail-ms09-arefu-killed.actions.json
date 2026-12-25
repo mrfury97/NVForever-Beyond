@@ -1,0 +1,37 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "TTW fail MS09 Blood Ties (Evan King killed triggers MS09 stage 150)",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "quest", "quest": "MS09", "running": true, "stage": 10, "done": [10]}
+  ],
+  "actions": [
+    {"op": "move_player", "to": "EvanKingRef"},
+    {"op": "kill", "actor": "EvanKingRef", "killer": "player"},
+    {"op": "advance_seconds", "seconds": 2},
+    {"op": "get_ref", "of": "EvanKingRef", "fields": ["dead"], "label": "evan king dead"},
+    {"op": "get_global", "name": "MS09ArefuHates", "label": "arefu hates player"},
+    {"op": "get_quest", "quest": "MS09", "fields": ["stage", "done.150", "failed", "running", "var.ArefuDead"], "label": "ms09 failed"}
+  ]
+}

@@ -49,7 +49,7 @@ fn fixture() -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    let mut game = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut game = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     game.player_entered(Some(FormId(CELL)));
     let ui = MemSource::default().with("owned.xml", r#"<menu name="HUDMainMenu"><rect name="Probe"><_selected>0</_selected><_neighbor>0</_neighbor><_registered>0</_registered></rect></menu>"#);
     game.ui_tree.load_menu(&ui, "owned.xml").unwrap();

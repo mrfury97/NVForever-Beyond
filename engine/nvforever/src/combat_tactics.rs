@@ -104,6 +104,81 @@ pub const BACK_OFF_WITHIN: f32 = 256.0;
 pub const BACK_OFF_SLACK: f32 = 64.0;
 /// One step back, game units [design].
 pub const BACK_OFF_STEP: f32 = 192.0;
+/// A fighter's cover is given up once the one it hides from comes nearer the middle of
+/// its edge than this, game units [design, #8979]. Such a target stands at the cover:
+/// the cover hides it from the fighter as much as the fighter from it, and the step back
+/// from a target this near ([`BACK_OFF_WITHIN`]) and the cover's post pulled the fighter
+/// in turn. Cook-Cook, hiding from the player 1,000 units off, had the player put 100
+/// units in front of him beyond his cover; sight was blocked at 130 units and he went
+/// between his cover and steps back, never firing, for 25 s (smoke `flamer-burns-player`).
+/// Less than [`COVER_MIN_TARGET`], so cover just taken is not given up at once.
+pub const COVER_LEAVE_NEAR: f32 = BACK_OFF_WITHIN;
+
+/// Why a fighter gives up the cover it has ([`cover_ends`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoverEnd {
+    /// The one it hides from is no longer beyond its edge, or its target is out of its
+    /// weapon's reach from it.
+    NotBehind,
+    /// The one it hides from, or its target, stands at it ([`COVER_LEAVE_NEAR`]): with
+    /// more than one enemy, the target that walks up to cover taken from a distant
+    /// gunman ends it too.
+    AtCover,
+}
+
+/// Whether a fighter keeps its cover `cv`: `from_chest` where the one it hides from is,
+/// `tfeet` where its target stands, `max_range` how far from its target it may fight.
+pub fn cover_ends(cv: &Cover, from_chest: [f32; 3], tfeet: [f32; 3], max_range: f32) -> Option<CoverEnd> {
+    if !cv.edge.faces(from_chest) || flat(cv.edge.mid, tfeet) > max_range {
+        Some(CoverEnd::NotBehind)
+    } else if flat(cv.edge.mid, from_chest).min(flat(cv.edge.mid, tfeet)) < COVER_LEAVE_NEAR {
+        Some(CoverEnd::AtCover)
+    } else {
+        None
+    }
+}
+
+/// Whether a gunman with its target `near` ([`back_off_band`]) steps back from it: only
+/// while it `sees` it [design, #8979]. The step back is to fire from a better distance
+/// ("backtracking in order to go backwards" while it fires); from a target it does not
+/// see it walks straight back with whatever hides the target still between them, and
+/// never closes in to see it again (a post comes before closing in, `fnv_ai::alert`).
+pub fn steps_back(near: bool, sees: bool) -> bool {
+    near && sees
+}
+
+/// A creature that runs no faster than this is slow: a person's walk, game units a second
+/// [design, #9221; the reported protectron ran 83 at its full Speed Mult, observed in that
+/// report's log].
+pub const SLOW_RUN: f32 = fnv_ai::NPC_WALK;
+
+/// A gunman whose target is near enough to step back from ([`steps_back`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Pressed {
+    /// Its target fights in close combat, not with a gun.
+    pub melee: bool,
+    /// Its Confidence is Foolhardy.
+    pub foolhardy: bool,
+    /// It is a robot, or a creature no faster than [`SLOW_RUN`].
+    pub slow: bool,
+    /// How far its target is, and the distance it keeps for its own blast
+    /// (`GunReach::clearance`, 0 without one).
+    pub away: f32,
+    pub clearance: f32,
+    /// It is on a step back now.
+    pub stepping: bool,
+}
+
+/// Whether a gunman pressed so stands and fires instead of stepping back [design, #9221]:
+/// its target is in melee and it is Foolhardy, a robot or a slow creature. Walking
+/// backwards from a melee attacker it cannot outrun gains it nothing and looks like
+/// fleeing (player report R-EB9TP39G: a Foolhardy protectron at Dupont Circle). Everyone
+/// else steps back as the owner's rule has it ([`BACK_OFF_WITHIN`]), and so does it from a
+/// gunman, and from a target inside its own weapon's blast, where it could not fire.
+pub fn stands_ground(p: &Pressed) -> bool {
+    let in_blast = p.clearance > 0.0 && (p.stepping || p.away < p.clearance);
+    p.melee && (p.foolhardy || p.slow) && !in_blast
+}
 
 /// Where a gunman steps back from its target and how far it goes on: (within, until),
 /// flat distances [design, #2351]. `clearance`: its blast's ([`npc_combat::GunReach::clearance`],
@@ -249,6 +324,9 @@ pub struct Tactic {
     /// to ([`LINE_CLEAR_FOR`]); a wall that stops its shot ([`Wall`]).
     pub shot_line: Option<(u32, f32, [f32; 3])>,
     pub wall: Option<Wall>,
+    /// It stands and fires at a melee target it would else step back from
+    /// ([`stands_ground`]).
+    pub stands: bool,
 }
 
 impl Tactic {
@@ -586,8 +664,10 @@ pub fn find_hide(nav: &NavGraph, space: Space, feet: [f32; 3], from: [f32; 3], r
 /// With nowhere to hide from a target at `from` out of its reach, where a fighter at `feet`
 /// goes (docs/design/combat-ai.md §24) [design]: `step` units straight away from it,
 /// turning up to 90° either way where the navmesh does not go on, on the navmesh and
-/// farther from the target than it is (as a flight's last try, `fnv_ai::alert`).
-pub fn withdraw_point(nav: &NavGraph, space: Space, feet: [f32; 3], from: [f32; 3], step: f32) -> Option<[f32; 3]> {
+/// farther from the target than it is (as a flight's last try, `fnv_ai::alert`), not
+/// within [`TAKEN_RADIUS`] of a place in `avoid` (others' posts, places given up, as
+/// [`find_hide`]): a place the AI found no way to is not taken again (#8764).
+pub fn withdraw_point(nav: &NavGraph, space: Space, feet: [f32; 3], from: [f32; 3], step: f32, avoid: &[[f32; 3]]) -> Option<[f32; 3]> {
     let (dx, dy) = (feet[0] - from[0], feet[1] - from[1]);
     let base = if dx.hypot(dy) > 1.0 { dy.atan2(dx) } else { 0.0 };
     let now = flat(feet, from);
@@ -595,7 +675,7 @@ pub fn withdraw_point(nav: &NavGraph, space: Space, feet: [f32; 3], from: [f32; 
         let h = base + turn.to_radians();
         let want = [feet[0] + step * h.cos(), feet[1] + step * h.sin(), feet[2]];
         let (_, p) = nav.nearest(space, want, 512.0)?;
-        (flat(p, from) > now + step * 0.25 && flat(p, feet) > AT_POST).then_some(p)
+        (flat(p, from) > now + step * 0.25 && flat(p, feet) > AT_POST && !avoid.iter().any(|t| flat(*t, p) < TAKEN_RADIUS)).then_some(p)
     })
 }
 
@@ -654,6 +734,9 @@ pub struct Battle {
     pub flanks: usize,
     pub sidesteps: usize,
     pub back_offs: usize,
+    /// Times a fighter stood and fired where another would have stepped back
+    /// ([`stands_ground`]).
+    pub stands: usize,
     pub held_fire: usize,
     /// Shots held for a wall in the way (times a fighter began holding), steps aside
     /// for it, and times it found its line clear again.
@@ -797,7 +880,7 @@ fn report(mut exit: MessageReader<AppExit>, battle: Res<Battle>) {
         None => "still going at exit".to_string(),
     };
     info!(
-        "battle summary: {} sides, {actors} actors; {}; {} flights ({} by a door, {} to cover, {} away; {} cornered), {} confidence boosts, {} back to the fight; {} cover taken ({} from a gunman firing at it), {} peeks out of it; {} flank posts, {} steps aside, {} steps back, {} shots held for someone in the line of fire; {} held for a wall ({} steps aside, {} clear again); {} alarms, {} not sent; {} complete searches; {} fights started by a hit between actors; first fighter at {first:.1} s, {resolved}; cover spots: {} with room, {} moved to have room, {} without room; cover searches: {} ({} edges: {} out of range ({} near the target, {} beyond reach, {} near the one hidden from), {} taken, {} seen from behind, {} without a peek)",
+        "battle summary: {} sides, {actors} actors; {}; {} flights ({} by a door, {} to cover, {} away; {} cornered), {} confidence boosts, {} back to the fight; {} cover taken ({} from a gunman firing at it), {} peeks out of it; {} flank posts, {} steps aside, {} steps back, {} stood instead, {} shots held for someone in the line of fire; {} held for a wall ({} steps aside, {} clear again); {} alarms, {} not sent; {} complete searches; {} fights started by a hit between actors; first fighter at {first:.1} s, {resolved}; cover spots: {} with room, {} moved to have room, {} without room; cover searches: {} ({} edges: {} out of range ({} near the target, {} beyond reach, {} near the one hidden from), {} taken, {} seen from behind, {} without a peek)",
         b.sides.len(),
         b.line(),
         b.flights.iter().sum::<usize>(),
@@ -813,6 +896,7 @@ fn report(mut exit: MessageReader<AppExit>, battle: Res<Battle>) {
         b.flanks,
         b.sidesteps,
         b.back_offs,
+        b.stands,
         b.held_fire,
         b.wall_holds,
         b.wall_steps,
@@ -839,6 +923,27 @@ fn report(mut exit: MessageReader<AppExit>, battle: Res<Battle>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #9221: who stands and fires at a target it would step back from. The reported
+    /// protectron (Foolhardy, a robot, a run of 83) against a mutant with a bat stands;
+    /// everyone else keeps the owner's step back.
+    #[test]
+    fn the_foolhardy_and_the_slow_stand_against_melee() {
+        let p = Pressed { melee: true, foolhardy: true, slow: true, away: 253.0, clearance: 0.0, stepping: false };
+        assert!(stands_ground(&p));
+        assert!(stands_ground(&Pressed { slow: false, ..p }), "a Foolhardy person");
+        assert!(stands_ground(&Pressed { foolhardy: false, ..p }), "a robot or slow creature of any Confidence");
+        assert!(!stands_ground(&Pressed { foolhardy: false, slow: false, ..p }), "anyone else steps back");
+        assert!(!stands_ground(&Pressed { melee: false, ..p }), "from a gunman it steps back");
+        assert!(stands_ground(&Pressed { stepping: true, ..p }), "a target that takes up a bat ends the step back");
+        // A launcher: inside its own blast it could not fire, so it steps clear of it,
+        // and goes on to the end of that step back.
+        let l = Pressed { clearance: 200.0, away: 150.0, ..p };
+        assert!(!stands_ground(&l));
+        assert!(!stands_ground(&Pressed { away: 220.0, stepping: true, ..l }));
+        assert!(stands_ground(&Pressed { away: 220.0, ..l }), "clear of it, it stands");
+        const { assert!(SLOW_RUN > 83.0 && SLOW_RUN < fnv_ai::NPC_RUN / 2.0) };
+    }
 
     /// A collision world with a static box (a wall) of half extents `half` centred at `at`.
     fn wall(at: [f32; 3], half: [f32; 3]) -> PhysState {
@@ -944,16 +1049,65 @@ mod tests {
         let nav = rock_nav();
         let target = [550.0, 950.0, 60.0];
         let feet = [250.0, 450.0, 0.0];
-        let p = withdraw_point(&nav, W, feet, target, 400.0).expect("away");
+        let p = withdraw_point(&nav, W, feet, target, 400.0, &[]).expect("away");
         assert!(flat(p, target) > flat(feet, target) + 100.0, "{p:?}");
         assert!(nav.nearest(W, p, 1.0).is_some(), "on the navmesh: {p:?}");
         // Against the navmesh's south edge: straight on is off it, so it turns.
         let edge = [550.0, 20.0, 0.0];
-        let q = withdraw_point(&nav, W, edge, [550.0, 400.0, 60.0], 400.0).expect("turned");
+        let q = withdraw_point(&nav, W, edge, [550.0, 400.0, 60.0], 400.0, &[]).expect("turned");
         assert!(flat(q, [550.0, 400.0, 0.0]) > flat(edge, [550.0, 400.0, 0.0]), "{q:?}");
         assert!((q[0] - edge[0]).abs() > 100.0, "sideways: {q:?}");
         // On the far side already, nothing farther: none.
-        assert_eq!(withdraw_point(&nav, W, [990.0, 10.0, 0.0], [10.0, 990.0, 60.0], 400.0), None);
+        assert_eq!(withdraw_point(&nav, W, [990.0, 10.0, 0.0], [10.0, 990.0, 60.0], 400.0, &[]), None);
+        // A place given up (no way there) is not taken again: it turns to another, and
+        // with every way given up there is none (#8764).
+        let mut avoid = vec![p];
+        let r = withdraw_point(&nav, W, feet, target, 400.0, &avoid).expect("another way");
+        assert!(flat(r, p) >= TAKEN_RADIUS, "{r:?} {p:?}");
+        assert!(flat(r, target) > flat(feet, target) + 100.0, "{r:?}");
+        while let Some(next) = withdraw_point(&nav, W, feet, target, 400.0, &avoid) {
+            assert!(avoid.iter().all(|a| flat(*a, next) >= TAKEN_RADIUS), "{next:?}");
+            avoid.push(next);
+            assert!(avoid.len() <= 7, "at most one place a turn: {avoid:?}");
+        }
+    }
+
+    /// #8979 (smoke `flamer-burns-player`): a gunman hiding from a far target behind a
+    /// wall has that target put 120 units in front of it, beyond the wall, on the line it
+    /// came from (as the test aid FACE does). Sight is not stale or blocked by its own
+    /// body: the wall it hides behind blocks it, at that distance too, and a step straight
+    /// back keeps the wall between. So the cover ends (the target is at it), and a target
+    /// it does not see is no reason to step back.
+    #[test]
+    fn a_target_put_at_the_fighters_cover_ends_it_and_no_blind_step_back() {
+        let nav = rock_nav();
+        // A wall 20 units thick along the rock's south side, 200 high.
+        let mut phys = wall([550.0, 510.0, 100.0], [60.0, 10.0, 100.0]);
+        let eye = 112.0;
+        let feet = [550.0, 250.0, 0.0];
+        let far = Threat { actor: 7, chest: [550.0, 1500.0, 90.0] };
+        let cv = find_cover(&nav, Some(&mut phys), W, feet, far, far.chest, eye, COVER_SEARCH_DEFAULT, 2000.0, &[], false).expect("the wall hides it");
+        assert!((cv.behind[1] - (500.0 - COVER_STANDOFF)).abs() < 1e-3, "behind the south side: {cv:?}");
+        assert_eq!(cover_ends(&cv, far.chest, [550.0, 1500.0, 0.0], 2000.0), None, "kept against the far target");
+        let eyes = [cv.behind[0], cv.behind[1], cv.behind[2] + eye];
+        // The target put 120 units in front of it, beyond the wall.
+        let tfeet = [cv.behind[0], cv.behind[1] + 120.0, 0.0];
+        let tchest = [tfeet[0], tfeet[1], 90.0];
+        assert!(!crate::detection::clear_sight(Some(&mut phys), eyes, tchest), "the cover's wall blocks the near target");
+        // Before #8979 the edge still faced it and was in reach: the cover was kept.
+        assert!(cv.edge.faces(tchest) && flat(cv.edge.mid, tfeet) <= 2000.0);
+        assert_eq!(cover_ends(&cv, tchest, tfeet, 2000.0), Some(CoverEnd::AtCover));
+        // Gone round the edge, it is no longer behind it.
+        assert_eq!(cover_ends(&cv, [550.0, 300.0, 90.0], [550.0, 300.0, 0.0], 2000.0), Some(CoverEnd::NotBehind));
+        // A step straight back from it leaves the wall between them: no step back blind.
+        let back = back_off(cv.behind, tfeet, BACK_OFF_STEP);
+        assert!(!crate::detection::clear_sight(Some(&mut phys), [back[0], back[1], back[2] + eye], tchest));
+        assert!(!steps_back(true, false) && steps_back(true, true) && !steps_back(false, true));
+        // Cover taken from a distant gunman ends as well when its target, another, stands
+        // at it.
+        assert_eq!(cover_ends(&cv, far.chest, tfeet, 2000.0), Some(CoverEnd::AtCover));
+        // Cover just taken (at least COVER_MIN_TARGET from its target) is not given up.
+        const { assert!(COVER_LEAVE_NEAR < COVER_MIN_TARGET) };
     }
 
     #[test]

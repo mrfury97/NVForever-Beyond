@@ -546,7 +546,6 @@ mod tests {
         assert!(kept.bytes <= KEPT_BYTES);
         assert!(kept.map.contains_key("a") && !kept.map.contains_key("b"));
         assert!(kept.map.contains_key("c") && kept.map.contains_key("d"));
-        drop(get);
         assert_eq!(made, 4);
         // One picture larger than the bound is still made and kept alone.
         let one = kept.get("huge".to_string(), 2 * KEPT_BYTES, Handle::default);

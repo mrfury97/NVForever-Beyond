@@ -5,14 +5,17 @@
 //!   (surface_buffer_count.wesl): of the pixels the main pass drew (the main pass's rectangle
 //!   under an upscaler), those with data (a mark above 0), and of those the ones with a
 //!   roughness under 0.3, 0.45, 0.6 and 0.75, and the ones the screen-space reflections trace at
-//!   the current reach (slice S3). Read back every [`STATS_EVERY`] seconds (Bevy's
-//!   `ReadbackOnce`) and said in one line ([`Stats::line`]): `surface buffer stats: ...`.
+//!   the current reach (slice S3); and the pixels with bounce data (a kind above 0 in target 1's
+//!   alpha, #8634 slice a), and of those the foliage. Read back every [`STATS_EVERY`] seconds
+//!   (Bevy's `ReadbackOnce`) and said in one line ([`Stats::line`]): `surface buffer stats: ...`.
 //! - **The picture**, unless the aid asks for the count alone (`stats`): one channel over the
 //!   whole screen after the post-processing and the save thumbnail's capture, before the HDR
 //!   output's expansion and the interface (surface_buffer_view.wesl):
-//!   `normal` (the decoded world-space normal, 0.5 + 0.5 n), `roughness` (grey), `mark` (blue
-//!   for the view's cube, orange for the probes, white for the mark kept for later) or `weight`
-//!   (the stored square root of W, per channel); a pixel without data is dark purple.
+//!   `normal` (the decoded world-space normal, 0.5 + 0.5 n) and `roughness` (grey) wherever a
+//!   kind or a mark is set; `mark` (blue for the view's cube, orange for the probes, white for
+//!   the mark kept for later) and `weight` (the stored square root of W, per channel) where a
+//!   mark is set; `bounce` (the kind: white solid, green foliage, orange the kind kept for
+//!   later) where a kind is set; any other pixel is dark purple.
 
 use bevy::camera::MainPassResolutionOverride;
 use bevy::core_pipeline::core_3d::NvfSurfaceBuffer;
@@ -34,9 +37,9 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::ShaderDefVal;
 use std::num::NonZeroU64;
 
-/// The developer aid: `normal`, `roughness`, `mark`, `weight`, `albedo`, `metallic` or `flags`
-/// shows that channel and says the count; `stats` says the count alone; unset, empty or `0`
-/// leaves the view off. Read once at the start.
+/// The developer aid: `normal`, `roughness`, `mark`, `weight`, `albedo`, `metallic`, `flags` or
+/// `bounce` shows that channel and says the count; `stats` says the count alone; unset, empty or
+/// `0` leaves the view off. Read once at the start.
 pub(crate) const AID: &str = "NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW";
 
 /// The main texture's format of an HDR view (the buffer is on HDR views alone; scope_view.rs
@@ -58,6 +61,8 @@ pub(crate) enum Channel {
     Albedo,
     Metallic,
     Flags,
+    /// The bounce light's kind (#8634, derived from target 1's material flags).
+    Bounce,
 }
 
 impl Channel {
@@ -72,6 +77,7 @@ impl Channel {
             Channel::Albedo => Some("VIEW_ALBEDO"),
             Channel::Metallic => Some("VIEW_METALLIC"),
             Channel::Flags => Some("VIEW_FLAGS"),
+            Channel::Bounce => Some("VIEW_BOUNCE"),
         }
     }
 }
@@ -89,13 +95,15 @@ pub(crate) fn asked(value: Option<&str>) -> Result<Option<Channel>, String> {
         Some("albedo") => Ok(Some(Channel::Albedo)),
         Some("metallic") => Ok(Some(Channel::Metallic)),
         Some("flags") => Ok(Some(Channel::Flags)),
-        Some(other) => Err(format!("{AID}={other:?} is not normal, roughness, mark, weight, albedo, metallic, flags or stats; the surface buffer view stays off")),
+        Some("bounce") => Ok(Some(Channel::Bounce)),
+        Some(other) => Err(format!("{AID}={other:?} is not normal, roughness, mark, weight, albedo, metallic, flags, bounce or stats; the surface buffer view stays off")),
     }
 }
 
 /// One count: the pixels with data, those of them with a roughness under 0.3, 0.45, 0.6 and
-/// 0.75, the pixels counted, those the reflections trace, and the reach they were counted at
-/// (surface_buffer_count.wesl `counts`; 0: the reflections do not run).
+/// 0.75, the pixels counted, those the reflections trace, the reach they were counted at
+/// (surface_buffer_count.wesl `counts`; 0: the reflections do not run), and the pixels with bounce
+/// data and the foliage among them (#8634).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Stats {
     pub data: u32,
@@ -106,13 +114,15 @@ pub(crate) struct Stats {
     pub under_0_75: u32,
     pub traced: u32,
     pub reach: f32,
+    pub bounce: u32,
+    pub foliage: u32,
 }
 
-/// The read-back buffer's bytes (eight little-endian u32s).
-pub(crate) const STATS_BYTES: usize = 32;
+/// The read-back buffer's bytes (ten little-endian u32s).
+pub(crate) const STATS_BYTES: usize = 40;
 
 impl Stats {
-    /// The read-back buffer's eight little-endian u32s.
+    /// The read-back buffer's ten little-endian u32s.
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         let word = |i: usize| bytes.get(i * 4..i * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
         Some(Stats {
@@ -124,6 +134,8 @@ impl Stats {
             under_0_75: word(5)?,
             traced: word(6)?,
             reach: f32::from_bits(word(7)?),
+            bounce: word(8)?,
+            foliage: word(9)?,
         })
     }
 
@@ -139,13 +151,15 @@ impl Stats {
             "; the screen-space reflections do not run".to_string()
         };
         format!(
-            "surface buffer stats: {:.1}% of {} pixels with data; roughness under 0.3: {:.1}%, under 0.45: {:.1}%, under 0.6: {:.1}%, under 0.75: {:.1}%{traced}",
+            "surface buffer stats: {:.1}% of {} pixels with data; roughness under 0.3: {:.1}%, under 0.45: {:.1}%, under 0.6: {:.1}%, under 0.75: {:.1}%{traced}; with bounce data: {:.1}% (foliage {:.1}%)",
             share(self.data),
             self.pixels,
             share(self.under_0_3),
             share(self.under_0_45),
             share(self.under_0_6),
-            share(self.under_0_75)
+            share(self.under_0_75),
+            share(self.bounce),
+            share(self.foliage)
         )
     }
 }
@@ -246,7 +260,7 @@ fn init(mut commands: Commands, channel: Res<ViewChannel>, cache: Res<PipelineCa
         "nvf_surface_count_layout",
         &BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
-            (texture_2d(unfiltered), uniform_buffer_sized(false, NonZeroU64::new(16)), storage_buffer_sized(false, NonZeroU64::new(STATS_BYTES as u64))),
+            (texture_2d(unfiltered), texture_2d(unfiltered), uniform_buffer_sized(false, NonZeroU64::new(16)), storage_buffer_sized(false, NonZeroU64::new(STATS_BYTES as u64))),
         ),
     );
     let count = cache.queue_compute_pipeline(ComputePipelineDescriptor {
@@ -320,7 +334,7 @@ fn count(
     mut ctx: RenderContext,
 ) {
     let (buffer, over) = view.into_inner();
-    let (Some(surface_0), Some(texture)) = (buffer.reader_view(0), buffer.textures.first()) else { return };
+    let (Some(surface_0), Some(surface_1), Some(texture)) = (buffer.reader_view(0), buffer.reader_view(1), buffer.textures.first()) else { return };
     let Some(gpu) = stats.and_then(|s| buffers.get(s.0.id())) else { return };
     let Some(pipeline) = cache.get_compute_pipeline(pipelines.count) else { return };
     let size = texture.resolved.texture.size();
@@ -332,7 +346,7 @@ fn count(
     let group = device.create_bind_group(
         "nvf_surface_count_group",
         &layout,
-        &BindGroupEntries::sequential((surface_0, pipelines.count_rect.as_entire_binding(), gpu.buffer.as_entire_binding())),
+        &BindGroupEntries::sequential((surface_0, surface_1, pipelines.count_rect.as_entire_binding(), gpu.buffer.as_entire_binding())),
     );
     let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("nvf_surface_count"), timestamp_writes: None });
     pass.set_pipeline(pipeline);
@@ -405,6 +419,7 @@ mod tests {
         assert_eq!(asked(Some("albedo")), Ok(Some(Channel::Albedo)));
         assert_eq!(asked(Some("metallic")), Ok(Some(Channel::Metallic)));
         assert_eq!(asked(Some("flags")), Ok(Some(Channel::Flags)));
+        assert_eq!(asked(Some("bounce")), Ok(Some(Channel::Bounce)));
         assert!(asked(Some("1")).is_err());
         assert_eq!(Channel::Stats.def(), None, "the count alone draws nothing");
     }
@@ -421,27 +436,28 @@ mod tests {
             Channel::Albedo,
             Channel::Metallic,
             Channel::Flags,
+            Channel::Bounce,
         ] {
             assert!(view.contains(&format!("@if({})", channel.def().unwrap())), "{channel:?}");
         }
         let count = include_str!("../surface_buffer_count.wesl");
-        for (n, name) in ["data", "under 0.3", "under 0.45", "pixels", "under 0.6", "under 0.75", "traced", "reach"].iter().enumerate() {
+        for (n, name) in ["data", "under 0.3", "under 0.45", "pixels", "under 0.6", "under 0.75", "traced", "reach", "bounce", "foliage"].iter().enumerate() {
             assert!(count.contains(&format!("// {n}: {name}")), "{name}");
         }
     }
 
     #[test]
     fn the_stats_line() {
-        let bytes: Vec<u8> = [250u32, 50, 100, 1000, 150, 200, 120, 0.6f32.to_bits()].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let bytes: Vec<u8> = [250u32, 50, 100, 1000, 150, 200, 120, 0.6f32.to_bits(), 700, 90].iter().flat_map(|v| v.to_le_bytes()).collect();
         let stats = Stats::decode(&bytes).unwrap();
-        assert_eq!(stats, Stats { data: 250, under_0_3: 50, under_0_45: 100, pixels: 1000, under_0_6: 150, under_0_75: 200, traced: 120, reach: 0.6 });
+        assert_eq!(stats, Stats { data: 250, under_0_3: 50, under_0_45: 100, pixels: 1000, under_0_6: 150, under_0_75: 200, traced: 120, reach: 0.6, bounce: 700, foliage: 90 });
         assert_eq!(
             stats.line(),
-            "surface buffer stats: 25.0% of 1000 pixels with data; roughness under 0.3: 5.0%, under 0.45: 10.0%, under 0.6: 15.0%, under 0.75: 20.0%; traced at reach 0.60: 12.0%"
+            "surface buffer stats: 25.0% of 1000 pixels with data; roughness under 0.3: 5.0%, under 0.45: 10.0%, under 0.6: 15.0%, under 0.75: 20.0%; traced at reach 0.60: 12.0%; with bounce data: 70.0% (foliage 9.0%)"
         );
         let off = Stats { reach: 0.0, ..stats };
-        assert!(off.line().ends_with("under 0.75: 20.0%; the screen-space reflections do not run"), "{}", off.line());
-        assert_eq!(Stats::decode(&bytes[..28]), None);
+        assert!(off.line().ends_with("under 0.75: 20.0%; the screen-space reflections do not run; with bounce data: 70.0% (foliage 9.0%)"), "{}", off.line());
+        assert_eq!(Stats::decode(&bytes[..36]), None);
         assert_eq!(bytes.len(), STATS_BYTES);
         assert_eq!(Stats { data: 0, pixels: 0, ..stats }.line(), "surface buffer stats: no pixel counted this frame");
     }

@@ -22,7 +22,7 @@
 //!   `look.rs`'s `Q_*`) is read here: the places come from the files. The few numbers this
 //!   module keeps are each tagged where they stand.
 
-use crate::message_menu::PanelView;
+use crate::message_menu::{PanelView, VISIBLE_ROWS};
 use fnv_ui::{Origin, TileId, Ui, Value};
 use std::collections::HashMap;
 
@@ -95,9 +95,8 @@ pub fn quantity_built(ui: &Ui) -> Tiled {
     Tiled::Yes
 }
 
-/// [design] The model has measured these rows before input and drawing. Until scrolling
-/// is built, a list taller than `LIST_MOST` keeps the whole hand-built box. Scrolling is
-/// a follow-up (docs/handoff/ui-tile-tree-tasks.md, T15a).
+/// [design] The model has measured these rows before input and drawing. A list whose shown
+/// rows ([`list_height`]) are taller than `LIST_MOST` keeps the whole hand-built box.
 pub fn message_status(ui: &Ui) -> Tiled {
     let built = message_built(ui);
     if !built.yes() {
@@ -107,16 +106,22 @@ pub fn message_status(ui: &Ui) -> Tiled {
     if rows.iter().any(|&r| child(ui, r, "ListItemText").is_none()) {
         return Tiled::No("MM_ButtonTemplate/MM_Button/ListItemText missing".into());
     }
-    if rows.iter().map(|&r| num(ui, r, "height")).sum::<f64>() > LIST_MOST {
-        return Tiled::No("button rows exceed LIST_MOST (420); scrolling is not built".into());
+    if list_height(&rows.iter().map(|&r| num(ui, r, "height")).collect::<Vec<_>>()) > LIST_MOST {
+        return Tiled::No("shown button rows exceed LIST_MOST (420)".into());
     }
     Tiled::Yes
 }
 
-/// How far the message box's button list grows before it would scroll [documented:
-/// message_menu.xml, the list's `height` "set by code" under a `min` of 420; the list's
-/// scrolling is not built, as in the hand-built box, message-menu.md §4].
+/// How high the message box's button list may grow [documented: message_menu.xml, the
+/// list's `height` "set by code" under a `min` of 420].
 pub const LIST_MOST: f64 = 420.0;
+
+/// The list's height for rows `heights`: all of them, or of a list of more than
+/// [`VISIBLE_ROWS`] the tallest run of that many, so the box keeps its size as it scrolls
+/// [design: as the hand-built box, message-menu.md §4, #8267].
+fn list_height(heights: &[f64]) -> f64 {
+    heights.windows(VISIBLE_ROWS.min(heights.len()).max(1)).map(|run| run.iter().sum()).fold(0.0, f64::max)
+}
 
 /// The backgrounds' opacity, which both files leave "set in code" (their `alpha` copies
 /// `globals()`'s `_background_fill_alpha`, 32): the hand-built box's (`message_menu::SHADE`)
@@ -280,9 +285,14 @@ pub fn nav_by_hand(physical: &[&str]) -> bool {
 
 /// The box's row the frame's highlight chooses: the row the highlight moved onto, unless
 /// the hand-built handler moved the choice for a key this frame (`by_hand`,
-/// [`nav_by_hand`]): the pointer chooses, the hand-built keys step.
-pub fn chosen_row(ui: &Ui, report: &fnv_ui::input::Report, by_hand: bool) -> Option<usize> {
+/// [`nav_by_hand`]): the pointer chooses, the hand-built keys step. In a list that scrolls,
+/// a row that came under a pointer standing still (`moved` false) from another row's place
+/// was scrolled there and is not chosen, or a key past the shown rows would jump back to
+/// the pointer [design, #8267].
+pub fn chosen_row(ui: &Ui, report: &fnv_ui::input::Report, by_hand: bool, moved: bool) -> Option<usize> {
+    let scrolled = |from: TileId| !moved && !report.over_by_key && rows(ui).len() > VISIBLE_ROWS && row_button(ui, from).is_some();
     match report.over {
+        Some((Some(from), _)) if ui.is_live(from) && scrolled(from) => None,
         Some((_, Some(to))) if !by_hand && ui.is_live(to) => row_button(ui, to),
         _ => None,
     }
@@ -351,13 +361,18 @@ pub fn row_button(ui: &Ui, tile: TileId) -> Option<usize> {
 ///   template's comment says is added when `height` is 0) and `_y` (the rows one under the
 ///   other) [documented: list_box_template.xml's comments; observed: the button's row is
 ///   its text and 20, message-menu.md §3];
-/// - the list's `height` (the rows', at most [`LIST_MOST`]), its `width` (the widest
+/// - the list's `height` ([`list_height`], at most [`LIST_MOST`]), its `width` (the widest
 ///   button's text and the menu's two `_horbuf`, at most the text's room) [hypothesis:
 ///   fitted to the screenshot: the frame, 72 outside around "OK" 29 wide, is the list less
 ///   37 by list_box.xml's highlight box], `_highlight_y` and `_selected_height` (the chosen
 ///   row's), the scroll bar's `_number_of_items` and `_number_of_visible_items` (the rows'
 ///   height and the list's in `_scroll_delta` steps, so the bar shows only when the rows
 ///   overflow) [documented: list_box.xml's comments; design: unrounded];
+/// - of more than [`VISIBLE_ROWS`] buttons only that many from `first` on are `visible`, and
+///   the bar's `_current_value` is `first` of its places, one a button. The file moves a row
+///   up by that value times the list's `_scroll_delta` [observed: barter-menu.md, the same
+///   `list_box_template.xml`], which each row's `_y` makes good, so the first shown stands
+///   at the list's top whatever the rows' heights [design, #8267];
 /// - `MM_MainRect`'s `width` ("set in code"): the widest of the text's place, widest line
 ///   and `_horbuf` (the file's place moves the text right for the icon), the title's room, and the list's width and two
 ///   `_horbuf`, within `_MinMenuWidth` and `_MaxMenuWidth` [hypothesis: the file's
@@ -371,10 +386,9 @@ pub fn row_button(ui: &Ui, tile: TileId) -> Option<usize> {
 /// step) finds its tile gone and answers nothing ([`message_pick`]) [design].
 ///
 /// `size` measures a text. The tree is worked out once in between, so the rows' texts
-/// read their strings before they are measured. A total row height above `LIST_MOST`
-/// makes [`message_status`] reject tiling for every input/drawing reader; list scrolling
-/// is a follow-up [design: docs/handoff/ui-tile-tree-tasks.md, T15a].
-pub fn write_message(ui: &mut Ui, view: &PanelView, selected: Option<usize>, fresh: bool, size: &Size<'_>) {
+/// read their strings before they are measured. Shown rows higher than `LIST_MOST`
+/// make [`message_status`] reject tiling for every input/drawing reader.
+pub fn write_message(ui: &mut Ui, view: &PanelView, selected: Option<usize>, first: usize, fresh: bool, size: &Size<'_>) {
     if !message_built(ui).yes() {
         return;
     }
@@ -421,33 +435,55 @@ pub fn write_message(ui: &mut Ui, view: &PanelView, selected: Option<usize>, fre
     // The rows' heights from their texts, one under the other.
     let mut y = 0.0;
     let mut widest: f64 = 0.0;
-    let mut chosen = None;
-    for (i, &row) in made.iter().enumerate() {
+    let mut places = Vec::with_capacity(made.len());
+    for &row in &made {
         let text = child(ui, row, "ListItemText");
         let (w, h) = text.map_or((0.0, 0.0), |t| measure_tile(ui, t, size));
         widest = widest.max(w);
         let height = h + num(ui, row, "_VerticalSpacing");
         set(ui, row, "height", Value::Num(height));
         set(ui, row, "_y", Value::Num(y));
-        if Some(i) == selected {
-            chosen = Some((y, height));
-        }
+        places.push((y, height));
         y += height;
     }
     let total = y;
+    let list_height = list_height(&places.iter().map(|p| p.1).collect::<Vec<_>>()).min(LIST_MOST);
+    // A list that scrolls: its rows moved so `first` stands at the top, the others hidden.
+    let scrolls = made.len() > VISIBLE_ROWS;
+    let first = if scrolls { first.min(made.len() - VISIBLE_ROWS) } else { 0 };
+    let top = places.get(first).map_or(0.0, |p| p.0);
+    let step = list_height / VISIBLE_ROWS as f64;
+    if scrolls {
+        set(ui, list, "_scroll_delta", Value::Num(step));
+        for (i, (&row, &(y, _))) in made.iter().zip(&places).enumerate() {
+            set(ui, row, "_y", Value::Num(y - top + first as f64 * step));
+            set(ui, row, "visible", Value::Num(f64::from((first..first + VISIBLE_ROWS).contains(&i))));
+        }
+    }
+    let chosen = selected.and_then(|i| places.get(i)).map(|&(y, h)| (y - top, h));
     let horbuf = num(ui, menu, "_horbuf");
     let room = num(ui, menu, "_MaxMenuWidth") - 2.0 * horbuf;
     let list_width = (widest + 2.0 * horbuf).min(room);
-    let list_height = total.min(LIST_MOST);
     set(ui, list, "width", Value::Num(list_width));
     set(ui, list, "height", Value::Num(list_height));
     let (hy, hh) = chosen.unwrap_or((-1.0, 0.0));
     set(ui, list, "_highlight_y", Value::Num(hy));
     set(ui, list, "_selected_height", Value::Num(hh));
     if let Some(bar) = child(ui, list, "lb_scrollbar") {
-        let delta = num(ui, list, "_scroll_delta").max(1.0);
-        set(ui, bar, "_number_of_items", Value::Num(total / delta));
-        set(ui, bar, "_number_of_visible_items", Value::Num(list_height / delta));
+        let (items, visible) = if scrolls {
+            // The places of the first row [observed: barter-menu.md, the original's lists].
+            set(ui, bar, "_jump_size", Value::Num(VISIBLE_ROWS as f64));
+            ((made.len() - VISIBLE_ROWS + 1) as f64, 1.0)
+        } else {
+            let delta = num(ui, list, "_scroll_delta").max(1.0);
+            (total / delta, list_height / delta)
+        };
+        set(ui, bar, "_number_of_items", Value::Num(items));
+        set(ui, bar, "_number_of_visible_items", Value::Num(visible));
+        // Also back at 0 for a short box after a long one in the same menu.
+        if scrolls || num(ui, bar, "_current_value") != 0.0 {
+            super::list::write_bar_value(ui, bar, first as f64);
+        }
     }
     // The box's width from its texts.
     // The text's place (the file moves it right for the icon), its widest line and the
@@ -471,6 +507,44 @@ pub fn write_message(ui: &mut Ui, view: &PanelView, selected: Option<usize>, fre
     if let Some(bg) = ui.find_tile("MessageMenu/NOGLOW_BRANCH/MM_Background") {
         set(ui, bg, "alpha", Value::Num(background_alpha()));
     }
+}
+
+/// Hold a scrolling list where [`write_message`] put it: the file's own scroll bar counts the
+/// clicks on its pieces (`super::list`, the scroll), which the box answers itself
+/// ([`bar_scroll`]). Nothing to do for [`VISIBLE_ROWS`] buttons or fewer.
+pub fn hold_scroll(ui: &mut Ui) {
+    let rows = rows(ui);
+    if rows.len() <= VISIBLE_ROWS {
+        return;
+    }
+    let first = rows.iter().position(|&r| num(ui, r, "visible") != 0.0).unwrap_or(0) as f64;
+    let Some(list) = ui.find_tile(LIST) else { return };
+    if super::list::value_shown(ui, list).is_some_and(|v| v != first) {
+        super::list::write_value(ui, list, first);
+    }
+}
+
+/// How many rows a click on `tile` scrolls the box's list, when it is a piece of the list's
+/// scroll bar: the arrows one, the areas past the marker a page; the marker none, its drag
+/// is not built [design].
+pub fn bar_scroll(ui: &Ui, tile: TileId) -> Option<i32> {
+    use super::list::BarPiece;
+    let bar = child(ui, ui.find_tile(LIST)?, super::list::SCROLLBAR)?;
+    let (mut at, mut piece) = (Some(tile), None);
+    while let Some(t) = at {
+        if t == bar {
+            return piece.map(|p| match p {
+                BarPiece::Up => -1,
+                BarPiece::Down => 1,
+                BarPiece::PageUp => -(VISIBLE_ROWS as i32),
+                BarPiece::PageDown => VISIBLE_ROWS as i32,
+                BarPiece::Marker => 0,
+            });
+        }
+        piece = piece.or_else(|| super::list::bar_piece(ui, t));
+        at = ui.tile(t).parent;
+    }
+    None
 }
 
 /// The box a [`write_message`] was for: the menu's tile (a new one when the menu was built
@@ -1025,6 +1099,7 @@ mod tests {
     </rect>
   </rect>
   <template name="MM_ButtonTemplate"><rect name="MM_Button"><_VerticalSpacing>16</_VerticalSpacing>
+    <y><copy src="me()" trait="_y"/><sub><copy src="sibling(lb_scrollbar)" trait="_current_value"/><mul src="parent()" trait="_scroll_delta"/></sub></y>
     <text name="ListItemText"><font>2</font><wrapwidth>450</wrapwidth><string><copy src="parent()" trait="string"/></string></text>
   </rect></template>
 </menu>"#),
@@ -1046,7 +1121,7 @@ mod tests {
     #[test]
     fn the_box_writes_its_strings_rows_and_sizes() {
         let mut ui = message();
-        write_message(&mut ui, &view(Some("Title"), "Hello there", &["Yes", "No thanks"]), Some(1), true, &size);
+        write_message(&mut ui, &view(Some("Title"), "Hello there", &["Yes", "No thanks"]), Some(1), 0, true, &size);
         let main = "MessageMenu/NOGLOW_BRANCH/MM_MainRect";
         assert_eq!(ui.get_string(&format!("{main}/MM_Title/string")).as_deref(), Some("Title"));
         assert_eq!(f(&ui, "MM_Title/visible"), 1.0);
@@ -1065,7 +1140,7 @@ mod tests {
         // No overflow: the bar's counts equal (a file hides the bar then).
         assert_eq!(f(&ui, "MM_ButtonList/lb_scrollbar/_number_of_items"), f(&ui, "MM_ButtonList/lb_scrollbar/_number_of_visible_items"));
         // No row chosen (a box at open): no row framed.
-        write_message(&mut ui, &view(Some("Title"), "Hello there", &["Yes", "No thanks"]), None, false, &size);
+        write_message(&mut ui, &view(Some("Title"), "Hello there", &["Yes", "No thanks"]), None, 0, false, &size);
         assert_eq!((f(&ui, "MM_ButtonList/_highlight_y"), f(&ui, "MM_ButtonList/_selected_height")), (-1.0, 0.0));
         // The box: the list's 150 and 60 is 210, over the text's 30 + 110 + 30, the
         // title's 50 + 50 + 10 + 50 and the least width, 180.
@@ -1077,38 +1152,124 @@ mod tests {
     #[test]
     fn rows_follow_the_buttons_and_the_box_stays_within_its_widths() {
         let mut ui = message();
-        write_message(&mut ui, &view(None, "x", &["a", "b", "c"]), Some(0), true, &size);
+        write_message(&mut ui, &view(None, "x", &["a", "b", "c"]), Some(0), 0, true, &size);
         assert_eq!(rows(&ui).len(), 3);
         // No title: hidden, so the file draws the top line whole; the least width.
         assert_eq!(f(&ui, "MM_Title/visible"), 0.0);
         assert_eq!(ui.get_float("MessageMenu/NOGLOW_BRANCH/MM_MainRect/width"), Some(180.0));
         // Fewer buttons unload the extra rows; the kept ones are the same tiles.
         let before = rows(&ui);
-        write_message(&mut ui, &view(None, "x", &["only"]), Some(0), false, &size);
+        write_message(&mut ui, &view(None, "x", &["only"]), Some(0), 0, false, &size);
         assert_eq!(rows(&ui), before[..1].to_vec());
         // A long text (30 + 580 + 30 at its wrap): as wide as the box allows.
-        write_message(&mut ui, &view(None, &"w".repeat(200), &["OK"]), Some(0), true, &size);
+        write_message(&mut ui, &view(None, &"w".repeat(200), &["OK"]), Some(0), 0, true, &size);
         assert_eq!(ui.get_float("MessageMenu/NOGLOW_BRANCH/MM_MainRect/width"), Some(600.0));
     }
 
     #[test]
     fn oversized_boxes_fall_back_and_a_later_short_box_can_be_tiled() {
-        // [design] Twelve 46-unit rows exceed the 420-unit cap. Every reader of
-        // message_tiled takes this same status after the model has measured the rows.
+        // [design] Five rows of three lines (90 and 16 each) exceed the 420-unit cap. Every
+        // reader of message_tiled takes this same status after the model has measured them.
         let mut ui = message();
         let many: Vec<String> = (0..12).map(|i| format!("button {i}")).collect();
         let v = PanelView { buttons: many, ..view(None, "x", &[]) };
-        write_message(&mut ui, &v, Some(11), true, &size);
-        assert_eq!(message_status(&ui), Tiled::No("button rows exceed LIST_MOST (420); scrolling is not built".into()));
-        assert!(!message_status(&ui).yes());
+        write_message(&mut ui, &v, Some(11), 7, true, &|_, _, _| (10.0, 90.0));
+        assert_eq!(message_status(&ui), Tiled::No("shown button rows exceed LIST_MOST (420)".into()));
         // [design] The cap includes measured wrapping and spacing, not a button count.
-        write_message(&mut ui, &v, None, false, &|_, _, _| (10.0, 19.0));
+        write_message(&mut ui, &v, None, 0, false, &|_, _, _| (10.0, 68.0));
         assert_eq!(f(&ui, "MM_ButtonList/height"), LIST_MOST);
         assert_eq!(message_status(&ui), Tiled::Yes, "exactly 420 fits");
-        write_message(&mut ui, &view(None, "x", &["a"]), None, true, &size);
+        write_message(&mut ui, &view(None, "x", &["a"]), None, 0, true, &size);
         assert_eq!(message_status(&ui), Tiled::Yes);
-        write_message(&mut ui, &view(None, "x", &[&"x".repeat(800)]), None, true, &size);
+        write_message(&mut ui, &view(None, "x", &[&"x".repeat(800)]), None, 0, true, &size);
         assert!(!message_status(&ui).yes(), "one wrapped row can also exceed the cap");
+    }
+
+    /// The rows drawn: each one's button, its place under the list's top and its height.
+    fn drawn(ui: &Ui) -> Vec<(usize, f64, f64)> {
+        rows(ui).iter().enumerate().filter(|(_, &r)| fnv_ui::input::shown(ui, r)).map(|(i, &r)| (i, num(ui, r, "y"), num(ui, r, "height"))).collect()
+    }
+
+    #[test]
+    fn a_long_list_shows_five_rows_and_scrolls() {
+        // #8267: a mod's picker of twenty choices, rows 46 high.
+        let mut ui = message();
+        let v = PanelView { buttons: (0..20).map(|i| format!("b{i}")).collect(), ..view(None, "x", &[]) };
+        write_message(&mut ui, &v, None, 0, true, &size);
+        ui.update();
+        assert_eq!(message_status(&ui), Tiled::Yes);
+        assert_eq!(rows(&ui).len(), 20);
+        let places = [0.0, 46.0, 92.0, 138.0, 184.0];
+        assert_eq!(drawn(&ui), (0..5).map(|i| (i, places[i], 46.0)).collect::<Vec<_>>());
+        assert_eq!(f(&ui, "MM_ButtonList/height"), 230.0);
+        // The bar: sixteen places for the first row, at the first.
+        let bar = |ui: &Ui, t: &str| f(ui, &format!("MM_ButtonList/lb_scrollbar/{t}"));
+        assert_eq!((bar(&ui, "_number_of_items"), bar(&ui, "_number_of_visible_items"), bar(&ui, "_current_value")), (16.0, 1.0, 0.0));
+        // Scrolled: the same places, other buttons; the framed row by its place on the screen.
+        write_message(&mut ui, &v, Some(9), 7, false, &size);
+        ui.update();
+        assert_eq!(drawn(&ui), (0..5).map(|i| (i + 7, places[i], 46.0)).collect::<Vec<_>>());
+        assert_eq!((f(&ui, "MM_ButtonList/_highlight_y"), bar(&ui, "_current_value")), (92.0, 7.0));
+        assert_eq!(f(&ui, "MM_ButtonList/height"), 230.0);
+        // A shown row answers with its place in the whole list.
+        assert_eq!(row_button(&ui, rows(&ui)[8]), Some(8));
+        // The file's own bar counted a click: put back.
+        let list = ui.find_tile(LIST).unwrap();
+        super::super::list::write_value(&mut ui, list, 8.0);
+        hold_scroll(&mut ui);
+        ui.update();
+        assert_eq!(bar(&ui, "_current_value"), 7.0);
+        // Past the end: the last five.
+        write_message(&mut ui, &v, Some(19), 99, false, &size);
+        ui.update();
+        assert_eq!(drawn(&ui).iter().map(|d| d.0).collect::<Vec<_>>(), vec![15, 16, 17, 18, 19]);
+        // A short box after it in the same menu starts at its top, all its rows shown.
+        write_message(&mut ui, &view(None, "x", &["a", "b", "c", "d", "e"]), None, 0, true, &size);
+        ui.update();
+        assert_eq!(drawn(&ui), (0..5).map(|i| (i, places[i], 46.0)).collect::<Vec<_>>());
+        assert_eq!(bar(&ui, "_number_of_items"), bar(&ui, "_number_of_visible_items"));
+    }
+
+    #[test]
+    fn a_long_list_of_uneven_rows_stands_at_its_first_shown() {
+        // Row 1 is of three lines, the others of one: the list is as tall as the tallest run.
+        let sized = |_: f64, t: &str, _: Option<f64>| (10.0, if t == "b1" { 90.0 } else { 30.0 });
+        let mut ui = message();
+        let v = PanelView { buttons: (0..8).map(|i| format!("b{i}")).collect(), ..view(None, "x", &[]) };
+        for (first, places) in [(0, [0.0, 46.0, 152.0, 198.0, 244.0]), (1, [0.0, 106.0, 152.0, 198.0, 244.0]), (2, [0.0, 46.0, 92.0, 138.0, 184.0])] {
+            write_message(&mut ui, &v, None, first, false, &sized);
+            ui.update();
+            let ys: Vec<f64> = drawn(&ui).iter().map(|d| d.1).collect();
+            assert!(ys.len() == 5 && ys.iter().zip(places).all(|(a, b)| (a - b).abs() < 1e-6), "{first}: {ys:?}");
+            assert_eq!(f(&ui, "MM_ButtonList/height"), 290.0);
+        }
+    }
+
+    #[test]
+    fn a_row_scrolled_under_a_still_pointer_is_not_chosen() {
+        let mut ui = message();
+        let v = PanelView { buttons: (0..20).map(|i| format!("b{i}")).collect(), ..view(None, "x", &[]) };
+        write_message(&mut ui, &v, None, 0, true, &size);
+        let r = rows(&ui);
+        let onto = |from: Option<usize>, to: usize| fnv_ui::input::Report { over: Some((from.map(|i| r[i]), Some(r[to]))), ..Default::default() };
+        assert_eq!(chosen_row(&ui, &onto(Some(0), 1), false, false), None, "the list moved, not the pointer");
+        assert_eq!(chosen_row(&ui, &onto(Some(0), 1), false, true), Some(1), "the pointer moved");
+        assert_eq!(chosen_row(&ui, &onto(None, 1), false, false), Some(1), "a box opened under the pointer");
+        let keyed = fnv_ui::input::Report { over_by_key: true, ..onto(Some(0), 1) };
+        assert_eq!(chosen_row(&ui, &keyed, false, false), Some(1), "a file's key ref");
+    }
+
+    #[test]
+    fn the_bars_pieces_scroll_the_list() {
+        let mut ui = message_changed(|xml| xml.replace(r#"<image name="lb_scrollbar"/>"#, r#"<rect name="lb_scrollbar"><hotrect name="scrollbar_vert_up"/>
+          <hotrect name="scrollbar_vert_down"><image name="in"/></hotrect><hotrect name="scrollbar_vert_page_up"/><hotrect name="scrollbar_vert_page_down"/><hotrect name="scrollbar_vert_marker"/></rect>"#));
+        write_message(&mut ui, &view(None, "x", &["a"]), None, 0, true, &size);
+        let by = |p: &str| bar_scroll(&ui, ui.find_tile(&format!("{LIST}/{p}")).unwrap());
+        assert_eq!(by("lb_scrollbar/scrollbar_vert_up"), Some(-1));
+        assert_eq!(by("lb_scrollbar/scrollbar_vert_down/in"), Some(1));
+        assert_eq!((by("lb_scrollbar/scrollbar_vert_page_up"), by("lb_scrollbar/scrollbar_vert_page_down")), (Some(-5), Some(5)));
+        assert_eq!(by("lb_scrollbar/scrollbar_vert_marker"), Some(0));
+        assert_eq!(bar_scroll(&ui, rows(&ui)[0]), None);
     }
 
     #[test]
@@ -1132,7 +1293,7 @@ mod tests {
             let expected = Tiled::No(format!("{missing} missing"));
             assert_eq!(message_built(&ui), expected);
             assert_eq!(message_status(&ui), expected);
-            write_message(&mut ui, &view(None, "x", &["OK"]), None, true, &size);
+            write_message(&mut ui, &view(None, "x", &["OK"]), None, 0, true, &size);
             assert!(rows(&ui).is_empty(), "a partial model is not written");
         }
     }
@@ -1195,7 +1356,7 @@ mod tests {
         let mut ui = message();
         let mut v = view(None, "Hello", &["OK"]);
         v.icon = Some(r"textures\interface\icons\message icons\glow_message_vaultboy_very_happy.dds".into());
-        write_message(&mut ui, &v, Some(0), true, &size);
+        write_message(&mut ui, &v, Some(0), 0, true, &size);
         assert_eq!(f(&ui, "MM_MessageIcon/visible"), 1.0);
         assert_eq!(ui.get_string("MessageMenu/NOGLOW_BRANCH/MM_MainRect/MM_MessageIcon/filename").as_deref(), v.icon.as_deref());
         // The layout moves the text 90 right while the icon shows; the box keeps that room
@@ -1207,7 +1368,7 @@ mod tests {
     #[test]
     fn text_sizes_are_written_once_per_change() {
         let mut ui = message();
-        write_message(&mut ui, &view(Some("T"), "Hi", &["OK"]), Some(0), true, &size);
+        write_message(&mut ui, &view(Some("T"), "Hi", &["OK"]), Some(0), 0, true, &size);
         ui.update();
         let menu = ui.menu(MESSAGE_MENU).unwrap();
         let mut last = SizesWritten::new();
@@ -1227,27 +1388,27 @@ mod tests {
         // moved the choice, so one press skipped a button.
         let mut ui = message();
         let v = view(None, "Choose", &["a", "b", "c"]);
-        write_message(&mut ui, &v, Some(0), true, &size);
+        write_message(&mut ui, &v, Some(0), 0, true, &size);
         let r = rows(&ui);
         let mut panel = crate::message_menu::MessagePanel::default();
         panel.set(Some(v));
         // The pointer over the first row chooses it.
         let hover = fnv_ui::input::Report { over: Some((None, Some(r[0]))), ..Default::default() };
-        if let Some(i) = chosen_row(&ui, &hover, nav_by_hand(&[])) {
+        if let Some(i) = chosen_row(&ui, &hover, nav_by_hand(&[]), true) {
             panel.choose(i);
         }
         assert_eq!(panel.framed(), Some(0));
         // Down, from the keyboard: a ref moves the highlight to the second row and the
         // hand-built handler steps the choice; only the step counts.
         let keyed = fnv_ui::input::Report { over: Some((Some(r[0]), Some(r[1]))), ..Default::default() };
-        if let Some(i) = chosen_row(&ui, &keyed, nav_by_hand(&["xdown"])) {
+        if let Some(i) = chosen_row(&ui, &keyed, nav_by_hand(&["xdown"]), true) {
             panel.choose(i);
         }
         panel.key(1, true);
         // Enter answers the chosen button: the second.
         assert_eq!(panel.selected, 1);
         // A script's tapped Down is no hand-built press: the highlight's row is taken.
-        assert_eq!(chosen_row(&ui, &keyed, nav_by_hand(&[])), Some(1));
+        assert_eq!(chosen_row(&ui, &keyed, nav_by_hand(&[]), true), Some(1));
     }
 
     #[test]
@@ -1279,12 +1440,12 @@ mod tests {
         // Replaced by a box alike in every word and button (the next showing): another box,
         // so its rows are made again and a click queued on the first's answers nothing.
         let first = shown(Some(1));
-        write_message(&mut ui, &v, Some(0), another_box(None, &first), &size);
+        write_message(&mut ui, &v, Some(0), 0, another_box(None, &first), &size);
         let row = rows(&ui)[0];
         let mut pointer = fnv_ui::input::Pointer::default();
         pointer.script_click(&mut ui, row);
         let second = shown(Some(2));
-        write_message(&mut ui, &v, Some(0), another_box(Some(&first), &second), &size);
+        write_message(&mut ui, &v, Some(0), 0, another_box(Some(&first), &second), &size);
         let report = pointer.step(&mut ui, &[menu], &fnv_ui::input::Input::default(), &fnv_ui::input::no_measure);
         assert_eq!(message_pick(&ui, &report.clicks[0], &[]), None);
         // Another menu tile (the menu built again), or other words: another box too.
@@ -1297,13 +1458,13 @@ mod tests {
     fn a_click_queued_on_a_replaced_box_answers_nothing() {
         use fnv_ui::input::{no_measure, By, Input, Pointer};
         let mut ui = message();
-        write_message(&mut ui, &view(None, "A", &["Yes", "No"]), Some(0), true, &size);
+        write_message(&mut ui, &view(None, "A", &["Yes", "No"]), Some(0), 0, true, &size);
         let menu = ui.menu(MESSAGE_MENU).unwrap();
         let first = rows(&ui)[0];
         // A script clicks the first row of box A; A closes and B opens before the next step.
         let mut pointer = Pointer::default();
         pointer.script_click(&mut ui, first);
-        write_message(&mut ui, &view(None, "B", &["Fight", "Flee"]), Some(0), true, &size);
+        write_message(&mut ui, &view(None, "B", &["Fight", "Flee"]), Some(0), 0, true, &size);
         let report = pointer.step(&mut ui, &[menu], &Input::default(), &no_measure);
         assert_eq!(report.clicks.len(), 1);
         assert_eq!(report.clicks[0].by, By::Script);
@@ -1311,7 +1472,7 @@ mod tests {
         // On the same box, a script's click answers.
         let row = rows(&ui)[1];
         pointer.script_click(&mut ui, row);
-        write_message(&mut ui, &view(None, "B", &["Fight", "Flee"]), Some(0), false, &size);
+        write_message(&mut ui, &view(None, "B", &["Fight", "Flee"]), Some(0), 0, false, &size);
         let report = pointer.step(&mut ui, &[menu], &Input::default(), &no_measure);
         assert_eq!(message_pick(&ui, &report.clicks[0], &[]), Some(1));
     }
@@ -1365,7 +1526,7 @@ mod tests {
             }
         }
         let mut ui = message();
-        write_message(&mut ui, &view(None, "Hi", &["Ok"]), None, true, &sized);
+        write_message(&mut ui, &view(None, "Hi", &["Ok"]), None, 0, true, &sized);
         ui.update();
         let menu = ui.menu(MESSAGE_MENU).unwrap();
         write_text_sizes(&mut ui, menu, &mut SizesWritten::new(), &sized);
@@ -1542,6 +1703,62 @@ mod tests {
             assert_eq!(by_name("ConditionLabel").colour, [0.0, 0.0, 0.0, 1.0]);
             assert!(ui.tile(by_name("ConditionLabel").tile).get(super::super::layout::ZOOM_SCALE_TEXT).is_some_and(fnv_ui::Value::truthy), "engine marks the mod runs");
         }
+    }
+
+    /// #6838: a mod's ConditionMeter whose height is copied from its ConditionLabel run keeps
+    /// a line's height when that run's string is empty (an empty text is one space wide and
+    /// one line high, `draw::measure_written` [observed]), and runs too wide for the backing
+    /// shrink by one factor so the last glyph ends inside it ([design], `layout::text_scale`).
+    /// The layout is our own, written for this test.
+    #[test]
+    fn condition_meter_sized_from_an_empty_run_keeps_its_height_and_wide_runs_fit_the_backing() {
+        let source = MemSource::default().with(
+            "menu.xml",
+            r#"
+            <menu name="InventoryMenu">
+                <rect name="ConditionInfo">
+                    <rect name="ConditionMeter"><width>120</width>
+                      <height><copy src="sibling(ConditionLabel)" trait="height"/></height></rect>
+                    <text name="ConditionLabel"><string></string><zoom>80</zoom></text>
+                    <text name="ConditionLabelDiv"><string>/</string><zoom>80</zoom>
+                      <x><copy src="sibling(ConditionLabel)" trait="width"/></x></text>
+                    <text name="ConditionLabelMax"><string></string><zoom>80</zoom>
+                      <x><copy src="sibling(ConditionLabelDiv)" trait="x"/><add src="sibling(ConditionLabelDiv)" trait="width"/></x></text>
+                </rect>
+            </menu>"#,
+        );
+        let mut ui = Ui::new();
+        let menu = ui.load_menu(&source, "menu.xml").unwrap();
+        let mut measured = SizesWritten::new();
+        // One space 14 wide, other glyphs 10, every line 31 high.
+        let size = |_: f64, s: &str, _: Option<f64>| (if s.is_empty() { 14.0 } else { s.len() as f64 * 10.0 }, 31.0);
+        let float = |ui: &Ui, path: &str| ui.get_float(&format!("InventoryMenu/ConditionInfo/{path}")).unwrap();
+        ui.update();
+        write_text_sizes(&mut ui, menu, &mut measured, &size);
+        ui.update();
+        // Empty run: a line high at its zoom, so the meter backs the whole line.
+        assert!((float(&ui, "ConditionLabel/height") - 31.0 * 0.8).abs() < 1e-9);
+        assert!((float(&ui, "ConditionMeter/height") - 31.0 * 0.8).abs() < 1e-9, "the meter does not collapse");
+        assert!(float(&ui, "ConditionLabel/width") > 0.0);
+
+        // Runs 60 + 10 + 60 = 130 at zoom 100 against 120 - 8 = 112 of backing.
+        for run in ["ConditionLabel", "ConditionLabelDiv", "ConditionLabelMax"] {
+            ui.set_float(&format!("InventoryMenu/ConditionInfo/{run}/zoom"), 100.0);
+        }
+        ui.set_string("InventoryMenu/ConditionInfo/ConditionLabel/string", "100000");
+        ui.set_string("InventoryMenu/ConditionInfo/ConditionLabelMax/string", "100000");
+        ui.update();
+        write_text_sizes(&mut ui, menu, &mut measured, &size);
+        ui.update();
+        let factor = 112.0 / 130.0;
+        let (pieces, _) = pieces(&ui, menu, &size, Select::Whole { kept: &[], strip: None }, true);
+        let by_name = |name: &str| pieces.iter().find(|p| ui.tile(p.tile).name == name).unwrap();
+        for run in ["ConditionLabel", "ConditionLabelDiv", "ConditionLabelMax"] {
+            assert!(matches!(by_name(run).look, Look::Text { scale, .. } if (f64::from(scale) - factor).abs() < 1e-6), "{run} shrinks by the group's one factor");
+        }
+        let last = by_name("ConditionLabelMax").rect;
+        assert!(last.left + last.width <= 112.0 + 1e-9, "the last glyph ends inside the backing");
+        assert!((float(&ui, "ConditionMeter/height") - 31.0 * factor).abs() < 1e-9);
     }
 
     #[test]

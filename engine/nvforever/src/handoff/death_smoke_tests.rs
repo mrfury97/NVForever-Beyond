@@ -39,7 +39,7 @@ fn authored_save(path: &Path) -> Vec<u8> {
     let forms = Box::leak(Box::new(fnv_sim::FormStore::build(&lo, &schema)));
     let refs = Box::leak(Box::new(fnv_sim::RefTable::build(&lo, &schema)));
     let data = Box::leak(Box::new(fnv_game::GameData::build(&lo, &schema, fnv_script::FunctionTable::load(&functions).unwrap(), &json, refs)));
-    let game = fnv_game::Game::new(data, fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()), fnv_game::GameConfig::default());
+    let game = fnv_extender::new_game(data, fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()), fnv_game::GameConfig::default());
     let body = nvf_play::save::SaveBody::new(game.snapshot(), nvf_play::save::EngineSnapshot::new());
     let mut header = fnv_save::SaveHeader::new(fnv_save::SaveKind::Auto);
     header.player_name = "Authored living recovery sentinel".into();
@@ -137,7 +137,7 @@ fn unaided_successor_child() {
     assert_eq!(parsed.data.as_deref(), Some(Path::new("authored-read-only-data")));
     assert_eq!(Path::new(parsed.load.as_ref().unwrap()).canonicalize().unwrap(), selected);
     let before = std::fs::read(&selected).unwrap();
-    let opened = crate::world::OpenedPlugins { plugins: Vec::new(), dropped: Vec::new() };
+    let opened = crate::world::OpenedPlugins { plugins: Vec::new(), dropped: Vec::new(), left_out: Vec::new() };
     let pending = crate::start_from_save(&parsed.load.clone().unwrap(), &opened, &mut parsed, None).unwrap();
     assert_eq!(pending.path.canonicalize().unwrap(), selected);
     assert_eq!(parsed.heading, 81.0);

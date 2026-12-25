@@ -1,5 +1,5 @@
 //! What scripts read and change of a reference's bodies (JIP LN's collision object
-//! functions, `fnv_game::nvse_jip13`): each body by the node its collision object hangs
+//! functions, `fnv_extender::nvse_jip13`): each body by the node its collision object hangs
 //! on, its velocities, layer and surface and mass properties.
 
 use crate::world::{Owner, PhysWorld};

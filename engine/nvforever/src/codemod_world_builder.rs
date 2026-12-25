@@ -114,18 +114,21 @@ impl Plugin for WorldBuilderPlugin {
         // Note: `sync_runtime_navmesh_regions` is scheduled directly in `main.rs`
         // strictly `.after(nav::clear_phase2b_nav_graph)` (and `.before(residents::drive)`
         // when residents are enabled) so `NavState::graph_mut()` always gets exclusive access.
-        app.init_resource::<WorldBuilderVisuals>().add_systems(
-            Update,
-            (
-                track_exterior_position,
-                drive_world_builder_travels_and_events,
-                sync_world_builder_visuals,
-                sync_terrain_sculpt_patches,
-            )
-                .chain()
-                .in_set(WorldBuilderSystems)
-                .after(PlaySet::Scripts),
-        );
+        app.init_resource::<WorldBuilderVisuals>()
+            .init_resource::<WorldV04Runtime>()
+            .add_systems(
+                Update,
+                (
+                    track_exterior_position,
+                    drive_world_builder_travels_and_events,
+                    sync_world_builder_visuals,
+                    sync_terrain_sculpt_patches,
+                    sync_world_v04_streaming_and_lighting,
+                )
+                    .chain()
+                    .in_set(WorldBuilderSystems)
+                    .after(PlaySet::Scripts),
+            );
     }
 }
 
@@ -334,6 +337,7 @@ pub(crate) fn sync_runtime_navmesh_regions(
     nav: Option<ResMut<NavState>>,
     world: Option<Res<WorldData>>,
     location: Option<Res<Location>>,
+    mut destruct_assets: Option<ResMut<crate::codemod_destruct::CodemodDestructAssets>>,
 ) {
     let (Some(p3b), Some(mut nav)) = (p3b, nav) else {
         return;
@@ -391,6 +395,16 @@ pub(crate) fn sync_runtime_navmesh_regions(
                     space,
                     triangles,
                 });
+                if accepted > 0 {
+                    if let Some(ref mut da) = destruct_assets {
+                        da.register_runtime_nav_region_bounds(
+                            form_id,
+                            space,
+                            spec.bounds_min,
+                            spec.bounds_max,
+                        );
+                    }
+                }
                 info!(
                     "world-builder: baked navmesh region {:?} (0x{:08X}, {} walkable tris)",
                     spec.region_key, form_id, accepted
@@ -398,6 +412,9 @@ pub(crate) fn sync_runtime_navmesh_regions(
             }
             NavmeshPatchOp::Remove { form_id } => {
                 if graph.remove_runtime_region(form_id) {
+                    if let Some(ref mut da) = destruct_assets {
+                        da.unregister_runtime_nav_region_bounds(form_id);
+                    }
                     info!("world-builder: removed navmesh region 0x{:08X}", form_id);
                 }
             }
@@ -419,6 +436,7 @@ fn sync_world_builder_visuals(
     (mut pbr_materials, mut asset_cache, mut inverse_bindposes): crate::codemod_gltf_pbr::CodemodGltfCacheParams,
     prep_pool: Option<Res<crate::codemod_gltf_prep::CodemodAssetPrepPool>>,
     mut pcm_assets: Option<ResMut<Assets<PcmSound>>>,
+    mut destruct_assets: Option<ResMut<crate::codemod_destruct::CodemodDestructAssets>>,
 ) {
     let (Some(p3b), Some(p2a)) = (p3b, p2a) else {
         return;
@@ -448,6 +466,11 @@ fn sync_world_builder_visuals(
         current_interior,
         active_cell_and_shell.as_ref(),
     );
+    if state.spawned_interior_collider.is_none() {
+        if let Some(ref mut da) = destruct_assets {
+            da.unregister_collider_id_value(INTERIOR_SHELL_COLLIDER_FORM_ID);
+        }
+    }
     if let Some(audio_e) = state.spawned_interior_audio.take() {
         stop_sound(&mut commands, audio_e, StopReason::Script);
     }
@@ -510,6 +533,12 @@ fn sync_world_builder_visuals(
                                                 Some(INTERIOR_SHELL_COLLIDER_FORM_ID);
                                             state.spawned_interior_collider_key =
                                                 Some((int_id, shell.clone()));
+                                            if let Some(ref mut da) = destruct_assets {
+                                                da.register_target_collider_id(
+                                                    nvf_play::codemod_p2a::fnv_codemod::phase4b::DestructTarget::PropHandle(cell.token),
+                                                    INTERIOR_SHELL_COLLIDER_FORM_ID,
+                                                );
+                                            }
                                         }
                                     }
                                 }
@@ -570,6 +599,12 @@ fn sync_world_builder_visuals(
                                         Some(INTERIOR_SHELL_COLLIDER_FORM_ID);
                                     state.spawned_interior_collider_key =
                                         Some((int_id, shell.clone()));
+                                    if let Some(ref mut da) = destruct_assets {
+                                        da.register_target_collider_id(
+                                            nvf_play::codemod_p2a::fnv_codemod::phase4b::DestructTarget::PropHandle(cell.token),
+                                            INTERIOR_SHELL_COLLIDER_FORM_ID,
+                                        );
+                                    }
                                 }
                             }
                             spawn_parsed_gltf_named_pbr(
@@ -871,6 +906,661 @@ fn sync_terrain_sculpt_patches(
     }
 }
 
+/// Synthetic physics collider ID ranges for Code Mods 0.4 `world-builder-v04`.
+const V04_CHUNK_COLLIDER_BASE: u32 = 0xFE7F_F000;
+const V04_CHUNK_COLLIDER_COUNT: u32 = 1024;
+const V04_HEIGHTFIELD_COLLIDER_BASE: u32 = 0xFE7F_F800;
+const V04_HEIGHTFIELD_COLLIDER_COUNT: u32 = 1024;
+
+struct LiveV04Chunk {
+    owner_mod: String,
+    owner_gen: nvf_play::codemods::host_api::modifiers::InstanceGeneration,
+    spec: nvf_play::codemods::host_api::phase4c_world::StaticChunkSpec,
+    entity: Option<Entity>,
+    collider_id: Option<u32>,
+}
+
+struct LiveV04Heightfield {
+    owner_mod: String,
+    owner_gen: nvf_play::codemods::host_api::modifiers::InstanceGeneration,
+    entity: Entity,
+    collider_id: Option<u32>,
+}
+
+struct LiveV04StaticBatch {
+    owner_mod: String,
+    owner_gen: nvf_play::codemods::host_api::modifiers::InstanceGeneration,
+    root: Entity,
+    origin: [f32; 3],
+    max_draw_distance: f32,
+}
+
+#[derive(Resource, Default)]
+struct WorldV04Runtime {
+    chunks: std::collections::BTreeMap<
+        nvf_play::codemods::host_api::owned_handles::HandleToken,
+        LiveV04Chunk,
+    >,
+    heightfields: std::collections::BTreeMap<
+        nvf_play::codemods::host_api::owned_handles::HandleToken,
+        LiveV04Heightfield,
+    >,
+    batches: std::collections::BTreeMap<
+        nvf_play::codemods::host_api::owned_handles::HandleToken,
+        LiveV04StaticBatch,
+    >,
+    next_chunk_collider: u32,
+    next_hf_collider: u32,
+    saved_base_interior_lighting: Option<Option<CellLighting>>,
+    last_engine_location: Option<(u32, Option<u32>)>,
+}
+
+impl WorldV04Runtime {
+    fn alloc_chunk_collider(&mut self) -> u32 {
+        let id = V04_CHUNK_COLLIDER_BASE + (self.next_chunk_collider % V04_CHUNK_COLLIDER_COUNT);
+        self.next_chunk_collider = self.next_chunk_collider.wrapping_add(1);
+        id
+    }
+
+    fn alloc_hf_collider(&mut self) -> u32 {
+        let id =
+            V04_HEIGHTFIELD_COLLIDER_BASE + (self.next_hf_collider % V04_HEIGHTFIELD_COLLIDER_COUNT);
+        self.next_hf_collider = self.next_hf_collider.wrapping_add(1);
+        id
+    }
+}
+
+fn build_heightfield_mesh_and_tris(
+    spec: &nvf_play::codemods::host_api::phase4c_world::HeightfieldSpec,
+) -> (Mesh, Vec<[f32; 3]>, Vec<[u32; 3]>) {
+    let cols = spec.cols as usize;
+    let rows = spec.rows as usize;
+    let mut positions = Vec::with_capacity(cols * rows);
+    let mut normals = Vec::with_capacity(cols * rows);
+    let mut uvs = Vec::with_capacity(cols * rows);
+    let mut phys_verts = Vec::with_capacity(cols * rows);
+
+    let sample = |c: usize, r: usize| -> f32 { spec.origin[2] + spec.heights[r * cols + c] };
+    for r in 0..rows {
+        for c in 0..cols {
+            let gx = spec.origin[0] + (c as f32) * spec.cell_size;
+            let gy = spec.origin[1] + (r as f32) * spec.cell_size;
+            let gz = sample(c, r);
+            phys_verts.push([gx, gy, gz]);
+            // Game (x, y_north, z_up) -> Bevy (x, z_up, -y_north)
+            positions.push([gx, gz, -gy]);
+            let hl = sample(c.saturating_sub(1), r);
+            let hr = sample((c + 1).min(cols - 1), r);
+            let hd = sample(c, r.saturating_sub(1));
+            let hu = sample(c, (r + 1).min(rows - 1));
+            let dx = (hr - hl) / (2.0 * spec.cell_size);
+            let dy = (hu - hd) / (2.0 * spec.cell_size);
+            let n = Vec3::new(-dx, 1.0, dy).normalize_or_zero();
+            normals.push([n.x, n.y, n.z]);
+            uvs.push([
+                c as f32 / (cols - 1).max(1) as f32,
+                r as f32 / (rows - 1).max(1) as f32,
+            ]);
+        }
+    }
+
+    let quad_count = (cols - 1) * (rows - 1);
+    let mut indices = Vec::with_capacity(quad_count * 6);
+    let mut phys_tris = Vec::with_capacity(quad_count * 2);
+    for r in 0..(rows - 1) {
+        for c in 0..(cols - 1) {
+            let i00 = (r * cols + c) as u32;
+            let i10 = (r * cols + c + 1) as u32;
+            let i01 = ((r + 1) * cols + c) as u32;
+            let i11 = ((r + 1) * cols + c + 1) as u32;
+            indices.extend_from_slice(&[i00, i10, i11, i00, i11, i01]);
+            phys_tris.push([i00, i10, i11]);
+            phys_tris.push([i00, i11, i01]);
+        }
+    }
+
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    (mesh, phys_verts, phys_tris)
+}
+
+pub(crate) fn blend_lighting_override_into_cell(
+    base: CellLighting,
+    ov: nvf_play::codemod_p4c_world::BlendedLightingOverride,
+) -> CellLighting {
+    let w = ov.weight.clamp(0.0, 1.0);
+    let mut out = base;
+    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let blend_u8 = |a: u8, b: u8, t: f32| {
+        ((f32::from(a) + (f32::from(b) - f32::from(a)) * t).clamp(0.0, 255.0)).round() as u8
+    };
+    if let Some(c) = ov.ambient_color {
+        let scale = ov.ambient_intensity.unwrap_or(1.0).clamp(0.0, 8.0);
+        out.ambient = [
+            blend_u8(out.ambient[0], to_u8(c.r * scale), w),
+            blend_u8(out.ambient[1], to_u8(c.g * scale), w),
+            blend_u8(out.ambient[2], to_u8(c.b * scale), w),
+        ];
+    } else if let Some(scale) = ov.ambient_intensity {
+        let s = scale.clamp(0.0, 8.0);
+        out.ambient = [
+            blend_u8(out.ambient[0], ((f32::from(out.ambient[0]) * s).min(255.0)) as u8, w),
+            blend_u8(out.ambient[1], ((f32::from(out.ambient[1]) * s).min(255.0)) as u8, w),
+            blend_u8(out.ambient[2], ((f32::from(out.ambient[2]) * s).min(255.0)) as u8, w),
+        ];
+    }
+    if let Some(fc) = ov.fog_color {
+        out.fog_color = [
+            blend_u8(out.fog_color[0], to_u8(fc.r), w),
+            blend_u8(out.fog_color[1], to_u8(fc.g), w),
+            blend_u8(out.fog_color[2], to_u8(fc.b), w),
+        ];
+    }
+    if let Some(near) = ov.fog_near {
+        out.fog_near = out.fog_near + (near - out.fog_near) * w;
+    }
+    if let Some(far) = ov.fog_far {
+        out.fog_far = (out.fog_far + (far - out.fog_far) * w).max(out.fog_near + 1.0);
+    }
+    out
+}
+
+fn game_to_bevy_transform(pos: [f32; 3], rot_deg: [f32; 3], scale: f32) -> Transform {
+    let translation = Vec3::new(pos[0], pos[2], -pos[1]);
+    let rot = Quat::from_euler(
+        EulerRot::YXZ,
+        -rot_deg[2].to_radians(),
+        rot_deg[0].to_radians(),
+        -rot_deg[1].to_radians(),
+    );
+    Transform {
+        translation,
+        rotation: rot,
+        scale: Vec3::splat(scale.max(1e-3)),
+    }
+}
+
+fn extract_all_collision_tris(
+    asset: &ParsedGltfAsset,
+    base_pos: [f32; 3],
+    rot_deg: [f32; 3],
+    scale: f32,
+) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+    let root_xform = game_to_bevy_transform(base_pos, rot_deg, scale).to_matrix();
+    let mut verts = Vec::new();
+    let mut tris = Vec::new();
+    fn visit(
+        node: &ParsedGltfNode,
+        parent: Mat4,
+        verts: &mut Vec<[f32; 3]>,
+        tris: &mut Vec<[u32; 3]>,
+    ) {
+        let world = parent * node.transform.to_matrix();
+        for prim in &node.primitives {
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                prim.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                continue;
+            };
+            let base_idx = verts.len() as u32;
+            for &p in positions {
+                let v = world.transform_point3(Vec3::from_array(p));
+                verts.push([v.x, -v.z, v.y]);
+            }
+            match prim.mesh.indices() {
+                Some(Indices::U16(idx)) => {
+                    for tri in idx.as_chunks::<3>().0 {
+                        tris.push([
+                            base_idx + u32::from(tri[0]),
+                            base_idx + u32::from(tri[1]),
+                            base_idx + u32::from(tri[2]),
+                        ]);
+                    }
+                }
+                Some(Indices::U32(idx)) => {
+                    for tri in idx.as_chunks::<3>().0 {
+                        tris.push([base_idx + tri[0], base_idx + tri[1], base_idx + tri[2]]);
+                    }
+                }
+                None => {
+                    for i in (0..positions.len()).step_by(3) {
+                        if i + 2 < positions.len() {
+                            tris.push([
+                                base_idx + i as u32,
+                                base_idx + i as u32 + 1,
+                                base_idx + i as u32 + 2,
+                            ]);
+                        }
+                    }
+                }
+            }
+        }
+        for child in &node.children {
+            visit(child, world, verts, tris);
+        }
+    }
+    for root in &asset.roots {
+        visit(root, root_xform, &mut verts, &mut tris);
+    }
+    (verts, tris)
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn sync_world_v04_streaming_and_lighting(
+    mut commands: Commands,
+    (p4c, p3b, p2a): (
+        Option<Res<nvf_play::codemod_p4c_world::Phase4cWorldBridge>>,
+        Option<Res<Phase3bBridge>>,
+        Option<Res<Phase2aBridge>>,
+    ),
+    mut phys: Option<ResMut<PhysState>>,
+    (player, location): (Option<Res<Player>>, Option<Res<Location>>),
+    mut sky: Option<ResMut<crate::sky::SkyState>>,
+    (compressed_support, budget): (
+        Option<Res<bevy::image::CompressedImageFormatSupport>>,
+        Option<Res<crate::codemod_gltf::CodeModAssetBudget>>,
+    ),
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pbr_materials: Option<ResMut<Assets<crate::codemod_gltf_pbr::CodemodPbrMaterial>>>,
+    mut images: ResMut<Assets<Image>>,
+    mut runtime: ResMut<WorldV04Runtime>,
+    mut batch_vis: Query<&mut Visibility>,
+) {
+    let Some(p4c) = p4c else { return };
+
+    // 1. Sync real GPU compressed-texture capabilities for `vfx-render-v04::texture-capabilities`.
+    {
+        use bevy::image::CompressedImageFormats;
+        let formats = compressed_support
+            .as_deref()
+            .map(|s| s.0)
+            .unwrap_or(CompressedImageFormats::NONE);
+        let max_dim = budget.as_deref().map_or(2048, |b| b.max_texture_dim);
+        p4c.set_texture_capabilities(nvf_play::codemods::host_api::phase4c_world::TextureCaps {
+            bc7: formats.contains(CompressedImageFormats::BC),
+            astc: formats.contains(CompressedImageFormats::ASTC_LDR),
+            etc2: formats.contains(CompressedImageFormats::ETC2),
+            // Uncompressed RGBA8 KTX2 is decoded in codemod_gltf, while supercompressed
+            // BasisU KTX2 falls back to the ordinary glTF source image; report false so
+            // mods never assume GPU-compressed BasisU KTX2 transcoding is present.
+            ktx2: false,
+            dds: true,
+            max_texture_dim: max_dim,
+        });
+    }
+
+    // 2. Drain `WorldV04EngineOp` queue.
+    for op in p4c.drain_world_ops() {
+        match op {
+            nvf_play::codemod_p4c_world::WorldV04EngineOp::UpsertStaticChunk {
+                owner,
+                token,
+                spec,
+            } => {
+                if let Some(old) = runtime.chunks.remove(&token) {
+                    if let Some(e) = old.entity {
+                        commands.entity(e).despawn();
+                    }
+                    if let (Some(cid), Some(p)) = (old.collider_id, phys.as_deref_mut()) {
+                        p.world.remove_ref(cid);
+                    }
+                }
+                runtime.chunks.insert(
+                    token,
+                    LiveV04Chunk {
+                        owner_mod: owner.mod_id.to_string(),
+                        owner_gen: owner.generation,
+                        spec,
+                        entity: None,
+                        collider_id: None,
+                    },
+                );
+            }
+            nvf_play::codemod_p4c_world::WorldV04EngineOp::RemoveStaticChunk { token } => {
+                if let Some(old) = runtime.chunks.remove(&token) {
+                    if let Some(e) = old.entity {
+                        commands.entity(e).despawn();
+                    }
+                    if let (Some(cid), Some(p)) = (old.collider_id, phys.as_deref_mut()) {
+                        p.world.remove_ref(cid);
+                    }
+                }
+            }
+            nvf_play::codemod_p4c_world::WorldV04EngineOp::UpsertHeightfield {
+                owner,
+                token,
+                spec,
+            } => {
+                if let Some(old) = runtime.heightfields.remove(&token) {
+                    commands.entity(old.entity).despawn();
+                    if let (Some(cid), Some(p)) = (old.collider_id, phys.as_deref_mut()) {
+                        p.world.remove_ref(cid);
+                    }
+                }
+                let (mesh, phys_verts, phys_tris) = build_heightfield_mesh_and_tris(&spec);
+                let mesh_h = meshes.add(mesh);
+                let mat_h = materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.46, 0.42, 0.34),
+                    perceptual_roughness: 0.92,
+                    ..default()
+                });
+                let entity = commands
+                    .spawn((
+                        Name::new(format!("codemod_v04_heightfield:{}", spec.chunk_key)),
+                        Mesh3d(mesh_h),
+                        MeshMaterial3d(mat_h),
+                        Transform::IDENTITY,
+                    ))
+                    .id();
+                let collider_id = if spec.register_collision {
+                    if let Some(p) = phys.as_deref_mut() {
+                        let cid = runtime.alloc_hf_collider();
+                        p.world.add_static_trimesh(cid, &phys_verts, &phys_tris);
+                        p.world.update_queries();
+                        Some(cid)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                runtime.heightfields.insert(
+                    token,
+                    LiveV04Heightfield {
+                        owner_mod: owner.mod_id.to_string(),
+                        owner_gen: owner.generation,
+                        entity,
+                        collider_id,
+                    },
+                );
+            }
+            nvf_play::codemod_p4c_world::WorldV04EngineOp::RemoveHeightfield { token } => {
+                if let Some(old) = runtime.heightfields.remove(&token) {
+                    commands.entity(old.entity).despawn();
+                    if let (Some(cid), Some(p)) = (old.collider_id, phys.as_deref_mut()) {
+                        p.world.remove_ref(cid);
+                    }
+                }
+            }
+            nvf_play::codemod_p4c_world::WorldV04EngineOp::SpawnStaticBatch {
+                owner,
+                token,
+                spec,
+            } => {
+                if let Some(old) = runtime.batches.remove(&token) {
+                    commands.entity(old.root).despawn();
+                }
+                let Some(p2a_ref) = p2a.as_deref() else {
+                    continue;
+                };
+                let limits = budget.as_deref().copied().unwrap_or_default();
+                let root = commands
+                    .spawn((
+                        Name::new(format!("codemod_v04_static_batch:{}", spec.key)),
+                        Transform::IDENTITY,
+                        Visibility::Visible,
+                    ))
+                    .id();
+                let mut sum = [0.0f32; 3];
+                let mut spawned_any = false;
+                for inst in &spec.instances {
+                    sum[0] += inst.position[0];
+                    sum[1] += inst.position[1];
+                    sum[2] += inst.position[2];
+                    let xform = game_to_bevy_transform(inst.position, inst.rotation_deg, inst.scale);
+                    if let Ok(parsed) = load_mod_gltf(limits, p2a_ref, &owner.mod_id, &spec.asset, None) {
+                        let child = spawn_parsed_gltf_named_pbr(
+                            &mut commands,
+                            &mut meshes,
+                            &mut materials,
+                            pbr_materials.as_deref_mut(),
+                            &mut images,
+                            parsed,
+                            xform,
+                            Visibility::Visible,
+                        )
+                        .0;
+                        commands.entity(root).add_child(child);
+                        spawned_any = true;
+                    }
+                }
+                if !spawned_any {
+                    commands.entity(root).despawn();
+                    continue;
+                }
+                let n = spec.instances.len().max(1) as f32;
+                runtime.batches.insert(
+                    token,
+                    LiveV04StaticBatch {
+                        owner_mod: owner.mod_id.to_string(),
+                        owner_gen: owner.generation,
+                        root,
+                        origin: [sum[0] / n, sum[1] / n, sum[2] / n],
+                        max_draw_distance: spec.max_draw_distance,
+                    },
+                );
+            }
+            nvf_play::codemod_p4c_world::WorldV04EngineOp::RemoveStaticBatch { token } => {
+                if let Some(old) = runtime.batches.remove(&token) {
+                    commands.entity(old.root).despawn();
+                }
+            }
+            nvf_play::codemod_p4c_world::WorldV04EngineOp::RetireOwner { mod_id, owner_gen } => {
+                let matching_chunks: Vec<_> = runtime
+                    .chunks
+                    .iter()
+                    .filter_map(|(&t, c)| {
+                        (c.owner_mod == mod_id && c.owner_gen == owner_gen).then_some(t)
+                    })
+                    .collect();
+                for t in matching_chunks {
+                    if let Some(old) = runtime.chunks.remove(&t) {
+                        if let Some(e) = old.entity {
+                            commands.entity(e).despawn();
+                        }
+                        if let (Some(cid), Some(p)) = (old.collider_id, phys.as_deref_mut()) {
+                            p.world.remove_ref(cid);
+                        }
+                    }
+                }
+                let matching_hfs: Vec<_> = runtime
+                    .heightfields
+                    .iter()
+                    .filter_map(|(&t, h)| {
+                        (h.owner_mod == mod_id && h.owner_gen == owner_gen).then_some(t)
+                    })
+                    .collect();
+                for t in matching_hfs {
+                    if let Some(old) = runtime.heightfields.remove(&t) {
+                        commands.entity(old.entity).despawn();
+                        if let (Some(cid), Some(p)) = (old.collider_id, phys.as_deref_mut()) {
+                            p.world.remove_ref(cid);
+                        }
+                    }
+                }
+                let matching_batches: Vec<_> = runtime
+                    .batches
+                    .iter()
+                    .filter_map(|(&t, b)| {
+                        (b.owner_mod == mod_id && b.owner_gen == owner_gen).then_some(t)
+                    })
+                    .collect();
+                for t in matching_batches {
+                    if let Some(old) = runtime.batches.remove(&t) {
+                        commands.entity(old.root).despawn();
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Check/invalidate previous engine location authority on genuine location
+    //    transitions, and resolve local `Location` through registered v04 worldspace/cell
+    //    definitions if unpinned.
+    if let Some(loc) = location.as_deref() {
+        let loc_pair = (loc.world, loc.interior);
+        if runtime
+            .last_engine_location
+            .is_some_and(|prev| prev != loc_pair)
+        {
+            p4c.clear_authoritative_place();
+        }
+        runtime.last_engine_location = Some(loc_pair);
+    }
+    if let Some(loc) = location.as_deref() {
+        if !p4c.has_authoritative_place() {
+            if let Some(p3b_ref) = p3b.as_deref() {
+                let raw_place = p3b_ref.active_place_key(loc, None);
+                let resolved = p4c.resolve_place_for_location(&raw_place);
+                p4c.set_current_place(resolved);
+            }
+        }
+    }
+
+    // 4. Stream static chunks in/out gated by BOTH active `PlaceKey` AND `stream_radius`,
+    //    and cull static batches by `max_draw_distance`.
+    let player_feet = player.as_deref().map_or([0.0; 3], |p| p.feet);
+    let mut nearest_chunk: Option<(f32, String)> = None;
+    let chunk_tokens: Vec<_> = runtime.chunks.keys().copied().collect();
+    for token in chunk_tokens {
+        let (owner_mod, spec, is_loaded, existing_entity, existing_collider) = {
+            let Some(c) = runtime.chunks.get(&token) else {
+                continue;
+            };
+            (
+                c.owner_mod.clone(),
+                c.spec.clone(),
+                c.entity.is_some(),
+                c.entity,
+                c.collider_id,
+            )
+        };
+        let place_matches =
+            p4c.chunk_matches_active_place(&owner_mod, &spec.world_key, &spec.cell_key);
+        let dx = player_feet[0] - spec.position[0];
+        let dy = player_feet[1] - spec.position[1];
+        let dz = player_feet[2] - spec.position[2];
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        if place_matches && dist <= spec.stream_radius {
+            if nearest_chunk.as_ref().is_none_or(|(d, _)| dist < *d) {
+                nearest_chunk = Some((dist, spec.chunk_key.clone()));
+            }
+            if !is_loaded {
+                if let Some(p2a_ref) = p2a.as_deref() {
+                    let xform =
+                        game_to_bevy_transform(spec.position, spec.rotation_deg, spec.scale);
+                    let limits = budget.as_deref().copied().unwrap_or_default();
+                    if let Ok((entity, _)) = load_and_spawn_gltf(
+                        &mut commands,
+                        p2a_ref,
+                        &owner_mod,
+                        &spec.visual_asset,
+                        None,
+                        xform,
+                        Visibility::Visible,
+                        None,
+                        &mut meshes,
+                        &mut materials,
+                        pbr_materials.as_deref_mut(),
+                        &mut images,
+                        None,
+                    ) {
+                        let col_asset = spec.collision_asset.as_deref().unwrap_or(&spec.visual_asset);
+                        let collider_id = if let (Some(p), Ok(parsed_col)) = (
+                            phys.as_deref_mut(),
+                            load_mod_gltf(limits, p2a_ref, &owner_mod, col_asset, None),
+                        ) {
+                            let (verts, tris) = extract_all_collision_tris(
+                                &parsed_col,
+                                spec.position,
+                                spec.rotation_deg,
+                                spec.scale,
+                            );
+                            if !tris.is_empty() {
+                                let cid = runtime.alloc_chunk_collider();
+                                p.world.add_static_trimesh(cid, &verts, &tris);
+                                p.world.update_queries();
+                                Some(cid)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(c) = runtime.chunks.get_mut(&token) {
+                            c.entity = Some(entity);
+                            c.collider_id = collider_id;
+                        }
+                    }
+                }
+            }
+        } else if is_loaded && (!place_matches || dist > spec.stream_radius * 1.15) {
+            if let Some(e) = existing_entity {
+                commands.entity(e).despawn();
+            }
+            if let (Some(cid), Some(p)) = (existing_collider, phys.as_deref_mut()) {
+                p.world.remove_ref(cid);
+            }
+            if let Some(c) = runtime.chunks.get_mut(&token) {
+                c.entity = None;
+                c.collider_id = None;
+            }
+        }
+    }
+
+    for batch in runtime.batches.values() {
+        let dx = player_feet[0] - batch.origin[0];
+        let dy = player_feet[1] - batch.origin[1];
+        let dz = player_feet[2] - batch.origin[2];
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        if let Ok(mut vis) = batch_vis.get_mut(batch.root) {
+            *vis = if dist <= batch.max_draw_distance {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+        }
+    }
+
+    // Update active chunk_key without clobbering authoritative world/cell.
+    if let Some((_, chunk_k)) = nearest_chunk {
+        p4c.update_place_chunk_key(Some(chunk_k));
+    }
+
+    // 5. Blend active `LightingVolumeSpec`s into `SkyState::interior` with clean restore.
+    if let Some(sky_mut) = sky.as_deref_mut() {
+        if let Some(ov) = p4c.sample_lighting_override(player_feet) {
+            let base = *runtime
+                .saved_base_interior_lighting
+                .get_or_insert(sky_mut.interior);
+            let seed = base.unwrap_or(CellLighting {
+                ambient: [90, 90, 90],
+                directional: [120, 120, 120],
+                fog_color: [60, 60, 60],
+                fog_near: 512.0,
+                fog_far: 8192.0,
+                directional_rotation_xy: 35,
+                directional_rotation_z: 65,
+                directional_fade: 1.0,
+                fog_clip_dist: 8192.0,
+                fog_power: 1.0,
+            });
+            let blended = blend_lighting_override_into_cell(seed, ov);
+            if sky_mut.interior != Some(blended) {
+                sky_mut.set_interior(Some(blended));
+            }
+        } else if let Some(saved) = runtime.saved_base_interior_lighting.take() {
+            if sky_mut.interior != saved {
+                sky_mut.set_interior(saved);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1067,5 +1757,465 @@ mod tests {
         );
         assert!(state.spawned_interior_collider.is_none());
         assert!(!phys.remove_ref(INTERIOR_SHELL_COLLIDER_FORM_ID));
+    }
+
+    fn minimal_triangle_glb_bytes() -> Vec<u8> {
+        let mut bin = Vec::new();
+        for p in [[0.0f32, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]] {
+            for f in p {
+                bin.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        for i in [0u16, 1, 2] {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
+        while !bin.len().is_multiple_of(4) {
+            bin.push(0);
+        }
+        let json = format!(
+            r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{}}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":6}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[10,10,0]}},{{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1}}]}}],"nodes":[{{"mesh":0}}],"scenes":[{{"nodes":[0]}}],"scene":0}}"#,
+            bin.len()
+        );
+        let mut json_bytes = json.into_bytes();
+        while !json_bytes.len().is_multiple_of(4) {
+            json_bytes.push(b' ');
+        }
+        let total = 12 + 8 + json_bytes.len() + 8 + bin.len();
+        let mut glb = Vec::with_capacity(total);
+        glb.extend_from_slice(b"glTF");
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&(total as u32).to_le_bytes());
+        glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+        glb.extend_from_slice(&0x4E4F534Au32.to_le_bytes());
+        glb.extend_from_slice(&json_bytes);
+        glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        glb.extend_from_slice(&0x004E4942u32.to_le_bytes());
+        glb.extend_from_slice(&bin);
+        glb
+    }
+
+    #[test]
+    fn v04_worldspace_place_gates_overlapping_chunk_streaming() {
+        use nvf_play::codemod_p4c_world::Phase4cWorldBridge;
+        use nvf_play::codemods::host_api::phase4c_world::{
+            CellDefSpec, Phase4cWorldCommand, Phase4cWorldHost, PlaceKey, StaticChunkSpec,
+            WorldspaceSpec,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let assets_dir = dir.path().join("assets");
+        std::fs::create_dir_all(&assets_dir).unwrap();
+        std::fs::write(assets_dir.join("chunk_a.glb"), minimal_triangle_glb_bytes()).unwrap();
+        std::fs::write(assets_dir.join("chunk_b.glb"), minimal_triangle_glb_bytes()).unwrap();
+
+        let p2a = Phase2aBridge::default();
+        p2a.register_package_root("worlds_mod", dir.path().to_path_buf());
+        let p4c = Phase4cWorldBridge::new();
+        let owner = OwnerScope::new(
+            SessionEpoch(1),
+            "worlds_mod",
+            InstanceGeneration(1),
+            TierKind::Gameplay,
+        );
+        let t = |n: u64| HandleToken::new(n).unwrap();
+
+        p4c.execute(Phase4cWorldCommand::DefineWorldspace {
+            owner: owner.clone(),
+            token: t(1),
+            spec: WorldspaceSpec {
+                key: "world_a".into(),
+                name: "World A".into(),
+                parent_world_key: None,
+                climate: None,
+                default_cell_key: Some("cell_a".into()),
+            },
+        })
+        .unwrap();
+        p4c.execute(Phase4cWorldCommand::DefineWorldspace {
+            owner: owner.clone(),
+            token: t(2),
+            spec: WorldspaceSpec {
+                key: "world_b".into(),
+                name: "World B".into(),
+                parent_world_key: None,
+                climate: None,
+                default_cell_key: Some("cell_b".into()),
+            },
+        })
+        .unwrap();
+        p4c.execute(Phase4cWorldCommand::DefineCell {
+            owner: owner.clone(),
+            token: t(3),
+            spec: CellDefSpec {
+                world_key: "world_a".into(),
+                key: "cell_a".into(),
+                aliases: vec!["cell_a_old".into()],
+                name: "Cell A".into(),
+                grid_x: 0,
+                grid_y: 0,
+                is_interior: true,
+                spawn_pos: [0.0; 3],
+                spawn_yaw_deg: 0.0,
+            },
+        })
+        .unwrap();
+        p4c.execute(Phase4cWorldCommand::DefineCell {
+            owner: owner.clone(),
+            token: t(4),
+            spec: CellDefSpec {
+                world_key: "world_b".into(),
+                key: "cell_b".into(),
+                aliases: vec![],
+                name: "Cell B".into(),
+                grid_x: 0,
+                grid_y: 0,
+                is_interior: true,
+                spawn_pos: [0.0; 3],
+                spawn_yaw_deg: 0.0,
+            },
+        })
+        .unwrap();
+        // Both chunks sit at identical [0, 0, 0] coordinates in different worlds!
+        p4c.execute(Phase4cWorldCommand::RegisterStaticChunk {
+            owner: owner.clone(),
+            token: t(10),
+            spec: StaticChunkSpec {
+                world_key: "world_a".into(),
+                cell_key: "cell_a".into(),
+                chunk_key: "chunk_a".into(),
+                placement_key: "p_a".into(),
+                visual_asset: "assets/chunk_a.glb".into(),
+                collision_asset: None,
+                position: [0.0, 0.0, 0.0],
+                rotation_deg: [0.0; 3],
+                scale: 1.0,
+                stream_radius: 1000.0,
+            },
+        })
+        .unwrap();
+        p4c.execute(Phase4cWorldCommand::RegisterStaticChunk {
+            owner,
+            token: t(11),
+            spec: StaticChunkSpec {
+                world_key: "world_b".into(),
+                cell_key: "cell_b".into(),
+                chunk_key: "chunk_b".into(),
+                placement_key: "p_b".into(),
+                visual_asset: "assets/chunk_b.glb".into(),
+                collision_asset: None,
+                position: [0.0, 0.0, 0.0],
+                rotation_deg: [0.0; 3],
+                scale: 1.0,
+                stream_radius: 1000.0,
+            },
+        })
+        .unwrap();
+
+        p4c.set_authoritative_place(PlaceKey {
+            mod_id: "worlds_mod".into(),
+            world_key: "world_a".into(),
+            cell_key: "cell_a_old".into(), // resolves via alias to cell_a
+            chunk_key: None,
+        });
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<Assets<Image>>();
+        app.init_resource::<WorldV04Runtime>();
+        app.insert_resource(p4c.clone());
+        app.insert_resource(p2a);
+        app.insert_resource(Phase3bBridge::new());
+        app.insert_resource(Location {
+            world: 0x000D_A726,
+            interior: None,
+        });
+        app.add_systems(Update, sync_world_v04_streaming_and_lighting);
+
+        app.update();
+        {
+            let rt = app.world().resource::<WorldV04Runtime>();
+            assert!(rt.chunks[&t(10)].entity.is_some(), "world_a chunk must stream");
+            assert!(
+                rt.chunks[&t(11)].entity.is_none(),
+                "world_b chunk at overlapping [0,0,0] must NOT stream while in world_a"
+            );
+        }
+
+        // Switch active place to world_b -> world_a unloads, world_b streams.
+        p4c.set_authoritative_place(PlaceKey {
+            mod_id: "worlds_mod".into(),
+            world_key: "world_b".into(),
+            cell_key: "cell_b".into(),
+            chunk_key: None,
+        });
+        app.update();
+        {
+            let rt = app.world().resource::<WorldV04Runtime>();
+            assert!(
+                rt.chunks[&t(10)].entity.is_none(),
+                "world_a chunk must unload after leaving world_a"
+            );
+            assert!(rt.chunks[&t(11)].entity.is_some(), "world_b chunk must stream");
+        }
+    }
+
+    #[test]
+    fn v04_save_reload_place_key_survives_subsequent_ticks() {
+        use nvf_play::codemod_p4c_world::Phase4cWorldBridge;
+        use nvf_play::codemods::{restore_place_key_from_records, save_place_key_into_records};
+        use nvf_play::codemods::host_api::phase4c_world::PlaceKey;
+
+        // Save/reload round-trip via NVForever save Records survives subsequent ticks.
+        let p4c_save = Phase4cWorldBridge::new();
+        let expected = PlaceKey {
+            mod_id: "frontier_mod".into(),
+            world_key: "mojave_ext".into(),
+            cell_key: "bunker_01".into(),
+            chunk_key: Some("chunk_0_1".into()),
+        };
+        p4c_save.set_authoritative_place(expected.clone());
+        let mut records = std::collections::BTreeMap::new();
+        save_place_key_into_records(&mut records, &p4c_save);
+
+        let p4c_loaded = Phase4cWorldBridge::new();
+        let restored = restore_place_key_from_records(&mut records, &p4c_loaded)
+            .expect("saved PlaceKey should restore");
+        assert_eq!(restored, expected);
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<Assets<Image>>();
+        app.init_resource::<WorldV04Runtime>();
+        app.insert_resource(p4c_loaded.clone());
+        app.insert_resource(Phase3bBridge::new());
+        app.insert_resource(Location {
+            world: 0x000D_A726,
+            interior: None,
+        });
+        app.add_systems(Update, sync_world_v04_streaming_and_lighting);
+
+        for _ in 0..3 {
+            app.update();
+            assert_eq!(
+                p4c_loaded.current_place_snapshot(),
+                expected,
+                "save-restored PlaceKey must NOT be overwritten by vanilla Location on subsequent ticks"
+            );
+        }
+    }
+
+    #[test]
+    fn v04_location_derived_place_resolves_duplicate_cell_keys_strictly_by_worldspace_and_owner() {
+        use nvf_play::codemod_p2a::Phase2aBridge;
+        use nvf_play::codemod_p4c_world::Phase4cWorldBridge;
+        use nvf_play::codemods::host_api::phase4c_world::{
+            CellDefSpec, Phase4cWorldCommand, Phase4cWorldHost, PlaceKey, StaticChunkSpec,
+            WorldspaceSpec,
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let assets_a = tmp.path().join("mod_a").join("assets");
+        let assets_b = tmp.path().join("mod_b").join("assets");
+        std::fs::create_dir_all(&assets_a).unwrap();
+        std::fs::create_dir_all(&assets_b).unwrap();
+        std::fs::write(assets_a.join("chunk_a.glb"), minimal_triangle_glb_bytes()).unwrap();
+        std::fs::write(assets_b.join("chunk_b.glb"), minimal_triangle_glb_bytes()).unwrap();
+
+        let p2a = Phase2aBridge::default();
+        p2a.register_package_root("mod_a", tmp.path().join("mod_a"));
+        p2a.register_package_root("mod_b", tmp.path().join("mod_b"));
+
+        let p4c = Phase4cWorldBridge::new();
+        let owner_a = OwnerScope::new(
+            SessionEpoch(1),
+            "mod_a",
+            InstanceGeneration(1),
+            TierKind::Gameplay,
+        );
+        let owner_b = OwnerScope::new(
+            SessionEpoch(1),
+            "mod_b",
+            InstanceGeneration(1),
+            TierKind::Gameplay,
+        );
+        let t = |id: u64| HandleToken::new(id).unwrap();
+
+        // Register two distinct worldspaces owned by two distinct mods, mapped to two
+        // different parent vanilla world IDs, each defining a cell with the IDENTICAL
+        // key `"bunker"` and IDENTICAL alias `"bunker_old"`.
+        p4c.execute(Phase4cWorldCommand::DefineWorldspace {
+            owner: owner_a.clone(),
+            token: t(1),
+            spec: WorldspaceSpec {
+                key: "ws_a".into(),
+                name: "World A".into(),
+                parent_world_key: Some("0x000da726".into()),
+                climate: None,
+                default_cell_key: Some("bunker_old".into()),
+            },
+        })
+        .unwrap();
+        p4c.execute(Phase4cWorldCommand::DefineWorldspace {
+            owner: owner_b.clone(),
+            token: t(2),
+            spec: WorldspaceSpec {
+                key: "ws_b".into(),
+                name: "World B".into(),
+                parent_world_key: Some("0x00001234".into()),
+                climate: None,
+                default_cell_key: Some("bunker_old".into()),
+            },
+        })
+        .unwrap();
+        p4c.execute(Phase4cWorldCommand::DefineCell {
+            owner: owner_a.clone(),
+            token: t(3),
+            spec: CellDefSpec {
+                world_key: "ws_a".into(),
+                key: "bunker".into(),
+                aliases: vec!["bunker_old".into()],
+                name: "Bunker A".into(),
+                grid_x: 0,
+                grid_y: 0,
+                is_interior: false,
+                spawn_pos: [0.0; 3],
+                spawn_yaw_deg: 0.0,
+            },
+        })
+        .unwrap();
+        p4c.execute(Phase4cWorldCommand::DefineCell {
+            owner: owner_b.clone(),
+            token: t(4),
+            spec: CellDefSpec {
+                world_key: "ws_b".into(),
+                key: "bunker".into(),
+                aliases: vec!["bunker_old".into()],
+                name: "Bunker B".into(),
+                grid_x: 0,
+                grid_y: 0,
+                is_interior: false,
+                spawn_pos: [0.0; 3],
+                spawn_yaw_deg: 0.0,
+            },
+        })
+        .unwrap();
+        p4c.execute(Phase4cWorldCommand::RegisterStaticChunk {
+            owner: owner_a,
+            token: t(10),
+            spec: StaticChunkSpec {
+                world_key: "ws_a".into(),
+                cell_key: "bunker".into(),
+                chunk_key: "chunk_a".into(),
+                placement_key: "p_a".into(),
+                visual_asset: "assets/chunk_a.glb".into(),
+                collision_asset: None,
+                position: [0.0, 0.0, 0.0],
+                rotation_deg: [0.0; 3],
+                scale: 1.0,
+                stream_radius: 1000.0,
+            },
+        })
+        .unwrap();
+        p4c.execute(Phase4cWorldCommand::RegisterStaticChunk {
+            owner: owner_b,
+            token: t(11),
+            spec: StaticChunkSpec {
+                world_key: "ws_b".into(),
+                cell_key: "bunker".into(),
+                chunk_key: "chunk_b".into(),
+                placement_key: "p_b".into(),
+                visual_asset: "assets/chunk_b.glb".into(),
+                collision_asset: None,
+                position: [0.0, 0.0, 0.0],
+                rotation_deg: [0.0; 3],
+                scale: 1.0,
+                stream_radius: 1000.0,
+            },
+        })
+        .unwrap();
+
+        // Direct unit checks:
+        // (1) Vanilla fallback for an unregistered world must NOT hijack either mod's `"bunker"` cell.
+        let unrelated_vanilla = PlaceKey {
+            mod_id: "vanilla".into(),
+            world_key: "0x0000ffff".into(),
+            cell_key: "bunker".into(),
+            chunk_key: None,
+        };
+        assert_eq!(
+            p4c.resolve_place_for_location(&unrelated_vanilla),
+            unrelated_vanilla
+        );
+        // (2) Wrong owner for `ws_b` must NOT resolve to `mod_b`'s worldspace/cell.
+        let wrong_owner = PlaceKey {
+            mod_id: "mod_a".into(),
+            world_key: "ws_b".into(),
+            cell_key: "bunker_old".into(),
+            chunk_key: None,
+        };
+        assert_eq!(p4c.resolve_place_for_location(&wrong_owner), wrong_owner);
+        // (3) Matching owner + worldspace resolves alias strictly within its own worldspace.
+        let matched_b = p4c.resolve_place_for_location(&PlaceKey {
+            mod_id: "mod_b".into(),
+            world_key: "ws_b".into(),
+            cell_key: "bunker_old".into(),
+            chunk_key: None,
+        });
+        assert_eq!(matched_b.mod_id, "mod_b");
+        assert_eq!(matched_b.world_key, "ws_b");
+        assert_eq!(matched_b.cell_key, "bunker");
+
+        // Live Bevy update WITHOUT calling `set_authoritative_place`:
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<Assets<Image>>();
+        app.init_resource::<WorldV04Runtime>();
+        app.insert_resource(p4c.clone());
+        app.insert_resource(p2a);
+        app.insert_resource(Phase3bBridge::new());
+        app.insert_resource(Location {
+            world: 0x000D_A726,
+            interior: None,
+        });
+        app.add_systems(Update, sync_world_v04_streaming_and_lighting);
+
+        app.update();
+        let active_a = p4c.current_place_snapshot();
+        assert_eq!(active_a.mod_id, "mod_a");
+        assert_eq!(active_a.world_key, "ws_a");
+        assert_eq!(active_a.cell_key, "bunker");
+        {
+            let rt = app.world().resource::<WorldV04Runtime>();
+            assert!(rt.chunks[&t(10)].entity.is_some(), "ws_a chunk must stream");
+            assert!(
+                rt.chunks[&t(11)].entity.is_none(),
+                "ws_b chunk must NOT stream while Location maps to ws_a"
+            );
+        }
+
+        // Transition engine Location to ws_b's parent world -> resolves strictly to ws_b.
+        *app.world_mut().resource_mut::<Location>() = Location {
+            world: 0x0000_1234,
+            interior: None,
+        };
+        app.update();
+        let active_b = p4c.current_place_snapshot();
+        assert_eq!(active_b.mod_id, "mod_b");
+        assert_eq!(active_b.world_key, "ws_b");
+        assert_eq!(active_b.cell_key, "bunker");
+        {
+            let rt = app.world().resource::<WorldV04Runtime>();
+            assert!(
+                rt.chunks[&t(10)].entity.is_none(),
+                "ws_a chunk must unload after transitioning to ws_b"
+            );
+            assert!(rt.chunks[&t(11)].entity.is_some(), "ws_b chunk must stream");
+        }
     }
 }

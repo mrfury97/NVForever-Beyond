@@ -60,7 +60,7 @@ impl Fixture {
     }
 
     fn game(&self) -> Game<'_> {
-        let mut game = Game::new(
+        let mut game = fnv_extender::new_game(
             &self.data,
             World::new(&self.forms, &self.refs, Default::default()),
             GameConfig {

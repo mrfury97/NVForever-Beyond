@@ -61,8 +61,9 @@ struct MirrorBuffers {
 #[derive(Resource, Default)]
 struct MirrorGpu {
     buffers: Option<MirrorBuffers>,
-    // The regular reference pipeline is shared with the main view. This variant
-    // adds the read-only fronts published for this frame to that same layout.
+    // Dedicated mirror reference pipeline (no Early-Z sky depth stencil, unlike the main view's).
+    legacy: Option<CachedRenderPipelineId>,
+    // This variant adds the read-only fronts published for this frame to that same layout.
     volume: Option<(BindGroupLayoutDescriptor, CachedRenderPipelineId)>,
     // Physical-lighting archetype cloud mirror pipeline (Bauer 2019 slides 71-72):
     // binds @group(1) physical aerial + @group(2) cloud archetypes & blurred shadow field.
@@ -118,7 +119,7 @@ fn prepare(
     main_frame: Res<MediumFrame>,
     main_gpu: Res<MediumGpu>,
     mut mirror: ResMut<MirrorGpu>,
-    mut pipelines: ResMut<MediumPipelines>,
+    pipelines: Res<MediumPipelines>,
     (device, queue, cache, fullscreen, assets): (Res<RenderDevice>, Res<RenderQueue>, Res<PipelineCache>, Res<FullscreenShader>, Res<AssetServer>),
     (images, materials, specialized): (Res<RenderAssets<GpuImage>>, Option<Res<ErasedRenderAssets<PreparedMaterial>>>, Option<Res<SpecializedMaterialPipelineCache>>),
     reader: Option<Res<LightVolumeReader>>,
@@ -135,9 +136,9 @@ fn prepare(
     let Some(image) = images.get(target.image).filter(|i| i.texture_descriptor.format == FAR_FORMAT) else { return };
     let Some([nb, ne]) = noise_views(source.noise, |id| images.get(id).map(|i| i.texture_view.clone())) else { return };
     let Some(ns) = main_gpu.noise_sampler.as_ref() else { return };
-    let Some(pl) = pipelines.0.as_mut() else { return };
+    let Some(pl) = pipelines.0.as_ref() else { return };
     let (label, entry) = trace_entry(MediumMode::Reference);
-    let legacy = *pl.reference[0].get_or_insert_with(|| {
+    let legacy = *mirror.legacy.get_or_insert_with(|| {
         cache.queue_render_pipeline(trace_pipeline(&pl.trace_layout, assets.load("embedded://nvforever/medium_trace.wesl"), label, entry, &fullscreen, false))
     });
     let mut u = source.clouds;

@@ -21,12 +21,12 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use nvf_settings_layout::menu::{self, Menu};
-use nvf_settings_layout::{CONTROL_PREFIX, SECTIONS, TAB_ORDER, TWEAKS_TAB};
+use nvf_settings_layout::{CONTROL_PREFIX, COOP_TAB, SECTIONS, TAB_ORDER, TWEAKS_TAB};
 
 /// The game's tabs the launcher shows, by their names in the game's table (`TAB_ORDER`), in
 /// the game's order [design: owner 2026-11-16: Audio, Controls, NVF Features and Debug are
 /// set in the game only]. A test fails when the game no longer has one of them.
-pub const LAUNCHER_TABS: [&str; 5] = ["Gameplay", "Display", "Graphics", TWEAKS_TAB, "Code Mods"];
+pub const LAUNCHER_TABS: [&str; 6] = ["Gameplay", "Display", "Graphics", COOP_TAB, TWEAKS_TAB, "Code Mods"];
 
 const REFERENCE: &str = include_str!("../../../docs/settings-reference.md");
 
@@ -69,7 +69,17 @@ fn switched_on(value: &str) -> bool {
     nvf_settings_layout::parse_switch(value).unwrap_or(!value.trim().is_empty())
 }
 
+/// `text` with the player's `changes` to `[Settings]`. An edit of the Global Toggle or of a row it
+/// used to switch off too also marks the INI as saved since then, with those rows first written
+/// as they read now, so the game takes the edit as it is (`nvf_settings_layout::freed_rows_off`).
 pub(crate) fn with_edits(mut text: String, changes: &std::collections::BTreeMap<String, String>) -> String {
+    use nvf_settings_layout::{FREED_MARK, FREED_ROWS, GLOBAL_TOGGLE_KEY};
+    if changes.keys().any(|k| k == GLOBAL_TOGGLE_KEY || FREED_ROWS.contains(&k.as_str())) {
+        if freed_rows_off(&text) {
+            text = FREED_ROWS.iter().fold(text, |t, key| fnv_install::ini_set(&t, "Settings", key, "0"));
+        }
+        text = fnv_install::ini_set(&text, "Settings", FREED_MARK, "1");
+    }
     for (key, value) in changes {
         text = fnv_install::ini_set(&text, "Settings", key, value);
     }
@@ -425,6 +435,12 @@ pub fn list_value(key: &str, value: &str) -> String {
     }
 }
 
+/// `nvf_settings_layout::freed_rows_off` of the INI `text`, as the game asks it
+/// (nvf_play settings.rs `with_freed_rows`).
+fn freed_rows_off(text: &str) -> bool {
+    nvf_settings_layout::freed_rows_off(|key| fnv_install::ini_get(text, "Settings", key))
+}
+
 /// The INI key of the game's former row Reflect the scene, which the Reflections on authored
 /// materials row's Scene took over from (#6035). No row has it; the launcher only reads it.
 const OLDER_SCENE_REFLECTIONS_KEY: &str = "scene-reflections";
@@ -437,6 +453,8 @@ const OLDER_SCENE_REFLECTIONS_KEY: &str = "scene-reflections";
 /// fails when it changes). Only what is read changes: a save writes only the rows the player
 /// changed ([`with_edits`]), so a row left alone keeps the pair in the file and the game reads
 /// Scene from it too; a choice picked is written by its name, which the rule leaves alone.
+/// An INI saved with the Global Toggle off while that switched Advanced Recoil and Weapon Inertia
+/// off too reads as both off ([`freed_rows_off`], #9744).
 pub fn stored_rows(text: &str) -> std::collections::BTreeMap<String, String> {
     let mut rows: std::collections::BTreeMap<String, String> = fnv_install::ini_pairs(text, "Settings").into_iter().collect();
     // As the game reads them (`ini_get`: the first line; `nvf_settings_layout::parse_switch`,
@@ -445,6 +463,9 @@ pub fn stored_rows(text: &str) -> std::collections::BTreeMap<String, String> {
     let absent = |key: &str| fnv_install::ini_get(text, "Settings", key).is_none();
     if (on("authored-reflections") || absent("authored-reflections")) && on(OLDER_SCENE_REFLECTIONS_KEY) {
         rows.insert("authored-reflections".to_string(), "Scene".to_string());
+    }
+    if freed_rows_off(text) {
+        rows.extend(nvf_settings_layout::FREED_ROWS.map(|key| (key.to_string(), "0".to_string())));
     }
     rows
 }
@@ -720,6 +741,25 @@ mod tests {
         assert_eq!(Kind::of_value("0.50"), Kind::Slider);
         assert_eq!(Kind::of_value("1920x1080;desktop"), Kind::Text);
         assert_eq!(Kind::of_value("2"), Kind::Text);
+    }
+
+    /// #9744: a Global Toggle saved off from before it left Advanced Recoil and Weapon Inertia
+    /// alone reads as both off, as in the game; an edit of one of them is kept as made.
+    #[test]
+    fn a_global_toggle_saved_off_reads_recoil_and_inertia_off_until_one_is_edited() {
+        let edit = |ini: &str, k: &str, v: &str| with_edits(ini.to_string(), &std::collections::BTreeMap::from([(k.to_string(), v.to_string())]));
+        let read = |ini: &str| {
+            let rows = stored_rows(ini);
+            ["advanced-recoil", "weapon-inertia"].map(|k| rows[k].clone())
+        };
+        let old = "[Settings]\nadvanced-movement=0\nadvanced-recoil=1\nweapon-inertia=1\n";
+        assert_eq!(read(old), ["0", "0"]);
+        assert_eq!(read(&edit(old, "bloom", "0")), ["0", "0"], "another row's edit changes nothing here");
+        assert_eq!(read(&edit(old, "advanced-recoil", "1")), ["1", "0"], "the edit counts, the other stays off");
+        assert_eq!(read(&edit(old, "advanced-movement", "1")), ["0", "0"], "the toggle back on switches neither on");
+        let on = "[Settings]\nadvanced-movement=1\nadvanced-recoil=1\nweapon-inertia=1\n";
+        assert_eq!(read(on), ["1", "1"]);
+        assert_eq!(read(&edit(on, "advanced-movement", "0")), ["1", "1"], "the toggle switched off now leaves both alone");
     }
 
     /// #6035: an INI from while Reflect the scene was a row of its own reads as the game reads

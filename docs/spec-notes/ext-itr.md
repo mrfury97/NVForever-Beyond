@@ -2,7 +2,7 @@
 
 ITR's (itr-nvse's) script functions as NVForever builds them: the pure ones in the
 script VM (`crates/fnv-script/src/vm/itr.rs`), the ones on the game in
-`crates/fnv-game/src/nvse_itr1.rs` (batch 1) and `nvse_itr2.rs` (batch 2). Sources: the
+`crates/fnv-extender/src/nvse_itr1.rs` (batch 1) and `nvse_itr2.rs` (batch 2). Sources: the
 GECK wiki export [documented: the page named], then the probe set `itr`
 (`tools/capture/jip_probes.py`, run in the original with itr-nvse.dll installed, from the
 owner's save; lab `L5.ext.itr`, §13) [observed]: where a probe confirmed a page the row
@@ -304,6 +304,27 @@ itr-nvse.dll and plugin implementation source code were not consulted.
 | GetItemModFlags, SetItemModFlags `[flags]` | on an inventory reference: the weapon's mod bits 1, 2, 4; the setter defaults to 1, 0 takes them off [documented]; as GetWeaponRefModFlags; the setter returns 1 when the item was changed, else 0 [hypothesis] |
 | SetWeaponEmissiveColor `r g b mult`, ClearWeaponEmissiveColor | kept for the engine's first-person weapon materials (follow-up); 0 with no weapon in the player's hand [documented: "no first-person weapon node"; hypothesis: the weapon in hand stands for the node], or for a value that is not a finite number [decision]; Clear returns 0 when nothing was set [documented; observed] |
 
+### Pre-pickup
+
+itr-nvse.dll and plugin implementation source code were not consulted.
+
+- [documented] ITR NVSE 1.0.11 introduced `ITR:OnPrePickUp`. It dispatches
+  `(base_item, item_ref)` with the picking actor as the calling reference. Inventory
+  stacks pass zero for `item_ref`. World pickups and container takes can be vetoed
+  with `SetFunctionValue 0`.
+  [GECK Wiki OnPrePickUp](https://geckwiki.com/index.php?title=ITR%3AOnPrePickUp)
+  quotes the dispatched arguments as:
+
+  > 1. Ref: the base item.
+  > 2. Ref: the item reference, or 0 if no reference is available.
+- [design] A later handler cannot undo the veto. Apply the guard to direct pickups,
+  Quick Use, scripted world activation, and individual takes and Take All in both
+  Quick Loot and the full container menu.
+  A dropped weapon listed with a corpse keeps its world reference. Take All leaves
+  vetoed stacks in place and continues with the other rows. After a callback runs,
+  recheck dropped references before taking them from the menu. A pickup attempted
+  inside a callback is refused.
+
 ### ITR weapon slot events
 
 - [documented] The Nexus #96922 v2.1.0 changelog lists the event in “Added ITR:OnPreFastTravel, ITR:OnPreWeaponSwitch, …”.
@@ -323,12 +344,47 @@ itr-nvse.dll and plugin implementation source code were not consulted.
   of the same base form does not emit. Combat drop attempts choose their
   physical path once, even when falling back to another inventory removal.
 
+### ITR:OnCornerMessage (#9041)
+
+itr-nvse.dll and plugin implementation source code were not consulted; the GECK Wiki and
+Nexus pages could not be reached from the session that built this.
+
+- [observed] ELMO 1.2.0 (Enhanced Loot Messages Objectives), `ln_ELMO.txt` as read from
+  the Blue Moon test list (#9041): its only way to receive corner messages is
+  `SetEventHandler "ITR:OnCornerMessage"`, whose handler takes
+  `string text, int type, string icon, string sound, float seconds, int meta`; it moves
+  the game's own `HUDMainMenu\Messages` off screen and shows the lines in its own boxes.
+- [observed, operator report] The `itr230` capture set registers a counting handler,
+  runs `MessageEx "ITR probe"`, waits one frame and reads the count
+  (`itr230.counter.OnCornerMessage`), and `SetEventHandler "ITR:OnCornerMessage"`
+  returned 1.0 in the 2026-12-04 run. The count's value is not recorded here.
+- [design] Every corner message queued reaches the handlers once, in queue order: the
+  ones `fnv-game` queues (MessageEx, ShowMessage of a message without buttons, the
+  engine's own lines) and the ones `nvf-play`'s systems push straight into the corner (a
+  challenge, a critical hit, a note, a co-op line), the same set ShowOff's
+  `SetShowOffOnCornerMessageEventHandler` hears (ext-showoff.md). A line the corner
+  leaves out (the same as the last, or more than 64 waiting) is not sent.
+  MessageExAlt's is not sent, as for ShowOff [design]; the original sends it to both
+  [observed: captures o48a and o49e, 2026-12-20/22].
+- [observed: o48a, o49e] In the original the handlers run in the frame the message is
+  queued. A quest's added and failed notices are not sent; a completion sends only the
+  challenge line it brings. The arguments: type 0 and meta 0 every time, seconds 2
+  (MessageExAlt: its own), `""` for no icon or sound, and an item's notice passes its icon
+  path and a sound (15 characters). Observer check 9041-itr-corner-message-arguments.
+- [hypothesis] The arguments: the text; the type 0; the icon path as the message gives it
+  (`""` for none, not ShowOff's `"<void>"`); the sound path `""` (NVForever's corner
+  messages carry none); the seconds it shows; the meta value 0. No page on hand gives
+  what the type and the meta value mean (observer check
+  9041-itr-corner-message-arguments).
+- [hypothesis] Dispatched on the frame after the message is queued, as ShowOff's, with no
+  calling reference; a load drops the messages not yet sent (ITR's state is the session's).
+
 ## 7. The dialogue menu, speech, gestures (batch 2)
 
 | Function | NVForever |
 |---|---|
 | SetDialogueTopicHidden `topicOrInfo flag`, SetDialogueTopicOrder `topicOrInfo order`, ClearDialogueTopicOverrides | rules on the next list built (`Game::build_choices` → `Game::itr_menu`): hidden topics and lines dropped; ordered entries first by their order, the rest after, ties as they were; at most 32 of each; Clear returns how many it removed [documented; observed: 4, then 0]. Any form is taken, not only topics and lines [observed: a reference returns 1 and is counted] A rule on an info wins over one on its topic [hypothesis] |
-| AddDialogueTopicEntry `prompt id`, SetDialogueTopicEntryAlpha `index alpha` | each list build drops the last list's entries and alphas and fires ITR:OnDialogueMenuBuild (the speaker [hypothesis: no event page]), where scripts add them: ids 0-16777215, 16 entries, only while the menu is open or being built [documented; observed: 0 with the menu closed]. The engine's menu draws them and calls `Game::itr_topic_selected(id)` when one is chosen (ITR:OnDialogueTopicSelected with the speaker and id): follow-up |
+| AddDialogueTopicEntry `prompt id`, SetDialogueTopicEntryAlpha `index alpha` | each list build drops the last list's entries and alphas and fires ITR:OnDialogueMenuBuild (the speaker [hypothesis: no event page]), where scripts add them: ids 0-16777215, 16 entries, only while the menu is open or being built [documented; observed: 0 with the menu closed]. The engine's menu shows them as rows after the list's own choices, in the order added (`Game::itr_topic_entries`), and calls `Game::itr_topic_selected(id)` when one is chosen: ITR:OnDialogueTopicSelected with the speaker and id [documented]; the list stays as it was, the row selected, until a handler acts [hypothesis: where the rows stand and what follows the choice; observer check 9197-itr-script-dialogue-entries, #9197] |
 | GetDisplayedDialogueInfos | the lines of the entries shown; no array (0) with the menu closed [documented; observed] |
 | ForceSay `topic [target]` | the topic's first line (`GameData::topics`' order), whatever its conditions, said as Say or SayTo; 0 for an actor not present [documented] |
 | IsSaying `topicOrInfo` | the line the actor says (Say, SayTo, or its line in the conversation with the player) is of the topic or is the line [documented] |

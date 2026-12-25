@@ -73,7 +73,7 @@ fn fixture() -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(
+    fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, Default::default()),
         GameConfig {
@@ -211,7 +211,7 @@ fn redeclaration_errors_and_new_game_or_reload_reset_console_locals() {
     assert_eq!(run(&mut g, "int tempLocal = 7").unwrap().value, Some("7".into()));
     let snap = g.snapshot();
     let session = g.take_session();
-    let mut restored = Game::restore(
+    let mut restored = fnv_extender::restore(
         &f.data,
         World::new(&f.forms, &f.refs, Default::default()),
         GameConfig { strict: true, ..Default::default() },

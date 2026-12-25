@@ -81,12 +81,19 @@ struct AirUniform {
     rays2: vec4<f32>,
 }
 
+struct ComposeDither {
+    // x: temporal frame index modulo 64; y: depth dither width in slices (0 off);
+    // z: near lateral XY dither width in froxel cells (0 off); w: far XY scale in [0, 1].
+    params: vec4<f32>,
+}
+
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @if(MULTISAMPLED) @group(0) @binding(1) var depth: texture_depth_multisampled_2d;
 @if(!MULTISAMPLED) @group(0) @binding(1) var depth: texture_depth_2d;
 @group(0) @binding(2) var volume: texture_3d<f32>;
 @group(0) @binding(3) var volume_sampler: sampler;
 @group(0) @binding(4) var<uniform> air: AirUniform;
+@group(0) @binding(5) var<uniform> dither: ComposeDither;
 @if(AIR_PHYSICAL_HDR) @group(1) @binding(0) var local_volume: texture_3d<f32>;
 
 // The views' codes (medium_air.rs `AirView::code`).
@@ -228,6 +235,52 @@ fn air_lookup(uv: vec2<f32>, c: f32) -> vec4<f32> {
 @if(AIR_PHYSICAL_HDR) fn air_lookup_local(uv: vec2<f32>, c: f32) -> vec4<f32> { let nz = air.grid.z; let cc = clamp(c, 0.0, nz); let w = (max(cc, 1.0) - 0.5) / nz; let v = textureSampleLevel(local_volume, volume_sampler, vec3<f32>(uv, w), 0.0); let frac = min(cc, 1.0); return vec4<f32>(v.rgb * frac, mix(1.0, clamp(v.a, 0.0, 1.0), frac)); }
 @if(!AIR_PHYSICAL_HDR) fn air_lookup_local(uv: vec2<f32>, c: f32) -> vec4<f32> { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
 
+// Spatiotemporal interleaved gradient noise in [0, 1) [documented: Jimenez 2014,
+// "Next Generation Post Processing in Call of Duty: Advanced Warfare", SIGGRAPH 2014
+// Advances; frame shift 5.588238 for temporal AA / upscaler decorrelation].
+fn air_dither_ign(p: vec2<f32>, frame: f32) -> f32 {
+    let shifted = p + vec2<f32>(5.588238 * frame);
+    return fract(52.9829189 * fract(dot(shifted, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// Per-pixel blue-noise froxel lookup offset [design, #8588]:
+// - Depth axis: zero-mean offset of +-0.5 * params.y slices, symmetrically clamped to
+//   min(half, min(c, nz - c)) so the camera boundary (c = 0) and the grid's far end / sky
+//   (c = nz) stay exact and unbiased.
+// - Lateral XY axes: depth-adaptive offset of +-0.5 * params.z froxel cells near the camera,
+//   tapering smoothly to params.w of that width toward the far end so close/midground fog
+//   and local lights smooth out without softening distant mountain/cloud silhouettes.
+// When params.y <= 0 and params.z <= 0 (non-temporal AA or debug views), returns (uv, c)
+// unchanged.
+fn air_dither_uvc(pixel: vec2<i32>, uv: vec2<f32>, c: f32) -> vec3<f32> {
+    let amp_z = dither.params.y;
+    let amp_xy = dither.params.z;
+    if !(amp_z > 0.0) && !(amp_xy > 0.0) {
+        return vec3<f32>(uv, c);
+    }
+    let nz = max(air.grid.z, 1.0);
+    let cc = clamp(c, 0.0, nz);
+    let p = vec2<f32>(pixel);
+    let frame = dither.params.x;
+    var c_out = cc;
+    if amp_z > 0.0 {
+        let half_z = min(0.5 * amp_z, min(cc, nz - cc));
+        let u_z = air_dither_ign(p, frame);
+        c_out = clamp(cc + (u_z - 0.5) * 2.0 * half_z, 0.0, nz);
+    }
+    var uv_out = uv;
+    if amp_xy > 0.0 {
+        let depth_t = smoothstep(0.5, 1.0, cc / nz);
+        let xy_scale = amp_xy * mix(1.0, clamp(dither.params.w, 0.0, 1.0), depth_t);
+        let u_x = air_dither_ign(vec2<f32>(p.y, p.x) + vec2<f32>(17.0, 31.0), frame);
+        let u_y = air_dither_ign(vec2<f32>(-p.x, p.y) + vec2<f32>(43.0, 11.0), frame);
+        let cell = vec2<f32>(1.0 / max(air.grid.x, 1.0), 1.0 / max(air.grid.y, 1.0));
+        let half_tex = 0.5 * cell;
+        uv_out = clamp(uv + (vec2<f32>(u_x, u_y) - vec2<f32>(0.5)) * xy_scale * cell, half_tex, vec2<f32>(1.0) - half_tex);
+    }
+    return vec3<f32>(uv_out, c_out);
+}
+
 // The sums in front of a sample: at its slice coordinate, the grid's end's beyond it.
 fn air_sums(uv: vec2<f32>, s: AirSample) -> vec4<f32> {
     return air_lookup(uv, air_coord(min(s.view_depth, air.grid.w)));
@@ -274,14 +327,15 @@ fn air_relative_lit(vbar: f32, v_ref: f32) -> f32 {
 
 // One volume lookup turned into the relative lit fraction of the air in front of view depth z
 // (held to the grid's end).
-fn air_relative_at_depth(px: AirPixel, z: f32) -> f32 {
-    let nm = air_lookup(px.uv, air_coord(min(z, air.grid.w)));
+fn air_relative_at_depth(px: AirPixel, pixel: vec2<i32>, z: f32) -> f32 {
+    let uvc = air_dither_uvc(pixel, px.uv, air_coord(min(z, air.grid.w)));
+    let nm = air_lookup(uvc.xy, uvc.z);
     return air_relative_lit(air_lit_fraction(nm.r, nm.g), px.v_ref);
 }
 
 // The same for the air in front of a sample.
-fn air_relative_at(px: AirPixel, s: AirSample) -> f32 {
-    return air_relative_at_depth(px, s.view_depth);
+fn air_relative_at(px: AirPixel, pixel: vec2<i32>, s: AirSample) -> f32 {
+    return air_relative_at_depth(px, pixel, s.view_depth);
 }
 
 // F_near (medium_air.rs `near_share`): the fog share at the distance held to the grid's end on
@@ -398,14 +452,14 @@ fn air_pixel(px: AirPixel, pixel: vec2<i32>) -> vec4<f32> {
     let one_tap = hi - lo <= AIR_AGREE_SLICES * air_slice_width(lo);
     var shared_vc = 1.0;
     if one_tap {
-        shared_vc = air_relative_at_depth(px, hi);
+        shared_vc = air_relative_at_depth(px, pixel, hi);
     }
     var sum = vec4<f32>(0.0);
     for (var i = 0u; i < count; i += 1u) {
         let s = air_sample_at(pixel, i, px.ray_len);
         var vc = shared_vc;
         if !one_tap {
-            vc = air_relative_at(px, s);
+            vc = air_relative_at(px, pixel, s);
         }
         sum += air_result(px, s, vc);
     }
@@ -454,12 +508,12 @@ fn air_pixel_physical_hdr(px: AirPixel, pixel: vec2<i32>, src_lin: vec3<f32>, co
     var shared_vbar = 1.0;
     var shared_local = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     if one_tap {
-        let c_hi = air_coord(min(hi, air.grid.w));
+        let uvc = air_dither_uvc(pixel, px.uv, air_coord(min(hi, air.grid.w)));
         if sun_on {
-            let nm = air_lookup(px.uv, c_hi);
+            let nm = air_lookup(uvc.xy, uvc.z);
             shared_vbar = air_lit_fraction(nm.r, nm.g);
         }
-        shared_local = air_lookup_local(px.uv, c_hi);
+        shared_local = air_lookup_local(uvc.xy, uvc.z);
     }
     var sum = vec4<f32>(0.0);
     for (var i = 0u; i < count; i += 1u) {
@@ -467,12 +521,12 @@ fn air_pixel_physical_hdr(px: AirPixel, pixel: vec2<i32>, src_lin: vec3<f32>, co
         var vbar = shared_vbar;
         var local_vol = shared_local;
         if !one_tap {
-            let c_s = air_coord(min(s.view_depth, air.grid.w));
+            let uvc = air_dither_uvc(pixel, px.uv, air_coord(min(s.view_depth, air.grid.w)));
             if sun_on {
-                let nm = air_lookup(px.uv, c_s);
+                let nm = air_lookup(uvc.xy, uvc.z);
                 vbar = air_lit_fraction(nm.r, nm.g);
             }
-            local_vol = air_lookup_local(px.uv, c_s);
+            local_vol = air_lookup_local(uvc.xy, uvc.z);
         }
         if sun_on {
             let res = air_result_physical_hdr(px, s, vbar, src_lin, phase_mie, scatter_rgb);

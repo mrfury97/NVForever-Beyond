@@ -26,6 +26,7 @@
 //!   `drowning: head above water …`, `drowning: <n> damage …` and
 //!   `drowning: sound NPCHumanDrowning`.
 
+use fnv_extender::traits::*;
 use crate::activate::HudMessage;
 use crate::combat::{CombatStats, HitFeedback};
 use crate::phys::PhysState;
@@ -123,7 +124,7 @@ fn breathe(
     }
     let (was_under, had) = (pb.breath.under, pb.breath.left);
     let dmg = pb.breath.step(&pb.rules, under, breathes, time.delta_secs());
-    // GetActorDiveBreath and SetActorDiveBreath (`fnv_game::nvse_jip11`).
+    // GetActorDiveBreath and SetActorDiveBreath (`fnv_extender::nvse_jip11`).
     if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
         if let Some(left) = rt.game.sync_player_breath(pb.breath.left, under) {
             pb.breath.left = left.min(pb.rules.seconds);

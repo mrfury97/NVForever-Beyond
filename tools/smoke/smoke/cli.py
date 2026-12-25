@@ -4,6 +4,8 @@
          [--size WxH] [--extra-args ARGS]
   plan   [selection] [--size WxH] [--extra-args ARGS]
                                 what would run, launch by launch (nothing is started)
+  plan --uncovered              the source files no scenario's `paths` match, and what the
+                                fallback (tools/smoke/fallback.toml) selects for each
   check  [selection]            judge the logs of the last run again (no launch)
   list                          every scenario with its areas
   verify                        the scenario folder (after a merge, and in CI): each file holds
@@ -20,7 +22,10 @@ settings and scenarios together.
 
 Selection (default --changed origin/main): --changed [BASE] | --all | --only NAME… |
 --area AREA… | --failed (the scenarios the last run or check failed, from its
-summary.json: fix, rebuild, rerun only those). Logs go to <repo>/target/smoke/ (or --out / NVF_SMOKE_OUT); only a
+summary.json: fix, rebuild, rerun only those). --changed also takes what
+tools/smoke/fallback.toml adds (smoke/fallback.py, #7893): its `always` rules for the files
+they name, and for a changed file no scenario's `paths` match, its other rules and the
+baseline scenarios of the file's crate and of the crates that depend on it. Logs go to <repo>/target/smoke/ (or --out / NVF_SMOKE_OUT); only a
 compact summary is printed. Exit code 1 when a scenario or check fails. A game that
 runs past its time leaves every thread's stack in <launch>.stacks.txt before it is
 killed (Windows; `python -m smoke.stacks PID` takes them from a game that hangs now).
@@ -35,6 +40,11 @@ the ones that write what it reads (`with_home_writers`); the
 longest start first, so a long launch does not start last and hold up the end of the
 run (the report stays in plan order). --fail-fast starts no launch after the first FAIL.
 --exclusive takes both game locks per launch, one game on the machine at a time.
+Before a run with game launches, whatever the selection, the nvforever it runs must be a
+build of this checkout as it is now: the commit its stamp records (the first line of every
+game log says it too) is HEAD, and no uncommitted source that goes into the build is newer
+than the executable (`runner.exe_freshness`, #7894). Otherwise the run stops before any
+launch; --allow-stale runs it anyway with a warning. The summary line names the commit.
 `run`/`plan --size WxH` (e.g. 3840x2160) starts every nvforever launch with that window
 size: it replaces a scenario's `--size X` / `--size=X`, or is added. `--extra-args ARGS`
 (split like a shell, repeatable; `--extra-args=--no-music` for one flag alone) adds
@@ -64,10 +74,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import choose, front, integrity, migrate, slots
+from . import choose, fallback, front, integrity, migrate, misses, slots
 from .expect import ScenarioError
 from .plan import Launch, plan, split_args, window_size
-from .runner import (Env, Locks, Verdict, default_lock_paths, exe_is_stale, judge, missing_data_files,
+from .runner import (Env, Locks, Verdict, default_lock_paths, exe_freshness, judge, missing_data_files,
                      missing_requirements, read_lines, report, run_launch, unmet_platforms)
 from .scenarios import GAME, NAME, Suite, load, scenario_files
 
@@ -114,6 +124,10 @@ def parser() -> argparse.ArgumentParser:
                            help='more nvforever arguments for every game launch, split like a shell '
                                 '(--extra-args "--graphics enhanced"; one flag alone: --extra-args=--no-music); '
                                 "repeatable; not for fnvtool runs")
+        if name == "plan":
+            q.add_argument("--uncovered", action="store_true",
+                           help="list the source files no scenario's paths match, with the fallback each gets "
+                                "(exit code 1 when one has none)")
         if name == "run":
             q.add_argument("--checks", action="store_true", help="also run the push checks the change calls for")
             q.add_argument("--exe", type=Path, default=None,
@@ -121,6 +135,10 @@ def parser() -> argparse.ArgumentParser:
             q.add_argument("--data", default=None, help="game Data folder (default NVF_DATA or FNVLAB_DATA_DIR)")
             q.add_argument("--fnvtool", type=Path, default=None,
                            help="fnvtool (default NVF_FNVTOOL, or the newer of <repo>/target/release and release-quick)")
+            q.add_argument("--allow-stale", action="store_true",
+                           help="run an nvforever that is not a build of this checkout as it is now (its "
+                                "recorded commit is not HEAD, or uncommitted sources are newer): a warning "
+                                "instead of a stop")
             q.add_argument("--lock-poll", type=float, default=30.0)
             q.add_argument("--no-locks", action="store_true", help="for machines where nobody else runs the game")
             q.add_argument("--slots", type=int, default=None,
@@ -237,11 +255,15 @@ def _selection(a, suite: Suite, say) -> tuple[list, list[str] | None]:
     base = a.changed or "origin/main"
     files = choose.changed_files(a.repo, base)
     hits = choose.by_changes(scen, files)
-    say(f"changed against {base}: {len(files)} files; {len(hits)} scenarios")
-    for s, why in hits:
+    fb = getattr(a, "fallback", None)
+    extra = fallback.by_changes(fb, scen, files, {s.name for s, _ in hits}) if fb else []
+    say(f"changed against {base}: {len(files)} files; {len(hits)} scenarios"
+        + (f", {len(extra)} more from the fallback ({fallback.FILE})" if extra else ""))
+    for s, why in hits + extra:
         more = f" (+{len(why) - 1})" if len(why) > 1 else ""
         say(f"  {s.name}: {why[0]}{more}")
-    return [s for s, _ in hits], files
+    keep = {s.name for s, _ in hits + extra}
+    return [s for s in scen if s.name in keep], files
 
 
 def last_failed(scen: list, summary: Path, say) -> list:
@@ -339,7 +361,28 @@ def cmd_list(a, suite: Suite, say) -> int:
     return 0
 
 
+def cmd_uncovered(a, suite: Suite, say) -> int:
+    """`plan --uncovered`: the source files (fallback.is_source) no scenario's `paths` nor an
+    `always` rule match, crate by crate, each with what the fallback selects for it."""
+    cov = fallback.coverage(getattr(a, "fallback", None), suite.scenarios, fallback.tracked(a.repo))
+    crates = getattr(a, "fallback", None).crates if getattr(a, "fallback", None) else {}
+    by_crate: dict[str, list] = {}
+    for f, why, no in cov.without:
+        by_crate.setdefault(fallback.crate_of(f, crates) or "/".join(f.split("/")[:2]), []).append((f, why, no))
+    for c, rows in sorted(by_crate.items()):
+        say(f"{c}: {len(rows)}")
+        for f, why, no in rows:
+            via = "; ".join(sorted(set(why.values())))
+            say(f"  {f}: " + (f"{len(why)} scenarios from {via}" if why else f"none ({no})" if no else "NOTHING"))
+    none = cov.uncovered
+    say(f"{len(cov.without)} of {len(cov.sources)} source files match no scenario's paths; "
+        f"{len(none)} of them have no fallback either")
+    return 1 if none else 0
+
+
 def cmd_plan(a, suite: Suite, say) -> int:
+    if a.uncovered:
+        return cmd_uncovered(a, suite, say)
     chosen, files = selection(a, suite, say)
     print_checks(suite, files, say)
     opts = window_options(a)
@@ -400,13 +443,41 @@ def run_checks(checks, env: Env, say) -> bool:
     return ok
 
 
+def misses_base(a) -> Path:
+    """The folder `misses.FILE` starts from: the scenario folder's parent (tools/smoke/), or
+    a single scenario file's folder, as `expect_file` paths do."""
+    return getattr(a, "scenarios", SCENARIOS).parent
+
+
+def ceilings(a) -> dict:
+    """The script-misses ceilings (#7896), read once per command."""
+    if not hasattr(a, "_ceilings"):
+        a._ceilings = misses.load(misses_base(a) / misses.FILE)
+    return a._ceilings
+
+
+def judge_misses(name: str, kind: str, lines: list[str], first: Verdict | None, a) -> list[str]:
+    """A game launch's script misses against its ceiling: a rise fails `first` (the launch's
+    first scenario's verdict, before it is reported); returns the lines to print after."""
+    if kind != GAME or first is None or first.status == "SKIP":
+        return []
+    rises, said = misses.judge(name, lines, ceilings(a))
+    if rises:
+        first.failures = rises + first.failures
+        first.status = "FAIL"
+    return said
+
+
 def judge_launch(x: Launch, env: Env, code, err, secs, a, say, verdicts: list[Verdict]) -> None:
     log = env.out / f"{x.name}.log"
     lines = read_lines(log) if log.exists() else []
-    for s in x.scenarios:
-        v = judge(s, lines, code, err)
+    judged = [judge(s, lines, code, err) for s in x.scenarios]
+    said = judge_misses(x.name, x.kind, lines, judged[0] if judged else None, a)
+    for v in judged:
         verdicts.append(v)
         report(v, x, secs, log, say, getattr(a, "context", 3))
+    for ln in said:
+        say(f"      {ln}")
 
 
 def cmd_run(a, suite: Suite, say) -> int:
@@ -422,19 +493,25 @@ def cmd_run(a, suite: Suite, say) -> int:
     if a.audible:
         say("audible: each game plays its sound out loud (not muted)")
     games = [x for x in launches if x.kind == GAME]
+    built = None
     if games:
         if not env.data:
             raise SystemExit("no game data: pass --data or set NVF_DATA")
         if not env.exe.exists():
             raise SystemExit(f"no nvforever at {env.exe}: build it (engine workspace) or pass --exe / NVF_EXE")
-        stale = exe_is_stale(env.exe, a.repo, files or [])
-        if stale:
-            say(f"warning: {env.exe.name} is older than {len(stale)} changed sources (e.g. {stale[0]}); rebuild first")
+        # The exe must be a build of this checkout as it is now, whatever the selection (#7894).
+        fresh = exe_freshness(env.exe, a.repo)
+        for p in fresh.problems:
+            say(f"{'warning' if a.allow_stale else 'stale build'}: {p}")
+        if fresh.problems and not a.allow_stale:
+            raise SystemExit(f"{env.exe} is not a build of {a.repo} as it is now: rebuild it (`cargo quick` in "
+                             "engine/), or pass --allow-stale to run it anyway")
+        built = fresh.label() + (" (stale, allowed)" if fresh.problems else "")
     if any(x.kind != GAME for x in launches) and not env.fnvtool.exists():
         say(f"warning: no fnvtool at {env.fnvtool}; tool scenarios will fail (build it or pass --fnvtool)")
     say(f"{len(chosen)} scenarios in {len(games)} game launches and {len(launches) - len(games)} tool runs; logs in {env.out}")
     if games:
-        say(f"nvforever: {env.exe}")
+        say(f"nvforever: {env.exe} (built from {built})")
         if window_line(opts):
             say(window_line(opts))
     # `front = true` launches need the screen to themselves: run after the others, one at a
@@ -465,7 +542,8 @@ def cmd_run(a, suite: Suite, say) -> int:
             say(f"  {x.name}: {line or 'front: no record (not on Windows, or the launch did not start)'}")
     checks_ok = run_checks(checks, env, say) if (a.checks and checks) else True
     in_games = {s.name for x in games for s in x.scenarios}
-    return finish(verdicts, env, time.monotonic() - started, checks_ok, say, opts if games else {}, in_games)
+    return finish(verdicts, env, time.monotonic() - started, checks_ok, say, opts if games else {}, in_games,
+                  built)
 
 
 def game_gate(a, say, groups: int | None = None):
@@ -577,6 +655,7 @@ def cmd_check(a, suite: Suite, say) -> int:
     chosen, _ = selection(a, suite, say)
     env = Env(a.repo, out_dir(a), None, None, None, say)
     verdicts: list[Verdict] = []
+    misses_seen: set[str] = set()
     for s in chosen:
         names = [s.name] + ([s.launch] if s.launch else [])
         logs = [env.out / f"{n}.log" for n in names if (env.out / f"{n}.log").exists()]
@@ -596,15 +675,22 @@ def cmd_check(a, suite: Suite, say) -> int:
             pass
         lines = read_lines(log)
         v = judge(s, lines, meta.get("exit", 0), meta.get("error", ""))
+        # The launch's misses are judged once, on the first of its scenarios checked here.
+        said = judge_misses(log.stem, s.kind, lines, v, a) if log.stem not in misses_seen else []
+        misses_seen.add(log.stem)
         verdicts.append(v)
         report(v, x, meta.get("seconds"), log, say, getattr(a, "context", 3))
+        for ln in said:
+            say(f"      {ln}")
     return finish(verdicts, env, None, True, say)
 
 
 def finish(verdicts: list[Verdict], env: Env, secs, checks_ok: bool, say,
-           opts: dict | None = None, in_games: set[str] = frozenset()) -> int:
+           opts: dict | None = None, in_games: set[str] = frozenset(), built: str | None = None) -> int:
     """The summary line and summary.json (one row per scenario; a game scenario's row
-    also holds the run's `size` and `extra_args` when it had them, `window_options`)."""
+    also holds the run's `size` and `extra_args` when it had them, `window_options`).
+    `built`: the commit the run's nvforever was built from (`Freshness.label`), named on the
+    summary line of a run with game launches."""
     opts = opts or {}
     n = {k: sum(1 for v in verdicts if v.status == k) for k in ("PASS", "FAIL", "KNOWN", "SKIP")}
     t = f" in {secs / 60:.1f} min" if secs is not None else ""
@@ -612,7 +698,8 @@ def finish(verdicts: list[Verdict], env: Env, secs, checks_ok: bool, say,
     if opts:
         w = (f" at {opts['size']}" if "size" in opts else "") + (
             f" with {subprocess.list2cmdline(opts['extra_args'])}" if "extra_args" in opts else "")
-    say(f"smoke: {n['PASS']} passed, {n['FAIL']} failed, {n['KNOWN']} known failing, {n['SKIP']} skipped{t}{w}")
+    b = f"; nvforever built from {built}" if built else ""
+    say(f"smoke: {n['PASS']} passed, {n['FAIL']} failed, {n['KNOWN']} known failing, {n['SKIP']} skipped{t}{w}{b}")
     (env.out / "summary.json").write_text(json.dumps(
         [{"scenario": v.scenario, "status": v.status,
           "failures": [{"what": o.what, "label": o.label, "detail": o.detail, "known": o.known} for o in v.failures],
@@ -643,11 +730,19 @@ def main(argv=None) -> int:
         return 2
     try:
         suite = load(a.scenarios)
+        if a.cmd in ("run", "check", "verify"):
+            ceilings(a)  # a broken ceilings file stops here, as a broken scenario does
         damage = (integrity.folder_problems(a.scenarios) if folder else
                   integrity.problems(a.scenarios.read_text(encoding="utf-8"), a.scenarios.parent))
     except (ValueError, OSError) as e:  # ScenarioError, tomllib.TOMLDecodeError
         print(f"scenarios: {e}", file=sys.stderr)
         return 2
+    try:
+        a.fallback = fallback.load(a.scenarios.parent / fallback.FILE, a.repo)
+    except (ValueError, OSError) as e:  # ScenarioError, tomllib.TOMLDecodeError
+        print(f"{fallback.FILE}: {e}", file=sys.stderr)
+        return 2
+    damage += [f"{fallback.FILE}: {p}" for p in (fallback.problems(a.fallback, suite.scenarios) if a.fallback else [])]
     for d in damage:
         print(f"scenarios: {d}", file=sys.stderr)
     if damage:

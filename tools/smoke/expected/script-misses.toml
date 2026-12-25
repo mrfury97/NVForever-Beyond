@@ -1,0 +1,20 @@
+# Ceilings on what a game launch's scripts asked for and did not get (#7896): the calls of
+# functions that are not built and the units that fell back to their extender bytes after a
+# compile error. nvforever prints both at exit ("scripts: at exit: … calls of … functions
+# not built, … units fell back …", crates/fnv-game/src/script_misses.rs); the smoke runner
+# reads that line from every game launch's log (tools/smoke/smoke/misses.py) and fails the
+# launch on a rise above its ceiling here. A drop passes and says the ceiling can come down.
+#
+# One table per launch, by its log's name (the scenario's, or the shared `launch`'s):
+#
+#   [launch."<name>"]
+#   not_built_functions = 3            # distinct names, at most
+#   fell_back_units = 0                # at most
+#   functions = ["Foo", "Bar", "Baz"]  # optional: any other name is a rise
+#   not_built_calls = 120              # optional: calls depend on how long the run went
+#
+# A launch with no table is not judged: the runner prints its numbers to copy in. Every
+# number here comes from a run of the game on a machine with its data, never from a guess.
+#
+# Empty when added (#7896, 2026-12-18): the session that built the mechanism had no game
+# data. The first run on a machine with the game writes the launches' numbers in.

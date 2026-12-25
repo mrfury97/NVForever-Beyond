@@ -1,0 +1,16 @@
+[[scenario]]
+name = "light-shadows-tight-budget"
+source = "#8276 (ALCS cube textures were the allocation that failed first in 57 of 110 GPU out-of-memory crash logs): with ALCS on Quality in the Lucky 38 casino and a GPU budget the test aid makes small, the lamps that cast are held to the room left under 85 % of the budget (light_shadows.rs `budget_lights`), the run logs it and nothing fails to allocate"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/light_shadows.rs", "engine/nvforever/src/memory_budget.rs"]
+env = { NVF_PLAY_TEST_VRAM_MB = "900", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SAMPLE = "5" }
+args = ["--cell", "Lucky38CasinoFloor01", "--play", "--hour", "22", "--no-voice", "--no-messages", "--light-shadows=quality", "--size", "1920x1080"]
+run_seconds = 40
+expect = [
+  { re = 'light shadows: the GPU budget is tight \(\d+ of 900 MB\): at most \d+ lights cast, not 32', label = "the lamps are held to the room left" },
+  { re = 'light shadows: [1-9][0-9]* cast \([0-9]+ point, [0-9]+ spot lights\) within', label = "some lamps still cast" },
+]
+forbid = [
+  { text = "Out of Memory", label = "an allocation failed" },
+  { text = "Caught rendering error", label = "a rendering error" },
+]

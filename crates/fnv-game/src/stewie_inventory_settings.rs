@@ -5,7 +5,7 @@
 use crate::Game;
 
 impl Game<'_> {
-    pub(crate) fn loaded_stewie_inventory_value(&self, key: &str, section: &str) -> Option<f64> {
+    pub fn loaded_stewie_inventory_value(&self, key: &str, section: &str) -> Option<f64> {
         if !self.small.stewie_stat_settings_loaded {
             return None;
         }

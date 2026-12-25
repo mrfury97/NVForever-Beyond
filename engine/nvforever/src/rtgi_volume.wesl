@@ -183,7 +183,7 @@ fn nvf_rtgi_sky_light(ambient: vec3<f32>, sum: vec3<f32>, occlusion: vec3<f32>, 
 // own), unit, on the side the camera sees.
 fn nvf_rtgi_side(n: vec3<f32>, to_view: vec3<f32>) -> vec3<f32> {
     let face2 = dot(nvf_rtgi_face_normal, nvf_rtgi_face_normal);
-    let face = select(n, nvf_rtgi_face_normal * inverseSqrt(max(face2, 1e-30)), face2 > 1e-30);
+    let face = select(n, nvf_rtgi_face_normal * inverseSqrt(max(face2, 1e-30)), face2 > 1e-30 && face2 < 1e30);
     let g = select(face, -face, dot(face, to_view) < 0.0);
     return g;
 }

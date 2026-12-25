@@ -50,6 +50,10 @@ pieces with the character-creation menus (chargen.md).
   chems and other enhancers, and the points added; points that would pass 100 are kept
   aside and add nothing. Left/right held repeats on a row. The rows and arrows click
   `UIMenuPrevNext`.
+- [hypothesis, #8353; observer check 8353-levelup-boosted-skill] NVForever shows a row at
+  its current value (items and chems included) but lets its "+" and its points go by the
+  skill's permanent value: a skill at 90 with a +10 item shows 100 and still takes 10
+  points into its permanent value (a player's report says the original allows this).
 - Perk list: x −15, y 60, 470 × 676; a row's name at 45, 20 wrapping at 360 and a small
   square (25, at 15, 17.5) when taken; rows click `UIMenuPrevNext`.
 - The chosen row's picture: 400 square at 520, 0. A 64-square "badge" picture at 475,
@@ -126,8 +130,8 @@ pieces with the character-creation menus (chargen.md).
   Continue, Back and Done `UIMenuOK` [documented]; the row moving and the pointer onto a
   button `UIMenuFocus`, Reset and anything refused `UIMenuCancel` [design, as the
   tag-skill menu]; opening `MUSSuccess` (`mus_success`) [owner, 2026-10-24; observed:
-  the record]; `UILevelUpText` plays with the XP meter's LEVEL UP, 5 s before the menu
-  opens (experience.md §6).
+  the record]; `UILevelUpText` plays with the XP meter's LEVEL UP word, 2.15 s before the
+  menu opens (#8579) (experience.md §6).
 
 ## 6. Not built, or guessed
 

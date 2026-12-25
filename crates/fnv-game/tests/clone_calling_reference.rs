@@ -25,7 +25,7 @@ fn fixture() -> Fixture {
     Fixture { data, forms, refs }
 }
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
+    fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
 }
 fn q(g: &mut Game, source: &str) -> XVal {
     g.run_query(&format!("Begin Function {{}}\n{source}\nEnd"), RunCtx::default()).unwrap_or_else(|e| panic!("{source}: {e}"))

@@ -130,6 +130,9 @@ const PF_FOURCC: u32 = 0x4;
 const PF_RGB: u32 = 0x40;
 const PF_ALPHA_PIXELS: u32 = 0x1;
 const PF_LUMINANCE: u32 = 0x20000;
+/// A bit no DDS_PIXELFORMAT flag uses [documented: MS "DDS_PIXELFORMAT", the flags table
+/// ends at 0x20000]; some writers set it on normal maps [hypothesis] (#9472).
+const PF_WRITER_MARK: u32 = 0x8000_0000;
 const CAPS2_CUBEMAP: u32 = 0x200;
 const CAPS2_ALL_FACES: u32 = 0xFC00;
 /// `DDSCAPS2_VOLUME` [documented: MS "DDS_HEADER", dwCaps2].
@@ -231,8 +234,12 @@ impl PixelFormat {
         // and Nuclear Sunset's `loading_desktop06.dds`, flags 0x5 with `DXT5`/`DXT1`, which
         // the original draws; they were refused and drew white, log
         // nvforever-20261125-185028-13396.log; hypothesis: the original reads the FourCC
-        // whenever its flag is set].
-        if self.flags == PF_FOURCC || self.flags == PF_FOURCC | PF_ALPHA_PIXELS {
+        // whenever its flag is set]. The high bit 0x80000000, no flag of the format, is
+        // ignored beside the FourCC too [observed: texture packs' DXT5 normal maps,
+        // `textures\clutter\signs\streetsignsurban_n.dds`, flags 0x80000004, refused in
+        // 0.10.0 player logs (#9472); hypothesis: the original reads them].
+        let fourcc_flags = self.flags & !(PF_ALPHA_PIXELS | PF_WRITER_MARK);
+        if fourcc_flags == PF_FOURCC {
             return match &self.fourcc {
                 b"DXT1" => Ok(Format::Dxt1),
                 b"DXT3" => Ok(Format::Dxt3),
@@ -1391,6 +1398,18 @@ mod tests {
             let d = build(4, 4, 1, PF_FOURCC | PF_ALPHA_PIXELS, cc, 0, [0; 4], 0, if f == Format::Dxt1 { 8 } else { 16 });
             assert_eq!(Dds::parse(&d).unwrap().header.pixel_format.format(), Ok(f));
         }
+    }
+
+    #[test]
+    fn a_fourcc_with_the_high_writer_bit_reads_as_its_fourcc() {
+        // #9472: texture packs' normal maps, flags 0x80000004 (and with alpha, 0x80000005).
+        for flags in [PF_WRITER_MARK | PF_FOURCC, PF_WRITER_MARK | PF_FOURCC | PF_ALPHA_PIXELS] {
+            let d = build(4, 4, 1, flags, b"DXT5", 0, [0; 4], 0, 16);
+            assert_eq!(Dds::parse(&d).unwrap().header.pixel_format.format(), Ok(Format::Dxt5), "{flags:#x}");
+        }
+        // The bit alone, or beside RGB, still names no format.
+        let rgb = build(2, 1, 1, PF_WRITER_MARK | PF_RGB, &[0; 4], 32, [0xFF0000, 0xFF00, 0xFF, 0], 0, 8);
+        assert!(Dds::parse(&rgb).is_err());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 name = "jip-raycast-sneak"
 source = "JIP's GetP2PRayCastRange through the engine's physics (fnv_game::ray), the player's capsule not hit; a zero-length cast 0; TogglePlayerSneaking reads in its own frame; IsMusicPlaying after PlayMusic [observed: engine1, engine2]"
 areas = ["scripts", "physics"]
-paths = ["crates/fnv-game/src/ray.rs", "crates/fnv-game/src/nvse_gaps.rs", "engine/nvf-play/src/script.rs"]
+paths = ["crates/fnv-game/src/ray.rs", "crates/fnv-extender/src/nvse_gaps.rs", "engine/nvf-play/src/script.rs"]
 env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "9:RingoRef.MoveTo player 0 300 0;10:PrintC \"nvf ray actor %.0f\", (GetP2PRayCastRange (player.GetPos X) (player.GetPos Y) ((player.GetPos Z) + 60) (player.GetPos X) ((player.GetPos Y) + 600) ((player.GetPos Z) + 60));10.2:PrintC \"nvf ray down %.0f\", (GetP2PRayCastRange (player.GetPos X) (player.GetPos Y) ((player.GetPos Z) + 100) (player.GetPos X) (player.GetPos Y) ((player.GetPos Z) - 1000));10.4:PrintC \"nvf ray none %.0f\", (GetP2PRayCastRange 0 0 0 0 0 0);10.5:PrintC \"nvf terrain below feet %.0f\", ((player.GetPos Z) - (GetTerrainHeight (player.GetPos X) (player.GetPos Y)));10.6:PlayMusic musDocMitchellHouse;PrintC \"nvf music %g\", (IsMusicPlaying musDocMitchellHouse);11:TogglePlayerSneaking 1;PrintC \"nvf sneak now %g\", (player.IsSneaking);12:TogglePlayerSneaking 0;12.5:close" }
 args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
 run_seconds = 14

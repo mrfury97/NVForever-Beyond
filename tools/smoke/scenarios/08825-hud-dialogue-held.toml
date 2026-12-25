@@ -1,0 +1,14 @@
+[[scenario]]
+name = "hud-dialogue-held"
+source = "owner's playtest list 5, item 74 (docs/spec-notes/hud.md §10), as hud-dialogue checks it: another actor's line while the player's conversation runs is logged, not drawn as a subtitle"
+note = "a companion to hud-dialogue, whose Trudy has no GREETING line to say to Cheyenne (or to the player) on the base game's data [observed: 'TrudyRef has no line of GREETING to say to CheyenneREF', every say_to of its run], so its expectation is never met. Here, in the saloon, NVF_PLAY_TEST_TALK holds a conversation with Sunny open (one leave, 20 s on the choices) and a Goodsprings settler there, who has GREETING lines for the player [observed], says one to the player while it runs"
+areas = ["hud", "dialogue"]
+paths = ["engine/nvf-play/src/script_hud.rs", "engine/nvf-play/src/corner_messages.rs", "engine/nvf-play/src/quest_messages.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_TALK = "8:SunnyRef=leave", NVF_PLAY_TEST_TALK_DELAY = "20", NVF_PLAY_TEST_SCRIPT = "14:say_to:GoodspringsSettler04Ref:player:GREETING" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice"]
+run_seconds = 34
+expect = [
+  "dialogue: conversation with SunnyRef started (topic GREETING)",
+  "script: GoodspringsSettler04Ref says",
+  { re = 'subtitle: Goodsprings Settler: .*\(not drawn: in dialogue\)', label = "another actor's line logged, not drawn" },
+]

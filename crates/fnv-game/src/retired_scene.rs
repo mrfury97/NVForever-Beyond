@@ -5,7 +5,7 @@
 //! See docs/spec-notes/temporary-scene-bases.md for the bounded save policy.
 
 use crate::game::{Game, GameSnapshot, RetiredSceneBase};
-use crate::nvse_data::{CLONE_BASE, CLONE_LOCAL};
+use crate::ext_state::nvse_data::{CLONE_BASE, CLONE_LOCAL};
 use fnv_sim::FormId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,6 +28,25 @@ fn sequence(alias: FormId) -> Option<u32> {
 }
 
 impl GameSnapshot {
+    /// Put back the retired scene records a load with another load order took out before
+    /// its FormID walk (#7411): `bases` with each `original` already in the current load
+    /// order, and the tombstones (deleted reference -> alias) that name them. Aliases are
+    /// runtime identities, not plugin records, so they come back unchanged. When none is
+    /// left (every original's plugin is gone) the snapshot takes the format without
+    /// retired provenance, as a save made without them would have.
+    pub fn put_back_retired_scenes(&mut self, bases: BTreeMap<FormId, RetiredSceneBase>, tombstones: BTreeMap<FormId, FormId>) {
+        self.sim.deleted_created.extend(tombstones);
+        self.retired_scene_bases = bases;
+        if self.retired_scene_bases.is_empty() {
+            self.clone_sequence_floor = None;
+            match self.format.as_str() {
+                FORMAT => self.format = crate::game::SNAPSHOT_FORMAT.into(),
+                FORMAT_WITH_LAMBDAS => self.format = crate::game::LAMBDA_SNAPSHOT_FORMAT.into(),
+                _ => {}
+            }
+        }
+    }
+
     pub(crate) fn check_retired_scene_bases(&self) -> Result<(), String> {
         let versioned = matches!(self.format.as_str(), FORMAT | FORMAT_WITH_LAMBDAS);
         if self.retired_scene_bases.is_empty() {
@@ -153,7 +172,7 @@ impl Game<'_> {
     }
 
     /// Reserve past clone IDs without restoring the corresponding temporary forms.
-    pub(crate) fn next_clone_identity(&mut self, local: bool) -> Result<FormId, String> {
+    pub fn next_clone_identity(&mut self, local: bool) -> Result<FormId, String> {
         loop {
             let next = self.clone_seq.checked_add(1).filter(|n| *n <= MAX_SEQUENCE)
                 .ok_or("temporary clone identity space exhausted")?;

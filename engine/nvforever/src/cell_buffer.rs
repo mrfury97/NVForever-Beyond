@@ -27,6 +27,7 @@
 //!   of the grid into cells never drawn would drop at once to the 120 s rate, which left
 //!   Sunny Smiles's dog behind her]. Such a cell leaves the buffer like any other.
 
+use fnv_extender::traits::*;
 use bevy::prelude::*;
 use fnv_nav::Space;
 use std::collections::HashMap;
@@ -215,7 +216,7 @@ pub fn remember(mut streamer: ResMut<Streamer>, world: Res<WorldData>, sim: Opti
 }
 
 /// Tell the scripts' game the cells kept, when they change (GetBufferedCells,
-/// GetCellBuffered; `fnv_game::nvse_jip12`): the exterior squares as their cells.
+/// GetCellBuffered; `fnv_extender::nvse_jip12`): the exterior squares as their cells.
 pub fn tell_game(streamer: Res<Streamer>, script: Option<ResMut<nvf_play::script::ScriptState>>, mut told: Local<Vec<(u32, (i32, i32))>>, mut told_in: Local<Vec<u32>>) {
     let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) else { return };
     let (ext, int) = streamer.buffer.cells();

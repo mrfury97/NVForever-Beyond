@@ -942,3 +942,63 @@ fn the_light_filter_follows_the_cells_aid() {
     }
     assert!(!src.contains("max(width, VC_LIGHT_CELL)"), "no fixed cell in the light's filter");
 }
+
+/// #5492: a 120 s weather fade (the cover 0.29 to 0.85, the sun creeping 0.0025 degrees a frame, the
+/// wind drifting) at 60 frames a second drops no set and resets nothing: no event, both levels read
+/// from their first sweeps on, the sweeps finishing as in a steady sky (a fade's frame moves the
+/// density's inputs by about 1e-4, the jump rule is 5 %).
+#[test]
+fn a_fade_neither_drops_nor_restarts_the_light_volume() {
+    let cfg = lv::LvConfig { levels: lv::LvLevels::Both, cells: [lv::LV_ACROSS, lv::LV_FAR_ACROSS], taps: 0, spread: lv::LV_SPREAD };
+    let mut sched = lv::LvSchedule::new(cfg);
+    let cam = Vec3::new(2_000.0, 900.0, -3_000.0);
+    let frames = 120 * 60u32;
+    let mut near_swaps = 0u32;
+    for frame in 0..frames {
+        let fade = frame as f32 / frames as f32;
+        let u = lv_frame_uniform(0.29 + 0.56 * fade, 45.0 + 0.0025 * frame as f32, [0.25 + 1e-4 * f64::from(frame), -0.5]);
+        let before = sched.fronts();
+        let plan = sched.plan(&u, cam);
+        sched.encoded();
+        assert!(plan.event.is_none(), "frame {frame}: {:?}", plan.event);
+        if frame >= 40 {
+            assert!(plan.fronts.iter().all(Option::is_some), "frame {frame}: both levels read");
+        }
+        near_swaps += u32::from(plan.fronts[0] != before[0]);
+    }
+    assert!(near_swaps >= frames / 8 - 20, "the near sweeps finish every 8 frames: {near_swaps}");
+}
+
+/// #5492: at a frame rate so low that the sweeps (counted in frames) outlast the sun's drift past
+/// LV_DROP_DEG (1.5 frames a second, the sun 0.125 degrees a real second at TimeScale 30), the fronts
+/// are kept until their replacements are whole, not dropped to the legacy light as "the light
+/// jumped"; a step of the light still drops them.
+#[test]
+fn slow_frames_keep_the_light_volume_through_the_suns_drift() {
+    let cfg = lv::LvConfig { levels: lv::LvLevels::Both, cells: [lv::LV_ACROSS, lv::LV_FAR_ACROSS], taps: 0, spread: lv::LV_SPREAD };
+    let mut sched = lv::LvSchedule::new(cfg);
+    let cam = Vec3::new(2_000.0, 900.0, -3_000.0);
+    let per_frame = 0.125 / 1.5;
+    let mut oldest = 0.0f32;
+    let mut last = lv_frame_uniform(0.5, 30.0, [0.25, -0.5]);
+    for frame in 0..300u32 {
+        let u = lv_frame_uniform(0.5, 30.0 + per_frame * frame as f32, [0.25, -0.5]);
+        let plan = sched.plan(&u, cam);
+        sched.encoded();
+        assert!(plan.event.is_none(), "frame {frame}: {:?}", plan.event);
+        if frame >= 48 {
+            assert!(plan.fronts.iter().all(Option::is_some), "frame {frame}: both levels read");
+        }
+        for b in sched.levels.iter().filter_map(|l| l.front) {
+            let a = b.light.normalize().dot(u.light_dir.truncate().normalize()).clamp(-1.0, 1.0).acos().to_degrees();
+            oldest = oldest.max(a);
+        }
+        last = u;
+    }
+    assert!(oldest > lv::LV_DROP_DEG && oldest < lv::LV_DRIFT_DROP_DEG, "a front read up to {oldest} degrees off: past the old drop, inside the drift's");
+    // A step of five degrees still drops them.
+    let stepped = lv_frame_uniform(0.5, 30.0 + per_frame * 300.0 + 5.0, [0.25, -0.5]);
+    assert!(last.light_dir != stepped.light_dir);
+    let plan = sched.plan(&stepped, cam);
+    assert_eq!(plan.event, Some("the light jumped"));
+}

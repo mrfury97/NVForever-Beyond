@@ -231,7 +231,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.new_game();
     g.player_entered(Some(FormId(CELL)));
     g
@@ -428,7 +428,7 @@ fn a_trigger_the_host_spent_alone_is_kept_in_the_save_for_a_guest_who_joins() {
     assert_eq!(messages(&host), 1);
     let snap = host.snapshot();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::restore(&f.data, world, GameConfig::default(), &snap).unwrap();
+    let mut g = fnv_extender::restore(&f.data, world, GameConfig::default(), &snap).unwrap();
     g.coop_actors.insert(FormId(R_GUEST), "B".into());
     g.set_coop_perks(FormId(R_GUEST), &[PERK]);
     enters(&mut g, R_SPENT, FormId::PLAYER_REF.0);

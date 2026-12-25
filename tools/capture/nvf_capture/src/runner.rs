@@ -11,6 +11,9 @@ use serde_json::{json, Value as Json};
 use crate::short::{self, Kind};
 
 pub const JOB_FORMAT: &str = "fnv.capture.steps/1";
+/// The version of the job format and output lines this runner speaks; the plugin reports
+/// it to xNVSE and in every job's `start` line, and so does NVForever when it runs a job.
+pub const PLUGIN_VERSION: u32 = 10;
 /// DirectX scan codes. [documented: GECK wiki `IsKeyPressed`, DirectX scan code table]
 pub const KEY_END: u32 = 207;
 pub const KEY_HOME: u32 = 199;
@@ -47,6 +50,9 @@ fn text_or_lines<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
 
 /// One step; the variant is chosen by its key (`query`, `script`, `console`, `manual`,
 /// `frames`, `until`, `remember`, `observe`, `screenshot`).
+// A job holds a few dozen steps, read once: the size of the largest variant is no cost
+// (the lint fires on 64-bit builds only, which the engine's use of the runner added).
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum Step {

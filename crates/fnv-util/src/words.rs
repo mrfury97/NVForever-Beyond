@@ -251,6 +251,19 @@ pub fn tr_in(en: &'static str, table: Option<&Table>) -> &'static str {
     table.and_then(|t| t.get(en)).unwrap_or(en)
 }
 
+/// [`tr`] of an English word that has another meaning elsewhere: `line` is its line in the
+/// language files, the word with what it stands for (`"Light (armour class)"`, beside the
+/// lamp's `"Light"`), and is never shown. With no such line `en` itself shows, not the other
+/// meaning's translation [design, #3399].
+pub fn tr_for(en: &'static str, line: &'static str) -> &'static str {
+    tr_for_in(en, line, current())
+}
+
+/// [`tr_for`] in a given table (`None`: English).
+pub fn tr_for_in(en: &'static str, line: &str, table: Option<&Table>) -> &'static str {
+    table.and_then(|t| t.get(line)).unwrap_or(en)
+}
+
 /// [`tr`] of a text made at run time (a choice's name from a list, a slider's value): its
 /// translation when the chosen language has a line for it, else `text` itself, so a name
 /// with no line (a resolution, a monitor, a language's own name) shows as it is.
@@ -306,6 +319,16 @@ mod tests {
     use super::*;
 
     const DE: &str = "name = \"Deutsch\"\n\n[words]\n\"Accepted.\" = \"Angenommen.\"\n\"{n} of {len} right\" = \"{len}: {n} richtig\"\n\"Empty\" = \"\"\n";
+
+    #[test]
+    fn a_word_with_two_meanings_has_a_line_for_each() {
+        let t = Table::parse("de", "name = \"Deutsch\"\n[words]\n\"Light\" = \"Licht\"\n\"Light (armour class)\" = \"Leicht\"\n\"Medium\" = \"Mittel\"\n").unwrap();
+        assert_eq!(tr_in("Light", Some(&t)), "Licht");
+        assert_eq!(tr_for_in("Light", "Light (armour class)", Some(&t)), "Leicht");
+        // No line for this meaning: English, not the other meaning's word nor the line's name.
+        assert_eq!(tr_for_in("Medium", "Medium (armour class)", Some(&t)), "Medium");
+        assert_eq!(tr_for_in("Light", "Light (armour class)", None), "Light");
+    }
 
     #[test]
     fn a_table_translates_and_falls_back_to_english() {

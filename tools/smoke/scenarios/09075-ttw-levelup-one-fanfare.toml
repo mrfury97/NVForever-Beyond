@@ -1,0 +1,20 @@
+[[scenario]]
+name = "ttw-levelup-one-fanfare"
+source = "#9075 (player report, TTW): the default objects' Level Up Music (DefaultSuccess, music\\special\\success.mp3, which Tale of Two Wastelands' archives hold) played at the LEVEL UP notice and the level-up menu's MUSSuccess again as it opened: two fanfares"
+note = "Needs Tale of Two Wastelands' masters in the Data folder and the file DefaultSuccess names, music\\special\\success.mp3, loose (skipped otherwise: TTW's own install does not put it there; the reporter's had it; PASS on 2026-12-20 with a stand-in file there). RewardXP at the console earns level 2; the level-up music plays with the LEVEL UP word and the menu then opens without its own MUSSuccess. The plain New Vegas side (DefaultSuccess has no file, MUSSuccess plays) is xp-meter's and levelup-menu's"
+areas = ["levelup", "audio"]
+paths = ["engine/nvf-play/src/music.rs", "engine/nvf-play/src/ui_sounds.rs", "engine/nvf-play/src/xp_meter.rs"]
+data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "Music/Special/success.mp3"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_CONSOLE = "8:rewardxp 300;8.3:close" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--cell", "zJuryStreetGrocer", "--play", "--no-voice", "--no-messages"]
+run_seconds = 24
+timeout = 900
+order = [[
+  "xp meter: sound UILevelUpText",
+  "music: level up: the default objects' level-up music DefaultSuccess plays",
+  { re = 'levelup: menu open, level 2' },
+]]
+expect = [
+  { text = "ui sounds: level up opened: no sound (the level-up music played for this level)", label = "the menu plays no second fanfare" },
+]
+forbid = ["ui sounds: level up opened: MUSSuccess"]

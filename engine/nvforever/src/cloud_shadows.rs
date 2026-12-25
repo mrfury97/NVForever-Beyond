@@ -347,18 +347,29 @@ pub struct CloudCoverOutput {
 // The old endpoint can differ from the exact blend by at most this share of its
 // full range. Also bound the real wait when the game clock is stopped.
 const SETTLING_WEIGHT: f32 = 0.05;
+// The real-time bound of that wait, as on main: 1 s, under the share's 1.5 s of a 30 s fade.
 const SETTLING_TIME: std::time::Duration = std::time::Duration::from_secs(1);
+// The bound under a lengthened drawn fade (sky.rs `SkyState::look_lengthened`, 91 to 120 real seconds,
+// `VOLUME_FADE_EXTRA_SECS`, #5492), where the share above is 4.5 to 6 s: the bound is about that,
+// so it is the share that ends the wait in a running game, not the clock, and the first
+// composition of the incoming weather (its weight must be above 0 when its job starts, 250 ms
+// apart, and its textures may still be read) has those seconds to land before the volume would go
+// flat. It still ends the wait with the clock stopped [design]. 1 s there would end the wait at a
+// fifth of the share's time.
+const SETTLING_TIME_LENGTHENED: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Wall-clock limit for holding the outgoing volume while a new weather's cover is prepared.
 #[derive(Default)]
 pub struct CoverWait(Option<((u32, u32), std::time::Instant)>);
 
 impl CoverWait {
-    fn within_grace(&mut self, pair: Option<(u32, u32)>, now: std::time::Instant) -> Option<(u32, u32)> {
+    /// `lengthened`: the fade under way is lengthened ([`SETTLING_TIME_LENGTHENED`]).
+    fn within_grace(&mut self, pair: Option<(u32, u32)>, now: std::time::Instant, lengthened: bool) -> Option<(u32, u32)> {
         if self.0.map(|(old, _)| old) != pair {
             self.0 = pair.map(|p| (p, now));
         }
-        self.0.and_then(|(p, start)| (now.duration_since(start) <= SETTLING_TIME).then_some(p))
+        let bound = if lengthened { SETTLING_TIME_LENGTHENED } else { SETTLING_TIME };
+        self.0.and_then(|(p, start)| (now.duration_since(start) <= bound).then_some(p))
     }
 }
 
@@ -633,8 +644,8 @@ const STUCK_READ_SECS: f64 = 10.0;
 /// weights its sets: the shown weather at the fade and the one fading out at one minus it while
 /// a fade runs, the shown weather alone at 1 otherwise.
 pub fn live_weathers(sky: &crate::sky::SkyState) -> [(Option<u32>, f32); 2] {
-    let fade = fade_share(sky.fade);
-    match sky.prev.as_ref().filter(|_| fade < 1.0) {
+    let fade = fade_share(sky.look.fade);
+    match sky.look.prev.as_ref().filter(|_| fade < 1.0) {
         Some(p) => [(Some(sky.weather.form_id), fade), (Some(p.form_id), 1.0 - fade)],
         None => [(Some(sky.weather.form_id), 1.0), (None, 0.0)],
     }
@@ -678,7 +689,8 @@ pub fn publish_cloud_cover(
             if wanted.0 && work.absolute_shown && refusal.is_none() && share <= SETTLING_WEIGHT => Some((to, from)),
         _ => None,
     };
-    let settling = waiting.within_grace(pair, std::time::Instant::now());
+    let lengthened = sky.as_deref().is_some_and(crate::sky::SkyState::look_lengthened);
+    let settling = waiting.within_grace(pair, std::time::Instant::now(), lengthened);
     if let Some(mut r) = refused {
         if r.0 != refusal {
             r.0 = refusal.clone();
@@ -807,21 +819,192 @@ impl Plugin for CloudShadowsPlugin {
                     .chain()
                     .after(publish_cloud_cover)
                     .run_if(test_producer_absent),
-            );
+            )
+            .init_resource::<crate::cloud_ground_carve::GroundComposeStats>()
+            .add_systems(Last, crate::cloud_ground_carve::report_ground_compose);
+    }
+}
+
+/// What the archetype ground map is composed for: the weights and the mean cover in 1/64 steps,
+/// and the lab's terms ([`crate::cloud_archetypes::GroundLab::key`]).
+pub(crate) type GroundMapKey = ([i32; 4], i32, crate::cloud_archetypes::GroundKey);
+
+/// Least real time between the starts of two ground map compositions, seconds: at most four a
+/// second, as the cover's own ([`MIN_RECOMPOSE_SECS`]) [design, #5492].
+pub(crate) const GROUND_RECOMPOSE_SECS: f64 = 0.25;
+
+/// What to do for the ground map this frame ([`ground_compose_due`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GroundCompose {
+    /// Nothing: the map holds the key, or a composition is in flight, or the last started less
+    /// than [`GROUND_RECOMPOSE_SECS`] ago.
+    Wait,
+    /// Compose now on this thread: no map yet (the first, so the shadows are there with the
+    /// clouds, as before), or the clouds snapped to another key (a ForceWeather, an interior
+    /// exit, a wait or a load), so the shadows snap with them.
+    Now,
+    /// Start a composition on the compute pool; the map keeps its old key until it lands.
+    Start,
+}
+
+/// Whether the ground map is to be composed for `want`: at once when it holds none (`last`
+/// `None`) or when the clouds `snapped` this frame (`CloudAtmosphereState::snapped`) to a key it
+/// does not hold, else on the compute pool when its key differs, none is in flight and the last
+/// started at least [`GROUND_RECOMPOSE_SECS`] ago (`since_start` real seconds) [design, #5492:
+/// the 512x512 composition, estimated at a tenth to a quarter of a second of the main thread with
+/// the shipped lab's terms, ran synchronously at each 1/64 step of a weight or of the cover, about
+/// 180 times over a 120 s fade, and the frame rate collapsed through the fade. A snap is one
+/// composition, as main made it at every change: composed off the thread, the old map showed at
+/// full strength under the new clouds until it landed].
+pub(crate) fn ground_compose_due(last: Option<GroundMapKey>, want: GroundMapKey, in_flight: bool, since_start: f64, snapped: bool) -> GroundCompose {
+    match last {
+        None => GroundCompose::Now,
+        Some(k) if snapped && k != want => GroundCompose::Now,
+        Some(k) if k == want || in_flight || since_start < GROUND_RECOMPOSE_SECS => GroundCompose::Wait,
+        Some(_) => GroundCompose::Start,
+    }
+}
+
+/// The ground map's schedule: the key the map holds, the one in flight and when the last
+/// composition started; [`Self::next`] decides by [`ground_compose_due`] and notes what it began.
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GroundSchedule {
+    last_key: Option<GroundMapKey>,
+    in_flight: Option<GroundMapKey>,
+    started_at: Option<f64>,
+}
+
+impl GroundSchedule {
+    /// The composition in flight landed: the map holds its key now.
+    pub(crate) fn landed(&mut self) {
+        if let Some(k) = self.in_flight.take() {
+            self.last_key = Some(k);
+        }
+    }
+
+    /// The image was made anew: it holds no key, and nothing in flight is for it.
+    pub(crate) fn reset(&mut self) {
+        (self.last_key, self.in_flight) = (None, None);
+    }
+
+    /// What to do for `want` at real time `now` (seconds): [`GroundCompose::Now`] (the map holds
+    /// `want` once composed) and [`GroundCompose::Start`] (in flight) are noted as begun. When the
+    /// clouds `snapped`, a composition in flight is for a key gone by: it is forgotten (the caller
+    /// drops its job), and the map is composed at once if it does not hold `want`.
+    pub(crate) fn next(&mut self, want: GroundMapKey, now: f64, snapped: bool) -> GroundCompose {
+        if snapped {
+            self.in_flight = None;
+        }
+        let since_start = self.started_at.map_or(f64::INFINITY, |t| now - t);
+        let due = ground_compose_due(self.last_key, want, self.in_flight.is_some(), since_start, snapped);
+        match due {
+            GroundCompose::Wait => {}
+            GroundCompose::Now => (self.last_key, self.started_at) = (Some(want), Some(now)),
+            GroundCompose::Start => (self.in_flight, self.started_at) = (Some(want), Some(now)),
+        }
+        due
+    }
+
+    /// The key the map holds.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> Option<GroundMapKey> {
+        self.last_key
     }
 }
 
 /// Cached GPU image for Physical archetype cloud shadows (recomposed only when WTHR weights
-/// or mean cover move by at least 1/64).
+/// or mean cover move by at least 1/64; after the first, on the compute pool, at most every
+/// [`GROUND_RECOMPOSE_SECS`]).
 #[derive(Default)]
 pub(crate) struct ArchetypeShadowCache {
     image: Option<Handle<Image>>,
-    last_key: Option<([i32; 4], i32)>,
+    /// The keys held and in flight, and when the last composition started.
+    schedule: GroundSchedule,
+    /// The composition in flight ([`GroundSchedule`] holds its key), with its time (ms).
+    job: Option<Task<(crate::cloud_archetypes::GroundEnvelope, f32)>>,
+    /// The envelope the image holds (the carved map builds on it) and its generation (one more at
+    /// each composition that lands).
+    envelope: Option<Arc<crate::cloud_archetypes::GroundEnvelope>>,
+    env_gen: u64,
+    /// The carved map near the camera (cloud_ground_carve.rs): its image, its job and schedule.
+    carved: CarvedGround,
+    /// The ground map's source last logged: the archetype maps (true) or the weather's layers.
+    source_logged: Option<bool>,
     /// The producer's plane height (without the fair-weather lift) last seen under this image.
     base_plane: Option<f32>,
     /// The producer's own output last replaced, given back when the archetype march stops
     /// drawing ([`override_published`]).
     producer: Option<CloudShadowOutput>,
+}
+
+/// The carved ground map's state (docs/design/cloud-ground-carve.md): its image (1024 a side), the
+/// composition in flight and its schedule, and whether it is the one published (for the log).
+#[derive(Default)]
+pub(crate) struct CarvedGround {
+    image: Option<Handle<Image>>,
+    /// The composition in flight: `None` when it failed (a panic caught on the compute pool).
+    job: Option<Task<Option<crate::cloud_ground_carve::CarvedMap>>>,
+    schedule: crate::cloud_ground_carve::CarveSchedule,
+    shown: bool,
+    /// The last composition's inputs besides the envelope and the region (the march's uniform, the
+    /// column's geometry): one with the same is not started again.
+    last_inputs: Option<(crate::cloud_archetypes::CloudArchetypeUniform, crate::cloud_ground_carve::ColumnGeom)>,
+    /// A composition failed: the envelope alone for the rest of the run (logged once).
+    failed: bool,
+}
+
+impl CarvedGround {
+    /// Forget the carved map: the envelope is published until a new one lands. A composition in
+    /// flight runs to its end (dropping its task would not stop it) and is discarded when it lands
+    /// (`CarveSchedule::reset`), so at most one runs. One that has finished is taken here
+    /// ([`Self::poll`]), so it is not held while nothing else polls it (the carve off, the march
+    /// stopped): a good map is discarded, a failed one still ends the carve for the run.
+    fn forget(&mut self) {
+        self.schedule.reset();
+        self.last_inputs = None;
+        if self.poll().is_some() {
+            self.schedule.landed(false);
+        }
+    }
+
+    /// Take the composition in flight if it has finished, through [`Self::finished`]: the map, or
+    /// `None` while it runs, with none, or when it failed. Every place that takes a finished job
+    /// goes through here, so a failure is never dropped unseen.
+    fn poll(&mut self) -> Option<crate::cloud_ground_carve::CarvedMap> {
+        let landed = self.job.as_mut().and_then(check_ready)?;
+        self.job = None;
+        self.finished(landed)
+    }
+
+    /// A finished composition's result (`None`: it failed, a panic caught on the compute pool): a
+    /// map is given back for the caller to install or discard; a failure sets [`Self::failed`]
+    /// (the envelope alone for the rest of the run; one warning), and the map is forgotten.
+    fn finished(&mut self, landed: Option<crate::cloud_ground_carve::CarvedMap>) -> Option<crate::cloud_ground_carve::CarvedMap> {
+        if landed.is_none() {
+            if !self.failed {
+                warn!("cloud shadows: a carved ground map composition failed; the envelope of the archetype maps alone for the rest of the run");
+            }
+            self.failed = true;
+            self.schedule.landed(false);
+            self.schedule.reset();
+            self.last_inputs = None;
+        }
+        landed
+    }
+
+    /// The archetype ground map left the slot (the march stopped, the shadows switched off, an
+    /// interior): forgotten, and no switch is logged on the return.
+    fn stop(&mut self) {
+        self.forget();
+        self.shown = false;
+    }
+}
+
+/// A new carved ground map's image: [`crate::cloud_ground_carve::CARVE_SIDE`] a side, R8, all clear
+/// (its CPU copy kept, as the envelope's, for the light in the air's mean).
+fn new_carved_image() -> Image {
+    let side = crate::cloud_ground_carve::CARVE_SIDE as u32;
+    Image::new_fill(Extent3d { width: side, height: side, depth_or_array_layers: 1 }, TextureDimension::D2, &[255], TextureFormat::R8Unorm, RenderAssetUsages::default())
 }
 
 /// Whether the published output is the override's (`own`, its image). While the archetype march
@@ -845,39 +1028,67 @@ fn unlifted_plane(own: bool, current: f32, remembered: Option<f32>) -> f32 {
     }
 }
 
+/// The archetype ground map's plane (Bevy y): the producer's plane `base_plane` lifted by the
+/// weather's `lift` and the Cloud height row's `raise`, the base the archetype march draws its
+/// clouds on (cloud_archetypes.rs `archetype_plane`). `base_plane + lift` exactly at `raise` 0.
+pub fn archetype_shadow_plane(base_plane: f32, lift: f32, raise: f32) -> f32 {
+    crate::cloud_archetypes::archetype_plane(base_plane, PLANE_ABOVE_GROUND, lift, raise).plane_height
+}
+
 /// While the archetype march draws the clouds (Physical lighting,
 /// [`crate::cloud_archetypes::CloudMarch::Archetype`]), replace the published cloud shadow output
 /// with a 512x512 R8Unorm map composed directly from the Phase 1 `cloud_archetypes` maps at
 /// `ARCHETYPE_WORLD_SPAN` and identical wind drift, so ground shadows register 1:1 under the
 /// overhead clouds. While the refined march draws (or nothing volumetric does) the weather's
 /// layers stay the ground map, the producer's own output given back [design, #6078].
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn override_archetype_cloud_shadows(
     sky: Option<Res<crate::sky::SkyState>>,
     archetypes: Option<Res<crate::cloud_archetypes::CloudArchetypeCpuMaps>>,
-    (cover, march): (Option<Res<CloudCoverPublished>>, Option<Res<crate::cloud_archetypes::CloudMarch>>),
+    (cover, march, height): (Option<Res<CloudCoverPublished>>, Option<Res<crate::cloud_archetypes::CloudMarch>>, Option<Res<crate::cloud_height::CloudHeight>>),
     atmo: Option<Res<crate::cloud_archetypes::CloudAtmosphereState>>,
     work: Res<CloudShadowWork>,
-    time: Res<Time>,
+    (time, real): (Res<Time>, Res<Time<Real>>),
     mut published: ResMut<CloudShadowPublished>,
     mut images: ResMut<Assets<Image>>,
     mut cache: Local<ArchetypeShadowCache>,
+    (main_arch, cam, mut stats): (
+        Option<Res<crate::cloud_archetypes::MainCloudArchetype>>,
+        Query<&GlobalTransform, With<crate::fly::FlyCam>>,
+        Option<ResMut<crate::cloud_ground_carve::GroundComposeStats>>,
+    ),
 ) {
     if !march.is_some_and(|m| m.archetype()) || !nvf_assets::authored::physical_pbr() || crate::lights::display_clip() {
         // Written only when it changes (publish_cloud_shadows follows the change).
-        if override_published(published.0.as_ref(), cache.image.as_ref()) {
+        if override_published(published.0.as_ref(), cache.image.as_ref()) || override_published(published.0.as_ref(), cache.carved.image.as_ref()) {
+            if cache.source_logged == Some(true) {
+                let fade = sky.as_deref().map_or(1.0, |s| if s.look.prev.is_some() { s.look.fade } else { 1.0 });
+                info!("cloud shadows: the ground map from the weather's layers again (the archetype march stopped; fade {fade:.3})");
+            }
+            cache.source_logged = Some(false);
             published.0 = cache.producer.take();
         } else {
             cache.producer = None;
         }
+        // The map is not kept for a return of the march (an interior exit, the row on again, the
+        // amount rising past the cut): what it holds and any job in flight are for terms gone by,
+        // so the first map after a return is composed at once, as the first ever is (#5492).
+        cache.carved.stop();
+        cache.job = None;
+        cache.schedule.reset();
         return;
     }
     let (Some(sky), Some(archetypes)) = (sky, archetypes) else { return };
     if sky.interior.is_some() {
+        cache.carved.stop();
         return;
     }
+    // Nothing published: the cloud shadows switched off (Volumetric clouds staying on), indoors or
+    // no cloud layers. The carved map is for the clouds as they were: forgotten, so a return
+    // (another place, another weather) never shows it.
     let Some(current) = published.0.as_ref() else {
         cache.producer = None;
+        cache.carved.stop();
         return;
     };
 
@@ -892,10 +1103,10 @@ pub(crate) fn override_archetype_cloud_shadows(
         } else {
             work.deck().map_or(0.35, |d| (1.0 - d.transmittance).clamp(0.0, 1.0))
         };
-        let w_cur = crate::cloud_archetypes::archetype_weights(mc, sky.weather.classification);
-        let w = if let Some(prev) = sky.prev.as_ref().filter(|_| sky.fade < 1.0) {
-            let w_prev = crate::cloud_archetypes::archetype_weights(mc, prev.classification);
-            let f = sky.fade.clamp(0.0, 1.0);
+        let w_cur = crate::cloud_archetypes::lab_archetype_weights(mc, sky.weather.classification);
+        let w = if let Some(prev) = sky.look.prev.as_ref().filter(|_| sky.look.fade < 1.0) {
+            let w_prev = crate::cloud_archetypes::lab_archetype_weights(mc, prev.classification);
+            let f = sky.look.fade.clamp(0.0, 1.0);
             [
                 w_prev[0] + (w_cur[0] - w_prev[0]) * f,
                 w_prev[1] + (w_cur[1] - w_prev[1]) * f,
@@ -905,12 +1116,21 @@ pub(crate) fn override_archetype_cloud_shadows(
         } else {
             w_cur
         };
-        (mc, w, cs, crate::cloud_archetypes::fair_altitude_lift(w[0]))
+        (mc, w, cs, crate::cloud_archetypes::cloud_lift(w, crate::cloud_archetypes::cloud_lab().edges.storm))
     };
+    // LAB `daylayout`: the same move of the maps' lookup by the game day as the cloud uniform's
+    // (zero while it is 0), so the shadows stay under their clouds.
+    let day_t = crate::cloud_archetypes::sky_cloud_day(&sky);
+    let (day_uv, _) = crate::cloud_archetypes::day_layout(day_t, crate::cloud_archetypes::cloud_lab().edges.daylayout);
+    // LAB: the per-cloud density and the thin fade thin the ground shadows as they do the clouds.
+    let mut ground_lab = crate::cloud_archetypes::ground_lab(day_t);
+    // LAB varheight: a raised cloud's shadow lies along the light from the floor's (the fair and
+    // broken layers' only: under a full deck there is nothing to raise, and the key stays still).
+    ground_lab.raise_shift = crate::cloud_archetypes::ground_raise_shift_for(ground_lab.l19, weights, sky.sun_dir().normalize_or(Vec3::Y));
     let drift_uv = if let Some(c) = cover.as_deref().and_then(|p| p.0.as_ref()) {
-        crate::cloud_archetypes::archetype_drift_uv(c.drift, cloud_secs)
+        crate::cloud_archetypes::archetype_drift_uv_at(c.drift, cloud_secs, day_uv)
     } else {
-        crate::cloud_archetypes::archetype_drift_uv([0.0, 0.0], cloud_secs)
+        crate::cloud_archetypes::archetype_drift_uv_at([0.0, 0.0], cloud_secs, day_uv)
     };
 
     let key = (
@@ -921,8 +1141,9 @@ pub(crate) fn override_archetype_cloud_shadows(
             (weights[3] * 64.0).round() as i32,
         ],
         (mean_cover * 64.0).round() as i32,
+        ground_lab.key(),
     );
-    let own = cache.image.as_ref() == Some(&current.image);
+    let own = cache.image.as_ref() == Some(&current.image) || cache.carved.image.as_ref() == Some(&current.image);
     if !own {
         cache.producer = Some(current.clone());
     }
@@ -931,26 +1152,106 @@ pub(crate) fn override_archetype_cloud_shadows(
     let handle = match cache.image.clone() {
         Some(h) if images.contains(&h) => h,
         _ => {
-            cache.last_key = None;
+            cache.schedule.reset();
+            cache.job = None;
             let h = images.add(new_image());
             cache.image = Some(h.clone());
             h
         }
     };
-    if cache.last_key != Some(key) {
-        let bytes = archetypes.compose_shadow_map(weights, mean_cover);
+    // A composition that landed goes into the image with its key.
+    if let Some((envelope, ms)) = cache.job.as_mut().and_then(check_ready) {
+        cache.job = None;
+        note_envelope_time(stats.as_deref_mut(), ms);
         if let Some(mut img) = images.get_mut(&handle) {
-            img.data = Some(bytes);
+            img.data = Some(envelope.bytes.clone());
         }
-        cache.last_key = Some(key);
+        cache.envelope = Some(Arc::new(envelope));
+        cache.env_gen += 1;
+        cache.schedule.landed();
+    }
+    // The clouds snapped this frame (ForceWeather, an interior exit, a wait, a load: the
+    // atmosphere's `step`): the shadows snap with them, at once, and a composition in flight for
+    // the old terms is dropped (#5492).
+    let snapped = atmo.as_deref().is_some_and(|s| s.initialized && s.snapped());
+    if snapped {
+        cache.job = None;
+    }
+    // The carved map is for the clouds gone by too: the envelope until a new one lands, started
+    // the frame after (the march's uniform of this frame is the old one: `CarveSchedule::reset`).
+    // Only on a snap for a change (`snapped_by_change`): under a frozen scroll clock
+    // (`NVF_PLAY_DEBUG_CLOUD_PHASE`) the atmosphere snaps on every frame and the clouds stand
+    // still, and a carved map forgotten each frame never landed (round 2).
+    cache.carved.schedule.new_frame();
+    if atmo.as_deref().is_some_and(|s| s.initialized && s.snapped_by_change()) {
+        cache.carved.forget();
+    }
+    match cache.schedule.next(key, real.elapsed_secs_f64(), snapped) {
+        GroundCompose::Wait => {}
+        GroundCompose::Now => {
+            let started = std::time::Instant::now();
+            let envelope = archetypes.compose_ground_envelope(weights, mean_cover, &ground_lab, crate::cloud_archetypes::ENVELOPE_WORKERS);
+            note_envelope_time(stats.as_deref_mut(), started.elapsed().as_secs_f32() * 1000.0);
+            if let Some(mut img) = images.get_mut(&handle) {
+                img.data = Some(envelope.bytes.clone());
+            }
+            cache.envelope = Some(Arc::new(envelope));
+            cache.env_gen += 1;
+        }
+        GroundCompose::Start => {
+            let maps = (*archetypes).clone();
+            cache.job = Some(AsyncComputeTaskPool::get().spawn(async move {
+                let started = std::time::Instant::now();
+                // On the compute pool: the carve's cap on threads, beside the game's own.
+                let envelope = maps.compose_ground_envelope(weights, mean_cover, &ground_lab, crate::cloud_ground_carve::carve_workers());
+                (envelope, started.elapsed().as_secs_f32() * 1000.0)
+            }));
+        }
     }
 
+    // The carved map near the camera (docs/design/cloud-ground-carve.md): the fair and broken
+    // clouds' columns through the march's own density, on the compute pool, beside the envelope.
+    // The Cloud height row's raise (cloud_height.rs; 0 at Default), as the clouds take it
+    // (cloud_archetypes.rs `archetype_plane`), so the shadows stay under their clouds: the plane the
+    // carved columns are traced from and the one published are the raised one (#8151).
+    let raise = height.as_deref().map_or(0.0, crate::cloud_height::CloudHeight::raise);
+    let plane_height = archetype_shadow_plane(base_plane, total_lift, raise);
+    let uniform = main_arch.as_deref().and_then(|m| m.drawn_uniform());
+    let cam_pos = cam.single().ok().map(|t| t.translation());
+    // Gated on the drawn uniform's weights, the ones `cell_sigma` reads, so the carve is on exactly
+    // while the march it mirrors has cells to draw (the atmosphere's are a frame ahead of them).
+    let carve_on = crate::cloud_ground_carve::ground_mode() == crate::cloud_ground_carve::GroundMode::Carved
+        && uniform.is_some_and(|u| u.weights.x + u.weights.y > crate::cloud_ground_carve::CELLS_CUT)
+        && !cache.carved.failed
+        && archetypes.carve.is_some()
+        && cam_pos.is_some()
+        && cache.envelope.is_some();
+    let carved_handle = if carve_on { Some(carve_ground(&mut cache, &archetypes, uniform, cam_pos, plane_height, base_plane - plane_above_ground(), real.elapsed_secs_f64(), &mut images, stats.as_deref_mut())) } else {
+        cache.carved.forget();
+        None
+    };
+
+    // The carved map once it holds one for the clouds as they are, else the envelope: the same
+    // mapping, so every reader takes either as it is.
+    let shown = carved_handle.filter(|_| cache.carved.schedule.ready);
+    if shown.is_some() != cache.carved.shown {
+        cache.carved.shown = shown.is_some();
+        info!(
+            "cloud shadows: the ground map {}",
+            if cache.carved.shown { "carved by the clouds' shape noise near the camera (1024x1024, the envelope beyond)" } else { "is the envelope of the archetype maps alone" }
+        );
+    }
     let out = CloudShadowOutput {
-        image: handle,
+        image: shown.unwrap_or(handle),
         uv_scale: Vec2::splat(inv_span),
         uv_offset: drift_uv,
-        plane_height: base_plane + total_lift,
-        strength: current.strength,
+        plane_height,
+        // The archetype map's own strength (0.8, the owner's decision of 15 Dec 2026; the flat
+        // layers keep their 0.6), one for the carved region and the envelope alike, faded with the
+        // clouds over the amounts just above the march's cut (cloud_archetypes.rs `drawn_share`,
+        // #5492); the aid's in a dev-aids build.
+        strength: crate::cloud_ground_carve::archetype_strength()
+            * crate::cloud_archetypes::drawn_share(mean_cover),
     };
     let moved = (current.uv_offset - out.uv_offset).abs();
     let moved = moved.min(Vec2::ONE - moved);
@@ -960,8 +1261,135 @@ pub(crate) fn override_archetype_cloud_shadows(
         || current.strength != out.strength
         || moved.max_element() >= PUBLISH_OFFSET_STEP
     {
+        // The switch from the producer's map to the archetype ground map, logged with the amount
+        // and the fade (#5492).
+        if !own && cache.source_logged != Some(true) {
+            let fade = if sky.look.prev.is_some() { sky.look.fade } else { 1.0 };
+            info!("cloud shadows: the ground map from the archetype maps (cloud amount {mean_cover:.4}, fade {fade:.3})");
+            cache.source_logged = Some(true);
+        }
         published.0 = Some(out);
     }
+}
+
+/// Count an envelope composition of `ms`; the run's first is logged.
+fn note_envelope_time(stats: Option<&mut crate::cloud_ground_carve::GroundComposeStats>, ms: f32) {
+    if let Some(s) = stats {
+        if s.envelope.add(ms) {
+            info!("cloud shadows: first ground map composed in {ms:.1} ms (the envelope, {MAP_SIZE}x{MAP_SIZE})");
+        }
+    }
+}
+
+/// The carved ground map's turn this frame (docs/design/cloud-ground-carve.md): a composition that
+/// landed goes into its image; a new one starts on the compute pool when its schedule says
+/// (`CarveSchedule::due`), the region recentred on its anchor when it strayed (`ground_ref`: the
+/// worldspace's ground reference, the plane's base less its height over it, for a camera at or
+/// above the plane). Returns the image.
+#[allow(clippy::too_many_arguments)]
+fn carve_ground(
+    cache: &mut ArchetypeShadowCache,
+    archetypes: &crate::cloud_archetypes::CloudArchetypeCpuMaps,
+    uniform: Option<crate::cloud_archetypes::CloudArchetypeUniform>,
+    cam: Option<Vec3>,
+    plane_height: f32,
+    ground_ref: f32,
+    now: f64,
+    images: &mut Assets<Image>,
+    mut stats: Option<&mut crate::cloud_ground_carve::GroundComposeStats>,
+) -> Handle<Image> {
+    use crate::cloud_ground_carve as carve;
+    let handle = match cache.carved.image.clone() {
+        Some(h) if images.contains(&h) => h,
+        _ => {
+            cache.carved.forget();
+            let h = images.add(new_carved_image());
+            cache.carved.image = Some(h.clone());
+            h
+        }
+    };
+    let landed = cache.carved.poll();
+    if cache.carved.failed {
+        // A composition failed (caught on the compute pool, `CarvedGround::finished`): the envelope
+        // alone from now on.
+        return handle;
+    }
+    if let Some(map) = landed {
+        let carved = !map.empty;
+        // Of this epoch, or for terms gone by (a snap, the march stopping, its inputs leaving):
+        // discarded then.
+        let fresh = cache.carved.schedule.landed(carved);
+        if !carved && fresh {
+            if let Some(s) = stats.as_mut() {
+                s.empty.add(map.millis);
+            }
+        }
+        if carved && fresh {
+            if let Some(s) = stats.as_mut() {
+                if s.carved.add(map.millis) {
+                    info!(
+                        "cloud shadows: first carved ground map composed in {:.1} ms on {} workers ({side}x{side}, region {region}x{region}, {} samples a column, depth scale {:.2}, mean transmittance {:.3} against the envelope's {:.3})",
+                        map.millis,
+                        map.workers,
+                        map.steps,
+                        map.depth,
+                        map.mean_carved,
+                        map.mean_envelope,
+                        side = carve::CARVE_SIDE,
+                        region = carve::REGION,
+                    );
+                }
+            }
+            if let Some(mut img) = images.get_mut(&handle) {
+                img.data = Some(map.bytes);
+            }
+        }
+    }
+    let (Some(u), Some(cam), Some(envelope)) = (uniform, cam, cache.envelope.clone()) else { return handle };
+    let cam_xz = Vec2::new(cam.x, cam.z);
+    let light = Vec3::new(u.light_dir.x, u.light_dir.y, u.light_dir.z).normalize_or(Vec3::Y);
+    // Under the receivers' fade the ground shows no cloud shadow: nothing is composed, and the
+    // carved map is forgotten (it holds the envelope of a sun gone down: at dawn the envelope, then
+    // a new carve).
+    if !carve::sun_casts(light.y) {
+        cache.carved.forget();
+        return handle;
+    }
+    // The region about the point of the plane the ground around the camera reads, not the camera's
+    // own x, z (`region_anchor`): under a low sun or a raised plane that lies far toward the sun.
+    // The light and the plane are in the job's inputs, so the anchor moving with them recomposes.
+    let anchor = carve::region_anchor(cam, light, plane_height, ground_ref);
+    let (cam_uv, at) = carve::camera_texel(anchor, &u);
+    let (centre, moved) = carve::region_centre(at, cache.carved.schedule.centre);
+    let geom = carve::ColumnGeom { cam_xz, plane_y: plane_height, light, steps: carve::steps_for(u.domain.y, light.y) };
+    let unchanged = cache.carved.last_inputs == Some((u, geom));
+    if cache.carved.schedule.due(cache.env_gen, now, moved, unchanged) {
+        let job = carve::CarveJob {
+            envelope,
+            maps: archetypes.clone(),
+            uniform: u,
+            anchor,
+            cam_uv,
+            centre,
+            geom,
+            region: carve::REGION,
+            workers: carve::carve_workers(),
+            depth: carve::depth_scale(),
+        };
+        cache.carved.schedule.started(cache.env_gen, now, centre);
+        cache.carved.last_inputs = Some((u, geom));
+        // A panic in the composition (its row workers' among them) stops unwinding here, so it does
+        // not come back on the main thread when the task is polled; it lands as `None` and the
+        // game goes on with the envelope (one `warn!`, `CarvedGround::finished`, however the job
+        // is taken). Not silent: the process's panic hook (crash.rs `set_hook`) runs first, for
+        // the row worker's panic and again for `std::thread::scope`'s re-panic on the pool
+        // thread: each writes a crash report (or keeps the one of the same name), logs
+        // `error!("panic on thread ...")` and prints "thread ... panicked" (which fails a smoke
+        // run), and the session's report ends as "panic" (reports/mod.rs `finish_earlier`). A
+        // hook guard is a later option (docs/design/cloud-ground-carve.md).
+        cache.carved.job = Some(AsyncComputeTaskPool::get().spawn(async move { std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| carve::compose_carved(&job))).ok() }));
+    }
+    handle
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2085,7 +2513,7 @@ pub fn produce_cloud_shadows(
     // Discontinuities first: nothing older than them reaches the image.
     let ws = world.as_deref().map(|w| w.world);
     work.note_world(ws, &mut published, &mut images);
-    work.note_weather((sky.weather.form_id, sky.prev.as_ref().map(|p| p.form_id)), &mut published, &mut images);
+    work.note_weather((sky.weather.form_id, sky.look.prev.as_ref().map(|p| p.form_id)), &mut published, &mut images);
     // Indoors by the streamer's cell too: a cell without lighting of its own leaves the sky's
     // interior unset (#5077, [`crate::sky::indoors`]).
     if crate::sky::indoors(streamer.as_deref(), Some(&*sky)) {
@@ -2099,13 +2527,13 @@ pub fn produce_cloud_shadows(
             *d = true;
         }
     }
-    let layers = active_layers_with(&sky.weather, sky.prev.as_ref(), sky.fade, drawn, |w, layer| f64::from(sky.cloud_scroll(w, layer)));
+    let layers = active_layers_with(&sky.weather, sky.look.prev.as_ref(), sky.look.fade, drawn, |w, layer| f64::from(sky.cloud_scroll(w, layer)));
     if layers.is_empty() {
         // Nothing to compose for the volume, rather than a sky still being set up: its dome and
         // its cloud shapes (none where `clouds.nif` is missing or has none) are spawned together
         // (sky.rs `setup_sky`). Without a texture there is nothing either way.
         let textured = |w: &Weather| w.cloud_textures.iter().any(Option::is_some);
-        work.cover_empty = cover_on && (!finished.is_empty() || !std::iter::once(&sky.weather).chain(&sky.prev).any(textured));
+        work.cover_empty = cover_on && (!finished.is_empty() || !std::iter::once(&sky.weather).chain(&sky.look.prev).any(textured));
         work.go_off("no cloud layers", false, &mut published, &mut images);
         return;
     }
@@ -2123,7 +2551,7 @@ pub fn produce_cloud_shadows(
 
     // A fade announces its destination before the dome draws it. Get the reads
     // going now; zero-weight layers never enter the terrain shadow composition.
-    let prefetch = if cover_on && sky.prev.is_some() && sky.fade == 0.0 {
+    let prefetch = if cover_on && sky.look.prev.is_some() && sky.look.fade == 0.0 {
         active_layers_with(&sky.weather, None, 1.0, drawn, |w, layer| f64::from(sky.cloud_scroll(w, layer)))
     } else {
         Vec::new()
@@ -2188,7 +2616,7 @@ pub fn produce_cloud_shadows(
     // The volume's word on this weather, both sides of a fade (once every texture is read): the
     // backdrops it leaves out, or the texture that shows the weather flat.
     // (None of the volume's bookkeeping while its cover is not wanted.)
-    let slots = active_slots(&sky.weather, sky.prev.as_ref(), sky.fade, drawn);
+    let slots = active_slots(&sky.weather, sky.look.prev.as_ref(), sky.look.fade, drawn);
     let (refused, left_out): (Option<String>, Vec<String>) = if cover_on {
         let named: Vec<((usize, usize), &str)> = slots.iter().copied().zip(layers.iter().map(|l| l.texture.as_str())).collect();
         let verdict = cover_verdict(&named, &work.unreadable);
@@ -2312,7 +2740,7 @@ pub fn produce_cloud_shadows(
         let open = work.cover_refused.is_none();
         let uncomposed = open && live.iter().any(|&(id, w)| w > 0.0 && id.is_some_and(|id| !work.weather_covers.iter().any(|c| c.id == id)));
         let missing = open && !pending && !work.absolute_shown;
-        let stale = cover_weathers_stale(work.absolute_shown, work.layer_weathers, [Some(sky.weather.form_id), sky.prev.as_ref().map(|p| p.form_id)]);
+        let stale = cover_weathers_stale(work.absolute_shown, work.layer_weathers, [Some(sky.weather.form_id), sky.look.prev.as_ref().map(|p| p.form_id)]);
         let due = open && (work.cover_shown.as_ref().is_none_or(|s| s.cover_differs(&want)) || uncomposed || missing || stale);
         let urgent = uncomposed || missing || work.cover_shown.is_none();
         if due && !pending && work.cover_job.is_none() && (urgent || now_real - work.composed_at_real >= MIN_RECOMPOSE_SECS) {
@@ -2327,15 +2755,15 @@ pub fn produce_cloud_shadows(
                     shift: w.shift,
                 })
                 .collect();
-            let weathers = [Some(sky.weather.form_id), sky.prev.as_ref().map(|p| p.form_id)];
+            let weathers = [Some(sky.weather.form_id), sky.look.prev.as_ref().map(|p| p.form_id)];
             let cover = CoverInput {
                 ranks: slots.iter().map(|&(set, layer)| (2 * layer + set) as u8).collect(),
                 sets: slots.iter().map(|&(set, _)| set as u8).collect(),
                 layers: fixed_phase(input),
             };
             let task = AsyncComputeTaskPool::get().spawn(async move { compose_parts(&[], None, None, false, Some(&cover)) });
-            let set_weights = match sky.prev.as_ref() {
-                Some(_) => [fade_share(sky.fade), 1.0 - fade_share(sky.fade)],
+            let set_weights = match sky.look.prev.as_ref() {
+                Some(_) => [fade_share(sky.look.fade), 1.0 - fade_share(sky.look.fade)],
                 None => [1.0, 0.0],
             };
             work.cover_job = Some(Job { task, landed: Landed { composed: want.clone(), generation: work.generation, slots, weathers, set_weights } });
@@ -2999,6 +3427,163 @@ mod tests {
         assert_eq!(unlifted_plane(true, 14_500.0, None), 14_500.0, "nothing remembered: as read");
     }
 
+    /// The ground map's schedule ([`ground_compose_due`]) through 120 s at 60 fps, each composition
+    /// landing `lands` seconds after it starts: how many were made on the main thread, how many
+    /// started on the compute pool, and the key the map holds at the end.
+    fn ground_schedule(key_at: impl Fn(f32) -> GroundMapKey, lands: f64) -> (u32, u32, Option<GroundMapKey>) {
+        const DT: f64 = 1.0 / 60.0;
+        let (mut schedule, mut landing) = (GroundSchedule::default(), None::<f64>);
+        let (mut now_n, mut starts) = (0u32, 0u32);
+        for frame in 0..=(125.0 / DT) as u32 {
+            let t = frame as f64 * DT;
+            if landing.is_some_and(|at| t - at >= lands) {
+                landing = None;
+                schedule.landed();
+            }
+            match schedule.next(key_at((t / 120.0).min(1.0) as f32), t, false) {
+                GroundCompose::Wait => {}
+                GroundCompose::Now => now_n += 1,
+                GroundCompose::Start => (starts, landing) = (starts + 1, Some(t)),
+            }
+        }
+        (now_n, starts, schedule.held())
+    }
+
+    /// #5492: the ground map's schedule alone ([`GroundSchedule`], [`ground_compose_due`]; the
+    /// system's job and image are not driven here): through the keys of a 120 s fair-to-rain fade
+    /// on the shaped path the ground map is composed on the main thread once
+    /// (the first map) and otherwise on the compute pool, at most four times a second, and it ends
+    /// on the fade's last key; a steady sky composes it once.
+    #[test]
+    fn the_ground_schedule_composes_off_the_main_thread_and_at_most_four_times_a_second() {
+        use crate::cloud_archetypes::{cloud_fade_shares, lab_archetype_weights};
+        let q = |v: f32| (v * 64.0).round() as i32;
+        let key_at = |fade: f32| -> GroundMapKey {
+            let (a_share, w_share) = cloud_fade_shares(fade, 4, 1, 1.0);
+            let amount = 0.28 + 0.57 * a_share;
+            let (cur, prev) = (lab_archetype_weights(amount, 4), lab_archetype_weights(amount, 1));
+            let w: [f32; 4] = std::array::from_fn(|k| prev[k] + (cur[k] - prev[k]) * w_share);
+            (w.map(q), q(amount), [0; 11])
+        };
+        let distinct = {
+            let mut keys: Vec<GroundMapKey> = (0..=7200).map(|i| key_at(i as f32 / 7200.0)).collect();
+            keys.dedup();
+            keys.len() as u32
+        };
+        assert!(distinct > 50, "the fade moves the key often: {distinct} keys");
+        for lands in [0.05, 0.2, 0.6] {
+            let (now_n, starts, last) = ground_schedule(key_at, lands);
+            assert_eq!(now_n, 1, "only the first map on the main thread");
+            assert!(starts <= (125.0 / GROUND_RECOMPOSE_SECS) as u32 + 1, "{starts} compositions at {lands} s each");
+            assert!(starts < distinct, "fewer compositions than keys: {starts} of {distinct}");
+            assert_eq!(last, Some(key_at(1.0)), "the map ends on the fade's last key ({lands} s a composition)");
+        }
+        let steady = key_at(0.0);
+        assert_eq!(ground_schedule(|_| steady, 0.2), (1, 0, Some(steady)), "a steady sky: the first map only");
+    }
+
+    /// #5492: after a snap of the clouds (ForceWeather, an interior exit, a wait, a load) the ground
+    /// map is composed at once for the new key, not left showing the old map until a job lands; a
+    /// job in flight for the old terms is forgotten, so it cannot land over the new map. A snap to
+    /// the key the map holds composes nothing.
+    #[test]
+    fn the_ground_schedule_composes_at_once_after_a_snap() {
+        let key = |n: i32| -> GroundMapKey { ([n, 0, 0, 0], n, [0; 11]) };
+        let mut s = GroundSchedule::default();
+        assert_eq!(s.next(key(1), 0.0, false), GroundCompose::Now, "the first map");
+        assert_eq!(s.next(key(2), 1.0, false), GroundCompose::Start, "a fade's step: off the thread");
+        assert_eq!(s.next(key(3), 1.1, false), GroundCompose::Wait, "one in flight, no snap: wait");
+        assert_eq!(s.next(key(3), 1.1, true), GroundCompose::Now, "snapped to another key: at once, in flight or not");
+        assert_eq!(s.held(), Some(key(3)));
+        s.landed();
+        assert_eq!(s.held(), Some(key(3)), "the old job forgotten: its landing changes nothing");
+        assert_eq!(s.next(key(3), 1.2, false), GroundCompose::Wait);
+        assert_eq!(s.next(key(3), 2.0, true), GroundCompose::Wait, "snapped to the key held: nothing to compose");
+        assert_eq!(s.next(key(4), 2.0, false), GroundCompose::Start);
+        assert_eq!(s.next(key(3), 2.1, true), GroundCompose::Wait, "snapped back to the key held");
+        s.landed();
+        assert_eq!(s.held(), Some(key(3)), "the job for 4 was forgotten at the snap");
+        assert_eq!(ground_compose_due(Some(key(1)), key(2), true, 0.0, true), GroundCompose::Now);
+        assert_eq!(ground_compose_due(Some(key(1)), key(2), true, 0.0, false), GroundCompose::Wait);
+    }
+
+    /// #5492: the archetype march stopped (`override_archetype_cloud_shadows` resets the schedule
+    /// and drops the job): the map's old key and a job in flight are forgotten, so on its return
+    /// the first map is composed at once, not started off the thread with the stale map published
+    /// meanwhile, and the old job cannot land.
+    #[test]
+    fn leaving_the_archetype_march_forgets_the_ground_map() {
+        let key = |n: i32| -> GroundMapKey { ([n, 0, 0, 0], n, [0; 11]) };
+        let mut s = GroundSchedule::default();
+        assert_eq!(s.next(key(1), 0.0, false), GroundCompose::Now);
+        assert_eq!(s.next(key(2), 1.0, false), GroundCompose::Start);
+        s.reset();
+        s.landed();
+        assert_eq!(s.held(), None, "the job in flight is forgotten");
+        assert_eq!(s.next(key(3), 1.1, false), GroundCompose::Now, "the first map after a return: at once");
+        assert_eq!(s.held(), Some(key(3)));
+        // The system resets it on every frame the archetype march does not draw.
+        let src = include_str!("cloud_shadows.rs").replace('\r', "");
+        let body = &src[src.find("pub(crate) fn override_archetype_cloud_shadows(").expect("the system")..];
+        let early = &body[..body.find("let (Some(sky), Some(archetypes)) = (sky, archetypes)").expect("its early return")];
+        assert!(early.contains("cache.job = None;\n        cache.schedule.reset();\n        return;"), "{early}");
+    }
+
+    /// A composition that failed (a panic caught on the compute pool lands as `None`) ends the carve
+    /// for the run however it is taken: by the carve's own poll or by a `forget()` (a snap, the
+    /// carve off, the sun under the fade) that takes a finished job without installing it (an
+    /// outside review, 15 Dec 2026: the forget discarded it unseen, and the carve was tried again).
+    /// A good map taken by a forget is discarded and ends nothing.
+    #[test]
+    fn a_failed_carve_taken_by_a_forget_still_ends_the_carve() {
+        let pool = bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let map = crate::cloud_ground_carve::CarvedMap { bytes: vec![255; 4], depth: 1.0, mean_envelope: 1.0, mean_carved: 1.0, steps: 1, workers: 1, millis: 0.0, empty: false };
+        let finished = |result: Option<crate::cloud_ground_carve::CarvedMap>| {
+            let mut ground = CarvedGround::default();
+            ground.schedule.started(0, 0.0, [0, 0]);
+            let task = pool.spawn(async move { result });
+            for _ in 0..4_000 {
+                if task.is_finished() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert!(task.is_finished(), "the job did not finish");
+            ground.job = Some(task);
+            ground
+        };
+        let mut failed = finished(None);
+        failed.forget();
+        assert!(failed.failed && failed.job.is_none(), "a failure taken by a forget ends the carve");
+        assert!(!failed.schedule.due(0, 100.0, true, false), "nothing starts on the frame of the forget");
+        let mut good = finished(Some(map.clone()));
+        good.forget();
+        assert!(!good.failed && good.job.is_none() && !good.schedule.ready, "a good map taken by a forget is discarded");
+        // The one step both takers share, on results made by hand.
+        let mut ground = CarvedGround::default();
+        assert!(ground.finished(Some(map)).is_some() && !ground.failed, "a map is given back");
+        assert!(ground.finished(None).is_none() && ground.failed, "a failure latches");
+        assert!(ground.finished(None).is_none() && ground.failed, "and stays latched");
+    }
+
+    /// The carved map's turn in the override, in source order: the frame's `new_frame()` comes
+    /// before the snap's `forget()` (else a snap's hold, `CarveSchedule::reset`, would be cleared
+    /// on its own frame and the old uniform used), and both before the carve's turn; under the
+    /// receivers' fade the carved map is forgotten before anything is started.
+    #[test]
+    fn the_carved_map_is_held_on_a_snaps_frame_in_source_order() {
+        let src = crate::lights::unix_lines(include_str!("cloud_shadows.rs"));
+        let body = &src[src.find("\npub(crate) fn override_archetype_cloud_shadows(").expect("the override")..];
+        let body = &body[..body.find("\n}\n").expect("its end")];
+        let new_frame = body.find("cache.carved.schedule.new_frame();").expect("new_frame");
+        let forget = body.find("s.snapped_by_change()) {\n        cache.carved.forget();").expect("the snap's forget");
+        let turn = body.find("carve_ground(&mut cache").expect("the carve's turn");
+        assert!(new_frame < forget && forget < turn, "{new_frame} {forget} {turn}");
+        let carve = &src[src.find("\nfn carve_ground(").expect("carve_ground")..];
+        let sun = carve.find("if !carve::sun_casts(light.y) {\n        cache.carved.forget();\n        return handle;").expect("forgotten under the fade");
+        assert!(sun < carve.find("schedule.due(").expect("due") && sun < carve.find(".spawn(").expect("the start"));
+    }
+
     /// #6078: when the archetype march stops drawing, only an output of the override's still in the
     /// slot is given back to the producer's; the producer's own, or nothing, is left alone.
     #[test]
@@ -3013,7 +3598,7 @@ mod tests {
         // The override applies only under the archetype march.
         let here = crate::lights::unix_lines(include_str!("cloud_shadows.rs"));
         let body = &here[here.find("\npub(crate) fn override_archetype_cloud_shadows(").expect("the override")..];
-        assert!(body.find("m.archetype()").expect("asks the march") < body.find("compose_shadow_map").expect("composes"));
+        assert!(body.find("m.archetype()").expect("asks the march") < body.find("compose_ground_envelope").expect("composes"));
     }
 
     fn empty_composed() -> Composed {
@@ -3564,10 +4149,10 @@ mod tests {
         assert_eq!(live_weathers(&sky), [(Some(a), 1.0), (None, 0.0)]);
         let mut b = sky.weather.clone();
         b.form_id = a.wrapping_add(1);
-        sky.prev = Some(b.clone());
-        sky.fade = 0.25;
+        sky.look.prev = Some(b.clone());
+        sky.look.fade = 0.25;
         assert_eq!(live_weathers(&sky), [(Some(a), 0.25), (Some(b.form_id), 0.75)]);
-        sky.fade = 1.0;
+        sky.look.fade = 1.0;
         assert_eq!(live_weathers(&sky), [(Some(a), 1.0), (None, 0.0)], "the fade over");
         let known = [WeatherCover { id: a, mean: 0.3, shares: [0.3, 0.0, 0.0, 0.0] }];
         assert_eq!(live_covers(&known, [(Some(a), 0.5), (Some(b.form_id), 0.5)]), [Some(known[0]), None], "the other not composed yet");
@@ -3638,9 +4223,9 @@ mod tests {
         let target = live.wrapping_add(1);
         {
             let mut sky = app.world_mut().resource_mut::<crate::sky::SkyState>();
-            sky.prev = Some(sky.weather.clone());
+            sky.look.prev = Some(sky.weather.clone());
             sky.weather.form_id = target;
-            sky.fade = 0.01;
+            sky.look.fade = 0.01;
         }
         app.world_mut().resource_mut::<CloudShadowWork>().cover_pending = true;
         app.update();
@@ -3652,7 +4237,7 @@ mod tests {
         app.update();
         assert!(app.world().resource::<CloudCoverPublished>().0.is_none(), "refusal takes priority immediately");
         app.world_mut().resource_mut::<CloudShadowWork>().cover_refused = None;
-        app.world_mut().resource_mut::<crate::sky::SkyState>().fade = 0.06;
+        app.world_mut().resource_mut::<crate::sky::SkyState>().look.fade = 0.06;
         app.update();
         assert!(app.world().resource::<CloudCoverPublished>().0.is_none(), "unknown appreciable contributor");
         let mut work = app.world_mut().resource_mut::<CloudShadowWork>();
@@ -3669,9 +4254,14 @@ mod tests {
         let mut wait = CoverWait::default();
         let start = std::time::Instant::now();
         let pair = Some((2, 1));
-        assert_eq!(wait.within_grace(pair, start), pair);
-        assert_eq!(wait.within_grace(pair, start + SETTLING_TIME * 2), None);
-        assert_eq!(wait.within_grace(pair, start + SETTLING_TIME * 3), None);
+        assert_eq!(wait.within_grace(pair, start, false), pair);
+        assert_eq!(wait.within_grace(pair, start + SETTLING_TIME * 2, false), None);
+        assert_eq!(wait.within_grace(pair, start + SETTLING_TIME * 3, false), None);
+        // #5492: a lengthened fade waits up to 5 s; a fade that is not, 1 s as on main.
+        let mut wait = CoverWait::default();
+        assert_eq!(wait.within_grace(pair, start, true), pair);
+        assert_eq!(wait.within_grace(pair, start + SETTLING_TIME * 2, true), pair);
+        assert_eq!(wait.within_grace(pair, start + SETTLING_TIME_LENGTHENED * 2, true), None);
     }
 
     /// #3032 stage 2a: the unwrapped drift crosses
@@ -3714,8 +4304,8 @@ mod tests {
         let mut b = weather([Some("sky/b.dds"), None, None, None], [14, 0, 0, 0]);
         b.form_id = 2;
         sky.weather = a;
-        sky.prev = Some(b);
-        sky.fade = 0.5;
+        sky.look.prev = Some(b);
+        sky.look.fade = 0.5;
         let mut app = App::new();
         app.insert_resource(CloudShadows { enabled: true, forced: false })
             .insert_resource(CloudCoverWanted(true))
@@ -3797,8 +4387,8 @@ mod tests {
         {
             let mut sky = app.world_mut().resource_mut::<crate::sky::SkyState>();
             sky.weather.cloud_textures = [Some("sky/star.dds".into()), None, None, Some("sky/a.dds".into())];
-            sky.prev = None;
-            sky.fade = 1.0;
+            sky.look.prev = None;
+            sky.look.fade = 1.0;
         }
         app.world_mut().spawn(crate::sky::CloudLayer::for_test(3));
         {
@@ -3838,8 +4428,8 @@ mod tests {
         {
             let mut sky = app.world_mut().resource_mut::<crate::sky::SkyState>();
             sky.weather.cloud_textures = [None, None, None, None];
-            sky.prev = None;
-            sky.fade = 1.0;
+            sky.look.prev = None;
+            sky.look.fade = 1.0;
         }
         app.update();
         assert!(empty(&app), "no cloud layer");
@@ -3975,7 +4565,7 @@ mod tests {
             }
             let mut seen = Vec::new();
             for frame in 0..60u32 {
-                app.world_mut().resource_mut::<crate::sky::SkyState>().fade = 0.2 + 0.6 * frame as f32 / 60.0;
+                app.world_mut().resource_mut::<crate::sky::SkyState>().look.fade = 0.2 + 0.6 * frame as f32 / 60.0;
                 app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(50));
                 app.update();
                 if frame.is_multiple_of(3) {
@@ -4129,7 +4719,7 @@ mod tests {
             let mut sky = app.world_mut().resource_mut::<crate::sky::SkyState>();
             sky.weather.cloud_textures[1] = Some("sky/a1.dds".into());
             sky.weather.cloud_speeds = [10, 40, 0, 0];
-            if let Some(b) = sky.prev.as_mut() {
+            if let Some(b) = sky.look.prev.as_mut() {
                 b.cloud_textures[1] = Some("sky/b1.dds".into());
                 b.cloud_speeds = [14, 60, 0, 0];
             }
@@ -4163,7 +4753,7 @@ mod tests {
         // Mid-fade: the layers drifted on and the fade moved; each recomposition lands with the same
         // means.
         for (k, fade) in [0.3f32, 0.6, 0.8].into_iter().enumerate() {
-            app.world_mut().resource_mut::<crate::sky::SkyState>().fade = fade;
+            app.world_mut().resource_mut::<crate::sky::SkyState>().look.fade = fade;
             step(&mut app, 1.7 + k as f32, 0.5);
             let w = app.world().resource::<CloudShadowWork>();
             assert_eq!(w.cover_shown.as_ref().map(|c| c.layers[0].weight), Some(fade), "recomposed at fade {fade}");
@@ -4172,8 +4762,8 @@ mod tests {
         // At rest (the fade over, weather 1 alone): its own mean unchanged.
         {
             let mut sky = app.world_mut().resource_mut::<crate::sky::SkyState>();
-            sky.prev = None;
-            sky.fade = 1.0;
+            sky.look.prev = None;
+            sky.look.fade = 1.0;
         }
         step(&mut app, 2.3, 0.5);
         let rest = means(&app);

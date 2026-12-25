@@ -46,6 +46,7 @@ impl Plugin for DeathsPlugin {
     fn build(&self, app: &mut App) {
         // [design, #2531] Consume test kills this frame so PostUpdate can start their
         // ragdolls before the next Physics volume sync and Activation dismemberment.
+        app.add_message::<HitReacted>();
         app.add_systems(Update, show_hits_and_deaths.after(nvf_play::PlaySet::Activation).after(nvf_play::knockouts::TestHitSet));
     }
 }
@@ -57,6 +58,16 @@ pub(crate) const END: f32 = 1.0e6;
 /// varies by reference [design].
 pub(crate) fn death_clip(lo: Option<&Locomotion>, form_id: u32) -> Option<std::sync::Arc<nvf_assets::anim_play::BoundClip>> {
     lo.filter(|lo| !lo.set.death.is_empty()).map(|lo| lo.set.death[(form_id as usize) % lo.set.death.len()].clone())
+}
+
+/// A hit reaction began on an actor: the stagger of a crippling hit, a forced one, or the
+/// torso's when a power attack broke its guard. A co-op host tells its guests, whose copies of
+/// the actor play it too (`coop/acts.rs`).
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub struct HitReacted {
+    pub form_id: u32,
+    /// The reaction's hit location (`GetHitLocation`'s numbering).
+    pub location: i32,
 }
 
 /// An actor shown dead without a ragdoll or a death pose: its body is laid on its back
@@ -117,7 +128,7 @@ fn show_hits_and_deaths(
     time: Res<Time>,
     combat: Option<Res<Combat>>,
     mut commands: Commands,
-    (mut hits, mut forced): (MessageReader<ActorHit>, MessageReader<ForcedHitReaction>),
+    (mut hits, mut forced, mut reacted): (MessageReader<ActorHit>, MessageReader<ForcedHitReaction>, MessageWriter<HitReacted>),
     mut script: Option<ResMut<ScriptState>>,
     data: Option<Res<GameData>>,
     phys: Option<Res<PhysState>>,
@@ -196,6 +207,10 @@ fn show_hits_and_deaths(
             if clip.is_none() && !falls {
                 lay_on_back(&mut t);
             }
+            // Killed where its ragdoll cannot start (no physics under it yet, #9144).
+            if died_now && !falls && corpse.is_some() {
+                info!("death: {:08X} killed where physics is not loaded: {} until its ragdoll can start", r.0, if clip.is_some() { "its death pose" } else { "laid on its back" });
+            }
             // Laid out by a new game, with the pose its designer left it in: at rest in it.
             if let (false, Some(c), Some(w)) = (died_now, corpse.as_ref(), world.as_deref()) {
                 authored(&mut ragdolls, script.as_deref(), w, c, rig, gt);
@@ -219,6 +234,7 @@ fn show_hits_and_deaths(
                 if let Some(c) = lo.set.flinch_for(f.location) {
                     info!("hit reaction: {:08X} staggers for {:.1} s (location {}, forced: {})", r.0, c.clip.length(), f.location, f.by);
                     commands.entity(e).insert(Flinch { clip: c, at: now, forced: true });
+                    reacted.write(HitReacted { form_id: r.0, location: f.location });
                 }
                 continue;
             }
@@ -228,6 +244,7 @@ fn show_hits_and_deaths(
                 if let Some(c) = lo.set.flinch_for(0) {
                     info!("hit reaction: {:08X} staggers for {:.1} s (its block broken by a power attack)", r.0, c.clip.length());
                     commands.entity(e).insert(Flinch { clip: c, at: now, forced: false });
+                    reacted.write(HitReacted { form_id: r.0, location: 0 });
                 }
                 continue;
             }
@@ -245,6 +262,7 @@ fn show_hits_and_deaths(
                 };
                 info!("hit reaction: {:08X} staggers for {:.1} s (location {}, {why})", r.0, c.clip.length(), h.location);
                 commands.entity(e).insert(Flinch { clip: c, at: now, forced: false });
+                reacted.write(HitReacted { form_id: r.0, location: h.location });
             }
         }
     }

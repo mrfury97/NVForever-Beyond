@@ -287,3 +287,50 @@ credit. Earlier failure history remains recorded in PR #2888.
 - **Asymmetric `SetAlly` / `SetEnemy` flag pairs** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d8_ai_crime_followers_pickpocket.json`; no DLL, PDB, or third-party source consulted, probe `w6d8_25_setally_setenemy_asymmetric_combat_reactions`: `PROBE|w6d8_25_setally_setenemy_asymmetric_combat_reactions|a10=3,2 rel1=3 a01=2,3 e10=0,1 rel3=0 e00=1,1 rel4=1`]: confirms asymmetric friend/ally (`a10=3,2`, `a01=2,3`) and neutral/enemy (`e10=0,1`, `e00=1,1`) directional reactions.
 - **Faction array ordering (`GetBaseNthFaction`/`GetBaseFactions`/`GetActiveFactions` vs JIP `GetFactions`) and `GetInFactionList`** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d8_ai_crime_followers_pickpocket.json`; no DLL, PDB, or third-party source consulted, probes `w6d8_28_faction_arrays_base_active_and_flst` (`PROBE|w6d8_28_faction_arrays_base_active_and_flst|bNum=3 bn0Mil=0 br0=0 bfSz=3 bf0Mil=0 jf0Mil=1 afSz=4 arSz=4 jf1Sz=4 inL1=1 inL0=0 brSz=3`) and `w6d8p2_28_faction_order_exact_ids` (`PROBE|w6d8p2_28_faction_order_exact_ids|bn=000251D8,00104C6E,0015EC58 bf=000251D8,00104C6E,0015EC58 jf=0015EC58,00104C6E,000251D8 af=000251D8,00104C6E,0015EC58 sab=1 sba=1 asz=-1`)]: confirms `GetBaseNthFaction`/`GetBaseFactions`/`GetActiveFactions` yield reversed `SNAM` order while JIP `GetFactions` yields forward `SNAM` order, and `GetInFactionList` matches membership (`inL1=1 inL0=0`).
 - **`SameFaction` after `RemoveFromAllFactions` note** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d8_ai_crime_followers_pickpocket.json`; no DLL, PDB, or third-party source consulted, probe `w6d8p4_27b_samefaction_diff_base`: `PROBE|w6d8p4_27b_samefaction_diff_base|s0=1 s1=1 s1r=1 s2=1 s3=1`]: between two distinct Goodsprings NPCs, `SameFaction` still returned `1` after `RemoveFromAllFactions` on both in the probe; recorded for future investigation without altering existing `SameFaction` semantics.
+
+## 9. A faction in common that names no reactions (Honest Hearts' tribals, #8576)
+
+- `NVDLC02TribalsFaction` (FACT 0x0100F675 with FalloutNV.esm and HonestHearts.esm
+  loaded) has no XNAM at all, not even to itself [observed: fnvtool esm decode]. 125
+  NPC_ records list it: 47 with the White Legs' factions, 37 with
+  NVDLC02DeadHorseFaction, 23 with NVDLC02SorrowsFaction, 2 with both of those, 14
+  with no faction that names reactions, 2 with other factions
+  [observed: a count over the records' own SNAM lists, templates not followed]. The
+  tribes are at war by their own factions' XNAMs (NVDLC02WhiteLegsFaction names the
+  Dead Horses' and the Sorrows' Enemy, and they it), so the faction is no side: a
+  condition asks it for the tribals' floor-sitting idles (furniture.md).
+- The factions that are sides name themselves: NVDLC02SorrowsFaction,
+  NVDLC02DeadHorseFaction and NVDLC02WhiteLegsFaction each carry an XNAM to
+  themselves with group combat reaction Ally [observed]. In the six masters 497 of
+  772 factions carry an XNAM and 381 carry one to themselves that says Ally or Friend
+  [observed: the same count].
+- At the Three Marys the scripted killers of Honest Hearts' "Crush the White Legs" are
+  in that faction and no tribe's: NVDLC02Sorrow3M (0x0100F093; AI data from its
+  template: Unaggressive, Helps Friends and Allies) and the two NVDLC02DeadHorse…3M
+  bases (also NVDLC02NPCWeaponFaction, which names nothing; Aggressive, Helps Nobody)
+  [observed]. Their scripts set NVDLC02MQ06 ("Chaos in Zion") to stage 10 in an
+  `OnStartCombat player` block [observed: fnvtool script decompile].
+- Ours [engineering choice]: a faction in common keeps two actors from fighting each
+  other (`Game::kin`). A faction that names no reactions and that two actor records
+  list beside factions one of which names the other's Enemy is no side of a fight
+  (`GameData::divided_faction`; records that take their factions from a template are
+  left to the template's): 15 of the 275 factions without an XNAM in the six masters,
+  AnimalFriendFaction, CreatureFaction, CreatureHitDog, GeneralIdleFaction,
+  NVDLC01HologramFaction, NVDLC01TrapFaction, NVDLC02TribalsFaction,
+  NVDLC03RobotFaction, SmokerFaction, WastelanderFaction and five dialogue factions
+  [observed: a count over the records]. Two actors whose factions in common are all
+  of that kind, one of them with a faction that names reactions and the other with
+  none, do not help each other in a fight (docs/design/combat-ai.md §12.4).
+  Before, the Sorrow there took up a White Leg guard's fight against the player
+  (`provocation: NVDLC02DeadHorse3M05 … helps MarysFinalGuard01 … against the player`),
+  its script set NVDLC02MQ06 10, that stage made both tribes the player's enemies and
+  failed the running quests, and the finale trigger (which asks `GetStage NVDLC02MQ06 <
+  10`) never faded [observed: a run of 2026-12-18, NVDLC02MQ04 stage 10 set by console
+  and the player walked through the ravine's triggers]. What the original does
+  between two actors whose only faction in common names no reactions is not
+  documented. In the original [observed: capture job o47c_bare_faction_help_8576,
+  2026-12-20], a Helps Friends and Allies NPC sharing only GeneralIdleFaction (no XNAM)
+  with an attacker did not join it against the player in 20 s, with the attacker in its
+  sight; sharing GoodspringsFaction (XNAM to itself, Ally) it joined within 2 s. So help
+  comes through a faction's own reactions, not through membership alone; observer check
+  [8576-help-through-a-bare-faction](../handoff/observer-checks/8576-help-through-a-bare-faction.md).

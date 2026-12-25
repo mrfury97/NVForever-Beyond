@@ -33,7 +33,8 @@ scenario `death-item-radroach`.
   chance none says.
 - The GECK wiki export has no page on the field itself; it names it only through the JIP
   functions GetDeathItem/SetDeathItem ("the Death Item form of a NPC/Creature form")
-  [documented: GECK wiki]. Those functions are not built.
+  [documented: GECK wiki]. Both are built (JIP; tested in `crates/fnv-game/tests/jip8.rs`
+  `actor_base_data`).
 
 ## 2. When it is added
 

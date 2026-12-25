@@ -1,0 +1,17 @@
+[[scenario]]
+name = "ttw-sierra-tour-faces"
+source = "#9092 (player reports, TTW): Sierra Petrovita (SierraRef 0x0A0388E0) gave her whole Nuka-Cola tour with her back to the player; its stops are one-point Patrol packages to XMarkerHeading references 0x0A03A557-0x0A03A55A in GirderShadeSierraHouse"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). The console starts the tour as her dialogue does: MS05.TourStart 1 is the first stop's package condition (MS05SierraPetrovitaTourStart, GetQuestVariable). Each stop's package then runs on as the quest's stages move it; the first stop's heading is 2.6 rad"
+areas = ["ai"]
+paths = ["crates/fnv-ai/src/carry.rs"]
+data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { RUST_LOG = "info,nvforever::residents=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "3:set MS05.TourStart to 1;3.3:SierraRef.evp;3.6:close", NVF_PLAY_TEST_SHOTS = "30:sierra_tour.png" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--cell", "GirderShadeSierraHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 32
+timeout = 900
+expect = [
+  { re = 'SierraRef: arrived after .*\(patrol point MS05TourMarker01\)', label = "she reaches the tour's first stop" },
+  { re = 'SierraRef: faces 2\.6\d* on arrival', label = "she faces the first stop's heading there (2.6 rad)" },
+  { re = 'SierraRef: arrived after .*\(patrol point MS05TourMarker02\)', label = "she reaches the second stop" },
+  { re = 'SierraRef: faces 4\.4\d* on arrival', label = "she faces the second stop's heading there (4.4 rad)" },
+]

@@ -1,0 +1,7 @@
+[
+  {
+    "chain": "ttw-vault101-cg01-cg04",
+    "label": "in menu",
+    "reason": "TTWStart MenuMode 1007 runs at startup; headless trace inspects TTWStart before close_menus while the live game settles on the main menu."
+  }
+]

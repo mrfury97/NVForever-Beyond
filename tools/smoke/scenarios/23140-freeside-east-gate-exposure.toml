@@ -1,0 +1,25 @@
+[[scenario]]
+name = "freeside-east-gate-exposure"
+source = "#6178 (engine/nvforever/src/eye_adapt.rs Resettle; docs/spec-notes/world.md §6 \"Eye adaptation\"): leaving Freeside by its east gate, the Mojave was drawn washed out (mean level 248, 85 % of pixels clipped) for at least 10 s, the old worldspace's exposure carried across the loading screen, and the travel logged a stray `anim_play::Playing` insert. After a worldspace change the view adapts at once for 0.5 s of play after the screen comes down, then at the image space's Eye Adapt Speed; a script's clip on a rig whose cell the travel drops is not inserted"
+note = "Seamless doors off (the loading screen). The player starts outside Freeside's east gate as seamless-gate-freeside does; a script activates the gate's load door 0x0011641F at 1 s (into FreesideNorthWorld 0x0012D94D) and its partner 0x00116423 at 8 s (out to WastelandNV 0x000DA726). The aids' clock stands still behind the screens. Frames: the Mojave at 8.6 s (just after the screen), 10 s and 18 s"
+areas = ["loading", "doors", "graphics", "renderer"]
+paths = ["engine/nvforever/src/eye_adapt.rs", "engine/nvforever/src/object_anims.rs", "engine/nvforever/src/worldspace.rs", "engine/vendor/bevy_post_process/src/auto_exposure/**"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_SCRIPT = "1:activate:0x0011641F,8:activate:0x00116423", NVF_PLAY_TEST_SHOT_LEVELS = "1", NVF_PLAY_TEST_SHOTS = "8.6:freeside_east_gate_out_first.png,10:freeside_east_gate_out_2s.png,18:freeside_east_gate_out_10s.png" }
+args = ["--play", "--pos=-9561,102788,4360", "--heading", "257", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 20
+manual = "freeside_east_gate_out_first.png, _2s.png and _10s.png: the Mojave outside Freeside's east gate at noon, each at a normal exposure (the sand and sky not clipped white), the three alike; before #6178 they were washed out for 10 s and more"
+order = [[
+  { re = 'render: worldspace 000DA726 -> 0012D94D', label = "the gate takes the player into Freeside's north side" },
+  { re = 'render: worldspace 0012D94D -> 000DA726 \(WastelandNV\)', label = "its partner takes the player out to the Mojave" },
+  { re = 'eye adaptation: worldspace 000DA726: adapts at once', label = "the Mojave's view adapts at once after the worldspace change" },
+  { re = 'eye adaptation: settled in worldspace 000DA726', label = "then at the image space's own speed" },
+]]
+expect = [
+  "Screenshot saved to freeside_east_gate_out_first.png",
+  "Screenshot saved to freeside_east_gate_out_10s.png",
+  { re = 'test aid: freeside_east_gate_out_\w+\.png: levels .*ground \((?P<n>[\d.]+),', count = 3, label = "each Mojave frame logs its levels" },
+  { re = 'test aid: freeside_east_gate_out_\w+\.png: levels .*ground \((?P<n>[\d.]+),', range = [6, 235], all = true, label = "the ground is drawn at a normal exposure from the first frame, not washed out (#6178: mean level 248)" },
+]
+forbid = [
+  { re = 'stray entity command .*anim_play::Playing', label = "a clip inserted on a rig the travel dropped" },
+]

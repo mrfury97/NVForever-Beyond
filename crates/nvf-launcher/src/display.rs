@@ -150,6 +150,8 @@ pub fn named_choices(key: &str) -> Option<Vec<Choice>> {
         "fsr-library" => &["Built-in", "Game folder"],
         "frame-generation-frames" => &["2x", "3x", "4x"],
         "decal-limit" => &["100", "200", "300", "500"],
+        // nvforever cloud_height.rs `CHOICES` (#4727 part B), kept by name.
+        "cloud-height" => &["Default", "High", "Higher", "Highest"],
         // nvforever texture_size.rs `CHOICES`.
         "texture-size" => &["Full", "Half", "Quarter"],
         // nvforever quality_governor.rs `Mode`, kept by name.
@@ -509,6 +511,16 @@ mod tests {
             assert!(dob.contains(&format!("(\"{w}\", DistantObjects::")), "distant_objects.rs: {w}");
         }
         assert!(dob.contains("pub const CHOICES: [(&'static str, DistantObjects); 3]"));
+        // #4727 part B: the Cloud height row's names, in the game's order.
+        let ch = engine("cloud_height.rs");
+        let names: Vec<String> = named_choices("cloud-height").unwrap().into_iter().map(|c| c.label).collect();
+        let head = format!("pub const CHOICES: [(&str, f32); {}] = [", names.len());
+        let line = ch.lines().find(|l| l.starts_with(&head)).unwrap_or_else(|| panic!("cloud_height.rs: {head}"));
+        let mut at = 0;
+        for n in &names {
+            let w = format!("(\"{n}\", ");
+            at += line[at..].find(&w).unwrap_or_else(|| panic!("cloud_height.rs `CHOICES`: {n} after the one before it: {line}")) + w.len();
+        }
         assert!(st.contains("pub(crate) const LEGACY_KEY: &str = \"fsr-upscaling\";") && st.contains("set_older_key(app, UPSCALER_KEY, LEGACY_KEY)"));
         assert!(st.contains("if fnv_install::ini_get(&text, section, \"display-sync\").is_some() {") && st.contains("let Some(old) = fnv_install::ini_get(&text, section, \"vsync\")"), "the old vsync key is read only without display-sync");
         let q = engine("quality.rs");

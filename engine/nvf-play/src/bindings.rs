@@ -191,6 +191,9 @@ pub enum Control {
     /// own, bound to B by default: V, the natural key, is the original's VATS key and a binding
     /// never shares its key, and B is free in the original's key layout [design].
     VoicePushToTalk,
+    /// Co-op: open the chat line (`crate::coop_chat`), NVForever's own; Y until the player
+    /// rebinds it [design: free in the game's own default keys].
+    Chat,
     /// Toggle the active visual preset on/off (A/B comparison against Default;
     /// `nvforever::tone_presets`), unbound until the player binds it [design].
     ToggleVisualPreset,
@@ -224,8 +227,9 @@ pub enum Control {
 /// maintainer's decision on #3002]; Photo Mode unbound, no key and no controller button,
 /// until the player binds it under Controls, Actions (the pause menu's Photo Mode entry
 /// opens it meanwhile) [design, #3634: the maintainer's decision]; Vanity Camera on Z, Grab's
-/// key, with no controller button (module notes) [design, #6536: the owner's choice of key].
-pub const GAME_CONTROLS: [(Control, &str, u32); 73] = [
+/// key, with no controller button (module notes) [design, #6536: the owner's choice of key];
+/// co-op Chat on Y, free in the original's key layout, rebindable [design, #8124].
+pub const GAME_CONTROLS: [(Control, &str, u32); 74] = [
 
     (Control::Forward, "Forward", 0x0011FF13),
     (Control::Back, "Back", 0x001FFF14),
@@ -297,6 +301,7 @@ pub const GAME_CONTROLS: [(Control, &str, u32); 73] = [
     (Control::Ping, "Ping", 0xFFFFFFFF),
     (Control::Emote, "Emote", 0xFFFFFFFF),
     (Control::VoicePushToTalk, "Voice: Push to Talk", 0x0030FFFF),
+    (Control::Chat, "Chat", 0x0015FFFF),
     (Control::ToggleVisualPreset, "Toggle Visual Preset", 0xFFFFFFFF),
     (Control::VisualPresetEditor, "Visual Preset Editor", 0xFFFFFFFF),
     // Bound by default, as before they were bindings (the keys as the INI codes them).
@@ -823,17 +828,17 @@ impl Bindings {
         }
     }
 
-    /// What a prompt names for the control on the device in use: `[E]`, `[A]`, the shape
-    /// of the built-in `sPCMenuHint*` labels [design, #4495: in place of the key and ")"
-    /// read from the original's screen; with a controller NVForever writes the button's
-    /// letter where the original shows its picture].
+    /// What a prompt names for the control on the device in use: `E)`, `A)`, the key and
+    /// ")" as the original writes its hints [observed: screen-strings-observed.md, "Take
+    /// All A)" and "Exit E)" in the container menu, `o40d_menus.007.container`]; with a
+    /// controller the original shows the button's picture, NVForever its letter [design].
     pub fn prompt(&self, c: Control) -> String {
         let b = self.get(c);
         let name = match self.device {
             InputDevice::Controller => self.pad_binding(c).map(|_| self.pad_shown_of(c)),
             InputDevice::KeyboardMouse => b.key.and_then(key_name).map(String::from).or_else(|| b.mouse.map(mouse_name)),
         };
-        format!("[{}]", name.unwrap_or_else(|| "?".into()))
+        format!("{})", name.unwrap_or_else(|| "?".into()))
     }
 
     /// What the Controls tab shows for the control on the device in use.
@@ -1014,6 +1019,7 @@ pub fn label(c: Control) -> &'static str {
         Ping => "Ping",
         Emote => "Emote",
         VoicePushToTalk => "Voice: Push to Talk",
+        Chat => "Chat",
         ToggleVisualPreset => "Toggle Visual Preset",
         VisualPresetEditor => "Visual Preset Editor",
         Console => "Console",
@@ -1259,13 +1265,17 @@ pub fn read_controls(text: &str, b: &mut Bindings, bad: &mut Vec<String>) -> (us
     // An INI from before the voice chat has no Push to Talk line, so the control keeps its
     // default key (B). If a control of that INI already holds the key, Push to Talk stays
     // unbound: the chat's microphone must never open on a key the player uses for
-    // something else (the lines above are applied without a swap).
-    if ini_get(text, SECTION, Bindings::name(Control::VoicePushToTalk)).is_none() {
-        if let Some(key) = b.get(Control::VoicePushToTalk).key {
-            if b.map.iter().any(|(k, x)| *k != Control::VoicePushToTalk && x.key == Some(key)) {
-                let mut x = b.get(Control::VoicePushToTalk);
+    // something else (the lines above are applied without a swap). The co-op Chat (Y) is
+    // kept the same way, so its line never opens on a key the player gave to another control.
+    for control in [Control::VoicePushToTalk, Control::Chat] {
+        if ini_get(text, SECTION, Bindings::name(control)).is_some() {
+            continue;
+        }
+        if let Some(key) = b.get(control).key {
+            if b.map.iter().any(|(k, x)| *k != control && x.key == Some(key)) {
+                let mut x = b.get(control);
                 x.key = None;
-                b.set(Control::VoicePushToTalk, x);
+                b.set(control, x);
             }
         }
     }
@@ -1829,8 +1839,10 @@ pub fn set_aim_pixel_velocity(world: &mut World, on: bool) {
     store(world);
 }
 
-/// Take the key off `c` (the Controls page's Delete), keeping its mouse button.
-pub fn clear_key(world: &mut World, c: Control) {
+/// Clear `c` (the Controls page's Delete): its key and its mouse button, or with
+/// Controller chosen its controller button. A mouse button has no other way off a control
+/// but onto another one (#9763).
+pub fn clear_binding(world: &mut World, c: Control) {
     if greyed(world, c) {
         return;
     }
@@ -1841,10 +1853,10 @@ pub fn clear_key(world: &mut World, c: Control) {
         store(world);
         return;
     }
-    let mut x = b.get(c);
-    x.key = None;
-    b.set(c, x);
-    info!("controls: {} key cleared, now {}", Bindings::name(c), x.text());
+    let was = b.get(c).text();
+    b.set(c, Binding::default());
+    info!("controls: {} cleared (was {was})", Bindings::name(c));
+    cancel_input_holds(world);
     store(world);
 }
 
@@ -2070,6 +2082,9 @@ pub struct ControlInput<'w, 's> {
     pub ask: (Option<Res<'w, AskHold>>, Option<Res<'w, crate::codemod_p2b::ControlConsumeState>>),
     /// The vanity camera's double tap on the keyboard ([`KeyTaps`]).
     pub taps: Option<Res<'w, KeyTaps>>,
+    /// The controller's classic V.A.T.S. screen holds its own buttons
+    /// (`crate::vats_mode::ScreenButtons`, #9251).
+    pub screen: Option<Res<'w, crate::vats_mode::ScreenButtons>>,
 }
 
 /// A screen in the world (a co-op question: an invitation, shared progress, the story
@@ -2157,6 +2172,20 @@ pub struct ControlHold {
     /// The glance is up: its input mode holds every control but walking and the few that
     /// leave the game ([`ControlHold::glance_keeps`]).
     pub glance: bool,
+    /// Real-time V.A.T.S. is on (`crate::vats_mode`'s `realtime`): B on a controller leaves
+    /// it, so the controls bound to B are held back meanwhile ([`on_button`]) [design: the
+    /// fork owner 2026-12-11, "B just leaves VATS"].
+    pub pad_back: bool,
+}
+
+/// Whether a controller binding acts on `button`: pressed, held, tapped twice, or as a
+/// combo's second button.
+pub fn on_button(binding: Option<PadBinding>, button: GamepadButton) -> bool {
+    match binding {
+        Some(PadBinding::Press(PadInput::Button(b)) | PadBinding::Hold(b) | PadBinding::Double(b)) => b == button,
+        Some(PadBinding::Combo { button: b, .. }) => b == button,
+        _ => false,
+    }
 }
 
 impl ControlHold {
@@ -2337,6 +2366,32 @@ enum Ask {
     JustReleased,
 }
 
+/// The controller buttons control `c`'s binding uses; a split control still on its
+/// built-in hold ([`SPLITS`]) uses its original control's.
+pub(crate) fn pad_buttons_of(b: &Bindings, c: Control) -> (Control, Vec<GamepadButton>) {
+    let own = match b.pad_binding(c) {
+        Some(PadBinding::BuiltIn) => SPLITS.iter().find(|(s, _, _)| *s == c).and_then(|(_, _, o)| *o).unwrap_or(c),
+        _ => c,
+    };
+    let buttons = match b.pad_binding(own) {
+        Some(PadBinding::Press(PadInput::Button(x)) | PadBinding::Hold(x) | PadBinding::Double(x)) => vec![x],
+        Some(PadBinding::Combo { modifier, button }) => vec![modifier, button],
+        _ => Vec::new(),
+    };
+    (own, buttons)
+}
+
+/// Scripts closed control `c` on the controller: DisableControl of it (of its original
+/// control, for a split on its built-in hold), or DisableButton of a button its binding
+/// uses [documented: DisableControl, "with JIP they also cover a controller";
+/// DisableButton; docs/spec-notes/ext-input.md §3, §3a; #8723]. DisableKey names a
+/// keyboard scancode and is left to the keyboard [hypothesis: the pages say nothing of a
+/// controller for it; docs/handoff/observer-checks/8723-disabled-activate-on-a-controller.md].
+pub(crate) fn script_closes_pad(b: &Bindings, blocked: &crate::script_input::ScriptBlocked, c: Control) -> bool {
+    let (own, buttons) = pad_buttons_of(b, c);
+    blocked.controls.contains(&c) || blocked.controls.contains(&own) || buttons.into_iter().any(|x| blocked.pad_button(x))
+}
+
 /// Existing controller held-state rule, also used by script control events. No
 /// gameplay/script blocking is applied here (control-input-events.md).
 /// [`pad_binding_held`] for control `c`, its binding's kind worked out
@@ -2395,6 +2450,10 @@ impl ControlInput<'_, '_> {
 
     /// [`Self::held`] but for a code mod's consumption: what holds `c` from everyone,
     /// the mod that consumed it included.
+    pub(crate) fn wheel_consumed(&self, delta: f32) -> bool {
+        self.ask.1.as_ref().is_some_and(|m| m.wheel_consumed(delta))
+    }
+
     fn held_by_game(&self, c: Control) -> bool {
         (self.kill_cam.as_ref().is_some_and(|k| k.active())
             && !matches!(c, Control::MenuMode | Control::Rest | Control::QuickSave | Control::QuickLoad)
@@ -2402,7 +2461,10 @@ impl ControlInput<'_, '_> {
             && !(crate::kill_cam::move_during() && matches!(c, Control::Forward | Control::Back | Control::SlideLeft | Control::SlideRight | Control::Run | Control::AlwaysRun | Control::AutoMove)))
             // The glance's own buttons on a controller ([`ControlHold`]).
             || self.hold.as_ref().is_some_and(|h| h.holds(c, self.controller()))
+            || self.hold.as_ref().is_some_and(|h| h.pad_back && self.controller() && on_button(self.bindings.pad_binding(c), GamepadButton::East))
             || self.ask.0.as_ref().is_some_and(|a| a.holds(&self.bindings, c))
+            // The controller's classic V.A.T.S. screen's own buttons (#9251).
+            || self.screen.as_ref().is_some_and(|s| s.holds(&self.bindings, c))
     }
 
     /// A controller works the controls.
@@ -2428,7 +2490,17 @@ impl ControlInput<'_, '_> {
         self.sticks.as_ref().map(|s| self.pads.filter_sticks(s))
     }
 
+    /// Scripts closed `c` on the controller ([`script_closes_pad`]), or closed the press
+    /// its button is still in ([`crate::script_input::ScriptBlocked::pad_latched`]). Only
+    /// the press: a release still reaches the controls, as a disabled key's does.
+    fn pad_script_closed(&self, c: Control) -> bool {
+        self.blocked.as_deref().is_some_and(|b| b.pad_latched.contains(&c) || script_closes_pad(&self.bindings, b, c))
+    }
+
     fn pad_is(&self, c: Control, ask: Ask) -> bool {
+        if !matches!(ask, Ask::JustReleased) && self.pad_script_closed(c) {
+            return false;
+        }
         // A hold, a double tap, a combo, or a press sharing its button: as worked out.
         if let Some(v) = self.resolver.as_ref().and_then(|r| r.get(c)) {
             return match ask {
@@ -2631,6 +2703,20 @@ mod tests {
 
     use super::*;
 
+    /// The launcher warns about the developer's refresh key by this table (#8186).
+    #[test]
+    fn the_shared_default_keys_are_the_games() {
+        let games: Vec<(&str, &str)> = GAME_CONTROLS
+            .iter()
+            .filter(|(c, _, _)| !PAD_ONLY.contains(c))
+            .map(|&(_, name, v)| (name, Binding::from_ini(v).key.and_then(key_name).unwrap_or("")))
+            .collect();
+        assert_eq!(nvf_settings_layout::codemod_dev::DEFAULT_CONTROL_KEYS, games);
+        for name in nvf_settings_layout::codemod_dev::KEY_NAMES {
+            assert!(matches!(parse_input(name), Some(Input::Key(_))), "{name}");
+        }
+    }
+
     #[test]
     fn the_games_buttons_overlap_nowhere_and_each_overlap_is_told() {
         use GamepadButton::*;
@@ -2681,6 +2767,19 @@ mod tests {
         assert!(pad.holds(Control::Hotkey1, true) && pad.holds(Control::Jump, true));
         assert!(!pad.holds(Control::Hotkey1, false), "the keyboard keeps its hotkeys");
         assert!(!pad.holds(Control::Forward, true), "the glance walks on");
+    }
+
+    #[test]
+    fn real_time_vats_holds_back_what_is_bound_to_b() {
+        use GamepadButton::{East, North, South};
+        assert!(on_button(Some(PadBinding::Press(PadInput::Button(East))), East));
+        assert!(on_button(Some(PadBinding::Hold(East)), East));
+        assert!(on_button(Some(PadBinding::Double(East)), East));
+        assert!(on_button(Some(PadBinding::Combo { modifier: North, button: East }), East));
+        assert!(!on_button(Some(PadBinding::Combo { modifier: East, button: South }), East), "B only held as a modifier");
+        assert!(!on_button(Some(PadBinding::Press(PadInput::Button(South))), East));
+        assert!(!on_button(Some(PadBinding::BuiltIn), East));
+        assert!(!on_button(None, East));
     }
 
     #[test]
@@ -2972,11 +3071,13 @@ mod tests {
             assert!(x.key.is_some() || x.mouse.is_some(), "{c:?}");
         }
         let extra = GAME_CONTROLS.len() - MODE_CONTROLS - BOUND_EXTRA_CONTROLS;
-        // Push to Talk, the voice chat's, starts on B (a key no other default binding uses).
-        for (c, _, _) in GAME_CONTROLS[TWEAK_CONTROLS..extra].iter().filter(|(c, _, _)| *c != Control::VoicePushToTalk) {
+        // Push to Talk, the voice chat's, starts on B and the co-op Chat on Y (keys no other
+        // default binding uses).
+        for (c, _, _) in GAME_CONTROLS[TWEAK_CONTROLS..extra].iter().filter(|(c, _, _)| !matches!(c, Control::VoicePushToTalk | Control::Chat)) {
             assert_eq!(b.get(*c), Binding { key: None, mouse: None }, "{c:?}");
         }
         assert_eq!(b.get(Control::VoicePushToTalk), Binding { key: Some(KeyCode::KeyB), mouse: None });
+        assert_eq!(b.get(Control::Chat), Binding { key: Some(KeyCode::KeyY), mouse: None });
         assert_eq!(b.get(Control::Console), Binding { key: Some(KeyCode::Backquote), mouse: None });
         assert_eq!(b.get(Control::Screenshot), Binding { key: Some(KeyCode::F12), mouse: None });
     }
@@ -3010,6 +3111,25 @@ mod tests {
         let mut back = Bindings::game_defaults();
         read_controls(&written, &mut back, &mut vec![]);
         assert_eq!(back.get(ptt), b_key);
+    }
+
+    /// The co-op Chat starts on Y [design, #8124]; an INI from before it whose controls
+    /// already use Y leaves Chat unbound, so its line never opens on another control's key.
+    #[test]
+    fn chat_default_never_shares_a_key() {
+        let y = Binding { key: Some(KeyCode::KeyY), mouse: None };
+        let mut taken = Bindings::game_defaults();
+        taken.set(Control::Jump, y);
+        let old: String = with_controls("", &taken).lines().filter(|l| !l.starts_with("Chat=")).map(|l| format!("{l}\n")).collect();
+        let mut back = Bindings::game_defaults();
+        assert_eq!(back.get(Control::Chat), y);
+        read_controls(&old, &mut back, &mut vec![]);
+        assert_eq!(back.get(Control::Jump), y);
+        assert_eq!(back.get(Control::Chat), Binding { key: None, mouse: None });
+        let free: String = with_controls("", &Bindings::game_defaults()).lines().filter(|l| !l.starts_with("Chat=")).map(|l| format!("{l}\n")).collect();
+        let mut back = Bindings::game_defaults();
+        read_controls(&free, &mut back, &mut vec![]);
+        assert_eq!(back.get(Control::Chat), y);
     }
 
     /// Photo Mode's one binding, its opener (#3634, the maintainer's decision): no key and no
@@ -3149,6 +3269,30 @@ Rumble=1"), "{text}");
         assert_eq!(b.rebind(Control::Use, Input::Mouse(MouseButton::Right)), [Control::Block]);
         assert_eq!(b.get(Control::Block).mouse, Some(MouseButton::Left));
         assert_eq!(b.get(Control::Use).mouse, Some(MouseButton::Right));
+    }
+
+    /// #9763: a mouse button bound to a control moves there from the control that had it,
+    /// and clearing the control takes off its mouse button as well as its key, which an INI
+    /// keeps.
+    #[test]
+    fn clearing_a_control_takes_its_mouse_button_too() {
+        let mut world = World::new();
+        world.insert_resource(Bindings::game_defaults());
+        let get = |w: &World, c| w.resource::<Bindings>().get(c);
+        // The World Map has no key until the player binds one.
+        rebind(&mut world, Control::OpenWorldMap, Input::Key(KeyCode::KeyM));
+        let key = Some(KeyCode::KeyM);
+        rebind(&mut world, Control::OpenWorldMap, Input::Mouse(MouseButton::Right));
+        assert_eq!(get(&world, Control::OpenWorldMap), Binding { key, mouse: Some(MouseButton::Right) });
+        assert_eq!(get(&world, Control::Block).mouse, None, "the button moved from Block");
+        clear_binding(&mut world, Control::OpenWorldMap);
+        assert_eq!(get(&world, Control::OpenWorldMap), Binding::default());
+        // The button is free: Block takes it back from nobody.
+        assert!(world.resource_mut::<Bindings>().rebind(Control::Block, Input::Mouse(MouseButton::Right)).is_empty());
+        let text = with_controls("", world.resource::<Bindings>());
+        let mut back = Bindings::game_defaults();
+        read_controls(&text, &mut back, &mut Vec::new());
+        assert_eq!(back.get(Control::OpenWorldMap), Binding::default(), "cleared in the INI too");
     }
 
     /// #6536: Vanity Camera's key is Grab's (Z) until bound elsewhere: rebinding Grab takes it

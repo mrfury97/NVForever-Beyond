@@ -1,0 +1,12 @@
+[[scenario]]
+name = "fire-barrel-seamless-door"
+source = "#8949 (player report, 0.10.0): walking into the Abandoned Shack (GSAbandonedShack) by day, the fire barrel's loop sound played but no flame was drawn. Here through the shack's door (0x00125BB1) with Seamless doors on: the shack is staged behind the door before the player crosses"
+areas = ["effects", "lights"]
+paths = ["engine/nvforever/src/particles.rs", "engine/nvforever/src/world.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**"]
+env = { NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_FACE = "2:00125BB1", NVF_PLAY_TEST_ACTIVATE = "4", NVF_PLAY_TEST_GOTO = "12:2000:2063:6642", NVF_PLAY_TEST_LOOK = "12.5:90:-15", NVF_PLAY_TEST_SHOTS = "18:fire_barrel_seamless_door.png" }
+args = ["--play", "--pos=-50596,7332,8429", "--heading", "80", "--hour", "8", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 21
+expect = [
+  { re = 'particles: born in add-on node 14: pFlames02 [1-9]', label = "the barrel's flames are born" },
+  { re = 'test aid: screenshot .*fire_barrel_seamless_door\.png', label = "the frame is saved" },
+]

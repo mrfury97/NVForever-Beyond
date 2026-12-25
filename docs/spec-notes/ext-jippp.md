@@ -1,6 +1,6 @@
 # JIP PP LN's functions (2026-11-01, #1019)
 
-The ten JIP PP LN functions, built in `crates/fnv-game/src/nvse_jippp.rs`. Sources: the
+The ten JIP PP LN functions, built in `crates/fnv-extender/src/nvse_jippp.rs`. Sources: the
 GECK wiki export [documented: the page named], and probe set `jipppln` of
 `tools/capture/jip_probes.py`, captured in the game (§3) [observed: jipppln, golden
 `jip/jipppln.json`, private]. Rows not tagged `observed` are the wiki's, or NVForever's
@@ -65,7 +65,7 @@ qualify drawing.
 | SetActiveEffectsInfo `array` | each map's Magnitude, TimeLeft (at most the duration) and Duration written to the effect of that MetaData [documented]; a per-second value change scales with the magnitude [hypothesis; follow-up: a modifier already applied keeps its amount] |
 | GetCalculatedWeaponDegradation `[weapon] [ammo]` | health points lost per shot: the WEAP override (DNAM flags2 bit 7) else fDamageToWeaponValue, then the ammunition's Weapon Condition Mod effects in order (combat-rules.md §17). Without arguments the actor's weapon and the ammunition it uses [documented: the examples]; with a weapon and no ammunition, the weapon's own (NAM0) [hypothesis] |
 | GetControlCodeByID `control type` | type 0 the key, 255 for a control with no key [observed: jipppln, Attack]; 1 the mouse button as GetControl gives it (256 + n), −1 for none [documented: the types; observed: jipppln, −1; hypothesis: the mouse code's form]; 2 and 3 −1 [decision: NVForever binds no controller or joystick to the controls]. The game gives the controller's map for type 2 (0, 0, 4096 and 16384 for controls 0, 4, 5 and 7) [observed: jipppln], so those four lab rows differ by this decision |
-| ClampToGround | on a reference, waits for the engine, which knows the ground (`Game::take_clamp_requests`) [documented: the page; follow-up: the engine does not take it yet]; 0. A base form as the calling object stops the script, as a function called on no reference does (`VmError::NoReference`, which non-strict runs do not skip either) [observed: jipppln, "script call failed"] |
+| ClampToGround | on a reference, waits for the engine, which knows the ground (`Game::take_clamp_requests`) [documented: the page]; 0. The engine takes the requests right after the scripts ran (nvf-play `script::apply_clamps`, #9198) and puts the reference's origin on the first collision straight below it, from 2 units above the origin, its own collision, character and hit volumes left out (`PhysState::clamp_ground`), moved as SetPos moves it, so its collision and model follow [hypothesis: the origin, not its model's bottom, goes to the ground; observer check 9198-clamp-to-ground]. Outside the place physics holds, in a cell not loaded, or with nothing below within 100,000 units, the reference stays where it is and the request is dropped, not kept for later [design]. A base form as the calling object stops the script, as a function called on no reference does (`VmError::NoReference`, which non-strict runs do not skip either) [observed: jipppln, "script call failed"] |
 | RefreshInventoryWeight | nothing [decision: NVForever reckons the carried weight at each read, `World::carried_weight`] |
 
 ## 3. The capture

@@ -8,13 +8,13 @@
     {"kind": "quest", "quest": "MQ04", "running": true, "stage": 75, "done": [5, 10, 70, 75]}
   ],
   "actions": [
-    {"op": "note", "text": "Start: MQ04 at stage 75 (Dad freed in Vault 112, as ttw-mq04-tranquility-lane leaves it before his last answer; MQ03 completed). Dad's answer \"That's my boy!\" (MQ04DadLetsGo, 0x0A01F3C3) is said as the stand-in for the end of that chain: its end script completes MQ04 (200) and sets MQ05 10 (go back to Rivet City with Dad)."},
+    {"op": "note", "text": "Start: MQ04 at stage 75 (Dad freed in Vault 112, as ttw-mq04-tranquility-lane leaves it before his last answer; MQ03 completed). Dad's approving answer (MQ04DadLetsGo, 0x0A01F3C3) is said as the stand-in for the end of that chain: its end script completes MQ04 (200) and sets MQ05 10 (go back to Rivet City with Dad)."},
     {"op": "go_to_cell", "cell": "Vault112a"},
     {"op": "move_player", "to": "MQDadRef"},
     {"op": "say_info", "info": "0x0A01F3C3", "speaker": "MQDadRef"},
     {"op": "wait_quest", "quest": "MQ05", "field": "done.10", "value": true, "max_frames": 60, "label": "MQ05 10"},
     {"op": "note", "text": "Rivet City: the player and Dad reach Doctor Li in the science lab (Dad's travel there is AI: his MoveTo to the player stands in). MQDadScript sees both near (liconv) and Dad's Dialogue package starts his conversation with Li."},
-    {"op": "note", "text": "The swing bridge as ttw-mq03-scientific-pursuits leaves it (issue #2847): this chain starts from a given state in which it was never extended, so its two navmeshes (0x0A0BE880, 0x0A0BE87F, Initially Disabled) are still off and no walk joins the shore and the ship. MQ05's stage 10 sets the bridge's bforceopen when TTW's ircbridge is 0 [observed: TaleOfTwoWastelands.esm QUST 0x0A014E8B stage 10], so the bridge swings once its model is loaded: the player goes to the Security Intercom (whose greeting is then 'Welcome to Rivet City.', 0x0A0634CA) and waits out the swing (14.97 s), after which the bridge's GameMode enables the two navmeshes, before walking on board."},
+    {"op": "note", "text": "The swing bridge as ttw-mq03-scientific-pursuits leaves it (issue #2847): this chain starts from a given state in which it was never extended, so its two navmeshes (0x0A0BE880, 0x0A0BE87F, Initially Disabled) are still off and no walk joins the shore and the ship. MQ05's stage 10 sets the bridge's bforceopen when TTW's ircbridge is 0 [observed: TaleOfTwoWastelands.esm QUST 0x0A014E8B stage 10], so the bridge swings once its model is loaded: the player goes to the Security Intercom (whose greeting is then its welcome line, 0x0A0634CA) and waits out the swing (14.97 s), after which the bridge's GameMode enables the two navmeshes, before walking on board."},
     {"op": "move_player", "to": "RCBridgeIntercomRef"},
     {"op": "talk", "actor": "RCBridgeIntercomRef", "label": "bridge intercom"},
     {"op": "wait_talk", "label": "bridge intercom after"},

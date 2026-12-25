@@ -21,7 +21,9 @@
 //!   lowered gun changes nothing in combat.
 //! - **The pose**: the weapon pitches down, turns in across the body and cants, about the
 //!   eye, so the muzzle drops out of the wall and nothing rises into the view; less for
-//!   rifles, heavy weapons and launchers ([`weight`]).
+//!   rifles, heavy weapons and launchers ([`weight`]). Upright melee weapons do not turn in
+//!   ([`turns_in`], #8382): their blade or head stands on the right, and a turn about the eye
+//!   would carry it across the middle of the view.
 //!
 //! Lower Weapon (H) lowers it by hand, and again raises it (`nvf_play::control`);
 //! aiming or the trigger raise it too.
@@ -157,14 +159,26 @@ pub fn weight(prefix: &str) -> f32 {
     }
 }
 
-/// The pose of the arms lowered by `share` (eased) of `weight` ([`weight`]), in the
-/// view's frame about the eye.
-pub fn pose(share: f32, weight: f32) -> SwayPose {
+/// Whether the weapon of animation prefix `prefix` turns in across the body when lowered
+/// (here and in the sprint pose, `sprint_view.rs`). A gun's barrel points ahead, so the turn
+/// takes the muzzle out of the middle; one- and two-handed melee weapons (`1hm`, `2hm`)
+/// stand upright on the right (`1hmaim.kf` holds the machete so [observed, #8382: from the
+/// clip and `machete.nif`]; `2hm` [hypothesis, not yet looked at in game]), and the same
+/// turn carries the blade or head sideways into the middle of the view [design, #8382].
+/// Fists (`h2h`) turn in as before.
+pub fn turns_in(prefix: &str) -> bool {
+    !matches!(prefix, "1hm" | "2hm")
+}
+
+/// The pose of the arms lowered by `share` (eased) of `weight` ([`weight`]), turned in
+/// across the body or not ([`turns_in`]), in the view's frame about the eye.
+pub fn pose(share: f32, weight: f32, turn_in: bool) -> SwayPose {
     if share <= 0.0 {
         return SwayPose::NONE;
     }
     let s = share * share * (3.0 - 2.0 * share) * weight;
-    SwayPose { rotation: Quat::from_rotation_z(TURN_IN * s) * Quat::from_rotation_x(PITCH * s) * Quat::from_rotation_y(CANT * s), offset: Vec3::ZERO }
+    let turn = if turn_in { TURN_IN * s } else { 0.0 };
+    SwayPose { rotation: Quat::from_rotation_z(turn) * Quat::from_rotation_x(PITCH * s) * Quat::from_rotation_y(CANT * s), offset: Vec3::ZERO }
 }
 
 /// `b` after `a`: the pose `a` moved on by `b`, both about the eye.
@@ -301,17 +315,17 @@ mod tests {
 
     #[test]
     fn the_pose_points_the_weapon_down_and_in() {
-        let p = pose(1.0, 1.0);
+        let p = pose(1.0, 1.0, true);
         let ahead = p.rotation * Vec3::Y;
         assert!(ahead.z < -0.1 && ahead.x < -0.1, "down and to the left: {ahead:?}");
-        assert_eq!(pose(0.0, 1.0), SwayPose::NONE);
+        assert_eq!(pose(0.0, 1.0, true), SwayPose::NONE);
     }
 
     #[test]
     fn nothing_of_the_arms_rises_towards_the_view() {
         // The arms and sleeves the view can see: from near the eye out past the hands,
         // below it. Only the cant lifts the far side a little.
-        let p = pose(1.0, 1.0);
+        let p = pose(1.0, 1.0, true);
         for y in (5..=40).step_by(5) {
             for z in (-30..=0).step_by(3) {
                 for x in [-12.0, 0.0, 12.0] {
@@ -326,7 +340,7 @@ mod tests {
     #[test]
     fn then_composes_the_poses() {
         let a = SwayPose { rotation: Quat::from_rotation_x(0.1), offset: Vec3::new(1.0, 0.0, 0.0) };
-        let b = pose(1.0, 1.0);
+        let b = pose(1.0, 1.0, true);
         let c = then(a, b);
         let p = Vec3::new(3.0, 20.0, -5.0);
         let by_steps = b.rotation * (a.rotation * p + a.offset) + b.offset;

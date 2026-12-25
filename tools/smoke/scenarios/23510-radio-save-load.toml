@@ -1,0 +1,16 @@
+[[scenario]]
+name = "radio-save-load"
+source = "issue #8284: the second half: --load the save radio-save-write made; the jukebox that was on plays again"
+areas = ["radio", "save"]
+paths = ["crates/fnv-game/src/radio.rs", "crates/fnv-game/src/game.rs", "engine/nvf-play/src/save.rs", "engine/nvf-play/src/radio.rs"]
+env = { NVFOREVER_HOME = "radio-save-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--load", "smoke-radio", "--no-voice"]
+run_seconds = 20
+expect = [
+  { re = 'load: restored .*smoke-radio\.nvfsave', label = "the game state is restored" },
+  "00107D73 tuned to vCountryRadio playing",
+  { re = 'radio summary: 1 receivers heard, .* 1 on at exit', label = "one receiver heard and on" },
+]
+forbid = [
+  { text = "load: the save does not say which radios are on", label = "the save takes the older saves' way" },
+]

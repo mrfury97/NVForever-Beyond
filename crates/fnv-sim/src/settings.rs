@@ -205,6 +205,15 @@ pub const BUILTIN_DEFAULTS: &[(&str, Setting)] = &[
     ("fCombatSearchTargetHiddenRemoveTime", Setting::Float(10.0)),
     ("fCombatSearchTargetHiddenMaxTime", Setting::Float(20.0)),
     ("fDetectionEventExpireTime", Setting::Float(10.0)),
+    // How near a hostile actor refuses Wait, Sleep and fast travel, outdoors and indoors
+    // (docs/spec-notes/wait-menu.md §9 rule 5; #8957). No master has a record for either.
+    // [documented: https://geckwiki.com/index.php?title=Complete_List_of_GameSettings,
+    // "fHostileActorExteriorDistance, 3000.000000" / "fHostileActorInteriorDistance,
+    // 2000.000000"; observed: probe w6d10_45, GetNumericGameSetting in the running game
+    // at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, 2026-11-25, `hosE=3000`,
+    // `hosI=2000` (docs/spec-notes/builtin-gmst-defaults.md, Wave 6D-10)].
+    ("fHostileActorExteriorDistance", Setting::Float(3000.0)),
+    ("fHostileActorInteriorDistance", Setting::Float(2000.0)),
 ];
 
 /// Look up a built-in engine-default GMST by Editor ID (ASCII case-insensitive).
@@ -329,6 +338,8 @@ mod tests {
         assert_eq!(builtin_default("fCharacterDefaultTurningSpeed"), Some(&Setting::Float(90.0)));
         assert_eq!(builtin_default("iAntiCheatDuration"), Some(&Setting::Int(60)));
         assert_eq!(builtin_default("fSeenDataUpdateRadius"), Some(&Setting::Float(1024.0)));
+        assert_eq!(builtin_default("fHostileActorExteriorDistance"), Some(&Setting::Float(3000.0)));
+        assert_eq!(builtin_default("fhostileactorinteriordistance"), Some(&Setting::Float(2000.0)));
         assert_eq!(builtin_default("fWeaponConditionJam5"), Some(&Setting::Float(0.0)));
         assert_eq!(builtin_default("fweaponconditionjam6"), Some(&Setting::Float(0.0)));
         assert_eq!(builtin_default("FWEAPONCONDITIONJAM7"), Some(&Setting::Float(0.0)));

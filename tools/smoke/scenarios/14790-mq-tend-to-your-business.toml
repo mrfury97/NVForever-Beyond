@@ -26,6 +26,18 @@ expect = [
   { json = "observations.?label=final: VMS55a 100.stage", equals = 100, label = "tend-to-your-business, final: VMS55a 100: stage = 100" },
   { json = "observations.?label=final: VMS55a 100.done.100", equals = true, label = "tend-to-your-business, final: VMS55a 100: done.100 = true" },
   { json = "observations.?label=final: VMS55a 100.completed", equals = true, label = "tend-to-your-business, final: VMS55a 100: completed = true" },
+  # Stage 100 of VMS55a stocks Knight Torres (#9609): each item is there, not how many.
+  { json = "observations.?label=torres trunk before.count", equals = 0, label = "tend-to-your-business: no arsenal in Torres's trunk before the quest" },
+  { json = "observations.?label=torres trunk: ArmorPowerT45d.count", range = [1, 99], label = "tend-to-your-business: ArmorPowerT45d in Torres's trunk" },
+  { json = "observations.?label=torres trunk: ArmorPowerT45dHelmet.count", range = [1, 99], label = "tend-to-your-business: ArmorPowerT45dHelmet in Torres's trunk" },
+  { json = "observations.?label=torres trunk: ArmorPowerT51b.count", range = [1, 99], label = "tend-to-your-business: ArmorPowerT51b in Torres's trunk" },
+  { json = "observations.?label=torres trunk: ArmorPowerT51bHelmet.count", range = [1, 99], label = "tend-to-your-business: ArmorPowerT51bHelmet in Torres's trunk" },
+  { json = "observations.?label=torres trunk: WeapNVGaussRifle.count", range = [1, 99], label = "tend-to-your-business: WeapNVGaussRifle in Torres's trunk" },
+  { json = "observations.?label=torres trunk: WeapNVTriBeamLaserRifle.count", range = [1, 99], label = "tend-to-your-business: WeapNVTriBeamLaserRifle in Torres's trunk" },
+  { json = "observations.?label=torres trunk: WeapNVLaserRCW.count", range = [1, 99], label = "tend-to-your-business: WeapNVLaserRCW in Torres's trunk" },
+  { json = "observations.?label=torres trunk: WeapLaserRifle.count", range = [1, 99], label = "tend-to-your-business: WeapLaserRifle in Torres's trunk" },
+  { json = "observations.?label=torres trunk: WeapLaserPistol.count", range = [1, 99], label = "tend-to-your-business: WeapLaserPistol in Torres's trunk" },
+  { json = "observations.?label=torres trunk: WeapGatlingLaser.count", range = [1, 99], label = "tend-to-your-business: WeapGatlingLaser in Torres's trunk" },
   { json = "steps.*.error", count = 0, label = "tend-to-your-business: no step fails" },
   { json = "given_errors.*", count = 0, label = "tend-to-your-business: no given fails" },
 ]

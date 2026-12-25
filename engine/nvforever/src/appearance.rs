@@ -18,9 +18,15 @@
 //!   resolver too (`ActorWorld::faces`, [`face_morphs`]) and it is drawn anew as for a
 //!   race change; the resolver morphs the face as it draws it.
 //!
+//! - **Creature skeletons and model lists** (SetCRESkeletonModel, ToggleCreatureModel):
+//!   kept for the resolver (`ActorWorld::creature_models`), so a creature drawn after the
+//!   call (its cell loaded) has its new skeleton, parts and animation folder; one already
+//!   drawn keeps its body (docs/spec-notes/actors.md §10.7).
+//!
 //! One log line per change (`appearance: …`; the smoke tests `agerace-sexchange-npc` and
 //! `sexchange-player-reset` read them).
 
+use fnv_extender::traits::*;
 use crate::actors::ActorWorld;
 use crate::limbs::ActorRig;
 use crate::world::WorldData;
@@ -83,6 +89,32 @@ fn all_changes(g: &Game) -> std::collections::HashMap<u32, Change> {
     refs.map(|r| (r.0, change_of(g, r))).filter(|(_, c)| !c.is_none()).collect()
 }
 
+/// The creature skeletons and model lists scripts changed ([`ActorWorld::
+/// creature_models`]), checked every frame so a creature drawn just after the call has
+/// them (a handful of creature bases at most; a creature already drawn keeps its body
+/// until it is drawn again, actors.md §10.7). The list is built again only when
+/// `Game::creature_model_stamp` moved since it was last taken: building it walks every
+/// weapon-model override, about 0.5 ms a frame with a large load order [observed: Tracy, 250 plugins].
+fn sync_creature_models(g: &Game, aw: &ActorWorld) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let stamp = g.creature_model_stamp();
+    if aw.creature_models_stamp.load(Relaxed) == stamp {
+        return;
+    }
+    let now: fnv_actor::CreatureModelChanges = g
+        .creature_model_changes()
+        .into_iter()
+        .map(|(f, c)| (f, fnv_actor::CreatureModelChange { skeleton: c.skeleton, models: c.models }))
+        .collect();
+    if let Ok(mut m) = aw.creature_models.lock() {
+        if *m != now {
+            info!("appearance: {} creature bases take a skeleton or model list from a script (SetCRESkeletonModel, ToggleCreatureModel)", now.len());
+            *m = now;
+        }
+        aw.creature_models_stamp.store(stamp, Relaxed);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn show_changes(
     mut commands: Commands,
@@ -102,6 +134,7 @@ fn show_changes(
     let Some(rt) = script.rt.as_mut() else { return };
     let Some(aw) = actor_world else { return };
     let mut spawn_stats = crate::actors::ActorStats::default();
+    sync_creature_models(&rt.game, &aw);
     // The changes of a loaded game (or of scripts run before the actors were read).
     let due = since_sync.is_none_or(|n| n >= RESYNC_FRAMES);
     *since_sync = Some(if due { 0 } else { since_sync.unwrap_or(0) + 1 });

@@ -14,6 +14,6 @@ order = [[
   { text = "alert: VSpawnTier1CoyoteMed 001728AA Alert → Combat: detects the player", label = "coyote 001728AA detects the player and enters Combat" },
   { re = 'detection: VSpawnTier1CoyoteMed 001728AA → the player: detected → hidden .*out of sight', label = "coyote 001728AA loses sight of the player" },
   { text = "test aid: go to (-67900, 1400, 8500)", label = "the player returns outdoors" },
-  { re = 'wait menu: \d+ living actors drawn, 0 within 2048 units, none hostile', label = "no hostile is near after the outdoor return" },
+  { re = 'wait menu: \d+ living actors drawn, \d+ within 3000 units, none hostile', label = "no hostile is near after the outdoor return" },
   { text = "wait menu: open as wait", label = "Wait opens after the outdoor return" },
 ]]

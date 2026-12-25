@@ -66,6 +66,18 @@ pub fn fade_share_on(fades: (u8, u8), role: Role) -> bool {
     }
 }
 
+/// Whether a weather's lightning is on in `role`: its own fade bytes ([`fade_share_on`]), and
+/// under a stretched fade (`stretched`, the volumetric clouds drawn, #5492) an incoming weather's
+/// never before its precipitation has begun, so no thunder rolls a minute ahead of the rain in dry
+/// air [design, #5492]. Not stretched: its own bytes alone, as before.
+pub fn lightning_on(w: &Weather, role: Role, stretched: bool) -> bool {
+    let rain_first = match role {
+        Role::Incoming(_) if stretched => fade_share_on(w.precipitation_fade, role),
+        _ => true,
+    };
+    fade_share_on(w.lightning_fade, role) && rain_first
+}
+
 /// The wait to the next flash at lightning frequency `freq`, from a uniform draw `u`.
 pub fn lightning_wait(freq: u8, u: f32) -> f32 {
     let mean = LIGHTNING_MEAN_MIN + (LIGHTNING_MEAN_MAX - LIGHTNING_MEAN_MIN) * (1.0 - freq as f32 / 255.0);
@@ -207,10 +219,10 @@ fn weather_fx(
         });
     let outdoors = sky.interior.is_none();
     let current = sky.weather.clone();
-    let prev = sky.prev.clone();
-    let mut shown: Vec<(&Weather, Role)> = vec![(&current, if prev.is_some() { Role::Incoming(sky.fade) } else { Role::Steady })];
+    let prev = sky.look.prev.clone();
+    let mut shown: Vec<(&Weather, Role)> = vec![(&current, if prev.is_some() { Role::Incoming(sky.look.fade) } else { Role::Steady })];
     if let Some(p) = &prev {
-        shown.push((p, Role::Outgoing(sky.fade)));
+        shown.push((p, Role::Outgoing(sky.look.fade)));
     }
     let name = |w: &Weather| w.edid.clone().unwrap_or_else(|| format!("{:08X}", w.form_id));
 
@@ -235,7 +247,7 @@ fn weather_fx(
             if let (Some(m), true, None) = (model, raining, &want_precip) {
                 want_precip = Some((m, name(w)));
             }
-            if lightning.is_none() && w.lightning() && fade_share_on(w.lightning_fade, role) {
+            if lightning.is_none() && w.lightning() && lightning_on(w, role, sky.look_lengthened()) {
                 lightning = Some((w, sounds.iter().filter(|s| s.kind == WeatherSoundKind::Thunder).map(|s| s.sound).collect()));
             }
         }
@@ -272,7 +284,7 @@ fn weather_fx(
     if have != want_precip.as_ref().map(|p| p.0.clone()) {
         if let Some((m, e)) = fx.precip.take() {
             commands.entity(e).try_despawn();
-            info!("weather fx: precipitation {m} off");
+            info!("weather fx: precipitation {m} off (fade {:.3})", if sky.look.prev.is_some() { sky.look.fade } else { 1.0 });
         }
         if let (Some((m, w)), Ok(r)) = (&want_precip, root.single()) {
             match models.model(m) {
@@ -299,7 +311,7 @@ fn weather_fx(
         }
     }
 
-    // A script's flash (TriggerLightningFX, `fnv_game::nvse_jip12`): outdoors in the rain
+    // A script's flash (TriggerLightningFX, `fnv_extender::nvse_jip12`): outdoors in the rain
     // only [documented: TriggerLightningFX], in the weather's lightning colour, white
     // without one [hypothesis], with the weather's thunder.
     if std::mem::take(&mut sky.lightning_request) && outdoors && sky.raining() {
@@ -396,6 +408,19 @@ mod tests {
         // 0 / 255: on through the whole change both ways.
         assert!(fade_share_on((0, 255), Role::Incoming(0.0)));
         assert!(fade_share_on((0, 255), Role::Outgoing(0.99)));
+    }
+
+    /// #5492: under a stretched fade an incoming weather's lightning waits for its rain; not
+    /// stretched, and for the weather fading out, its own bytes alone, as before.
+    #[test]
+    fn lightning_waits_for_the_rain_under_a_stretched_fade() {
+        let storm = Weather { precipitation_fade: (128, 200), lightning_fade: (60, 200), ..Default::default() };
+        let early = Role::Incoming(0.3);
+        assert!(lightning_on(&storm, early, false), "not stretched: at its own 60 / 255");
+        assert!(!lightning_on(&storm, early, true), "stretched: not before the rain's 128 / 255");
+        assert!(lightning_on(&storm, Role::Incoming(0.6), true), "with the rain");
+        assert!(!lightning_on(&storm, Role::Incoming(0.2), false), "its own share still holds");
+        assert!(lightning_on(&storm, Role::Outgoing(0.5), true) && lightning_on(&storm, Role::Steady, true));
     }
 
     #[test]

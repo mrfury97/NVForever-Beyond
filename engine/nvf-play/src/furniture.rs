@@ -14,6 +14,29 @@ pub struct UseFurniture {
     pub reference: u32,
 }
 
+/// The `bed-lie-down` row: activating a bed lays the player down on it before the Sleep
+/// menu opens. Off (the default): the Sleep menu opens at once, the player standing (#7423).
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LieDownInBeds(pub bool);
+
+/// Register [`LieDownInBeds`] and its settings row.
+pub fn register(app: &mut App) {
+    app.init_resource::<LieDownInBeds>();
+    crate::settings::add_setting(
+        app,
+        crate::settings::Setting {
+            key: "bed-lie-down",
+            group: crate::pause::GROUP_MENUS,
+            label: "Lie down in beds",
+            note: "On: using a bed lays you down on it before the Sleep menu opens. Off: the Sleep menu opens at once, as in the original.",
+            switches: "",
+            get: |w| w.resource::<LieDownInBeds>().0,
+            set: |w, on| w.resource_mut::<LieDownInBeds>().0 = on,
+            slider: None,
+        },
+    );
+}
+
 /// Furniture holding the player.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
 pub struct PlayerSeat {

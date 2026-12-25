@@ -44,8 +44,6 @@ use crate::sky::{SkyState, Sun};
 pub mod dispatch;
 pub mod hook;
 
-pub(crate) use hook::hook_patched;
-
 const COMPUTE_SHADER: Handle<Shader> = uuid_handle!("4a6d8e3f-9b2c-4c11-8f5e-21b3a07e94c2");
 const LIGHTING_SHADER: Handle<Shader> = uuid_handle!("7c91b4e2-3d58-4a80-b6f2-95e1d40c7a63");
 
@@ -588,19 +586,8 @@ mod tests {
     #[test]
     fn hook_applies_to_display_and_physical_lighting() {
         let src = vendored_pbr_functions();
-
-        let display = crate::lights::display_patched(&src).expect("display patch");
-        let display = crate::sun_visibility::hook_patched(&display).expect("sun visibility hook");
-        let display = crate::ssao_lighting::hook_patched(&display).expect("ao hook");
-        let display_bend = hook_patched(&display, false).expect("bend hook on display");
-        assert!(display_bend.contains("nvf_bend_shadow(in.frag_coord.xy)"));
-        assert!(display_bend.contains("nvf_bend_debug_texel"));
-
-        let physical = crate::lights::physical_patched(&src).expect("physical patch");
-        let physical = crate::sun_visibility::hook_patched(&physical).expect("sun visibility hook");
-        let physical = crate::ssao_lighting::physical_hook_patched(&physical).expect("physical ao hook");
-        let physical_bend = hook_patched(&physical, true).expect("bend hook on physical");
-        assert!(physical_bend.contains("nvf_bend_shadow(in.frag_coord.xy)"));
-        assert!(physical_bend.contains("@if(NVF_AMBIENT_OCCLUSION && !NVF_BEND_SHADOWS)"));
+        assert!(src.contains("nvf_bend_shadow(in.frag_coord.xy)"));
+        assert!(src.contains("nvf_bend_debug_texel"));
+        assert!(src.contains("@if(NVF_LIGHTS_PHYSICAL && NVF_AMBIENT_OCCLUSION && !NVF_BEND_SHADOWS)"));
     }
 }

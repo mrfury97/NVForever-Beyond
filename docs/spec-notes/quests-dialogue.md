@@ -108,6 +108,19 @@ recorded in §5.
     [hypothesis; issue #2566: Nellis's two hangar versions have their doors on the same
     spots, and the marker for Loyal led through the disabled pair, at the hangar door
     outdoors and back out of it indoors; navmesh.md §4 "Disabled load doors"].
+    A destroyed door (`SetDestroyed 1`, a destruction stage with the Destroy flag) is no
+    way either: it cannot be activated [documented: GECK wiki SetDestroyed, "Destroyed
+    doors/activators will no longer give rollover text and cannot be activated"], so
+    nobody can pass it [hypothesis: the original's marker path skips doors that cannot be
+    used, as the Objectives Tab's path avoids locked ones; observed: a co-op play session
+    on 2026-12-06, FNV 1.4.0.525 with NVForever: after the Hoover Dam battle's script
+    destroyed the power plant's tower door VHDPowerPlantTowerElev02REF (0x00133881), the
+    compass and the Pip-Boy's maps still led to it for the quest target 0x040039EB, while
+    the way in was the next door along, VHDPowerPlantTowerElev03REF (0x00133899)]. The
+    compass's cached routes are cleared when a door is destroyed or made whole again.
+    In co-op the host sends every guest each destroyed reference, wherever it is, and
+    tells them when it is whole again (`Value::Destroyed`, component 10) [design].
+    Both peers require negotiated feature 6382 revision 1 (the id is issue #6382).
   - **Targets several doors deep (#2458).** When no door outdoors leads straight into the
     target's interior, the World Map marks it at the door outdoors that starts the way to
     it through the fewest load doors (at most 8), avoiding locked doors as above

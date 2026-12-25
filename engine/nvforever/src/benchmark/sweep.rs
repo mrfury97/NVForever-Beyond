@@ -857,7 +857,7 @@ pub(crate) fn run(args: &crate::Args, line: &[String]) -> Result<(), String> {
     let path::Selection { scenes, builtin, .. } = path::Suite::select(first, None)?;
     let preset = args.graphics.unwrap_or(crate::graphics::Preset::Vanilla);
     let out = if measure {
-        let install = crate::setup::game_install(args.data.as_deref(), true)?;
+        let install = crate::setup::game_install(args.data.as_deref(), true, &|_| {})?;
         Some(super::output_dir(args, &install)?)
     } else {
         None

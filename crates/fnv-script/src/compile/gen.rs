@@ -308,7 +308,27 @@ impl<'a> Gen<'a> {
     fn take_lambdas(&mut self, lines: Vec<lex::Line>) -> Vec<lex::Line> {
         let mut out: Vec<lex::Line> = Vec::new();
         let mut open: Vec<OpenLambda> = Vec::new();
-        for l in lines {
+        for mut l in lines {
+            // Close the previous callback before looking for its sibling on this line.
+            let low = l.text.to_ascii_lowercase();
+            let closes = {
+                let t = low.trim_start();
+                match open.last() {
+                    Some(o) if o.4 => t.starts_with(')'),
+                    _ => t.starts_with("end") && t[3..].trim_start().starts_with(')'),
+                }
+            };
+            if closes && !open.is_empty() {
+                let (first, before, names, body, _) = open.pop().unwrap_or_else(|| unreachable!());
+                let i = self.lambdas.len();
+                self.lambdas.push((names, body));
+                let rest = &l.text[l.text.find(')').map_or(l.text.len(), |p| p + 1)..];
+                // The opening `(` separated a joined command name from its lambda.
+                // Keep that boundary without changing whitespace next to operators.
+                let sep = if before.ends_with(lex::word_char) { " " } else { "" };
+                let text = format!("{before}{sep}__lambda{i}{rest}");
+                l = lex::Line { no: first.no, toks: lex::tokens(&text), text };
+            }
             let low = l.text.to_ascii_lowercase();
             if let Some((at, inside)) = arrow_open(&l.text) {
                 let names = inside.split([',', ' ']).filter(|w| !w.is_empty()).map(str::to_string).collect();
@@ -336,29 +356,6 @@ impl<'a> Gen<'a> {
                     open.push((prev, before, names, Vec::new(), false));
                     continue;
                 }
-            }
-            let closes = {
-                let t = low.trim_start();
-                match open.last() {
-                    Some(o) if o.4 => t.starts_with(')'),
-                    _ => t.starts_with("end") && t[3..].trim_start().starts_with(')'),
-                }
-            };
-            if closes && !open.is_empty() {
-                let (first, before, names, body, _) = open.pop().unwrap_or_else(|| unreachable!());
-                let i = self.lambdas.len();
-                self.lambdas.push((names, body));
-                let rest = &l.text[l.text.find(')').map_or(l.text.len(), |p| p + 1)..];
-                // The opening `(` separated a joined command name from its lambda.
-                // Keep that boundary without changing whitespace next to operators.
-                let sep = if before.ends_with(lex::word_char) { " " } else { "" };
-                let text = format!("{before}{sep}__lambda{i}{rest}");
-                let merged = lex::Line { no: first.no, toks: lex::tokens(&text), text };
-                match open.last_mut() {
-                    Some(o) => o.3.push(merged),
-                    None => out.push(merged),
-                }
-                continue;
             }
             match open.last_mut() {
                 Some(o) => o.3.push(l),
@@ -778,7 +775,7 @@ impl<'a> Gen<'a> {
             }
             ParamEnc::Axis => {
                 let c = t.text.chars().next().unwrap_or('X').to_ascii_uppercase();
-                if !matches!(c, 'X' | 'Y' | 'Z') || t.text.len() != 1 {
+                if !matches!(c, 'X'..='Z') || t.text.len() != 1 {
                     self.diag("bad_axis", true, t.text.clone());
                 }
                 b.push(c as u8);

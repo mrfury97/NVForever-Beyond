@@ -2,7 +2,7 @@
 
 Three small xNVSE families: the `Con_…` functions (a console command run from a script),
 the base actor's animation list (AddAnimation …) and the generic embedded-list functions
-(Generic…Form). Built in `crates/fnv-game/src/nvse_console.rs` and `nvse_lists.rs`
+(Generic…Form). Built in `crates/fnv-extender/src/nvse_console.rs` and `nvse_lists.rs`
 (commit dc19c50e); this note is the plain-language account they follow (issues #913,
 #914). Sources: the GECK wiki export, `functions.xml` [documented: the page named], and
 the in-game probe set nvse-eighth [observed] (`docs/handoff/probe-sets.md`).

@@ -84,13 +84,13 @@ deaths, crippled limbs, broken weapons, empty magazines, grenades).
 
 ## 5. Which situation says which topic (audit 2026-10-17, todo 6 item 1)
 
-The owner heard Violet say "You're lucky I didn't find you." after she killed the player
-and took it for a Lost line. That line is GenericFiend's line 0x00175190 of
+The owner heard Violet say a line about not having found the player after she killed the
+player and took it for a Lost line. That line is GenericFiend's line 0x00175190 of
 **CombatToNormal** [observed: `fnvtool dialogue lines --topic CombatToNormal --text`,
 FalloutNV.esm], conditioned only on the speaker's voice type; GenericFiend's other two
-CombatToNormal lines are "That's right, run." and "Fucking chicken." So Violet said the
+CombatToNormal lines both jeer at a target that ran. So Violet said the
 right topic: the data's Fiend lines for the end of a fight are written as if the target
-ran, while GenericAdultCombat's ("Teach you to mess with me.") and the robots' read as a
+ran, while GenericAdultCombat's and the robots' read as a
 win [observed, same listing]. A fight whose target died ends in Normal: "Combat → Normal
 … whenever I have no targets in my combat list (i.e. they're all dead or no longer
 considered hostile), and I have nothing in my alert list" [documented: GECK wiki
@@ -120,9 +120,9 @@ Every Combat and Detection topic of FalloutNV.esm and what says it in NVForever
 | KOed | loses all fatigue and falls unconscious | `unconscious.rs` (also an essential actor at 0 health, design) |
 | Wake | wakes from unconsciousness | `unconscious.rs` when it begins to get up (added 2026-10-17; before, never said) |
 | AssaultNoCrime, MurderNoCrime, StealNoCrime, TrespassNoCrime, PickpocketNoCrime | as Assault, Murder … when the actor does not count it a crime | said (#974, `fnv_game::crime::Kind::no_crime_topic`): a witness that ignores crime (IgnoreCrime) and would otherwise react says the act's NoCrime topic and does not turn: the owner's people for a theft or trespass (TrespassNoCrime once per fAITrespassWarningTimer), the victim's allies and friends for a murder, an assaulted victim itself, a pickpocketed one [documented: GECK wiki Combat Tab; hypothesis: who says them, as the crime topics' own witnesses] |
-| Pickpocket | notices the player picking its pocket | not said: pickpocketing is not built |
+| Pickpocket | notices the player picking its pocket | said by a victim that catches the player and turns on them (`Game::pickpocket_caught` → `crime_turn`, `Kind::Pickpocket`'s topic in `fnv_game::crime`; [pickpocket](pickpocket.md)) |
 | Yield | yields to whom it fights | not said: NPCs do not yield |
-| AvoidThreat, AvoidThreatResponse | begins avoiding a threat ("It's going to blow!"); per-group timer | AvoidThreat said once per grenade a fighter runs from (combat-ai.md §17.7; no per-group timer); AvoidThreatResponse answers it (below) |
+| AvoidThreat, AvoidThreatResponse | begins avoiding a threat (a shouted warning); per-group timer | AvoidThreat said once per grenade a fighter runs from (combat-ai.md §17.7; no per-group timer); AvoidThreatResponse answers it (below) |
 | AttackResponse, FleeResponse, FireExplosiveResponse | a valid actor nearby answers that line | since 2026-10-25 the nearest living member of the speaker's group within 1,536 units says it when the line is over, as DeathResponse (`combat_lines::ANSWERS`) |
 | StartCombatResponse, NormalToAlertResponse | (Detection; not on the pages) | since 2026-10-25 answers to NormalToCombat and NormalToAlert as the other Response topics [hypothesis: NormalToAlertResponse's lines answer a noise heard, "Yeah, I heard it too"; StartCombatResponse's 104 lines are a fighter's word as a fight starts, "Ready as I'll ever be" observed] |
 | OnFire, Poisoned | an actor gets lit on fire, is poisoned | since 2026-10-25 when a hit's effect resisted by Fire or Poison Resistance takes hold on it [hypothesis: the resistance tells them apart] |

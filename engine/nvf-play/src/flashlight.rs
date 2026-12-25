@@ -26,6 +26,7 @@
 //!
 //! Test aid: `NVF_PLAY_TEST_CONTROL=<seconds>:flashlight` toggles it as a hold would.
 
+use fnv_extender::traits::*;
 use crate::bindings::{Control, ControlInput};
 use crate::menu::OpenInventory;
 use crate::{PlaySet, PlayState};

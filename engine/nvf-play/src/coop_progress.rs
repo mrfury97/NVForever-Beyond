@@ -646,8 +646,9 @@ fn take_inbox(
                 };
                 let name = rt.game.data.name(FormId(quest));
                 let host = host_name.as_deref().unwrap_or("The host").to_string();
-                // Sync off, or the quest's line sat out (docs/design/coop-quest-sync.md §3).
-                if !rt.game.coop_takes_quest((FormId(quest) != fnv_game::coop_rewards::SCRIPT_XP).then_some(FormId(quest))) {
+                // A sat-out line (sync on) skips the reward; sync off still takes completion
+                // XP, caps and loose script XP (docs/design/coop-quest-sync.md §3).
+                if !rt.game.coop_takes_quest_reward((FormId(quest) != fnv_game::coop_rewards::SCRIPT_XP).then_some(FormId(quest))) {
                     info!("co-op: the host's reward for {name} ({xp} XP, {caps} caps): not taken, this player does not sync it");
                     continue;
                 }
@@ -661,17 +662,18 @@ fn take_inbox(
                 // runtime holds a stand-in, whose caps no menu shows (a guest's +50 caps
                 // never reached its Pip-Boy [design: a found bug]).
                 let taken = match sim.as_deref_mut() {
-                    Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_reward(xp as f64, caps as i32)),
+                    Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_quest_reward(FormId(quest), xp as f64, caps as i32)),
                     None => Err("no simulation world".to_string()),
                 };
                 match taken {
+                    Ok(None) => info!("co-op: the host's reward for {name} ({xp} XP, {caps} caps): already taken for this completion"),
                     // Script XP no completion claimed (`fnv_game::coop_rewards::SCRIPT_XP`).
-                    Ok(gained) if FormId(quest) == fnv_game::coop_rewards::SCRIPT_XP => say(&mut corner, trf("+{xp} XP, earned with {host}", &[("xp", &gained), ("host", &host)])),
+                    Ok(Some(gained)) if FormId(quest) == fnv_game::coop_rewards::SCRIPT_XP => say(&mut corner, trf("+{xp} XP, earned with {host}", &[("xp", &gained), ("host", &host)])),
                     // The host by its character's name (its name in the lobby).
                     // The quest's COMPLETED line came with its own message ([`Shared::QuestEnded`]).
                     // By the quest's shown name (its FULL), never its editor ID ("VMS19" on
                     // screen [design: a found bug]); a quest with none: "a quest".
-                    Ok(gained) => {
+                    Ok(Some(gained)) => {
                         let shown = rt.game.data.quests.get(&FormId(quest)).and_then(|d| d.name.clone()).filter(|n| !n.trim().is_empty());
                         say(&mut corner, reward_line(&host, shown.as_deref(), gained, caps))
                     }
@@ -729,9 +731,11 @@ fn take_inbox(
                     info!("co-op: the host {how} {name}: told already");
                     continue;
                 }
-                // Listed as the host's world has it, but not this player's quest to be told
-                // of (docs/design/coop-quest-sync.md §3).
-                if !rt.game.coop_takes_quest(Some(FormId(quest))) {
+                // Listed as the host's world has it; sync off still gets the "Quest completed"
+                // line (not "Quest failed"), while a sat-out line gets neither
+                // (docs/design/coop-quest-sync.md §3).
+                let takes = if failed { rt.game.coop_takes_quest(Some(FormId(quest))) } else { rt.game.coop_takes_quest_reward(Some(FormId(quest))) };
+                if !takes {
                     info!("co-op: the host {how} {name}: no line, this player does not sync it");
                     continue;
                 }
@@ -834,7 +838,10 @@ fn take_inbox(
                 p.outbox.push(Shared::StageResult { quest, stage, taken: taken.is_ok() });
             }
             Shared::KillCredit { to, target, target_base, npc, xp, karma, killer, infamy } if p.role == Role::Guest && id == 0 && p.my_id == Some(to) => {
-                let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { continue };
+                let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else {
+                    warn!("co-op: a kill credit came before the scripts run: {xp} XP for {} lost", FormId(target));
+                    continue;
+                };
                 let c = fnv_game::coop_kills::KillCredit {
                     player: FormId::PLAYER_REF,
                     target: FormId(target),
@@ -846,7 +853,9 @@ fn take_inbox(
                     infamy: infamy.iter().map(|(r, d)| (FormId(*r), f64::from(*d))).collect(),
                 };
                 let got = rt.game.take_coop_kill_credit(&c);
-                info!("co-op: kill credit for {}: +{got} XP, karma {karma:+}{}", FormId(target), if killer { " (the kill)" } else { "" });
+                // What the host sent and what this game made of it: its perks, XP tweak and
+                // code mods come between (the `xp:` line before this one) (#6327).
+                info!("co-op: kill credit for {}: +{got} XP of the {xp} the host sent, karma {karma:+}{}", FormId(target), if killer { " (the kill)" } else { "" });
                 if got > 0.0 {
                     say(&mut corner, trf("+{xp} XP", &[("xp", &got)]));
                 }
@@ -1087,7 +1096,7 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
     }
     // Joint progression (`fnv_game::coop_joint`): a guest tells the host its choice and
     // character once; the host keeps the game's guest list current and sends its offers.
-    if p.role != Role::Guest {
+    if joint_choice_forgotten(p.role, p.my_id) {
         p.joint_sent = false;
         p.joint_sent_as = None;
         p.joint_sent_at = None;
@@ -1158,7 +1167,10 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
             warn!("co-op: a kill credit for {} was dropped: no player has that actor", c.player);
             continue;
         };
-        credits.push(Shared::KillCredit { to, target: c.target.0, target_base: c.target_base.map_or(0, |b| b.0), npc: c.npc, xp: c.xp.max(0.0).round() as u32, karma: c.karma.round() as i32, killer: c.killer, infamy: c.infamy.iter().map(|(r, d)| (r.0, d.round() as i32)).collect() });
+        let xp = c.xp.max(0.0).round() as u32;
+        // The guest logs the same number as it comes in (#6327).
+        info!("co-op: kill credit for {} to player {}: {xp} XP, karma {:+}{}", c.target, to + 1, c.karma, if c.killer { " (the kill)" } else { "" });
+        credits.push(Shared::KillCredit { to, target: c.target.0, target_base: c.target_base.map_or(0, |b| b.0), npc: c.npc, xp, karma: c.karma.round() as i32, killer: c.killer, infamy: c.infamy.iter().map(|(r, d)| (r.0, d.round() as i32)).collect() });
     }
     for h in rt.game.take_coop_hit_credits() {
         let Some(to) = id_of(h.player) else { continue };
@@ -1359,6 +1371,13 @@ fn alone_down(mut p: ResMut<CoopProgress>, time: Res<Time>, mut corner: Option<R
 /// `JOINT_RATE` is a burst of 2 and then one a second, and a message over it is dropped.
 const JOINT_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// A guest tells the host its choice again after each join: the choice is forgotten while this
+/// game is not a guest, and while it has no player number (between leaving a lobby and being
+/// let into the next one, with the role never leaving Guest).
+fn joint_choice_forgotten(role: Role, my_id: Option<u8>) -> bool {
+    role != Role::Guest || my_id.is_none()
+}
+
 /// Whether a guest sends its joint choice now: it has not sent one, or the lobby changed
 /// what it last sent, and the last one went at least [`JOINT_EVERY`] ago. A change that
 /// comes sooner is held (the choice read each frame is the latest) and goes when due, so
@@ -1371,6 +1390,16 @@ fn joint_choice_due(sent: bool, sent_as: Option<(bool, u64)>, want: (bool, u64),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The join choice goes to the host again on every new join, even when the role stays Guest.
+    #[test]
+    fn a_guest_forgets_its_sent_choice_between_joins() {
+        assert!(joint_choice_forgotten(Role::Solo, Some(1)));
+        assert!(joint_choice_forgotten(Role::Host, Some(0)));
+        assert!(joint_choice_forgotten(Role::Guest, None), "between two lobbies");
+        assert!(!joint_choice_forgotten(Role::Guest, Some(1)));
+    }
+
 
     /// Fast toggles of the lobby's Quest Sync: the guest sends at most one a second, the
     /// latest one goes when due, and each is marked sent only when it goes.

@@ -43,6 +43,8 @@ pub enum Action {
     /// An activator that gives water (ACTI WNAM): the player drinks from it
     /// (`fnv_game::Game::drink_water`, docs/spec-notes/activators.md §9).
     Drink,
+    /// A bed (FURN marker flag Sleep): the player sleeps in it.
+    Sleep,
     /// A placed explosive (PGRE).
     Disarm,
     /// A creature with nothing to say, not hostile to the player. The prompt shows only
@@ -131,6 +133,10 @@ impl Action {
             Action::Access => tr("Access").into(),
             // [hypothesis: the original's word; activators.md §9]
             Action::Drink => verb("sTargetTypeDrink", "Drink").into(),
+            // [observed: "E) Sleep" over "Bed", captures `o50g_bed_prompt_9607` and
+            // `o50m_bed_prompt_9607`, 2026-12-23, docs/spec-notes/crime-karma.md §3.8]. No
+            // setting naming it is known.
+            Action::Sleep => tr("Sleep").into(),
             Action::Disarm => tr("Disarm").into(),
             Action::Name | Action::Hostile => String::new(),
             // [hypothesis: the flag's name, cells-refs.md §2]

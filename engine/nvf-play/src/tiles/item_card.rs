@@ -7,11 +7,11 @@
 //!   prefab), its title from the file but for `AmmoInfo`'s, the ammunition or the armour's
 //!   class [observed: `AmmoInfo` title "9mm (13/37)", "Heavy", `_Value` empty].
 //! - The titles' words are the file's, never written here: the load order's setting where a
-//!   plugin defines it, else `fnv_ui::strings::BUILT_IN`'s label ("WEIGHT", "Value",
-//!   "Condition" ...) [design: the string rule, LEGAL.md; the words the original shows on
-//!   screen are not transcribed]. Those labels are wider than the card's place for them
-//!   (`ConditionMeter` stands 62 in, a title 5 in [documented], and "WEIGHT" alone measures
-//!   72 units [observed: this menu at 1280 x 720]); the fit is left open (barter-menu.md, "The
+//!   plugin defines it, else `fnv_ui::strings::BUILT_IN`'s label ("WG", "VAL", "CND" ...),
+//!   the words the original's Pip-Boy shows on these cards [observed:
+//!   docs/spec-notes/screen-strings-observed.md, `o40f_pip.017.items_row0`]. The earlier own
+//!   words ("WEIGHT" measured 72 units at 1280 x 720) were wider than the card's place for
+//!   them (`ConditionMeter` stands 62 in, a title 5 in [documented]; barter-menu.md, "The
 //!   words on the tiles").
 //! - The condition: `ConditionInfo`'s `user5` 0 to 1, which its meter reads, and `user6` 1 for
 //!   a weapon, 0 for armour [observed], with `CNDArrows` at y 15, 20 high once a card is

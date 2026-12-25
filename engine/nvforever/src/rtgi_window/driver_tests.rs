@@ -120,6 +120,47 @@ fn a_lamp_scan_packs_only_changes_and_coalesces_to_the_latest_rows() {
     assert!(scan.ready(now).is_none(), "the latest successful pack clears the pending sample");
 }
 
+#[test]
+fn a_lamp_scan_ignores_tiny_display_drift_but_tracks_cumulative_and_discrete_changes() {
+    let origin = Vec3::ZERO;
+    let point = LampSeen { position: [128.0, 96.0, -256.0], display: [0.25; 3], range: 512.0, cone: None };
+    let bright = LampSeen { position: [512.0, 96.0, -256.0], display: [2.0; 3], range: 512.0, cone: None };
+    let sample = |scan: &mut LampScan, rows| {
+        let (light, rows) = light_of([0.0; 3], rows, Vec::new());
+        scan.changed(rows, light, origin)
+    };
+    let (_, rows) = light_of([0.0; 3], vec![point, bright], Vec::new());
+    let mut scan = LampScan::new(rows);
+
+    assert!(
+        !sample(&mut scan, vec![LampSeen { display: [0.253; 3], ..point }, LampSeen { display: [2.02; 3], ..bright }]),
+        "tiny display drift stays within perceptual tolerance"
+    );
+    assert!(!sample(&mut scan, vec![LampSeen { display: [0.256; 3], ..point }, bright]));
+    assert!(!sample(&mut scan, vec![LampSeen { display: [0.259; 3], ..point }, bright]));
+    assert!(
+        sample(&mut scan, vec![LampSeen { display: [0.262; 3], ..point }, bright]),
+        "cumulative drift against the packed anchor triggers once past threshold"
+    );
+    assert!(
+        sample(&mut scan, vec![LampSeen { display: [0.262; 3], ..point }, LampSeen { display: [2.05; 3], ..bright }]),
+        "relative threshold triggers on bright lamps"
+    );
+
+    let dim = LampSeen { display: [0.005; 3], ..point };
+    assert!(sample(&mut scan, vec![dim]));
+    assert!(sample(&mut scan, vec![LampSeen { display: [0.0; 3], ..dim }]), "turning off always packs");
+    assert!(sample(&mut scan, vec![LampSeen { display: [0.001; 3], ..dim }]), "turning on always packs");
+
+    let on = LampSeen { display: [0.001; 3], ..dim };
+    assert!(sample(&mut scan, vec![LampSeen { position: [129.0, 96.0, -256.0], ..on }]), "moved lamp always packs");
+    let moved = LampSeen { position: [129.0, 96.0, -256.0], ..on };
+    assert!(sample(&mut scan, vec![LampSeen { range: 256.0, ..moved }]), "range change always packs");
+    let shorter = LampSeen { range: 256.0, ..moved };
+    assert!(sample(&mut scan, vec![shorter, bright]), "added lamp always packs");
+    assert!(sample(&mut scan, vec![shorter]), "removed lamp always packs");
+}
+
 const OTHER: Place = Place { cell: 0x0001_6D71, travels: 1, game: Some(3) };
 
 /// Both writes of the request (the empty texture, a window's) go by one rule: in where there is
@@ -172,6 +213,29 @@ fn a_window_whose_request_was_taken_away_starts_again_after_a_pause() {
     assert!(d.paused.is_none() && !d.pausing(Instant::now()), "a pause over is forgotten");
 }
 
+/// In the pause after the request was taken away, the render world has no visit (it drops what
+/// is handed on) and points that come in are kept, not handed on: no request is written (#8341).
+/// After it, the visit is the render world's again, so the window's next install is taken on.
+#[test]
+fn a_paused_window_writes_nothing_and_its_visit_comes_back_after() {
+    let world = World::new();
+    let mut queue = bevy::ecs::world::CommandQueue::default();
+    let mut d = Driver::new(Link::default(), aids());
+    d.link.lock().visit = Some(HERE);
+    (d.place, d.revision, d.asked, d.published) = (Some(HERE), FIRST, FIRST, Some([0; 3]));
+    d.taken_away(&mut Commands::new(&mut queue, &world), HERE);
+    assert_eq!(d.link.lock().visit, None, "let go in the pause");
+    let mut held = bevy::ecs::world::CommandQueue::default();
+    hand_on(&mut d, HERE, PointsDone { gen: 1, low: [4, 5, 6], points: Err("made up".into()), ms: 0.0 }, &mut Commands::new(&mut held, &world));
+    assert!(held.is_empty(), "nothing written in the pause");
+    assert_eq!(d.pending.as_ref().map(|p| (p.gen, p.low)), Some((1, [4, 5, 6])), "kept for after it");
+    hand_on(&mut d, HERE, PointsDone { gen: 2, low: [7, 8, 9], points: Err("made up".into()), ms: 0.0 }, &mut Commands::new(&mut held, &world));
+    assert_eq!(d.pending.as_ref().map(|p| (p.gen, p.low)), Some((2, [7, 8, 9])), "the newest kept");
+    d.paused = None;
+    d.resume(HERE);
+    assert_eq!(d.link.lock().visit, Some(HERE), "the render world's visit again");
+}
+
 /// A visit whose window stopped (the render world's stock light, a kernel not made) stays so;
 /// the next visit starts afresh, neither stopped nor paused.
 #[test]
@@ -221,4 +285,14 @@ fn the_bounce_is_as_open_as_the_look_unless_its_aid_says() {
     assert_eq!(open_of(Some(" 7 ".into()), none(), Look::Faithful), 1.0, "within 0..1");
     assert_eq!(open_of(Some("-1".into()), none(), Look::Pronounced), 0.0);
     assert_eq!(open_of(Some("wide".into()), none(), Look::Softer), 0.5, "no number: the look's");
+}
+
+/// The exterior window, solved and shown, never counts as an active bounce light volume for
+/// SSGI's narrowing (#8342): that is for rooms; outdoors SSGI keeps its strength and radius.
+#[test]
+fn the_window_does_not_narrow_ssgi() {
+    let v = cleared([0, 0, 0], &WindowShape::default());
+    let shown = RtgiRequest::window_cleared(HERE, FIRST, Arc::new(v), 0.6, 1.0).expect("its frame");
+    assert!(!crate::rtgi_volume::is_active(Some(&shown)), "a window at full share");
+    assert!(!crate::rtgi_volume::is_active(Some(&RtgiRequest::window_empty(HERE, EMPTY_REVISION))));
 }

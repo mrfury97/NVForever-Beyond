@@ -877,6 +877,12 @@ struct LampShadowState {
     /// The point lights' cube side before a mode set its own, given back when the row is
     /// switched off.
     cube_before: Option<usize>,
+    /// The memory budget's last figures seen (this process's GPU use and the budget, MB),
+    /// the pools' room for lamps when they were read, and the light cap last logged while
+    /// the budget was tight ([`budget_lights`], #8276).
+    budget_seen: Option<(u64, u64)>,
+    budget_held: u32,
+    budget_logged: Option<usize>,
 }
 
 impl LampShadowState {
@@ -896,9 +902,11 @@ impl LampShadowState {
         let lamps_held = self.slots.len() as u32 - transients_held;
         let reserve = transient_reserve(lamps_held, transients_held, tune.transients as u32);
         let near_cap = if far_side > 0 { tune.near as u32 } else { tune.lights as u32 } + tune.transients as u32;
+        self.pass.evicted += u64::from(evict_leaving(&mut self.slots, &mut self.lamps, near_cap, reserve));
         self.capacity = resize_shadow_pool_capped(self.capacity, &mut self.slots, &mut self.lamps, reserve, near_cap, dt, &mut self.point_shrink);
         if far_side > 0 {
             let far_cap = tune.lights.saturating_sub(tune.near) as u32;
+            self.pass.evicted += u64::from(evict_leaving(&mut self.far_slots, &mut self.lamps, far_cap, 0));
             self.far_capacity = resize_shadow_pool_capped(self.far_capacity, &mut self.far_slots, &mut self.lamps, 0, far_cap, dt, &mut self.far_shrink);
         } else {
             self.far_capacity = 0;
@@ -971,6 +979,9 @@ pub struct Pass {
     pub settled: u64,
     /// Lights that changed cube texture ([`RESLOTS_PER_FRAME`]).
     pub reslots: u64,
+    /// Lamps fading out that gave up their slot to keep a pool under its cap
+    /// ([`evict_leaving`], #8276).
+    pub evicted: u64,
     /// The renderer's reports behind them: views drawn with casters missing, and views
     /// drawn with none missing while a pipeline was being built.
     pub unready: [u64; 2],
@@ -1134,13 +1145,16 @@ struct PoolShrinkHysteresis {
     peaks: VecDeque<(f64, u32)>,
 }
 
-/// Round `needed_count` up to `align`, without overshooting a steady-state `soft_cap`
-/// (e.g., 16 placed + 1 transient stays 17 instead of rounding to 20; 8 near + 2 transients
-/// stays 10 instead of 12). When `needed_count` itself exceeds `soft_cap` (fading-out lamps),
-/// normal alignment still applies (#6218).
+/// Round `needed_count` up to `align`, without overshooting the pool's `cap` (e.g., 16
+/// placed + 1 transient stays 17 instead of rounding to 20; 8 near + 2 transients stays 10
+/// instead of 12, #6218). The cap holds when more are asked for too: lamps fading out give
+/// up their slots to those arriving ([`evict_leaving`]) instead of growing the pool past it
+/// (#8276: a travel's leaving and arriving lamps took Quality's pools to 20 near and 40 far,
+/// 1.5 GB, and the allocation failed). Only slots held by lamps that cannot leave keep a
+/// pool over its cap (`needed_count`), never the rounding.
 fn aligned_demand(needed_count: u32, align: u32, soft_cap: u32) -> u32 {
     let rounded = needed_count.div_ceil(align) * align;
-    if soft_cap > 0 && needed_count <= soft_cap { rounded.min(soft_cap) } else { rounded }
+    if soft_cap > 0 { rounded.min(soft_cap).max(needed_count) } else { rounded }
 }
 
 /// Grow immediately, or give back whole groups of slots after a window of lower demand.
@@ -1255,6 +1269,48 @@ fn resize_shadow_pool_capped(
         lamp.reslot = !lamp.fresh;
     }
     next_room
+}
+
+/// Give up the slots of lamps fading out in `slots` (their shadows end at once, as a lamp
+/// dropped) until `want` slots more fit under `cap`, the faintest first; the lamps go from
+/// `lamps` too. Returns how many went. Lamps not leaving keep theirs (#8276).
+fn evict_leaving(slots: &mut EntityHashMap<u32>, lamps: &mut EntityHashMap<LampState>, cap: u32, want: u32) -> u32 {
+    let over = (slots.len() as u32 + want).saturating_sub(cap);
+    if over == 0 {
+        return 0;
+    }
+    let mut leaving: Vec<(f32, Entity)> = slots
+        .keys()
+        .filter_map(|e| lamps.get(e).filter(|l| l.leaving).map(|l| (l.fade * l.far_fade, *e)))
+        .collect();
+    leaving.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut gone = 0;
+    for (_, e) in leaving.into_iter().take(over as usize) {
+        slots.remove(&e);
+        lamps.remove(&e);
+        gone += 1;
+    }
+    gone
+}
+
+/// The most lights that may cast while the GPU budget is tight (#8276): those the pools
+/// have room for now, and as many more as fit in `headroom_mb` at `cube_mb` each (a cube
+/// with its static cache). `None` (the budget not read, or not tight): `cap`.
+pub fn budget_lights(cap: usize, held_room: u32, headroom_mb: Option<f64>, cube_mb: f64) -> usize {
+    let Some(headroom) = headroom_mb else { return cap };
+    let more = if cube_mb > 0.0 { (headroom.max(0.0) / cube_mb).floor() as usize } else { cap };
+    cap.min(held_room as usize + more)
+}
+
+/// The share of the GPU budget the lamps' cubes may take the process to when they grow
+/// [design, #8276: under [`crate::memory_budget::TELL_SHARE`], so a pool's growth is not
+/// what fills the card; the memory budget's own steps then lower the row].
+pub const GROW_SHARE: f64 = 0.85;
+
+/// The headroom (MB) under [`GROW_SHARE`] of the GPU budget, from the memory budget's last
+/// check (this process's use and the budget); `None` when not read.
+pub fn grow_headroom_mb(vram_use_mb: Option<(u64, u64)>) -> Option<f64> {
+    vram_use_mb.filter(|&(_, b)| b > 0).map(|(used, budget)| budget as f64 * GROW_SHARE - used as f64)
 }
 
 /// The slots kept free beyond those held, for the transients ([`SourceKind::transient`]):
@@ -1395,7 +1451,7 @@ pub fn pass_summary(p: &Pass, frames: u64) -> String {
     let on = |b: bool| if b { "on" } else { "OFF" };
     let [served, candidates, filed, everywhere] = p.grid;
     format!(
-        "light shadows: performance pass over {frames} frames: lights at steps near/mid/far {:.1}/{:.1}/{:.1} a frame; small-caster cut-off ({}) casters cut {:.1} a frame, marks skipped {:.2} a frame, redraws for a finer step {}; caster grid ({}) {:.2} lamps served a frame, {:.0} candidates each, {filed} meshes filed ({everywhere} for every light); distance fade ({}) {:.1} lights fading a frame; face culling ({}) {:.2} marked faces held out of view a frame; static cache ({}) {:.2} static redraws (faces) a frame, {:.2} dynamic recomposites a frame, {:.2} layer copies a frame, {} faces put back after a static redraw, {} of them drawn quietly, {} shapes became dynamic, {} moving casters without bounds kept out of the cache, {} draws lost out of view; {:.2} marked lights waited a frame for a draw, the longest {} frames; {} redraws for casters not ready ({} views drawn with casters missing, {} while a pipeline was built); {} lights changed cube texture; loading-screen pre-draw ({}) {} lights",
+        "light shadows: performance pass over {frames} frames: lights at steps near/mid/far {:.1}/{:.1}/{:.1} a frame; small-caster cut-off ({}) casters cut {:.1} a frame, marks skipped {:.2} a frame, redraws for a finer step {}; caster grid ({}) {:.2} lamps served a frame, {:.0} candidates each, {filed} meshes filed ({everywhere} for every light); distance fade ({}) {:.1} lights fading a frame; face culling ({}) {:.2} marked faces held out of view a frame; static cache ({}) {:.2} static redraws (faces) a frame, {:.2} dynamic recomposites a frame, {:.2} layer copies a frame, {} faces put back after a static redraw, {} of them drawn quietly, {} shapes became dynamic, {} moving casters without bounds kept out of the cache, {} draws lost out of view; {:.2} marked lights waited a frame for a draw, the longest {} frames; {} redraws for casters not ready ({} views drawn with casters missing, {} while a pipeline was built); {} lights changed cube texture; loading-screen pre-draw ({}) {} lights; {} lamps fading out gave up their slot to the pools' caps",
         per(p.steps[0]),
         per(p.steps[1]),
         per(p.steps[2]),
@@ -1427,7 +1483,8 @@ pub fn pass_summary(p: &Pass, frames: u64) -> String {
         p.unready[1],
         p.reslots,
         on(predraw_on()),
-        p.predrawn
+        p.predrawn,
+        p.evicted
     )
 }
 
@@ -2017,6 +2074,7 @@ type Outputs<'w> = (
     Option<ResMut<'w, nvf_play::loading::Loading>>,
     ResMut<'w, NvfShadowLightsShown>,
     ResMut<'w, LightShadowsIdle>,
+    Option<Res<'w, crate::memory_budget::MemoryBudget>>,
 );
 
 /// The weight of the lamps' shadows (`HoldLightShadowMaps::fade`, with each lamp's fade):
@@ -2048,7 +2106,7 @@ fn shadow_lights(
     directional: Option<Res<DirectionalLightShadowMap>>,
     mut cube: ResMut<PointLightShadowMap>,
     mut state: ResMut<LampShadowState>,
-    (mut out, inputs, mut loading, mut shown, mut idle): Outputs,
+    (mut out, inputs, mut loading, mut shown, mut idle, budget): Outputs,
     camera: Query<(&GlobalTransform, Option<&Frustum>), crate::fly::WorldCamera>,
     mut lights: Query<Placed, Casters>,
     moved: Query<MovedCasters, MovedFilter>,
@@ -2082,6 +2140,30 @@ fn shadow_lights(
     let predraw = predrawing(tune.is_some(), predraw_on(), screen_up, loading.as_ref().is_some_and(|l| l.render_busy));
     if predraw && state.predraw.began.is_none() {
         state.predraw.began = Some(time.elapsed_secs());
+    }
+
+    // The GPU budget (#8276): with little room left under it, no more lights cast than the
+    // pools hold now and the room left fits. The room is taken at each check of the memory
+    // budget with the pools' size then, so growth between two checks counts against it.
+    let budget_cap = {
+        let seen = budget.as_ref().and_then(|b| b.vram_use_mb);
+        if seen != state.budget_seen {
+            state.budget_seen = seen;
+            state.budget_held = (state.capacity + state.far_capacity).saturating_sub(tune.map_or(0, |t| t.transients) as u32);
+        }
+        let cube_mb = cube_texture_mb(cube_sides(settings.choice, 0).0, 1) * if cache_on { 2.0 } else { 1.0 };
+        tune.map(|t| budget_lights(t.lights, state.budget_held, grow_headroom_mb(seen).filter(|&h| h < cube_mb * t.lights as f64), cube_mb))
+    };
+    if let (Some(t), Some(cap)) = (tune, budget_cap) {
+        if state.budget_logged != Some(cap) && (cap < t.lights || state.budget_logged.is_some()) {
+            let (used, b) = state.budget_seen.unwrap_or_default();
+            if cap < t.lights {
+                info!("light shadows: the GPU budget is tight ({used} of {b} MB): at most {cap} lights cast, not {}", t.lights);
+            } else {
+                info!("light shadows: the GPU budget has room again ({used} of {b} MB): up to {} lights cast", t.lights);
+            }
+            state.budget_logged = (cap < t.lights).then_some(cap);
+        }
     }
 
     // 1. Which lights cast: the placed ones (with grass fires and attached lights) up to
@@ -2119,7 +2201,7 @@ fn shadow_lights(
                 }
             }
             let transients = pick(&mut quick, transient_reach(reach), t.transients);
-            let mut chosen = pick(&mut placed, reach, t.lights);
+            let mut chosen = pick(&mut placed, reach, budget_cap.unwrap_or(t.lights));
             chosen.extend_from_slice(&transients);
             (chosen.into_iter().collect(), transients.into_iter().collect())
         }
@@ -2251,13 +2333,23 @@ fn shadow_lights(
         order.sort_by_key(|l| near.contains(&l.entity));
         for l in order {
             let want_far = tiered && !l.transient && !near.contains(&l.entity);
-            let Some(s) = state.lamps.get_mut(&l.entity) else { continue };
+            let Some(far) = state.lamps.get(&l.entity).map(|s| s.far) else { continue };
             let slotted = state.slots.contains_key(&l.entity) || state.far_slots.contains_key(&l.entity);
-            if slotted && s.far == want_far {
+            if slotted && far == want_far {
                 continue;
             }
-            // The near texture's room for the lamps is the cap's: no slot free, no move.
-            let room = want_far || !tiered || state.slots.len() < near_cap + tune.map_or(0, |t| t.transients);
+            // The near texture's room for the lamps is the cap's: no slot free, no move. A
+            // lamp fading out there gives its slot up first (#8276).
+            let near_room = near_cap as u32 + tune.map_or(0, |t| t.transients) as u32;
+            if !want_far && tiered && !slotted {
+                state.pass.evicted += u64::from(evict_leaving(&mut state.slots, &mut state.lamps, near_room, 1));
+            }
+            let room = want_far || !tiered || (state.slots.len() as u32) < near_room;
+            if (want_far || !room) && tiered && !slotted {
+                let far_room = tune.map_or(0, |t| t.lights.saturating_sub(t.near)) as u32;
+                state.pass.evicted += u64::from(evict_leaving(&mut state.far_slots, &mut state.lamps, far_room, 1));
+            }
+            let Some(s) = state.lamps.get_mut(&l.entity) else { continue };
             if slotted && (s.fresh || (reslots < RESLOTS_PER_FRAME && room)) {
                 state.slots.remove(&l.entity);
                 state.far_slots.remove(&l.entity);
@@ -3475,7 +3567,10 @@ mod tests {
         // shadows, and aligned_demand does not round steady-state pools past their cap.
         assert_eq!(aligned_demand(17, POOL_ALIGN, 17), 17);
         assert_eq!(aligned_demand(10, POOL_ALIGN, 10), 10);
-        assert_eq!(aligned_demand(18, POOL_ALIGN, 17), 20);
+        // #8276: more asked for than the cap stays at the cap's slots held, never rounded past.
+        assert_eq!(aligned_demand(18, POOL_ALIGN, 17), 18);
+        assert_eq!(aligned_demand(14, POOL_ALIGN, 24), 16);
+        assert_eq!(aligned_demand(26, POOL_ALIGN, 24), 26);
         let perf_peak = 2.0 * cube_texture_mb(cube_sides(1, 4096).0, aligned_demand(17, POOL_ALIGN, 17));
         let qual_peak = 2.0 * (cube_texture_mb(cube_sides(2, 4096).0, aligned_demand(10, POOL_ALIGN, 10)) + cube_texture_mb(cube_sides(2, 4096).1, 24));
         assert!(perf_peak < qual_peak, "Performance ({perf_peak:.1} MB) stays below Quality ({qual_peak:.1} MB)");
@@ -3687,6 +3782,55 @@ mod tests {
             }
             assert_eq!(lamps[&e(8)].dirty, 0);
         }
+    }
+
+    #[test]
+    fn a_travel_keeps_the_pools_at_their_caps() {
+        // #8276: the old place's lamps fading out and the new place's arriving: the leaving
+        // give up their slots, faintest first, and the pools stay at Quality's caps (8 near
+        // and 2 transients, 24 far) instead of growing to 20 near and 40 far.
+        let e = |n: u32| Entity::from_raw_u32(n).unwrap();
+        let mut state = LampShadowState::default();
+        for n in 1..=34 {
+            let mut lamp = test_state(false, 0);
+            (lamp.leaving, lamp.fade, lamp.far) = (true, n as f32 / 40.0, n > 10);
+            state.lamps.insert(e(n), lamp);
+            if n > 10 { state.far_slots.insert(e(n), n - 11) } else { state.slots.insert(e(n), n - 1) };
+        }
+        for n in 101..=124 {
+            state.lamps.insert(e(n), LampState { far: n > 108, ..test_state(true, 0) });
+            if n > 108 { assign_slot(&mut state.far_slots, e(n)) } else { assign_slot(&mut state.slots, e(n)) };
+        }
+        let mode = tuning(2);
+        state.update_pool_capacities(mode, 512, 0, 0.0);
+        assert_eq!(state.capacity, 10, "near: 8 lamps and the 2 transients' reserve");
+        assert_eq!(state.far_capacity, 24);
+        assert_eq!(state.slots.len(), 8);
+        assert_eq!(state.far_slots.len(), 24);
+        assert!((101..=124).all(|n| state.lamps.contains_key(&e(n))), "every arriving lamp kept");
+        assert!(state.pass.evicted >= 34 - 8, "{}", state.pass.evicted);
+        // The ones left are the brightest of the leaving.
+        assert!((27..=34).all(|n| state.far_slots.contains_key(&e(n))));
+        // Lamps that are not leaving keep their slots even past a cap.
+        let mut slots: EntityHashMap<u32> = (0..5).map(|n| (e(n + 1), n)).collect();
+        let mut lamps: EntityHashMap<LampState> = (1..=5).map(|n| (e(n), test_state(false, 0))).collect();
+        assert_eq!(evict_leaving(&mut slots, &mut lamps, 4, 0), 0);
+        assert_eq!(slots.len(), 5);
+    }
+
+    #[test]
+    fn a_tight_gpu_budget_holds_the_lights_to_the_room_left() {
+        // Not read, or plenty of room: the mode's cap.
+        assert_eq!(budget_lights(32, 0, None, 50.0), 32);
+        assert_eq!(budget_lights(32, 0, Some(5000.0), 50.0), 32);
+        // 120 MB of room at 50 MB a cube: two more than the pools hold.
+        assert_eq!(budget_lights(32, 10, Some(120.0), 50.0), 12);
+        // Over the line: what the pools hold, nothing more.
+        assert_eq!(budget_lights(32, 10, Some(-300.0), 50.0), 10);
+        assert_eq!(budget_lights(16, 0, Some(-1.0), 12.6), 0);
+        assert_eq!(grow_headroom_mb(Some((6000, 8000))), Some(8000.0 * GROW_SHARE - 6000.0));
+        assert_eq!(grow_headroom_mb(None), None);
+        assert_eq!(grow_headroom_mb(Some((10, 0))), None);
     }
 
     #[test]
@@ -3972,6 +4116,7 @@ mod tests {
             unready: [9, 2],
             reslots: 5,
             predrawn: 7,
+            evicted: 4,
         };
         let s = pass_summary(&p, 100);
         assert!(s.starts_with("light shadows: performance pass over 100 frames: lights at steps near/mid/far 1.0/0.5/0.5 a frame;"), "{s}");
@@ -3983,7 +4128,8 @@ mod tests {
             s.contains("static cache (on) 0.12 static redraws (faces) a frame, 0.40 dynamic recomposites a frame, 0.52 layer copies a frame, 5 faces put back after a static redraw, 4 of them drawn quietly, 2 shapes became dynamic, 8 moving casters without bounds kept out of the cache, 1 draws lost out of view; 0.25 marked lights waited a frame for a draw, the longest 3 frames; 6 redraws for casters not ready (9 views drawn with casters missing, 2 while a pipeline was built); 5 lights changed cube texture;"),
             "{s}"
         );
-        assert!(s.ends_with("loading-screen pre-draw (on) 7 lights"), "{s}");
+        assert!(s.contains("loading-screen pre-draw (on) 7 lights;"), "{s}");
+        assert!(s.ends_with("; 4 lamps fading out gave up their slot to the pools' caps"), "{s}");
         assert!(pass_summary(&Pass::default(), 0).contains("over 0 frames"), "no division by zero");
     }
 

@@ -10,7 +10,7 @@ use crate::common;
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig, RunCtx};
-use fnv_game::nvse_sup4::SaveFile;
+use fnv_extender::nvse_sup4::SaveFile;
 use fnv_game::GameData;
 use fnv_script::vm::XVal;
 use fnv_script::FunctionTable;
@@ -48,7 +48,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(CELL));
     g
@@ -131,7 +131,7 @@ fn a_function_frames_later() {
 /// axis apart.
 #[test]
 fn near_cells_rule() {
-    use fnv_game::nvse_sup4::near_in_grid;
+    use fnv_extender::nvse_sup4::near_in_grid;
     // A loaded grid, x and y ranges inclusive; each cell's id packs its coordinates.
     let grid = |xs: std::ops::RangeInclusive<i32>, ys: std::ops::RangeInclusive<i32>| -> Vec<((i32, i32), FormId)> {
         ys.flat_map(|y| xs.clone().map(move |x| ((x, y), FormId(((x + 100) as u32) << 8 | (y + 100) as u32)))).collect()

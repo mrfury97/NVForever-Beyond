@@ -444,6 +444,51 @@ fn templates_make_tiles() {
 }
 
 #[test]
+fn compiled_templates_make_the_same_tiles_and_traits() {
+    let src = MemSource::default().with(
+        "m.xml",
+        r#"<menu name="M"><rect name="Panel">
+          <template name="row"><rect name="Row">
+            <x>4</x>
+            <y><copy src="me()" trait="x"/><add>3</add></y>
+            <text name="Label"><string>row</string></text>
+            <rect name="Inner"><width>9</width></rect>
+          </rect></template>
+        </rect></menu>"#,
+    );
+    let mut direct = Ui::new();
+    direct.load_menu(&src, "m.xml").unwrap();
+    let parent = direct.find_tile("M/Panel").unwrap();
+    let made = direct.add_code_tile_from_template_under(&src, parent, "row", Some("R0")).unwrap();
+    assert_eq!(direct.path_of(made), "M/Panel/R0");
+    direct.update();
+
+    let mut compiled = Ui::new();
+    compiled.load_menu(&src, "m.xml").unwrap();
+    let parent = compiled.find_tile("M/Panel").unwrap();
+    let template = compiled.compile_template_under(&src, parent, "row").unwrap();
+    let first = compiled.add_compiled_template_under(parent, &template, Some("R0"), Origin::Code).unwrap();
+    let second = compiled.add_compiled_template_under(parent, &template, Some("R1"), Origin::Code).unwrap();
+    assert_eq!(compiled.path_of(first), "M/Panel/R0");
+    assert_eq!(compiled.path_of(second), "M/Panel/R1");
+    compiled.update();
+
+    for path in ["x", "y", "Inner/width"] {
+        assert_eq!(
+            compiled.get_float(&format!("M/Panel/R0/{path}")),
+            direct.get_float(&format!("M/Panel/R0/{path}")),
+            "{path} value parity"
+        );
+    }
+    assert_eq!(compiled.get_float("M/Panel/R0/y"), Some(7.0));
+    assert_eq!(compiled.get_float("M/Panel/R1/y"), Some(7.0));
+    assert_eq!(compiled.get_string("M/Panel/R0/Label/string"), direct.get_string("M/Panel/R0/Label/string"));
+    assert_eq!(compiled.get_string("M/Panel/R1/Label/string").as_deref(), Some("row"));
+    assert_eq!(compiled.tile(compiled.find_tile("M/Panel/R1/Inner").unwrap()).origin, Origin::Code);
+    assert!(compiled.compile_template_under(&src, parent, "missing").is_none());
+}
+
+#[test]
 fn reloading_a_menu_replaces_it_and_unloading_removes_it() {
     let src = files();
     let mut ui = loaded();
@@ -772,6 +817,42 @@ fn game_strings_resolve_from_the_load_order_then_the_built_in_table() {
     assert_eq!(ui.get_string("S/Copied/string").as_deref(), Some("built-in button"));
     let read: Vec<_> = ui.game_strings_read.iter().map(|(n, &found)| (n.as_str(), found)).collect();
     assert_eq!(read, [("snvfbutton", true), ("snvfmissing", false), ("snvftitle", true)]);
+}
+
+#[test]
+fn unprefixed_and_prefixed_rads_per_second_resolve_and_allow_plugin_override() {
+    struct Files {
+        mem: MemSource,
+        strings: crate::GameStrings,
+    }
+    impl Source for Files {
+        fn read(&self, path: &str) -> Option<Vec<u8>> {
+            self.mem.read(path)
+        }
+        fn game_string(&self, name: &str) -> Option<String> {
+            self.strings.get(name)
+        }
+    }
+    let make_mem = || {
+        MemSource::default().with(
+            "menus/hud_rads.xml",
+            r#"<menu name="HUDMainMenu">
+  <text name="RadsUnprefixed"> <string> &sRadsPerSecond; </string> </text>
+  <text name="RadsPrefixed"> <string> &-sRadsPerSecond; </string> </text>
+</menu>"#,
+        )
+    };
+    let mut ui = Ui::new();
+    ui.load_menu(&Files { mem: make_mem(), strings: crate::GameStrings::from_settings(Vec::<(&str, &str)>::new()) }, "menus/hud_rads.xml").unwrap();
+    ui.update();
+    assert_eq!(ui.get_string("HUDMainMenu/RadsUnprefixed/string").as_deref(), Some("RAD/SEC"));
+    assert_eq!(ui.get_string("HUDMainMenu/RadsPrefixed/string").as_deref(), Some("RAD/SEC"));
+
+    let mut overridden = Ui::new();
+    overridden.load_menu(&Files { mem: make_mem(), strings: crate::GameStrings::from_settings([("sRadsPerSecond", "RAD/S")]) }, "menus/hud_rads.xml").unwrap();
+    overridden.update();
+    assert_eq!(overridden.get_string("HUDMainMenu/RadsUnprefixed/string").as_deref(), Some("RAD/S"));
+    assert_eq!(overridden.get_string("HUDMainMenu/RadsPrefixed/string").as_deref(), Some("RAD/S"));
 }
 
 #[test]
@@ -2649,6 +2730,9 @@ fn omitted_builtin_alpha_brightness_and_visible_read_live_defaults_and_track_wri
               <alpha><copy src="parent" trait="alpha"/></alpha>
               <brightness><copy src="parent" trait="brightness"/></brightness>
               <visible><copy src="parent" trait="visible"/></visible>
+              <red><copy src="parent" trait="red"/></red>
+              <green><copy src="parent" trait="green"/></green>
+              <blue><copy src="parent" trait="blue"/></blue>
             </image>
           </image>
           <rect name="rect_host"><x>0</x></rect>
@@ -2684,10 +2768,13 @@ fn omitted_builtin_alpha_brightness_and_visible_read_live_defaults_and_track_wri
         assert_eq!(ui.get_float(&format!("TestMenu/text_host/{child}/visible")), Some(1.0));
     }
 
-    // <image> stays at the previous 0.0 behavior for omitted alpha/brightness/visible until probed.
-    assert_eq!(ui.get_float("TestMenu/image_host/img_child/alpha"), Some(0.0));
-    assert_eq!(ui.get_float("TestMenu/image_host/img_child/brightness"), Some(0.0));
-    assert_eq!(ui.get_float("TestMenu/image_host/img_child/visible"), Some(0.0));
+    // Omitted built-in traits on <image> read 255/255/1 while red/green/blue stay 0.0.
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/alpha"), Some(255.0));
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/brightness"), Some(255.0));
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/visible"), Some(1.0));
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/red"), Some(0.0));
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/green"), Some(0.0));
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/blue"), Some(0.0));
 
     // Per-tile-kind defaults:
     // <text>: alpha=255, brightness=255, visible=1
@@ -2698,7 +2785,7 @@ fn omitted_builtin_alpha_brightness_and_visible_read_live_defaults_and_track_wri
     assert_eq!(ui.get_float("TestMenu/probe/user11"), Some(0.0));
     assert_eq!(ui.get_float("TestMenu/probe/user12"), Some(0.0));
     assert_eq!(ui.get_float("TestMenu/probe/user13"), Some(1.0));
-    // <menu>: brightness=0 (missing); omitted alpha and visible stay at 0 (absent) until probed
+    // <menu>: alpha=0 (missing), brightness=0 (missing); omitted visible stays at 0 (absent) until probed
     assert_eq!(ui.get_float("TestMenu/probe/user14"), Some(0.0));
     assert_eq!(ui.get_float("TestMenu/probe/user15"), Some(0.0));
     assert_eq!(ui.get_float("TestMenu/probe/user16"), Some(0.0));
@@ -2721,12 +2808,74 @@ fn omitted_builtin_alpha_brightness_and_visible_read_live_defaults_and_track_wri
     }
     let img_parent = ui.find_tile("TestMenu/image_host").unwrap();
     ui.set_trait(img_parent, "alpha", Value::Num(192.0));
+    ui.set_trait(img_parent, "brightness", Value::Num(90.0));
+    ui.set_trait(img_parent, "visible", Value::Num(0.0));
     ui.update();
     assert_eq!(ui.get_float("TestMenu/image_host/img_child/alpha"), Some(192.0));
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/brightness"), Some(90.0));
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/visible"), Some(0.0));
 
     // RGB, custom missing traits, unresolved sources, and special root tiles remain 0.0.
     for u in 0..=7 {
         assert_eq!(ui.get_float(&format!("TestMenu/probe/user{u}")), Some(0.0), "probe/user{u}");
+    }
+}
+
+#[test]
+fn nested_image_prefab_inherits_omitted_alpha_brightness_visible_and_keeps_rgb_zero() {
+    let src = MemSource::default()
+        .with(
+            "menus/prefabs/fade_pair.xml",
+            r#"<image name="stem">
+              <alpha><copy src="parent" trait="alpha"/></alpha>
+              <brightness><copy src="parent" trait="brightness"/></brightness>
+              <visible><copy src="parent" trait="visible"/></visible>
+              <red><copy src="parent" trait="red"/></red>
+              <green><copy src="parent" trait="green"/></green>
+              <blue><copy src="parent" trait="blue"/></blue>
+            </image>
+            <image name="cap">
+              <alpha><copy src="parent" trait="alpha"/></alpha>
+              <brightness><copy src="parent" trait="brightness"/></brightness>
+              <visible><copy src="parent" trait="visible"/></visible>
+              <red><copy src="parent" trait="red"/></red>
+              <green><copy src="parent" trait="green"/></green>
+              <blue><copy src="parent" trait="blue"/></blue>
+            </image>"#,
+        )
+        .with(
+            "menus/host.xml",
+            r#"<menu name="HostMenu">
+              <image name="FrameCorner">
+                <x>10</x><y>20</y><width>4</width><height>48</height>
+                <include src="fade_pair.xml"/>
+              </image>
+            </menu>"#,
+        );
+    let mut ui = Ui::new();
+    ui.load_menu(&src, "menus/host.xml").unwrap();
+    ui.update();
+
+    for child in ["stem", "cap"] {
+        assert_eq!(ui.get_float(&format!("HostMenu/FrameCorner/{child}/alpha")), Some(255.0));
+        assert_eq!(ui.get_float(&format!("HostMenu/FrameCorner/{child}/brightness")), Some(255.0));
+        assert_eq!(ui.get_float(&format!("HostMenu/FrameCorner/{child}/visible")), Some(1.0));
+        assert_eq!(ui.get_float(&format!("HostMenu/FrameCorner/{child}/red")), Some(0.0));
+        assert_eq!(ui.get_float(&format!("HostMenu/FrameCorner/{child}/green")), Some(0.0));
+        assert_eq!(ui.get_float(&format!("HostMenu/FrameCorner/{child}/blue")), Some(0.0));
+    }
+
+    let parent = ui.find_tile("HostMenu/FrameCorner").unwrap();
+    ui.set_trait(parent, "alpha", Value::Num(128.0));
+    ui.update();
+    for child in ["stem", "cap"] {
+        assert_eq!(ui.get_float(&format!("HostMenu/FrameCorner/{child}/alpha")), Some(128.0));
+    }
+
+    ui.set_trait(parent, "visible", Value::Num(0.0));
+    ui.update();
+    for child in ["stem", "cap"] {
+        assert_eq!(ui.get_float(&format!("HostMenu/FrameCorner/{child}/visible")), Some(0.0));
     }
 }
 
@@ -2773,4 +2922,25 @@ fn missing_builtin_string_trait_target_matches_standard_omitted_string_traits_on
         assert_eq!(ui.missing_builtin_string_trait_target("SampleMenu/ContentRect/LabelText/bogus", count), None);
         assert_eq!(ui.missing_builtin_string_trait_target("globals()/string", count), None);
     }
+}
+
+#[test]
+fn a_feed_rows_trait_inside_a_tile_level_add_is_kept_on_the_row() {
+    // Synthetic, shaped like Kill Feed (ESPless)'s `combatlog.xml` rows (#9042): the row's
+    // `<_KF_Attacker>` is written inside an `<add>` that stands in the tile, in no trait.
+    let src = MemSource::default().with("feed.xml", r#"<menu name="Feed">
+      <rect name="Row1">
+        <add>
+          <_KF_Attacker>Raider</_KF_Attacker>
+        </add>
+        <text name="Attacker"><string><copy src="parent()" trait="_KF_Attacker"/></string></text>
+      </rect>
+    </menu>"#);
+    let mut ui = Ui::new();
+    ui.load_menu(&src, "feed.xml").unwrap();
+    ui.update();
+    assert_eq!(ui.get_string("Feed/Row1/_KF_Attacker").as_deref(), Some("Raider"));
+    assert_eq!(ui.get_string("Feed/Row1/Attacker/string").as_deref(), Some("Raider"));
+    assert!(!ui.warnings.iter().any(|w| w.contains("is no operator")), "{:?}", ui.warnings);
+    assert!(ui.warnings.iter().any(|w| w.contains("<_KF_Attacker> inside <add>")), "{:?}", ui.warnings);
 }

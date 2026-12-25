@@ -11,7 +11,7 @@ order = [[
   { re = 'vats mode: on \(WeapNVMachete, melee, 20 AP a mark', label = "V enters VATS mode with the machete" },
   { re = 'vats mode: marked .* mark 1; 20 AP reserved', label = "one mark within 5 m" },
   "vats mode: firing 1 marked swings",
-  { re = 'vats mode: teleported to ', label = "the player is put beside the mark", known_failing = "2026-10-23 (list 7 W9): with VATS at 16 s the dog was already within the swing's reach (123 units across, struck), so no teleport was needed; whether one happens depends on the dog's distance at the click" },
+  { re = 'vats mode: teleported to ', label = "the player is put beside the mark" },
   { re = 'vats mode: swing 1 of 1 at .*, 20 AP spent', label = "one swing" },
   { re = 'combat: vats mode blow on .*: .* struck', label = "the blow lands on the mark" },
   { re = 'vats mode: off \(1 shots fired, 20 AP spent; all shots fired\)', label = "the mode ends after the swing" },

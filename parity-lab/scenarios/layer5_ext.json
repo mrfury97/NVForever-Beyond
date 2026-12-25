@@ -2078,6 +2078,118 @@
    },
    "comparator": {"kind": "keyed", "select": "/rows", "key": "id", "fields": ["value"]},
    "tags": ["ext", "jip", "probes", "gaps10", "engine"]
+  },
+  {
+   "id": "L5.ext.engine.mcm.menu",
+   "layer": 5,
+   "description": "MCM inside the pause menu (set mcm-menu of tools/capture/menu_anim_probes.py, #7901): the pause menu opened from the job, MCM's trigger clicked, the mod list, the first mod chosen, its option rows read by place (GetMCMFloat, GetUIFloat *:N and names), one on/off option flipped and flipped back, the request traits at each step. Load order: the usual eleven plugins, then The Mod Configuration Menu.esp and JustAssortedMods.esp (a documented input, as L5.ext.mcm's). Keyed by probe id. Oracle: the original game with xNVSE, the job tools/capture/jip-probes/mcm_menu.steps.json run by nvf_capture from the owner's save, collected by `jip_probes.py collect --set mcm-menu` into the private golden (not recorded yet when this scenario was added, #8796: it errors until then). Candidate: the running engine (nvforever --play, test aid NVF_PLAY_TEST_QUERIES, one query a frame, started from the same save with NVF_PLAY_TEST_START_FOS, under a smoke slot, candidate kind \"game\"); there is no headless scenario because the pause menu, MCM's menu scripts and the mod's MenuMode block run only in the game.",
+   "oracle": {
+    "golden": "jip/mcm-menu.json"
+   },
+   "candidate": {
+    "kind": "game",
+    "argv": [
+     "{engine_candidate}",
+     "--data",
+     "{data_dir}",
+     "--plugins",
+     "FalloutNV.esm",
+     "DeadMoney.esm",
+     "HonestHearts.esm",
+     "OldWorldBlues.esm",
+     "LonesomeRoad.esm",
+     "TribalPack.esm",
+     "MercenaryPack.esm",
+     "ClassicPack.esm",
+     "CaravanPack.esm",
+     "GunRunnersArsenal.esm",
+     "NVFExtProbe.esp",
+     "The Mod Configuration Menu.esp",
+     "JustAssortedMods.esp",
+     "--play",
+     "--run-seconds",
+     "300"
+    ],
+    "env": {
+     "NVF_PLAY_TEST_QUERIES": "{lab_root}/../tools/capture/jip-probes/mcm_menu.steps.json",
+     "NVF_PLAY_TEST_QUERIES_OUT": "{lab_root}/runs/engine/mcm-menu.probes.json",
+     "NVF_PLAY_TEST_START_FOS": "{save_path}",
+     "NVF_PLAY_AIDS_FROM_SCRIPTS": "1",
+     "NVF_FIXED_FRAME_TIME_MS": "16.667"
+    },
+    "output_file": "{lab_root}/runs/engine/mcm-menu.probes.json",
+    "timeout_s": 900
+   },
+   "comparator": {
+    "kind": "keyed",
+    "select": "/rows",
+    "key": "id",
+    "fields": [
+     "value"
+    ]
+   },
+   "tags": [
+    "ext",
+    "probes",
+    "mcm",
+    "menu",
+    "engine"
+   ]
+  },
+  {
+   "id": "L5.ext.engine.knvse.player",
+   "layer": 5,
+   "description": "kNVSE's script overrides and the scales on the player (set knvse-player of tools/capture/menu_anim_probes.py, #7670): an Idle override set by SetActorAnimationPath for the third-person body and for the first-person arms, whether it is listed (GetAnimationsByAnimGroup) and plays (IsAnimSequencePlaying, IsAnimPlayingAlt) in each view and after the view changes, the player's SetScale and a bone's SetNifBlockScale read in both views; everything undone at the end. Keyed by probe id. Oracle: the original game with xNVSE, the job tools/capture/jip-probes/knvse_player.steps.json run by nvf_capture from the owner's save, collected by `jip_probes.py collect --set knvse-player` into the private golden (not recorded yet when this scenario was added, #8796: it errors until then). Candidate: the running engine (nvforever --play, test aid NVF_PLAY_TEST_QUERIES, one query a frame, started from the same save with NVF_PLAY_TEST_START_FOS, under a smoke slot, candidate kind \"game\"); there is no headless scenario because the player's two rigs and their running animations exist only in the game.",
+   "oracle": {
+    "golden": "jip/knvse-player.json"
+   },
+   "candidate": {
+    "kind": "game",
+    "argv": [
+     "{engine_candidate}",
+     "--data",
+     "{data_dir}",
+     "--plugins",
+     "FalloutNV.esm",
+     "DeadMoney.esm",
+     "HonestHearts.esm",
+     "OldWorldBlues.esm",
+     "LonesomeRoad.esm",
+     "TribalPack.esm",
+     "MercenaryPack.esm",
+     "ClassicPack.esm",
+     "CaravanPack.esm",
+     "GunRunnersArsenal.esm",
+     "NVFExtProbe.esp",
+     "--play",
+     "--run-seconds",
+     "300"
+    ],
+    "env": {
+     "NVF_PLAY_TEST_QUERIES": "{lab_root}/../tools/capture/jip-probes/knvse_player.steps.json",
+     "NVF_PLAY_TEST_QUERIES_OUT": "{lab_root}/runs/engine/knvse-player.probes.json",
+     "NVF_PLAY_TEST_START_FOS": "{save_path}",
+     "NVF_PLAY_AIDS_FROM_SCRIPTS": "1",
+     "NVF_FIXED_FRAME_TIME_MS": "16.667"
+    },
+    "output_file": "{lab_root}/runs/engine/knvse-player.probes.json",
+    "timeout_s": 900
+   },
+   "comparator": {
+    "kind": "keyed",
+    "select": "/rows",
+    "key": "id",
+    "fields": [
+     "value"
+    ]
+   },
+   "tags": [
+    "ext",
+    "probes",
+    "knvse",
+    "player",
+    "engine"
+   ]
   }
  ]
 }

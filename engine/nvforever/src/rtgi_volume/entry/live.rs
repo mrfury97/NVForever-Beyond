@@ -367,6 +367,8 @@ pub(super) fn add(app: &mut App) {
 struct World<'w> {
     streamer: Option<Res<'w, crate::world::Streamer>>,
     loading: Option<Res<'w, nvf_play::loading::Loading>>,
+    staged: Option<Res<'w, nvf_play::seamless::Staged>>,
+    intro: Option<Res<'w, nvf_play::intro::Intro>>,
     request: Option<Res<'w, RtgiRequest>>,
     sky: Option<Res<'w, crate::sky::SkyState>>,
     time: Res<'w, Time<Real>>,
@@ -385,7 +387,9 @@ fn watch_light(mut live: ResMut<LiveLight>, entry: Res<Entry>, world: World, lig
         *live = LiveLight { clock: live.clock, aid: live.aid, away: std::mem::take(&mut live.away), lane: live.lane, ..LiveLight::default() };
     }
     let epoch = live.clock.step(world.sky.as_deref().map(|s| s.hour));
-    let screen = world.loading.as_deref().is_some_and(|l| l.starting() || l.travelling());
+    let screen = world.loading.as_deref().is_some_and(|l| l.starting() || l.travelling())
+        || world.staged.as_deref().is_some_and(|s| s.holds_world())
+        || world.intro.as_deref().is_some_and(|i| i.holds_game() && !i.playing_script_film());
     let place = visit.map(|v| v.0);
     let ours = world.request.as_deref().is_some_and(|r| Some(r.place) == place && r.live());
     let ours = ours && live.watch.is_some();
@@ -513,10 +517,10 @@ fn keep_away(live: Res<LiveLight>, mut inherited: Query<&mut InheritedVisibility
 
 /// [`TRAVEL_AID`]: the console's travel, once, while the render world says a round is on after its
 /// first batch.
-fn travel_in_round(mut aid: ResMut<TravelAid>, entry: Res<Entry>, sim: Option<Res<nvf_play::sim::SimState>>, mut travel: MessageWriter<nvf_play::loading::TravelRequest>) {
-    let (Some(cell), Some(sim)) = (aid.0.as_deref(), sim) else { return };
+fn travel_in_round(mut aid: ResMut<TravelAid>, entry: Res<Entry>, sim: Option<Res<nvf_play::sim::SimState>>, play: Option<Res<nvf_play::PlayWorld>>, mut travel: MessageWriter<nvf_play::loading::TravelRequest>) {
+    let (Some(cell), Some(sim), Some(play)) = (aid.0.as_deref(), sim, play) else { return };
     let Some((place, round)) = entry.link.lock().round_on else { return };
-    match nvf_play::console::coc(&sim, cell) {
+    match nvf_play::console::coc(&sim, &play.0, cell) {
         Ok((t, name)) => {
             info!("rtgi live: test aid {TRAVEL_AID}: {:08X} visit {}: round {round} on after its first batch: travelling to {name}", place.cell, place.travels);
             travel.write(nvf_play::loading::TravelRequest(t));

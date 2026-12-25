@@ -159,7 +159,7 @@ fn mirror_fixture() -> (App, crate::outfits::tests::TestFiles, [Entity; 2]) {
 fn nif_call(app: &mut App, name: &str, args: &[XVal]) -> XVal {
     let mut script = app.world_mut().resource_mut::<ScriptState>();
     let game = &mut script.rt.as_mut().unwrap().game;
-    fnv_game::nvse::call(
+    fnv_extender::nvse::call(
         game,
         &RunCtx::default(),
         name,

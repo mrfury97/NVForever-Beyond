@@ -59,6 +59,7 @@ mod world_alt_textures;
 mod world_audio;
 mod world_posed_clutter;
 mod world_radio;
+mod world_sound_files;
 mod world_terminals;
 mod world_cmd;
 
@@ -773,6 +774,19 @@ pub enum WorldCmd {
         #[arg(long, default_value_t = 12.0)]
         hour: f32,
     },
+    /// Sound records by their 2D flags and their files' channels (fnv.world.sound_files/1),
+    /// with what names each and how many references place it; by default the list holds the
+    /// stereo ones with neither flag (docs/spec-notes/audio.md §15.6).
+    SoundFiles {
+        #[command(flatten)]
+        w: WorldArgs,
+        /// List the sounds with these 2D flags.
+        #[arg(long, value_parser = ["neither", "2d", "2d_radius", "both"])]
+        flags: Option<String>,
+        /// List the sounds whose files are so.
+        #[arg(long, value_parser = ["mono", "stereo", "mixed", "missing"])]
+        channels: Option<String>,
+    },
     /// Radios (fnv.world.radio/1): radio stations (talking activators), their placed
     /// references and broadcast range, the receivers (activators naming a station) and
     /// the lines their quests give them (docs/spec-notes/radio.md).
@@ -1229,6 +1243,8 @@ fn init_logging() {
 
 fn main() -> ExitCode {
     crash_report::install();
+    // The headless runner (`fnv_game::runner`) makes its games without them.
+    fnv_extender::install();
     // `--mo2-profile <dir>` becomes the profile's plugins as full paths (mo2_args).
     let args = match mo2_args::expand(std::env::args_os().collect()) {
         Ok(a) => a,

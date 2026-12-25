@@ -31,6 +31,7 @@
 //! - **The words** (repair.md §5.1, each with its source): the file's settings, a record's name, a
 //!   number, and the one line of NVForever's own, [`CHOOSE_WORDS`].
 
+use fnv_extender::traits::*;
 use super::draw::{FontKit, Look, Piece};
 use super::input::{frame_keys, log_report, Devices};
 use super::item_menu::{on, set};

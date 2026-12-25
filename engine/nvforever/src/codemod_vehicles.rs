@@ -14,15 +14,43 @@ use nvf_play::codemod_p2a::Phase2aBridge;
 use nvf_play::codemod_p2d::{PartTransform, Phase2dBridge};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Synthetic world-reference FormID base for spawned Code Mods vehicles so VATS
+/// object targeting maps `FormId -> HandleToken` without aliasing raw tokens.
+const VEHICLE_VATS_REF_BASE: u32 = 0x7E90_0000;
+
 struct RenderedVehicle {
     root: Entity,
     asset: String,
     parts: BTreeMap<String, (Entity, Transform)>,
+    ref_id: u32,
+    last_collider_pos: [f32; 3],
+}
+
+fn vehicle_collider_box(center: [f32; 3]) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+    let [cx, cy, cz] = center;
+    let (hx, hy, hz) = (48.0, 90.0, 28.0);
+    let verts = vec![
+        [cx - hx, cy - hy, cz - hz],
+        [cx + hx, cy - hy, cz - hz],
+        [cx + hx, cy + hy, cz - hz],
+        [cx - hx, cy + hy, cz - hz],
+        [cx - hx, cy - hy, cz + hz],
+        [cx + hx, cy - hy, cz + hz],
+        [cx + hx, cy + hy, cz + hz],
+        [cx - hx, cy + hy, cz + hz],
+    ];
+    let indices = vec![
+        [0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6],
+        [0, 5, 1], [0, 4, 5], [2, 7, 3], [2, 6, 7],
+        [0, 3, 7], [0, 7, 4], [1, 5, 6], [1, 6, 2],
+    ];
+    (verts, indices)
 }
 
 #[derive(Resource, Default)]
 pub struct CodemodVehiclesRenderState {
     vehicles: BTreeMap<HandleToken, RenderedVehicle>,
+    next_ref_seq: u32,
 }
 
 fn view_rotation(q: [f32; 4]) -> Quat {
@@ -59,10 +87,14 @@ fn apply_part_override(base: Transform, ov: PartTransform) -> Transform {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn drive_vehicles(
-    bridge2d: Option<Res<Phase2dBridge>>,
-    bridge2a: Option<Res<Phase2aBridge>>,
+    (bridge2d, bridge2a, p4b): (
+        Option<Res<Phase2dBridge>>,
+        Option<Res<Phase2aBridge>>,
+        Option<Res<nvf_play::codemod_p4b::Phase4bBridge>>,
+    ),
+    mut phys: Option<ResMut<nvf_play::phys::PhysState>>,
     mut state: ResMut<CodemodVehiclesRenderState>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -85,6 +117,12 @@ pub fn drive_vehicles(
     for tok in stale {
         if let Some(rv) = state.vehicles.remove(&tok) {
             commands.entity(rv.root).try_despawn();
+            if let Some(phys) = phys.as_deref_mut() {
+                phys.world.remove_ref(rv.ref_id);
+            }
+        }
+        if let Some(p4b) = p4b.as_deref() {
+            p4b.unbind_vehicle_ref(tok);
         }
     }
 
@@ -98,6 +136,12 @@ pub fn drive_vehicles(
         if needs_spawn {
             if let Some(old) = state.vehicles.remove(&item.token) {
                 commands.entity(old.root).try_despawn();
+                if let Some(phys) = phys.as_deref_mut() {
+                    phys.world.remove_ref(old.ref_id);
+                }
+                if let Some(p4b) = p4b.as_deref() {
+                    p4b.unbind_vehicle_ref(item.token);
+                }
             }
             let lower = item.asset.to_ascii_lowercase();
             let (root, parts) = if (lower.ends_with(".glb") || lower.ends_with(".gltf"))
@@ -144,17 +188,45 @@ pub fn drive_vehicles(
                     .id();
                 (e, BTreeMap::new())
             };
+            let ref_id = VEHICLE_VATS_REF_BASE.wrapping_add(state.next_ref_seq);
+            state.next_ref_seq = state.next_ref_seq.wrapping_add(1);
+            if let Some(phys) = phys.as_deref_mut() {
+                let (verts, indices) = vehicle_collider_box(item.pos);
+                phys.world.add_static_trimesh(ref_id, &verts, &indices);
+                phys.world.update_queries();
+            }
+            if let Some(p4b) = p4b.as_deref() {
+                p4b.bind_vehicle_ref(item.token, ref_id);
+                p4b.update_bound_object_pose(ref_id, item.pos);
+            }
             state.vehicles.insert(
                 item.token,
                 RenderedVehicle {
                     root,
                     asset: item.asset,
                     parts,
+                    ref_id,
+                    last_collider_pos: item.pos,
                 },
             );
         }
 
-        if let Some(rv) = state.vehicles.get(&item.token) {
+        if let Some(rv) = state.vehicles.get_mut(&item.token) {
+            if let Some(p4b) = p4b.as_deref() {
+                p4b.update_bound_object_pose(rv.ref_id, item.pos);
+            }
+            let dx = item.pos[0] - rv.last_collider_pos[0];
+            let dy = item.pos[1] - rv.last_collider_pos[1];
+            let dz = item.pos[2] - rv.last_collider_pos[2];
+            if dx * dx + dy * dy + dz * dz > 16.0 {
+                if let Some(phys) = phys.as_deref_mut() {
+                    phys.world.remove_ref(rv.ref_id);
+                    let (verts, indices) = vehicle_collider_box(item.pos);
+                    phys.world.add_static_trimesh(rv.ref_id, &verts, &indices);
+                    phys.world.update_queries();
+                }
+                rv.last_collider_pos = item.pos;
+            }
             if let Ok(mut root_tf) = transforms.get_mut(rv.root) {
                 *root_tf = tf;
             }
@@ -166,5 +238,129 @@ pub fn drive_vehicles(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nvf_play::codemod_p2a::fnv_codemod::modifiers::{
+        InstanceGeneration, OwnerScope, SessionEpoch, TierKind,
+    };
+    use nvf_play::codemod_p2a::fnv_codemod::owned_handles::{HandleKind, OwnedResource};
+    use nvf_play::codemod_p2a::fnv_codemod::phase2d::{
+        DriveKind, Phase2dAction, Phase2dCommand, Phase2dHost, VehicleSpec,
+    };
+    use nvf_play::codemod_p2a::fnv_codemod::phase4b::{
+        Phase4bCommand, Phase4bHost, VatsPartSpec, VatsTarget,
+    };
+    use nvf_play::codemod_p2a::fnv_codemod::ScopeEvent;
+
+    #[test]
+    fn spawned_vehicle_is_discovered_by_vats_and_cleaned_up_on_despawn() {
+        let owner = OwnerScope::new(
+            SessionEpoch(1),
+            "veh-vats-e2e",
+            InstanceGeneration(1),
+            TierKind::Gameplay,
+        );
+        let veh_tok = HandleToken::new(88).unwrap();
+        let wp_tok = HandleToken::new(89).unwrap();
+
+        let p2d = Phase2dBridge::new();
+        p2d.apply_actions(&[
+            Phase2dAction::Command {
+                owner: owner.clone(),
+                command: Phase2dCommand::DefineVehicle {
+                    spec: VehicleSpec {
+                        vehicle_key: "buggy".into(),
+                        name: "Test Buggy".into(),
+                        asset: "procedural:box".into(),
+                        drive_kind: DriveKind::Wheeled,
+                        mass: 900.0,
+                        half_extents: [42.0, 84.0, 14.0],
+                        com_offset: [0.0, 0.0, -8.0],
+                        wheels: vec![],
+                        seats: vec![],
+                        trunk_capacity: None,
+                        tuning: None,
+                    },
+                },
+            },
+            Phase2dAction::Command {
+                owner: owner.clone(),
+                command: Phase2dCommand::SpawnVehicle {
+                    token: veh_tok,
+                    vehicle_key: "buggy".into(),
+                    pos: [0.0, 180.0, 40.0],
+                    rot: [0.0, 0.0, 0.0, 1.0],
+                },
+            },
+        ]);
+
+        let p4b = nvf_play::codemod_p4b::Phase4bBridge::new();
+        p4b.execute(Phase4bCommand::RegisterVatsPart {
+            owner: owner.clone(),
+            token: wp_tok,
+            target: VatsTarget::Vehicle(veh_tok),
+            spec: VatsPartSpec {
+                part_id: "engine".into(),
+                display_name: "Engine Block".into(),
+                bone_or_node: "Hood".into(),
+                local_offset: [0.0, 0.0, 10.0],
+                hit_radius: 20.0,
+                hit_chance_mod: 0.0,
+                damage_mult: 2.0,
+                max_hp: 50.0,
+                destructible: true,
+            },
+        })
+        .unwrap();
+
+        let mut app = App::new();
+        app.insert_resource(p2d.clone());
+        app.insert_resource(p4b.clone());
+        app.init_resource::<nvf_play::phys::PhysState>();
+        app.init_resource::<CodemodVehiclesRenderState>();
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<Assets<Image>>();
+        app.add_systems(Update, drive_vehicles);
+
+        // 1. Run production `drive_vehicles` (NO manual bind_vehicle_ref or collider setup!).
+        app.update();
+
+        // 2. Run production VATS candidate discovery (`classic_targets_for` via `classic_vats_discover_objects`).
+        let discovered = {
+            let mut phys = app.world_mut().resource_mut::<nvf_play::phys::PhysState>();
+            nvf_play::vats_mode::classic_vats_discover_objects(
+                1000.0,
+                [0.0, 1.0, 0.0],
+                Some(&p4b),
+                &mut phys,
+                [0.0, 0.0, 112.0],
+            )
+        };
+        assert_eq!(discovered.len(), 1, "spawned vehicle with custom weakpoint must be discovered by VATS");
+        let ref_id = discovered[0];
+        assert_ne!(ref_id, veh_tok.get() as u32, "synthetic FormId must be distinct from raw HandleToken");
+        assert_eq!(p4b.vehicle_token_for_ref(ref_id), Some(veh_tok));
+        assert!(p4b.bound_object_pose(ref_id).is_some());
+
+        // 3. Despawn vehicle via Phase2dBridge + production `drive_vehicles` -> binding AND PhysWorld collider removed!
+        p2d.apply_actions(&[Phase2dAction::Scope(ScopeEvent::HandlesReleased {
+            owner,
+            released: vec![(veh_tok, OwnedResource::new(HandleKind::Vehicle, 0))],
+        })]);
+        app.update();
+
+        assert_eq!(p4b.vehicle_token_for_ref(ref_id), None, "despawned vehicle binding must be removed");
+        assert_eq!(p4b.bound_object_pose(ref_id), None, "despawned vehicle pose must be removed");
+        let removed_again = app
+            .world_mut()
+            .resource_mut::<nvf_play::phys::PhysState>()
+            .world
+            .remove_ref(ref_id);
+        assert!(!removed_again, "despawned vehicle PhysWorld collider must already be removed");
     }
 }

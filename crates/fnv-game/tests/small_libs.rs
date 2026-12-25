@@ -7,6 +7,7 @@ mod common;
 #[path = "small_libs/stewie_get_value_whitespace.rs"]
 mod stewie_get_value_whitespace;
 
+use fnv_extender::traits::*;
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{ActiveEffect, Game, GameConfig};
@@ -99,7 +100,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(INSIDE)));
     let src = MemSource::default().with(
         "menus\\type.xml",
@@ -156,8 +157,8 @@ fn source_get_is_form_type_uses_the_reference_base_signature() {
     // Temporary inventory reference preserves reference resolution and strict case-sensitivity.
     let XVal::Ref(temporary) = g.run_query("Begin Function {}\nplayer.AddItem TestGun 1\nSetFunctionValue (player.GetFirstRefForItem TestGun)\nEnd", Default::default()).unwrap() else { panic!("expected an inventory reference") };
     assert_ne!(temporary, 0);
-    assert_eq!(fnv_game::nvse::call(&mut g, &Default::default(), "getisformtype", Some(FormId(temporary)), &[XVal::Str("WEAP".into())]), Some(Ok(XVal::Num(1.0))));
-    assert_eq!(fnv_game::nvse::call(&mut g, &Default::default(), "getisformtype", Some(FormId(temporary)), &[XVal::Str("weap".into())]), Some(Ok(XVal::Num(0.0))));
+    assert_eq!(fnv_extender::nvse::call(&mut g, &Default::default(), "getisformtype", Some(FormId(temporary)), &[XVal::Str("WEAP".into())]), Some(Ok(XVal::Num(1.0))));
+    assert_eq!(fnv_extender::nvse::call(&mut g, &Default::default(), "getisformtype", Some(FormId(temporary)), &[XVal::Str("weap".into())]), Some(Ok(XVal::Num(0.0))));
 }
 
 /// A data folder made for the run: the KF files the kNVSE functions look for, Stewie's
@@ -303,7 +304,7 @@ fn jippp_runtime_nodes_effects_and_wear() {
     // A plugin's script: copied (overwrite, then concatenate), attached as a whole form,
     // and only its own entries cleared.
     let (gun, box_, light) = (Some(FormId(WEAPON)), XVal::Ref(BOX), XVal::Ref(LIGHT));
-    let as_mod = |g: &mut Game, name: &str, args: &[XVal]| fnv_game::nvse_jippp::call_as(g, "small.esp", name, None, args).unwrap().unwrap();
+    let as_mod = |g: &mut Game, name: &str, args: &[XVal]| fnv_extender::nvse_jippp::call_as(g, "small.esp", name, None, args).unwrap().unwrap();
     assert_eq!(as_mod(&mut g, "CopyRuntimeNodes", &[XVal::Ref(WEAPON), box_.clone(), n(0.0)]), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"BarrelDevice\")"), n(1.0));
     assert_eq!(as_mod(&mut g, "InsertNode", &[XVal::Ref(WEAPON), n(1.0), s("Bip01|Mine")]), n(0.0));
@@ -315,7 +316,7 @@ fn jippp_runtime_nodes_effects_and_wear() {
     assert_eq!(as_mod(&mut g, "AttachFormModel", &[light, box_, n(0.0), s("Root")]), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestLight \"Root|Test\\Box.nif\" 2)"), n(0.0));
     // The copied entries are the query's (no plugin), so only the mod's own one goes.
-    assert_eq!(fnv_game::nvse_jippp::call_as(&mut g, "small.esp", "ClearRuntimeNodes", gun, &[XVal::Ref(WEAPON)]).unwrap().unwrap(), n(1.0));
+    assert_eq!(fnv_extender::nvse_jippp::call_as(&mut g, "small.esp", "ClearRuntimeNodes", gun, &[XVal::Ref(WEAPON)]).unwrap().unwrap(), n(1.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"Bip01\")"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (HasRuntimeNode TestGun \"BarrelDevice\")"), n(1.0));
     // Wear per shot: the record's override 0.5, times the ammunition's 3.
@@ -337,6 +338,7 @@ fn jippp_runtime_nodes_effects_and_wear() {
         usage: 0.0,
         worn: None,
         inactive: false,
+        aid_state: Default::default(),
     });
     let info = "array_var a\narray_var e\nlet a := PlayerREF.GetActiveEffectsInfo";
     assert_eq!(q(&mut g, &format!("{info}\nSetFunctionValue (ar_Size a)")), n(1.0));
@@ -360,7 +362,7 @@ fn jippp_runtime_nodes_effects_and_wear() {
     // On a base form (a weapon is its own base) the call stops the script, in a
     // non-strict run too [observed: jipppln clamp.base, "script call failed"].
     let base = "Begin Function { }\nref r\nlet r := TestGun\nSetFunctionValue (r.ClampToGround)\nEnd\n";
-    let mut loose = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut loose = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     for g in [&mut g, &mut loose] {
         assert_eq!(g.run_query(base, Default::default()).unwrap_err(), "clamptoground called on no reference");
     }
@@ -578,7 +580,9 @@ fn cacheui_anh_and_the_small_plugins() {
     q(&mut g, "ShowRaceMenu");
     assert!(!g.race_menu_studio, "New Vegas's race menu stays in the room");
     g.close_menu();
+    assert_eq!(g.world_map_bounds_override(FormId(WORLD)), None, "no override before the call");
     q(&mut g, "SetWorldspaceMapBounds TestWorld -10 20 30 -40");
+    assert_eq!(g.world_map_bounds_override(FormId(WORLD)), Some([-10, 20, 30, -40]));
     assert_eq!(g.world_map_bounds(FormId(WORLD)), Some([-10, 20, 30, -40]));
     // TTW_GetEquippedWeaponSkill takes 0 arguments and returns WEAP DNAM/skill (38 here),
     // or safe 0 when unarmed [observed: w6d4p2_23_ttw_fixed; design: unarmed 0].
@@ -680,6 +684,22 @@ fn objective_links_are_nested_paths_while_alt_is_a_flat_marker_list() {
     assert_eq!(query(&mut g, "array_var paths\nBegin Function {}\nlet paths := GetCurrentQuestObjectiveTeleportLinks\nSetFunctionValue (Ar_Size paths[0])\nEnd"), n(3.0));
     assert_eq!(query(&mut g, "array_var paths\nBegin Function {}\nlet paths := GetCurrentQuestObjectiveTeleportLinks\nSetFunctionValue paths[0][2]\nEnd"), XVal::Ref(BOX_REF));
     assert_eq!(query(&mut g, "array_var markers\nBegin Function {}\nlet markers := GetCurrentQuestObjectiveTeleportLinksAlt\nSetFunctionValue markers[0]\nEnd"), XVal::Ref(0x900));
+    // The ways are kept between calls; each change they depend on is seen at once.
+    let found = |g: &mut Game| q(g, "SetFunctionValue (Ar_Size (GetCurrentQuestObjectiveTeleportLinks))");
+    assert_eq!(found(&mut g), n(1.0));
+    g.world.set_enabled(FormId(0x901), false).unwrap();
+    assert_eq!(found(&mut g), n(0.0), "a door that is not there is on no way");
+    g.world.set_enabled(FormId(0x901), true).unwrap();
+    assert_eq!(found(&mut g), n(1.0));
+    g.extra.entry(FormId(0x900)).or_default().destroyed = true;
+    assert_eq!(found(&mut g), n(0.0), "nor is a destroyed one");
+    g.extra.entry(FormId(0x900)).or_default().destroyed = false;
+    assert_eq!(found(&mut g), n(1.0));
+    g.world.lock(FormId(0x900), Some(50)).unwrap();
+    assert_eq!(found(&mut g), n(1.0), "a locked door is taken when there is no other way");
+    g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(OUTSIDE));
+    assert_eq!(query(&mut g, "array_var markers\nBegin Function {}\nlet markers := GetCurrentQuestObjectiveTeleportLinksAlt\nSetFunctionValue markers[0]\nEnd"), XVal::Ref(BOX_REF), "the player is there now");
+    g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(INSIDE));
     g.quests.get_mut(&FormId(QUEST)).unwrap().objectives.get_mut(&10).unwrap().completed = true;
     assert_eq!(q(&mut g, "SetFunctionValue (Ar_Size (GetCurrentQuestObjectiveTeleportLinks))"), n(0.0));
 }
@@ -741,7 +761,7 @@ fn transition_helpers_preserve_explicit_weight_and_offset_readbacks() {
 
 #[test]
 fn play_animation_path_preserves_loop_and_reverse_until_deactivated() {
-    use fnv_game::nvse_knvse::SequenceInfo;
+    use fnv_extender::nvse_knvse::SequenceInfo;
     files();
     let f = fixture();
     for cycle in [0, 1] {
@@ -762,7 +782,7 @@ fn play_animation_path_preserves_loop_and_reverse_until_deactivated() {
 
 #[test]
 fn play_animation_path_stops_at_its_reported_end() {
-    use fnv_game::nvse_knvse::SequenceInfo;
+    use fnv_extender::nvse_knvse::SequenceInfo;
     files();
     let f = fixture();
     let mut g = game(&f);
@@ -828,7 +848,7 @@ fn stewie_inventory_queries_keep_unbound_fallback_and_follow_current_choices_aft
     assert_eq!(g.tweaks, before, "queries do not mutate any settings");
     assert_eq!(q(&mut g, "SetFunctionValue (GetPluginVersion \"lStewieAl's Tweaks\")"), version);
     let saved = g.snapshot();
-    let mut restored = Game::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() }, &saved).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() }, &saved).unwrap();
     assert!(restored.mod_files.write_bytes("NVSE/Plugins/nvse_stewie_tweaks.ini", ini));
     assert_eq!(q(&mut restored, "SetFunctionValue (StewVal \"bHardcoreTweaks:Tweaks\")"), n(1.0), "saved game does not retain application authority");
     restored.bind_stewie_stat_settings(&chosen);
@@ -893,7 +913,7 @@ fn stewie_pipboy_queries_keep_unbound_fallback_and_follow_current_choices_after_
     assert_eq!(g.tweaks, before, "queries do not mutate settings");
     // Restore clears application authority until rebound.
     let saved = g.snapshot();
-    let mut restored = Game::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() }, &saved).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() }, &saved).unwrap();
     assert!(restored.mod_files.write_bytes("NVSE/Plugins/nvse_stewie_tweaks.ini", ini));
     assert_eq!(q(&mut restored, "SetFunctionValue (StewVal \"bDisableStealthEffectInPipboy:Tweaks\")"), n(1.0));
     assert_eq!(q(&mut restored, "SetFunctionValue (StewieGetValue \"bKeepPipboyLightOnCellChange:Tweaks\")"), n(0.0));
@@ -940,7 +960,7 @@ fn stewie_worn_armor_weightless_queries_follow_handoff_and_keep_item_mask_fallba
 
     // Snapshot/restore clears application authority until rebound.
     let saved = g.snapshot();
-    let mut restored = Game::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() }, &saved).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() }, &saved).unwrap();
     assert!(restored.mod_files.write_bytes("NVSE/Plugins/nvse_stewie_tweaks.ini", ini));
     assert_eq!(q(&mut restored, "SetFunctionValue (StewVal \"bWeightlessWornArmor:Tweaks\")"), n(1.0));
     assert_eq!(q(&mut restored, "SetFunctionValue (StewieGetValue \"bWeightlessWornPowerArmor:Tweaks\")"), n(1.0));
@@ -1004,7 +1024,7 @@ bPreventSwitchWhenEmptyingCategory=9\n";
 
     // Snapshot/restore clears application authority until rebound.
     let saved = g.snapshot();
-    let mut restored = Game::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() }, &saved).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() }, &saved).unwrap();
     assert!(restored.mod_files.write_bytes("NVSE/Plugins/nvse_stewie_tweaks.ini", ini));
     assert_eq!(q(&mut restored, "SetFunctionValue (StewVal \"bRestoreLockedDoorSound:Tweaks\")"), n(0.0));
     restored.bind_stewie_stat_settings(&defaults);
@@ -1166,21 +1186,21 @@ fn hnvse_merge_region_lists_unions_overridden_cell_regions_when_enabled() {
     };
 
     {
-        let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() });
+        let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() });
         g.new_game();
 
         // Disabled at load: vanilla last-writer-wins (Lighting.esp only; no master map region).
         let vanilla = regions_of(&mut g, "ExtCell");
         assert_eq!(vanilla.len(), 1);
         assert!(!vanilla.contains(&REG_MASTER_MAP));
-        assert_eq!(fnv_game::nvse_jg5::player_region_name(&g), None);
+        assert_eq!(fnv_extender::nvse_jg5::player_region_name(&g), None);
         assert_eq!(q(&mut g, "SetFunctionValue (player.GetLocationName)"), XVal::Str("Merge World".into()));
 
         // Writing hNVSE.ini from a script mid-session does NOT re-read the switch, so
         // the script side and the world side always agree on the load-time setting.
         assert!(g.mod_files.write_bytes("NVSE/Plugins/hNVSE.ini", b"[Main]\nbMergeRegionLists=1\n"));
         assert_eq!(regions_of(&mut g, "ExtCell"), vanilla);
-        assert_eq!(fnv_game::nvse_jg5::player_region_name(&g), None);
+        assert_eq!(fnv_extender::nvse_jg5::player_region_name(&g), None);
     }
 
     // [Main] bMergeRegionLists=1 at load: computes merged_cell_regions in
@@ -1189,13 +1209,13 @@ fn hnvse_merge_region_lists_unions_overridden_cell_regions_when_enabled() {
     assert!(data.hnvse_merge_region_lists);
     assert!(!data.merged_cell_regions.is_empty());
 
-    let mut g_merged = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() });
+    let mut g_merged = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() });
     g_merged.new_game();
     assert_eq!(
         regions_of(&mut g_merged, "ExtCell"),
         vec![0x0200_0850, 0x0100_0840, REG_MASTER_AUDIO, REG_MASTER_MAP]
     );
-    assert_eq!(fnv_game::nvse_jg5::player_region_name(&g_merged).as_deref(), Some("Master Valley"));
+    assert_eq!(fnv_extender::nvse_jg5::player_region_name(&g_merged).as_deref(), Some("Master Valley"));
     assert_eq!(q(&mut g_merged, "SetFunctionValue (player.GetLocationName)"), XVal::Str("Master Valley".into()));
     // Interior cells still return empty.
     assert!(regions_of(&mut g_merged, "IntCell").is_empty());
@@ -1280,7 +1300,7 @@ fn knvse_transition_duration_view_weights_additive_and_non_finite_dest_frame() {
     g_sync.senses.first_person = true;
     g_sync.set_sequence_info(
         "test\\a.kf",
-        fnv_game::nvse_knvse::SequenceInfo {
+        fnv_extender::nvse_knvse::SequenceInfo {
             name: "a".into(),
             accum_root: "Bip01".into(),
             frequency: 1.0,
@@ -1292,7 +1312,7 @@ fn knvse_transition_duration_view_weights_additive_and_non_finite_dest_frame() {
     );
     g_sync.set_sequence_info(
         "test\\b.kf",
-        fnv_game::nvse_knvse::SequenceInfo {
+        fnv_extender::nvse_knvse::SequenceInfo {
             name: "b".into(),
             accum_root: "Bip01".into(),
             frequency: 1.0,
@@ -1332,7 +1352,7 @@ fn knvse_transition_duration_view_weights_additive_and_non_finite_dest_frame() {
 
 #[test]
 fn knvse_legacy_anim_time_paths_loaded_matched_and_kept_on_existing_clock() {
-    use fnv_game::nvse_knvse::SequenceInfo;
+    use fnv_extender::nvse_knvse::SequenceInfo;
     files();
     let f = fixture();
     let mut g = game(&f);
@@ -1566,7 +1586,7 @@ fn project_nevada_pn_nvse_shims_cover_expl_proj_list_and_condition_penalty() {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut g = Game::new(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(PN_CELL)));
 
     for (name, opcode) in [
@@ -1643,7 +1663,7 @@ fn project_nevada_pn_nvse_shims_cover_expl_proj_list_and_condition_penalty() {
 
     // Session-scoped state resets cleanly on a fresh Game.
     let world_reloaded = World::new(&forms, &refs, SimConfig::default());
-    let mut g_reloaded = Game::new(&data, world_reloaded, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g_reloaded = fnv_extender::new_game(&data, world_reloaded, GameConfig { strict: true, ..GameConfig::default() });
     g_reloaded.player_entered(Some(FormId(PN_CELL)));
     assert_eq!(q(&mut g_reloaded, "SetFunctionValue (PN_GetProjectileExplosion PnProj)"), XVal::Ref(0));
     assert_eq!(q(&mut g_reloaded, "SetFunctionValue (PN_GetExplosionForce PnExpl)"), n(120.0));
@@ -1670,7 +1690,7 @@ fn nvr_setting_shims_round_trip_without_claiming_nvr_installed() {
     // Non-finite floats on NVRSetSetting return 0 and preserve existing stored values.
     for bad_val in [XVal::Num(f64::NAN), XVal::Num(f64::INFINITY), XVal::Num(f64::NEG_INFINITY)] {
         assert_eq!(
-            fnv_game::nvse::call(
+            fnv_extender::nvse::call(
                 &mut g,
                 &Default::default(),
                 "nvrsetsetting",
@@ -1764,25 +1784,25 @@ fn smooth_ironsights_value_shims_round_trip_and_reset_on_new_session() {
         XVal::Str("0".into()),
     ] {
         assert_eq!(
-            fnv_game::nvse::call(&mut g, &Default::default(), "getsmoothironsightsvalue", None, std::slice::from_ref(&bad_idx)),
+            fnv_extender::nvse::call(&mut g, &Default::default(), "getsmoothironsightsvalue", None, std::slice::from_ref(&bad_idx)),
             Some(Ok(n(0.0)))
         );
         assert_eq!(
-            fnv_game::nvse::call(&mut g, &Default::default(), "setsmoothironsightsvalue", None, &[bad_idx, XVal::Num(9.0)]),
+            fnv_extender::nvse::call(&mut g, &Default::default(), "setsmoothironsightsvalue", None, &[bad_idx, XVal::Num(9.0)]),
             Some(Ok(n(0.0)))
         );
     }
-    assert_eq!(fnv_game::nvse::call(&mut g, &Default::default(), "getsmoothironsightsvalue", None, &[]), Some(Ok(n(0.0))));
-    assert_eq!(fnv_game::nvse::call(&mut g, &Default::default(), "setsmoothironsightsvalue", None, &[]), Some(Ok(n(0.0))));
+    assert_eq!(fnv_extender::nvse::call(&mut g, &Default::default(), "getsmoothironsightsvalue", None, &[]), Some(Ok(n(0.0))));
+    assert_eq!(fnv_extender::nvse::call(&mut g, &Default::default(), "setsmoothironsightsvalue", None, &[]), Some(Ok(n(0.0))));
     assert_eq!(g.small.smooth_ironsights_values, stored_before);
     assert_eq!(q(&mut g, "SetFunctionValue (GSIV 0)"), n(1.25));
 
     // Missing, non-numeric, and non-finite values on SetSmoothIronsightsValue return 0
     // and preserve the existing stored value at index 0.
-    assert_eq!(fnv_game::nvse::call(&mut g, &Default::default(), "setsmoothironsightsvalue", None, &[XVal::Num(0.0)]), Some(Ok(n(0.0))));
+    assert_eq!(fnv_extender::nvse::call(&mut g, &Default::default(), "setsmoothironsightsvalue", None, &[XVal::Num(0.0)]), Some(Ok(n(0.0))));
     for bad_val in [XVal::Str("bad".into()), XVal::Num(f64::NAN), XVal::Num(f64::INFINITY), XVal::Num(f64::NEG_INFINITY)] {
         assert_eq!(
-            fnv_game::nvse::call(&mut g, &Default::default(), "setsmoothironsightsvalue", None, &[XVal::Num(0.0), bad_val]),
+            fnv_extender::nvse::call(&mut g, &Default::default(), "setsmoothironsightsvalue", None, &[XVal::Num(0.0), bad_val]),
             Some(Ok(n(0.0)))
         );
     }

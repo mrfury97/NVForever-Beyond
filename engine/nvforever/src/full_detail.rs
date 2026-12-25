@@ -19,7 +19,9 @@
 //! - **What it draws** ([`ring_choice`]): STAT, SCOL and MSTT references (a moveable
 //!   static with its idle sequence playing), SpeedTrees (their generated models; the
 //!   distant tree billboards crossfade with ring cells as with loaded ones, treelod.rs),
-//!   and any other model-bearing reference flagged "visible when distant" (REFR record flag
+//!   DOOR references (#9487: without them the ring's full buildings stood with empty
+//!   doorways), each as its model is stored, which is shut for nearly all of them (doors.md
+//!   §1): one left open is drawn shut until its cell loads, and any other model-bearing reference flagged "visible when distant" (REFR record flag
 //!   0x8000 [documented: GECK wiki "Reference": the reference is added to an object or
 //!   tree LOD; GetReferenceFlag 32768]), drawn as plain static scenery
 //!   (`world::SpawnMode::Scenery`: no other rig, no light, emitter or collision), and the
@@ -31,7 +33,7 @@
 //!   destroyed references follow the game (nvf-play `moved.rs` through
 //!   `nvf_play::DrawOnlyCell`, destroyed.rs). Left out: imposters, primitives, markers,
 //!   deleted references, actors, light sources, sounds, placed water, water and grass, and
-//!   every non-flagged activator, door, container and item.
+//!   every non-flagged activator, container and item.
 //! - **LOD hand-off** ([`DrawnCells`]): an object LOD block's segment holds the LOD of its
 //!   cell's flagged references (world.md §7), so lod.rs hides the segments of ring cells
 //!   and cuts the LOD terrain out under them exactly as for loaded cells, crossfading with
@@ -139,8 +141,15 @@ pub const SPAWN_BUDGET: Duration = Duration::from_micros(1500);
 /// In the ring's outermost cells, a reference that is not flagged visible when distant is
 /// left out when its model's bounding radius is under this part of its distance from the
 /// centre of the loaded grid: about 57 units at 4 cells [engineering choice; 0 turns the
-/// cut off]. A flagged reference is never cut: its LOD segment is hidden.
+/// cut off]. A flagged reference is never cut: its LOD segment is hidden. Nor is a door:
+/// the building it closes is drawn ([`may_cut`]).
 pub const SIZE_CUT: f32 = 0.004;
+
+/// Whether the size cut may leave out a reference of the ring ([`SIZE_CUT`]): `outer` in
+/// the outermost cells, `flagged` visible when distant, `sig` its base's record type.
+pub fn may_cut(outer: bool, flagged: bool, sig: &[u8; 4]) -> bool {
+    outer && !flagged && sig != b"DOOR" && SIZE_CUT > 0.0
+}
 
 /// On a ring cell's entity: the grid square it draws (module notes).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -565,7 +574,7 @@ pub fn ring_choice(kind: RefKind, sig: Option<&[u8; 4]>, flagged: bool) -> RingR
         RefKind::Actor => flag(RingRef::KeepSegment),
         RefKind::Drawn { how: DrawnAs::Tree, .. } => RingRef::Draw,
         RefKind::Drawn { how: DrawnAs::PlacedWater, .. } => flag(RingRef::KeepSegment),
-        RefKind::Drawn { how: DrawnAs::Model, .. } if matches!(sig, Some(b"STAT" | b"SCOL" | b"MSTT")) => RingRef::Draw,
+        RefKind::Drawn { how: DrawnAs::Model, .. } if matches!(sig, Some(b"STAT" | b"SCOL" | b"MSTT" | b"DOOR")) => RingRef::Draw,
         RefKind::Drawn { how: DrawnAs::Model, .. } => flag(RingRef::Draw),
     }
 }
@@ -1170,7 +1179,7 @@ fn spawn_ring_ref(commands: &mut Commands, ctx: &RefCtx, sp: Target, kept: &mut 
         if !models.models_ready([(path.as_str(), base.world_alt_textures.as_slice())]) {
             return Spawned::Later;
         }
-        if sp.outer && !flag && SIZE_CUT > 0.0 {
+        if may_cut(sp.outer, flag, &base.sig) {
             let radius = models.model_swapped(&path, false, &base.world_alt_textures).and_then(|m| m.bounds).map(|(lo, hi)| (hi - lo).length() * 0.5 * p.scale.abs());
             let centre = Vec2::new((ctx.centre.0 as f32 + 0.5) * CELL_SIZE, (ctx.centre.1 as f32 + 0.5) * CELL_SIZE);
             let distance = Vec2::new(p.position[0], p.position[1]).distance(centre);
@@ -1212,7 +1221,7 @@ fn spawn_ring_ref(commands: &mut Commands, ctx: &RefCtx, sp: Target, kept: &mut 
             return Spawned::Done;
         }
     }
-    let drawn = world::spawn_model(commands, sp.entity, world, &p, r, &base, rt, models, emittance, &ctx.streamer.hide, &mut ring.models, SpawnMode::Scenery);
+    let drawn = world::spawn_model(commands, sp.entity, world, &p, r, &base, rt, models, emittance, &ctx.streamer.hide, &mut ring.models, SpawnMode::Scenery, false);
     // One whose model spawned no shape may be drawn by a later model (a swap); a flagged
     // one keeps its cell's LOD segment meanwhile.
     kept.refs.record(r, flag, drawn);
@@ -1870,13 +1879,13 @@ mod tests {
 
     /// The type filter (module notes).
     #[test]
-    fn the_ring_draws_statics_and_flagged_models_only() {
+    fn the_ring_draws_statics_doors_and_flagged_models_only() {
         let model = RefKind::Drawn { light: false, how: DrawnAs::Model };
-        for sig in [b"STAT", b"SCOL", b"MSTT"] {
+        for sig in [b"STAT", b"SCOL", b"MSTT", b"DOOR"] {
             assert_eq!(ring_choice(model, Some(sig), false), RingRef::Draw);
             assert_eq!(ring_choice(model, Some(sig), true), RingRef::Draw);
         }
-        for sig in [b"DOOR", b"ACTI", b"CONT", b"FURN", b"MISC", b"WEAP", b"TERM", b"PROJ"] {
+        for sig in [b"ACTI", b"CONT", b"FURN", b"MISC", b"WEAP", b"TERM", b"PROJ"] {
             assert_eq!(ring_choice(model, Some(sig), false), RingRef::SkipType, "{}", String::from_utf8_lossy(sig));
             assert_eq!(ring_choice(model, Some(sig), true), RingRef::Draw, "flagged {}", String::from_utf8_lossy(sig));
         }
@@ -1907,6 +1916,116 @@ mod tests {
         assert!(!drawn_for_enable_state(false, false, false), "the viewer: nothing enables it");
     }
 
+    /// #9487: a door is never left out for its size in the outermost cells, where its
+    /// building is drawn; an unflagged static may be, a flagged one never.
+    #[test]
+    fn the_size_cut_leaves_doors_in() {
+        assert!(may_cut(true, false, b"STAT"));
+        assert!(!may_cut(true, false, b"DOOR"));
+        assert!(!may_cut(true, true, b"STAT"), "flagged: its LOD segment is hidden");
+        assert!(!may_cut(false, false, b"STAT"), "not outermost");
+    }
+
+    /// #9487 through the ring's own spawn: an unflagged door is drawn in an outermost cell,
+    /// draw-only and with no door rig; one disabled at the start stays hidden until the
+    /// game enables it (left out in the viewer, which has no simulation), and one disabled
+    /// later is hidden; a copy in a square whose loaded cell comes in is its complement.
+    #[test]
+    fn ring_doors_are_drawn_only_and_follow_the_game() {
+        use crate::outfits::tests::{asset_fixture, empty_world_data};
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_esm::raw::{write_subrecords, Subrecord};
+        use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World as Sim};
+        use nvf_play::sim::SimState;
+        const DOOR: u32 = 0x100;
+        const SHUT: u32 = 0x301;
+        const DISABLED: u32 = 0x302;
+        let record = |sig: &[u8; 4], flags: u32, fid: u32, subs: &[(&[u8; 4], Vec<u8>)]| {
+            let subs: Vec<Subrecord> = subs.iter().map(|(sig, data)| Subrecord { sig: **sig, data: data.clone(), extended: false }).collect();
+            let payload = write_subrecords(&subs);
+            [&sig[..], &(payload.len() as u32).to_le_bytes(), &flags.to_le_bytes(), &fid.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &payload].concat()
+        };
+        let group = |label: [u8; 4], kind: i32, body: &[u8]| [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), &label, &kind.to_le_bytes(), &[0; 8], body].concat();
+        let refr = |fid: u32, flags: u32| record(b"REFR", flags, fid, &[(b"NAME", DOOR.to_le_bytes().to_vec()), (b"DATA", vec![0; 24])]);
+        let hedr = [&1.34f32.to_le_bytes()[..], &0i32.to_le_bytes(), &0x800u32.to_le_bytes()].concat();
+        let cell = 0x200u32;
+        let refs = group(cell.to_le_bytes(), 6, &group(cell.to_le_bytes(), 9, &[refr(SHUT, 0), refr(DISABLED, fnv_world::placed::ref_flags::INITIALLY_DISABLED)].concat()));
+        let cells = [record(b"CELL", 0, cell, &[(b"EDID", b"TestCell\0".to_vec())]), refs].concat();
+        let bytes = [
+            record(b"TES4", 1, 0, &[(b"HEDR", hedr)]),
+            group(*b"DOOR", 0, &record(b"DOOR", 0, DOOR, &[(b"EDID", b"TestDoor\0".to_vec()), (b"MODL", b"bare.nif\0".to_vec())])),
+            group(*b"CELL", 0, &group([0; 4], 2, &group([0; 4], 3, &cells))),
+        ]
+        .concat();
+        let plugins: &'static [fnv_esm::Plugin] = Box::leak(vec![fnv_esm::Plugin::parse(&bytes, "Test.esm".into()).unwrap()].into_boxed_slice());
+        let lo: &'static LoadOrder<'static> = Box::leak(Box::new(LoadOrder::new(plugins).unwrap()));
+        let data = WorldData { lo, ..empty_world_data() };
+        let forms: &'static FormStore = Box::leak(Box::new(FormStore::build(lo, data.schema)));
+        let table: &'static RefTable = Box::leak(Box::new(RefTable::build(lo, data.schema)));
+
+        let (mut app, _files) = asset_fixture();
+        app.insert_resource(data)
+            .insert_resource(SimState { forms, refs: table, world: Sim::new(forms, table, SimConfig::default()) })
+            // As Bevy's VisibilityPlugin, not in this app, has it.
+            .register_required_components::<Mesh3d, Visibility>()
+            .init_resource::<EmittanceState>()
+            .init_resource::<crate::tree::TreeCache>()
+            .init_resource::<Assets<crate::tree::LeafMaterial>>()
+            .init_resource::<Assets<crate::tree::BarkMaterial>>()
+            .add_message::<nvf_play::RefChanged>()
+            .add_systems(Update, nvf_play::activate::sync_visuals);
+        // One reference spawned into a ring cell of its own: the cell.
+        let spawn = |app: &mut App, r: u32, simulated: bool| {
+            let entity = app.world_mut().spawn((Transform::IDENTITY, Visibility::Inherited)).id();
+            app.world_mut()
+                .run_system_once(move |mut commands: Commands, world: Res<WorldData>, sim: Res<SimState>, mut models: ModelCtx, mut emittance: ResMut<EmittanceState>, mut trees: crate::tree::TreeCtx| {
+                    assert!(models.model("meshes\\bare.nif").is_some(), "prepared, as the read-ahead leaves it");
+                    let streamer = crate::distant_objects::tests::test_streamer();
+                    let ctx = RefCtx { world: &world, streamer: &streamer, centre: (4, 0), sim: simulated.then_some(&*sim), now: 0.0, tree_builds: std::cell::Cell::new(0) };
+                    let (mut refs, mut no_trees) = (KeptRefs::default(), false);
+                    let mut kept = Kept { refs: &mut refs, trees: &mut no_trees };
+                    let target = Target { entity, origin: Vec3::ZERO, outer: true };
+                    let done = spawn_ring_ref(&mut commands, &ctx, target, &mut kept, r, &mut models, &mut emittance, &mut trees, &mut FullDetailRing::default(), None, None, &mut None, false);
+                    assert_eq!(done, Spawned::Done, "not left out for its size");
+                    assert_eq!(refs, KeptRefs::default());
+                })
+                .unwrap();
+            entity
+        };
+        // The copies of a reference below a ring cell, and whether each is shown.
+        let shown = |app: &mut App, cell: Entity, r: u32| -> Vec<bool> {
+            let mut copies = app.world_mut().query::<(&nvf_play::RefVisual, &ChildOf, &Visibility, Has<nvf_play::DrawOnly>, Has<crate::doors::DoorRig>)>();
+            copies
+                .iter(app.world())
+                .filter(|(v, of, ..)| v.0 == r && of.parent() == cell)
+                .map(|(_, _, v, draw_only, rig)| {
+                    assert!(draw_only && !rig, "drawn only, no door to the game");
+                    *v != Visibility::Hidden
+                })
+                .collect()
+        };
+        let set = |app: &mut App, r: u32, enabled: bool| {
+            app.world_mut().resource_mut::<SimState>().world.set_enabled(FormId(r), enabled).unwrap();
+            app.world_mut().write_message(nvf_play::RefChanged::new(r));
+            app.update();
+        };
+        let (shut, disabled) = (spawn(&mut app, SHUT, true), spawn(&mut app, DISABLED, true));
+        app.update();
+        assert_eq!(shown(&mut app, shut, SHUT), [true], "the doorway is closed");
+        assert_eq!(shown(&mut app, disabled, DISABLED), [false], "a disabled door stays hidden");
+        set(&mut app, DISABLED, true);
+        assert_eq!(shown(&mut app, disabled, DISABLED), [true]);
+        set(&mut app, SHUT, false);
+        assert_eq!(shown(&mut app, shut, SHUT), [false]);
+        let viewer = spawn(&mut app, DISABLED, false);
+        assert!(shown(&mut app, viewer, DISABLED).is_empty(), "the viewer leaves it out");
+        // Its cell loads: the ring's copy gives way to it, and goes once it is fully drawn.
+        let mut cells = HashMap::from([((3, 0), state(1.0, false, false))]);
+        assert!(step_cells(&mut cells, |_| Some((0.5, false)), (1, 0), 2, 3, false, true, 0.1, &[]).is_empty());
+        assert_eq!(ring_range(cells[&(3, 0)].level, Some(0.5)), RingRange::Under(fade::step(0.5)));
+        assert_eq!(step_cells(&mut cells, |_| Some((1.0, true)), (1, 0), 2, 3, false, true, 0.1, &[]), [(3, 0)], "one door, the loaded cell's");
+    }
+
     /// Stage 2: the distant tree billboards crossfade against ring cells' trees as against
     /// loaded cells' (a kept LOD segment does not matter for trees).
     #[test]
@@ -1933,7 +2052,9 @@ mod tests {
         let lo = LoadOrder::new(&plugins).unwrap();
         let ring_models = |p: &Placement, b: &BaseObject| ring_models(&lo, p, b);
         assert!(ring_models(&p(0, false, false), &base(*b"STAT", "rocks\\rock01.nif")));
-        assert!(!ring_models(&p(0, false, false), &base(*b"DOOR", "doors\\door01.nif")));
+        assert!(!ring_models(&p(0, false, false), &base(*b"ACTI", "pipes\\pipe.nif")));
+        assert!(ring_models(&p(0, false, false), &base(*b"DOOR", "doors\\door01.nif")), "#9487: read ahead with its building");
+        assert!(!ring_models(&p(0, true, false), &base(*b"DOOR", "doors\\door01.nif")), "an imposter door");
         assert!(ring_models(&p(vwd, false, false), &base(*b"DOOR", "doors\\door01.nif")));
         assert!(!ring_models(&p(vwd, true, false), &base(*b"STAT", "rocks\\rock01.nif")), "an imposter");
         assert!(!ring_models(&p(vwd, false, true), &base(*b"ACTI", "pipes\\pipe.nif")), "a primitive");
@@ -1958,25 +2079,25 @@ mod tests {
         fnv_esm::Plugin::parse(&bytes, "Test.esm".into()).unwrap()
     }
 
-    /// #3014: a reference flagged visible when distant only through its base (a door a LOD
-    /// plugin flags) is drawn in the ring, not left out by its type: its cell's segment is
-    /// hidden, so leaving it out left a hole. An unflagged door is still left out.
+    /// #3014: a reference flagged visible when distant only through its base (an activator a
+    /// LOD plugin flags) is drawn in the ring, not left out by its type: its cell's segment is
+    /// hidden, so leaving it out left a hole. An unflagged activator is still left out.
     #[test]
     fn a_base_flagged_non_static_is_drawn() {
-        let plugins = vec![header_plugin(&[(b"DOOR", 0x8000, 0x200), (b"DOOR", 0, 0x201)])];
+        let plugins = vec![header_plugin(&[(b"ACTI", 0x8000, 0x200), (b"ACTI", 0, 0x201)])];
         let lo = LoadOrder::new(&plugins).unwrap();
         let p = |base: u32| Placement {
             form_id: 0x100, sig: *b"REFR", flags: 0, base: Some(base), position: [0.0; 3], rotation: [0.0; 3], scale: 1.0,
             enable_parent: None, open_by_default: false, teleport: false, emittance: None, imposter: false, primitive: false,
         };
-        let door = |fid: u32| BaseObject { form_id: fid, sig: *b"DOOR", edid: None, model: Some("doors\\door01.nif".into()), world_model: None, world_alt_textures: vec![], worn_only: false, flags: 0, bounds: None };
+        let sign = |fid: u32| BaseObject { form_id: fid, sig: *b"ACTI", edid: None, model: Some("signs\\sign01.nif".into()), world_model: None, world_alt_textures: vec![], worn_only: false, flags: 0, bounds: None };
         assert!(flagged(&lo, &p(0x200)), "the base's flag counts");
         assert!(!flagged(&lo, &p(0x201)));
         let model = RefKind::Drawn { light: false, how: DrawnAs::Model };
-        assert_eq!(ring_choice(model, Some(b"DOOR"), flagged(&lo, &p(0x200))), RingRef::Draw);
-        assert_eq!(ring_choice(model, Some(b"DOOR"), flagged(&lo, &p(0x201))), RingRef::SkipType);
-        assert!(ring_models(&lo, &p(0x200), &door(0x200)), "read ahead too");
-        assert!(!ring_models(&lo, &p(0x201), &door(0x201)));
+        assert_eq!(ring_choice(model, Some(b"ACTI"), flagged(&lo, &p(0x200))), RingRef::Draw);
+        assert_eq!(ring_choice(model, Some(b"ACTI"), flagged(&lo, &p(0x201))), RingRef::SkipType);
+        assert!(ring_models(&lo, &p(0x200), &sign(0x200)), "read ahead too");
+        assert!(!ring_models(&lo, &p(0x201), &sign(0x201)));
     }
 
     /// The hand-off: under a loaded cell at any fade step the ring cell draws exactly its

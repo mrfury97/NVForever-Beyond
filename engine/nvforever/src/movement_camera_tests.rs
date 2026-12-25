@@ -156,9 +156,9 @@ impl Fixture {
             assert!(camera.tracks.iter().any(|(name, _)| name == "Camera1st"));
             assert!(ctx.clip("meshes/OwnedThird.kf").is_some());
             Body {
-                worn: Vec::new(), biped_models: Default::default(), look: None, change: Default::default(), female: false, scale: 1.0,
-                third: build_rig(&mut commands, parent, &world, &mut ctx, &a, View::Third, None).unwrap(),
-                first: Some(build_rig(&mut commands, parent, &world, &mut ctx, &a, View::First, None).unwrap()),
+                worn: Vec::new(), biped_models: Default::default(), look: None, change: Default::default(), first_person_body: false, female: false, scale: 1.0,
+                third: build_rig(&mut commands, parent, &world, &mut ctx, &a, View::Third, None, false).unwrap(),
+                first: Some(build_rig(&mut commands, parent, &world, &mut ctx, &a, View::First, None, false).unwrap()),
                 first_addons: Vec::new(),
             }
         }).unwrap();
@@ -284,6 +284,44 @@ fn movement_camera_ecs_preserves_then_releases_a_cinematic_fade() {
     assert!(!f.held());
 }
 
+/// #6148 (TTW's birth scene, CG00 stage 100): `player.RemoveScriptPackage` takes off the
+/// package whose Loop Forever idle turns the view, and in the same frame CG01 moves the
+/// player to another cell. The actual `idles::drive` and body step stop the idle and give
+/// the view back within its fade-out, at the new place, instead of holding it there.
+#[test]
+fn a_removed_script_package_lets_go_of_the_view_also_with_a_move_in_the_same_frame() {
+    const WHEELOUT: FormId = FormId(0xB01);
+    let mut f = Fixture::new();
+    f.lock_movement(true);
+    fn game(f: &mut Fixture) -> &mut fnv_game::Game<'static> {
+        f.app.world_mut().resource_mut::<crate::residents::Residents>().into_inner().own_game().unwrap()
+    }
+    {
+        let g = game(&mut f);
+        let e = g.extra.entry(FormId::PLAYER_REF).or_default();
+        (e.script_package, e.current_package) = (Some(WHEELOUT), Some(WHEELOUT));
+        g.ask_idle(FormId::PLAYER_REF, FormId(CINEMATIC), fnv_game::idles::IdleSource::PackageBegin);
+    }
+    f.frame(0.0);
+    for _ in 0..4 { f.frame(0.05); }
+    assert!(f.held(), "the package's Loop Forever idle holds the view");
+    // One frame: RemoveScriptPackage (as `functions::actor::remove_script_package` leaves
+    // the game) and a MoveTo far away.
+    {
+        let g = game(&mut f);
+        let e = g.extra.get_mut(&FormId::PLAYER_REF).unwrap();
+        (e.script_package, e.current_package) = (None, None);
+        g.package_idle_stops.push((FormId::PLAYER_REF, WHEELOUT));
+    }
+    f.app.world_mut().resource_mut::<Player>().placed = Some([3000.0, 3000.0, 0.0]);
+    f.frame(0.05);
+    assert!(game(&mut f).package_idle_stops.is_empty(), "the engine took the stop");
+    assert!(f.app.world().resource::<PlayerIdles>().first.playing().is_none(), "the idle is stopped at once");
+    for _ in 0..6 { f.frame(0.05); }
+    assert!(!f.held(), "the view is the player's again");
+    assert!(f.app.world().resource::<PlayerIdles>().first.is_empty());
+}
+
 #[test]
 fn script_camera_overlay_without_a_movement_lock_keeps_the_player_free() {
     // B42 Inject's stimpak idle: `ForcePlayIdle` with a `Camera1st` track, movement not
@@ -366,6 +404,30 @@ fn arms_and_eye(f: &Fixture) -> (Transform, Vec3) {
     let rig = w.resource::<PlayerBody>().body.as_ref().unwrap().first.as_ref().unwrap();
     let player = w.resource::<Player>();
     (rig.animator.locals[rig.translate.expect("the fixture's arms rig has Bip01 Translate")], Vec3::from(player.body_eye.unwrap()) - Vec3::from(player.feet))
+}
+
+#[test]
+fn weapon_inertia_goes_by_its_own_switch_not_the_global_toggle() {
+    // The Global Toggle off (#9744): turning to and fro, the arms lag with Weapon Inertia on
+    // and are the clips' (here the bind pose) with it off; Camera Motion, on, stays still.
+    let (mut on, mut off) = (Fixture::new(), Fixture::new());
+    for (f, sway) in [(&mut on, true), (&mut off, false)] {
+        advanced_movement(f, true);
+        f.app.world_mut().resource_mut::<nvf_play::inertia::MovementInertia>().advanced = false;
+        f.app.world_mut().resource_mut::<PlayerBody>().weapon_sway = sway;
+    }
+    let mut moved = 0.0f32;
+    for k in 0..300 {
+        for f in [&mut on, &mut off] {
+            f.app.world_mut().resource_mut::<Player>().heading = 1.5 * (k as f32 * 0.05).sin();
+            f.frame(1.0 / 60.0);
+        }
+        let ((arms_on, eye_on), (arms_off, eye_off)) = (arms_and_eye(&on), arms_and_eye(&off));
+        assert_eq!(arms_off, Transform::from_xyz(0.0, 0.0, 60.0), "Weapon Inertia off, frame {k}");
+        assert_eq!(eye_on, eye_off, "the view is the clips' with the Global Toggle off, frame {k}");
+        moved = moved.max(arms_on.translation.distance(arms_off.translation));
+    }
+    assert!(moved > 0.1, "Weapon Inertia moved the arms with the Global Toggle off: {moved}");
 }
 
 #[test]

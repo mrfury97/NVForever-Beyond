@@ -77,7 +77,7 @@ fn with_cell(objects: &[(u32, FormId, [f32; 3])], test: impl FnOnce(&Game)) {
     data.furniture.insert(BED, furniture::SLEEP);
     data.furniture.insert(CHAIR, furniture::SIT);
     let forms = FormStore::default();
-    let game = Game::new(&data, World::new(&forms, &refs, Default::default()), GameConfig::default());
+    let game = fnv_extender::new_game(&data, World::new(&forms, &refs, Default::default()), GameConfig::default());
     test(&game);
 }
 

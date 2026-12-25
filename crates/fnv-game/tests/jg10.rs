@@ -4,7 +4,9 @@
 //! lists, the screen splatter's textures and the requests kept for the engine.
 
 mod apply_weapon_poison;
+mod weapon_poison_hits;
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -122,7 +124,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -180,7 +182,7 @@ fn navmeshes_and_paths() {
     assert_eq!(n(&mut g, "PlayerREF.PathToRef TestFace"), 0.0, "a base form is no place");
     let paths = g.take_path_requests();
     assert_eq!(paths.len(), 1);
-    assert_eq!(paths[0].to, fnv_game::nvse_jg10::PathTarget::Point([1.0, 2.0, 3.0]));
+    assert_eq!(paths[0].to, fnv_extender::nvse_jg10::PathTarget::Point([1.0, 2.0, 3.0]));
     assert_eq!(paths[0].radius, 50.0);
 }
 
@@ -199,6 +201,18 @@ fn weapons_and_scopes() {
     assert!(!g.muzzle_light_on(FormId(0x1234)), "a mode outside 0-3 changes nothing");
     assert_eq!(n(&mut g, "DisableMuzzleFlashLights 0"), 0.0);
     assert!(g.muzzle_light_on(FormId(0x1234)));
+    // [documented: ToggleMuzzleFlashLights switches without a state; hypothesis: 1 means
+    // off]. While it has them off no shot gives a light, whatever JG's mode.
+    q(&mut g, "ToggleMuzzleFlashLights");
+    assert!(!g.muzzle_light_on(FormId::PLAYER_REF) && !g.muzzle_light_on(FormId(0x1234)), "no argument toggles off");
+    q(&mut g, "ToggleMuzzleFlashLights");
+    assert!(g.muzzle_light_on(FormId::PLAYER_REF), "no argument toggles back on");
+    q(&mut g, "ToggleMuzzleFlashLights 1");
+    q(&mut g, "DisableMuzzleFlashLights 3");
+    assert!(!g.muzzle_light_on(FormId::PLAYER_REF) && !g.muzzle_light_on(FormId(0x1234)), "1 switches them off");
+    q(&mut g, "ToggleMuzzleFlashLights 0");
+    assert!(g.muzzle_light_on(FormId::PLAYER_REF) && !g.muzzle_light_on(FormId(0x1234)), "JG's mode applies with the toggle off");
+    q(&mut g, "DisableMuzzleFlashLights 0");
     // [documented: the weapon's own scope when a weapon is given].
     q(&mut g, "SetWeaponScopeUIModel \"ignored.nif\" TestScoped");
     assert_eq!(g.script_scope(), (Some("interface\\hud\\testscope.nif"), None));

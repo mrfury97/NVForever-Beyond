@@ -81,3 +81,60 @@ class AboveTests(unittest.TestCase):
                 self.assertTrue(result.ok, result.detail)
         comparison = next(e for e in scenario.expect if e.above is not None)
         self.assertFalse(check_one(comparison, [ln.replace("Num(12.0)", "Num(9.0)") for ln in lines]).ok)
+
+
+class VolumetricLightPictureTests(unittest.TestCase):
+    """[design, #8049] The `volumetric-light-picture` comparisons on the three-decimal lines of
+    nvf-play's NVF_PLAY_TEST_SHOT_DIFF (test_aid.rs), with synthetic values."""
+
+    def scenario(self):
+        suite = load(Path(__file__).resolve().parent.parent / "scenarios")
+        return next(s for s in suite.scenarios if s.name == "volumetric-light-picture")
+
+    @staticmethod
+    def log(e_from_c, c_from_a=0.08, on=3.0, off=2.9):
+        def line(shot, levels, which):
+            return (f"test aid: {shot}.png: {levels:.3f} levels of 255 from {which} "
+                    f"(tolerance {1.5 * levels + 0.1:.3f}), 1.0 % of the view changed")
+        return [
+            "solid cores: off (debug aid NVF_PLAY_DEBUG_SOLID_CORES)",
+            line("vl_off_b", 0.05, "the shot before"),
+            line("vl_off_c", 0.05, "the shot before"), line("vl_off_c", c_from_a, "two shots before"),
+            line("vl_on_d", on, "the shot before"), line("vl_on_d", on, "two shots before"),
+            line("vl_off_e", off, "the shot before"), line("vl_off_e", e_from_c, "two shots before"),
+            "volumetric medium: light in the air: composite drawn (view none, 1 cell)",
+            "run finished",
+        ]
+
+    def comparison(self):
+        return next(e for e in self.scenario().expect if e.above is not None and "last off picture" in e.label)
+
+    def test_every_expectation_passes_on_a_good_log(self):
+        for e in self.scenario().expect:
+            with self.subTest(label=e.label):
+                result = check_one(e, self.log(0.15))
+                self.assertTrue(result.ok, result.detail)
+
+    def test_the_return_is_compared_unrounded(self):
+        # c against a 0.08 gives a tolerance of 0.220; at two decimals 0.218 printed as 0.22
+        # and failed as a tie (the issue's `pair 1: 0.22 > 0.22 failed`); at three it passes.
+        self.assertTrue(check_one(self.comparison(), self.log(0.218)).ok)
+        # The tolerance itself is not loosened: at or past it still fails.
+        for e_from_c in (0.220, 0.221, 0.3):
+            with self.subTest(e_from_c=e_from_c):
+                result = check_one(self.comparison(), self.log(e_from_c))
+                self.assertFalse(result.ok)
+                self.assertIn("pair 1:", result.detail)
+
+    def test_every_pair_spans_the_same_pause_menus(self):
+        # The pair the tolerance comes from (a to c) and the pair it judges (c to e) each hold
+        # two pause menus; only the second flips the row (#8049).
+        env = self.scenario().env
+        shots = [float(x.split(":")[0]) for x in env["NVF_PLAY_TEST_SHOTS"].split(",")]
+        pauses = [tuple(map(float, x.split(":"))) for x in env["NVF_PLAY_TEST_PAUSE"].split(",")]
+        flips = [float(x.split(":")[0]) for x in env["NVF_PLAY_TEST_SETTINGS"].split(",")]
+        between = [[p for p in pauses if a < p[0] and p[1] < b] for a, b in zip(shots, shots[1:])]
+        self.assertEqual([len(p) for p in between], [1, 1, 1, 1])
+        offsets = {(p[0][0] - a, p[0][1] - a) for p, a in zip(between, shots)}
+        self.assertEqual(len(offsets), 1, "each pause menu at the same time after its shot")
+        self.assertEqual([any(p[0][0] < f < p[0][1] for f in flips) for p in between], [False, False, True, True])

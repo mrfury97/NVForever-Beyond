@@ -598,21 +598,14 @@ pub fn unique_path(dir: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> Pat
     (2..10_000).map(|n| dir.join(format!("{stem} ({n}).{ext}"))).find(|p| !taken(p)).unwrap_or(first)
 }
 
-/// The captured window as tight RGB rows (alpha dropped), from its texture format.
-pub fn rgb_rows(data: &[u8], format: bevy::render::render_resource::TextureFormat) -> Result<Vec<u8>, String> {
-    use bevy::render::render_resource::TextureFormat as F;
-    let bgra = match format {
-        F::Rgba8Unorm | F::Rgba8UnormSrgb => false,
-        F::Bgra8Unorm | F::Bgra8UnormSrgb => true,
-        other => return Err(format!("the window's format {other:?} is not one photo mode writes")),
-    };
-    if !data.len().is_multiple_of(4) {
-        return Err("the capture is not whole pixels".into());
-    }
-    Ok(data.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| if bgra { [b, g, r] } else { [r, g, b] }).collect())
+/// The captured window (`w`×`h`) as tight 8-bit sRGB RGB rows (alpha dropped), from its
+/// texture format; the HDR window's fp16 too (`crate::window_shot`, #8616).
+pub fn rgb_rows(data: &[u8], w: u32, h: u32, format: bevy::render::render_resource::TextureFormat, hdr: crate::window_shot::HdrScale) -> Result<Vec<u8>, String> {
+    crate::window_shot::rgb8(data, w, h, format, hdr)
 }
 
-fn write_png(path: &Path, width: u32, height: u32, rgb: &[u8]) -> Result<(), String> {
+/// `rgb` (tight 8-bit RGB rows) as a PNG at `path`, its folder made.
+pub fn write_png(path: &Path, width: u32, height: u32, rgb: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -805,6 +798,12 @@ impl PhotoMode {
     /// A path is typed or the folder picker is open: photo mode's keys and camera wait.
     pub fn choosing_folder(&self) -> bool {
         self.typing.is_some() || self.picking.is_some()
+    }
+
+    /// A picker can finish after photo mode closes. Other requests wait until it is on.
+    fn folder_work_pending(&self, picker_finished: bool) -> bool {
+        picker_finished
+            || (self.on && (self.folder_ask.is_some() || self.folder_aid.is_some() || self.typing.is_some()))
     }
 
     /// Take a folder chosen (`None`: back to the default) over the one in use: kept in
@@ -2301,12 +2300,22 @@ fn open_picker(_window: &PickerWindow, _start: PathBuf) -> Option<std::thread::J
 /// typed path where none is built; Default Folder; Open Folder), the picker's answer, and
 /// the keys typed into a path.
 fn folder_work(mut photo: ResMut<PhotoMode>, window: PickerWindow, mut typed: MessageReader<KeyboardInput>) {
+    // [design] Resolving the home folder can touch the filesystem. Keep idle frames
+    // out of that path while still discarding keys typed outside the path editor.
+    let picker_finished = photo.picking.as_ref().is_some_and(|job| job.is_finished());
+    if !photo.folder_work_pending(picker_finished) {
+        if photo.typing.is_some() {
+            photo.typing = None;
+        }
+        typed.clear();
+        return;
+    }
     let f = &mut *photo;
     let home = fnv_install::EngineHome::user();
     let ini = home.as_ref().map(|h| h.config_file());
     let default = home.as_ref().map(|h| photos_dir(&h.root));
     // The picker's answer (it may come after photo mode closed: it is kept all the same).
-    if f.picking.as_ref().is_some_and(|j| j.is_finished()) {
+    if picker_finished {
         let picked = f.picking.take().and_then(|j| j.join().ok()).flatten();
         match (picked, &default) {
             (Some(dir), Some(default)) => f.take_folder(Some(&dir), default, ini.as_deref()),
@@ -2461,9 +2470,10 @@ fn developed(
     let (w, h) = (image.width(), image.height());
     let format = image.texture_descriptor.format;
     let data = image.data.unwrap_or_default();
+    let hdr = crate::window_shot::HdrScale::now();
     info!("photo mode: captured {w}x{h}, writing {}", path.display());
     std::thread::spawn(move || {
-        let r = fnv_install::guard_write(&path, None).map_err(|e| e.to_string()).and_then(|_| rgb_rows(&data, format)).and_then(|rgb| write_png(&path, w, h, &rgb)).map(|_| (path, fell_back));
+        let r = fnv_install::guard_write(&path, None).map_err(|e| e.to_string()).and_then(|_| rgb_rows(&data, w, h, format, hdr)).and_then(|rgb| write_png(&path, w, h, &rgb)).map(|_| (path, fell_back));
         let _ = send.send(r);
     });
 }
@@ -3009,6 +3019,25 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn folder_work_waits_for_a_request_or_a_finished_picker() {
+        let mut photo = PhotoMode::default();
+        assert!(!photo.folder_work_pending(false));
+        photo.on = true;
+        assert!(!photo.folder_work_pending(false));
+        photo.folder_ask = Some(FolderRow::Default);
+        assert!(photo.folder_work_pending(false));
+        photo.folder_ask = None;
+        photo.folder_aid = Some(PathBuf::from("test"));
+        assert!(photo.folder_work_pending(false));
+        photo.folder_aid = None;
+        photo.typing = Some(Typing::from(Path::new("test")));
+        assert!(photo.folder_work_pending(false));
+        photo.on = false;
+        assert!(!photo.folder_work_pending(false));
+        assert!(photo.folder_work_pending(true));
+    }
+
     /// #6642: a saved photo's notice names the file in full, below "Photo saved".
     #[test]
     fn saved_notice_names_the_file() {
@@ -3446,10 +3475,12 @@ mod tests {
     fn the_capture_turns_into_rgb_whatever_its_order() {
         use bevy::render::render_resource::TextureFormat as F;
         let px = [10, 20, 30, 255, 40, 50, 60, 255];
-        assert_eq!(rgb_rows(&px, F::Rgba8UnormSrgb).unwrap(), vec![10, 20, 30, 40, 50, 60]);
-        assert_eq!(rgb_rows(&px, F::Bgra8UnormSrgb).unwrap(), vec![30, 20, 10, 60, 50, 40]);
-        assert!(rgb_rows(&px, F::Rgba16Float).is_err());
-        assert!(rgb_rows(&px[..5], F::Rgba8Unorm).is_err());
+        let s = crate::window_shot::HdrScale::default();
+        assert_eq!(rgb_rows(&px, 2, 1, F::Rgba8UnormSrgb, s).unwrap(), vec![10, 20, 30, 40, 50, 60]);
+        assert_eq!(rgb_rows(&px, 2, 1, F::Bgra8UnormSrgb, s).unwrap(), vec![30, 20, 10, 60, 50, 40]);
+        // The HDR window's fp16 (one pixel here) is read too (#8616).
+        assert_eq!(rgb_rows(&[0, 0x3C, 0, 0x38, 0, 0, 0, 0x3C], 1, 1, F::Rgba16Float, s).unwrap(), vec![255, 186, 0]);
+        assert!(rgb_rows(&px[..5], 2, 1, F::Rgba8Unorm, s).is_err());
     }
 
     #[test]

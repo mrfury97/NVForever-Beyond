@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-boone-bill-of-sale-first"
+kind = "tool"
+source = "#9780 (player report: with the bill of sale in hand, no option to lead the culprit in front of the dinosaur). Headless walkthrough crates/fnv-game/walkthrough/boone-bill-of-sale-first.actions.json: the bill of sale is found before Boone asks for help. Jeannie May's line (INFO 0x0008E1D1 of SnipersRevengeComeOutside) wants his request made (VFreeformNovac.nSnipersRevengeStage, set by INFO 0x000964F7), Boone in his nest and an hour of the evening, night or early morning; the bill of sale is no condition [observed: FalloutNV.esm, read with fnvtool esm decode]"
+areas = ["quests", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/boone-bill-of-sale-first.actions.json", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/boone-bill-of-sale-first.actions.json"]]
+expect = [
+  { json = "observations.?label=before boone's request.errors.action", count = 1, label = "before Boone's request she is not offered the way outside" },
+  { json = "observations.?label=after it, at noon.errors.action", count = 1, label = "nor by day after it" },
+  { json = "observations.?label=after it, at night.info", equals = "0x0008E1D1", label = "after it, at night, she is, with the bill of sale found first" },
+  { json = "observations.?label=jeannie may accused.var.nAccusedIndex", equals = 1.0, label = "and she goes" },
+  { json = "steps.*.error", count = 2, label = "only the two refusals fail" },
+  { json = "given_errors.*", count = 0, label = "no given fails" },
+]

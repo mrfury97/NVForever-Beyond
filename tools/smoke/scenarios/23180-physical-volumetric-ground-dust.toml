@@ -1,0 +1,19 @@
+[[scenario]]
+name = "physical-volumetric-ground-dust"
+source = "[design, #7083 slice 1] docs/design/volumetric-medium.md 'Ground dust: the shared density' (engine/nvforever/src/medium_air_local.wesl imports nvforever::ground_dust, registered by ground_dust.rs): with --graphics-only physical-pbr,volumetric-light outside Goodsprings at 07:00 under NVWastelandClear, the ground dust is active, so the local pass (ground dust, mist and lamp halos) compiles with its import resolved; the pass waits silently while an import is missing (medium_air_local.rs `air_local_pass`), so only the pipeline's ready line shows the dust can draw"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/medium_air_local.*", "engine/nvforever/src/ground_dust.*"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67758,2867,8900", "--hour", "7", "--weather", "NVWastelandClear", "--graphics-only", "physical-pbr,volumetric-light"]
+run_seconds = 20
+expect = [
+  { text = "physical PBR: on", count = 1, label = "the run's switch is on" },
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "the row asks for the light" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_local_pipeline', label = "the local pass compiles with the ground dust's module imported (medium_air_local.wesl, ground_dust.wesl)" },
+]
+forbid = [
+  { text = "volumetric medium: local lights compute pipeline failed", label = "the local pass's pipeline failed" },
+  { re = 'pipeline \d+ failed after \d+ ms: medium_air_local', label = "the local pass's pipeline failed (the pipeline log)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]
+note = "Written 2026-12-17 for #7083 slice 1 (the ground dust's shared module). [observed: 2026-12-17, RTX 5070 Ti] passed: the local pass's pipeline became ready 2.2 s after it was asked for."

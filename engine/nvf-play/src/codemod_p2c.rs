@@ -891,6 +891,29 @@ impl Phase2cBridge {
         )
     }
 
+    /// Ingest optional `dialogue-v04` voice lip-sync cues into the live voice/jaw queue.
+    pub fn ingest_dialogue_v04_voice_cues(
+        &self,
+        cues: Vec<crate::codemod_p4c_world::DialogueVoiceCue>,
+    ) {
+        if cues.is_empty() {
+            return;
+        }
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        for cue in cues {
+            push_pending_voice_bounded(
+                &mut st.pending_voice,
+                CodemodVoiceRequest {
+                    owner_mod_id: cue.owner_mod_id,
+                    actor: cue.actor,
+                    text: cue.text,
+                    audio_asset: Some(cue.voice_asset),
+                    duration_secs: cue.duration_secs,
+                },
+            );
+        }
+    }
+
     /// Drain pending AI directive sets and clears for `fnv_ai::Ai`, translating BOTH `actor`
     /// and any `Follow`/`Attack` target ref IDs to live `World::place` ref IDs where spawned.
     pub fn drain_ai_updates(&self) -> (Vec<(u32, u64, AiOrderSpec)>, Vec<u32>) {
@@ -1681,6 +1704,13 @@ pub(crate) fn sync_phase2c_world(
                 }
                 _ => None,
             });
+            // A registered perk is a PERK to the game: the level-up list, the Pip-Boy and
+            // the perk functions read it from the game's data (#6540).
+            if let Some(RuntimeFormSpec::Perk(perk)) = &spec_opt {
+                rt.game
+                    .data
+                    .upsert_runtime_perk(fid, runtime_perk_def(rt.game.data, perk, full_name.as_deref()));
+            }
             rt.game
                 .data
                 .upsert_runtime_form_meta(fid, sig, edid, full_name, actor_def);
@@ -2072,6 +2102,30 @@ fn apply_combat_form_overlay(
     }
 }
 
+/// A perk a code mod registered (`define-perk`), as the game's data holds a PERK. With
+/// `clone-from` naming a perk, that perk's picture, requirements and effects are the
+/// start; else it has no picture, no requirement and no effect of its own. `name` is the
+/// name after the form's layers.
+///
+/// As for a plugin's perks, the level-up list offers it when it is playable and its
+/// least level is 1 or more (`fnv_game::levelup::PerkSheet::of_player`).
+fn runtime_perk_def(
+    data: &fnv_game::GameData,
+    spec: &fnv_codemod::phase2c::PerkDef,
+    name: Option<&str>,
+) -> fnv_game::data::PerkDef {
+    let mut def = match spec.clone_from.and_then(|src| data.perk(FormId(src))) {
+        Some(src) => src.clone(),
+        None => fnv_game::data::PerkDef { conditions: Some(Vec::new()), ..Default::default() },
+    };
+    def.name = name.unwrap_or(&spec.name).to_string();
+    def.description = spec.description.clone();
+    def.min_level = spec.min_level;
+    def.ranks = spec.ranks.max(1);
+    def.playable = spec.playable;
+    def
+}
+
 fn build_base_form(forms: &fnv_sim::FormStore, id: FormId, spec: &RuntimeFormSpec) -> BaseForm {
     if let Some(clone_from) = spec.clone_from() {
         if let Some(src) = forms.bases.get(&FormId(clone_from)) {
@@ -2388,12 +2442,13 @@ pub struct Phase2cPlugin;
 
 impl Plugin for Phase2cPlugin {
     fn build(&self, app: &mut App) {
+        crate::ScriptStep::CodeModForms.configure(app);
         app.init_resource::<Phase2cBridge>()
             .add_systems(
                 Update,
                 (sync_phase2c_world, codemod_dialogue_input)
                     .chain()
-                    .in_set(crate::PlaySet::Scripts)
+                    .in_set(crate::ScriptStep::CodeModForms)
                     .run_if(in_state(crate::PlayState::Playing))
                     .run_if(crate::codemods::host_active_or_standalone),
             )
@@ -2928,6 +2983,70 @@ mod tests {
         let plugins = crate::save::plugin_list(&world.resource::<crate::PlayWorld>().0);
         let (_header, body, _) = crate::save::read_for_load(&path, &plugins).unwrap();
         body
+    }
+
+    /// A perk a mod registers with `define-perk` is a PERK in the game's data: the
+    /// level-up list offers it from its least level, and it is taken as any perk. A
+    /// second perk cloned from it starts from its values. Both go when the mod is
+    /// retired (#6540).
+    #[test]
+    fn a_defined_perk_is_a_perk_of_the_game_and_goes_with_its_mod() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_codemod::phase2c::PerkDef;
+        use fnv_game::levelup::PerkSheet;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Phase2cBridge::default();
+        let mut world = build_actor_play_world(dir.path(), &bridge);
+        let owner = test_owner("mod-a", 1);
+        let define = |key: &str, name: &str, clone_from: Option<u32>, min_level: u8, token: u64| {
+            let form_id = bridge.allocate_runtime_form("mod-a", key, RuntimeFormKind::Perk).unwrap();
+            bridge.apply_actions(&[Phase2cAction::Command(Phase2cCommand::DefineRuntimeForm {
+                owner: owner.clone(),
+                token: HandleToken::new(token).unwrap(),
+                form_id,
+                spec: RuntimeFormSpec::Perk(PerkDef {
+                    key: key.to_owned(),
+                    clone_from,
+                    name: name.to_owned(),
+                    description: format!("{name} in our own words."),
+                    min_level,
+                    ranks: 2,
+                    playable: true,
+                }),
+            })]);
+            FormId(form_id)
+        };
+        let first = define("night-shift", "Night Shift", None, 4, 1);
+        world.run_system_once(sync_phase2c_world).unwrap();
+        let second = define("day-shift", "Day Shift", Some(first.0), 6, 2);
+        world.run_system_once(sync_phase2c_world).unwrap();
+        {
+            let mut script = world.resource_mut::<crate::script::ScriptState>();
+            let rt = script.rt.as_mut().unwrap();
+            let p = rt.game.data.perk(first).expect("the first perk is in the game's data");
+            assert_eq!((p.name.as_str(), p.min_level, p.ranks, p.playable, p.is_trait, p.hidden), ("Night Shift", 4, 2, true, false, false));
+            assert_eq!(p.description, "Night Shift in our own words.");
+            assert_eq!(p.conditions, Some(Vec::new()), "no requirement of its own");
+            let q = rt.game.data.perk(second).expect("the clone is in the game's data");
+            assert_eq!((q.name.as_str(), q.min_level, q.ranks), ("Day Shift", 6, 2));
+            assert_eq!(rt.game.data.sig(first), Some(*b"PERK"));
+            assert!(!PerkSheet::of_player(&mut rt.game, 3).can_take(first));
+            let sheet = PerkSheet::of_player(&mut rt.game, 4);
+            assert!(sheet.can_take(first) && sheet.perks.contains(&second) && !sheet.can_take(second));
+            assert_eq!(fnv_game::perks::gain_rank(&mut rt.game, first), 1);
+        }
+        bridge.apply_actions(&[Phase2cAction::Scope(ScopeEvent::OwnerRetired {
+            owner,
+            reason: RetireReason::Unload,
+            targets: Vec::new(),
+            released: Vec::new(),
+        })]);
+        world.run_system_once(sync_phase2c_world).unwrap();
+        let mut script = world.resource_mut::<crate::script::ScriptState>();
+        let rt = script.rt.as_mut().unwrap();
+        assert!(!rt.game.data.is_perk(first) && !rt.game.data.is_perk(second));
+        assert!(!PerkSheet::of_player(&mut rt.game, 10).perks.contains(&second));
     }
 
     #[test]

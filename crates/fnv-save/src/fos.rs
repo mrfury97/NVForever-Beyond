@@ -115,6 +115,11 @@ impl<'a> Cur<'a> {
     fn new(b: &'a [u8], p: usize) -> Self {
         Cur { b, p }
     }
+    /// The bytes left to read: the most a count from the file may reserve room for, so a
+    /// damaged count returns an error at the next read instead of aborting on allocation.
+    fn remaining(&self) -> usize {
+        self.b.len().saturating_sub(self.p)
+    }
     fn take(&mut self, n: usize) -> Result<&'a [u8], FosError> {
         let end = self.p.checked_add(n).filter(|&e| e <= self.b.len()).ok_or_else(|| FosError(format!("{n} bytes past the end at {}", self.p)))?;
         let s = &self.b[self.p..end];
@@ -3709,7 +3714,9 @@ impl Fos {
             let mut weapon_mods = 0u8;
             let mut hotkey = None;
             let mut ammo = None;
-            let mut entries = Vec::with_capacity(lists as usize);
+            // Each list takes at least two bytes (`vsval |`): reserve no more than the
+            // remaining bytes could hold, so a damaged count fails at the next read (#9282).
+            let mut entries = Vec::with_capacity((lists as usize).min(c.remaining() / 2));
             for _ in 0..lists {
                 let extras = c.vsval()?;
                 c.bar()?;
@@ -4351,6 +4358,18 @@ mod tests {
         assert_eq!(huge_m.play_seconds(), None);
         let huge_sum = FosHeader { play_time: format!("{}.00.1", u64::MAX / 3600), ..Default::default() };
         assert!(huge_sum.play_seconds().is_some());
+    }
+
+    #[test]
+    fn huge_item_list_count_is_an_error_not_an_abort() {
+        // #9282: one item (ref, count 1) whose list count is the largest a 4-byte vsval
+        // holds (0x3FFF_FFFF), with nothing after it. Reserving from that count would abort.
+        let mut f = Fos::parse(&save()).unwrap();
+        let data = vec![0x04, BAR, 0x00, 0x00, 0x01, BAR, 0x01, 0x00, 0x00, 0x00, BAR, 0xFE, 0xFF, 0xFF, 0xFF, BAR];
+        f.changed.push(ChangedForm { form: 0x0001_0001, flags: 1 << 5, kind: TYPE_REFR, data });
+        let conts = f.container_inventories();
+        assert_eq!(conts.len(), 1);
+        assert!(conts[0].is_err(), "{:?}", conts[0]);
     }
 
     #[test]

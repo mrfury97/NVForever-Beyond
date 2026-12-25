@@ -146,6 +146,39 @@ fn one_frame_is_taken_as_it_is() {
     assert!(o.instances.iter().all(|s| s.reference != 0x101), "{hidden_root:?} is hidden");
 }
 
+/// After a seamless door the room entered is drawn on slot B or C (#8339): its shapes are taken,
+/// the place left's on slot A (no layers of their own) are not, and a room-culled one still is.
+#[test]
+fn interior_geometry_follows_the_active_place_slot() {
+    use crate::place_layers::{PlaceSlots, Slot};
+    use bevy::camera::visibility::RenderLayers;
+
+    for current in [Slot::B, Slot::C] {
+        let (mut w, cell) = world();
+        w.insert_resource(PlaceSlots { current, staged: Some(Slot::A) });
+        let camera = w.query_filtered::<Entity, With<crate::fly::FlyCam>>().single(&w).unwrap();
+        w.entity_mut(camera).insert(RenderLayers::layer(current.place()));
+        let mesh = mesh(&mut w, Held::Stays);
+        let opaque = material(&mut w, AlphaMode::Opaque, |_| {});
+        let other = w.spawn(crate::world::CellEntity).id();
+
+        let (_, active) = shape(&mut w, cell, Some(0x100), &mesh, &opaque, 1.0);
+        w.entity_mut(active).insert(RenderLayers::layer(current.place()));
+        let (_, room_hidden) = shape(&mut w, cell, Some(0x101), &mesh, &opaque, 2.0);
+        w.entity_mut(room_hidden).insert((crate::rooms::RoomHidden(Some(RenderLayers::layer(current.place()))), RenderLayers::none()));
+        shape(&mut w, cell, Some(0x102), &mesh, &opaque, 3.0);
+        shape(&mut w, other, Some(0x103), &mesh, &opaque, 4.0);
+        let (_, left_hidden) = shape(&mut w, other, Some(0x104), &mesh, &opaque, 5.0);
+        w.entity_mut(left_hidden).insert((crate::rooms::RoomHidden(None), RenderLayers::none()));
+
+        let (observed, census) = take(&mut w, cell).unwrap();
+        let mut refs: Vec<_> = observed.instances.iter().map(|s| s.reference).collect();
+        refs.sort_unstable();
+        assert_eq!(refs, [0x100, 0x101], "{current:?}");
+        assert_eq!((census.unseen, census.elsewhere), (2, 1), "{current:?}");
+    }
+}
+
 /// Both texture slots resolve against the same frame and share an image number when they match.
 #[test]
 fn glow_is_captured_from_the_current_drawn_material() {

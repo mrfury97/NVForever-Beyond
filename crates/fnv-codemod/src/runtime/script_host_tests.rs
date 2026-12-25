@@ -101,6 +101,19 @@ fn hello_script_loads_via_discovery_logs_calls_and_restores_storage() {
     assert!(String::from_utf8_lossy(&log.0.lock().unwrap())
         .contains("codemod[hello-script]: Hello from Lua"));
     add(&mut game, "HelloScript_Add");
+    // A handler that names the mod's function registers without a report; a name no code
+    // mod has is reported when it is registered (#9501).
+    let reports = |game: &fnv_game::Game<'_>| {
+        game.events
+            .iter()
+            .filter(|e| matches!(e.kind, fnv_game::trace::EventKind::ScriptError { .. }))
+            .count()
+    };
+    for (name, told) in [("HelloScript_Add", 0), ("HelloScript_Missing", 1)] {
+        let source = format!("Begin Function {{}}\nSetOnHitEventHandler \"{name}\" 1 0\nEnd\n");
+        game.run_query(&source, RunCtx::default()).unwrap();
+        assert_eq!(reports(&game), told, "{name}");
+    }
 
     let mut header = fnv_save::SaveHeader::new(fnv_save::SaveKind::Quick);
     let mut body = fnv_save::SaveBody::new(game.snapshot(), fnv_save::EngineSnapshot::new());
@@ -736,7 +749,8 @@ fn manifest_and_prepare_validate_script_permissions_tokens_and_runtime() {
     );
 
     for (api, bad_token, expected) in [
-        ("0.1", "net.http", "unknown permission"),
+        ("0.1", "net.bogus", "unknown permission"),
+        ("0.1", "net.http", "requires api = \"0.4\""),
         ("0.1", "vfx.draw", "requires api = \"0.2\""),
         ("0.1", "weather.write", "requires api = \"0.2\""),
     ] {
@@ -767,7 +781,7 @@ fn manifest_and_prepare_validate_script_permissions_tokens_and_runtime() {
     invalid_pkg
         .manifest
         .script_permissions
-        .insert("net.http".into());
+        .insert("net.bogus".into());
     let err = host().check(&invalid_pkg).unwrap_err();
     assert!(format!("{err:#}").contains("unknown permission"), "{err:#}");
 
@@ -916,4 +930,142 @@ end
     h.load_package_in_game(&dyn_pkg, dyn_dir.path(), None, &mut game)
         .unwrap();
     assert!(h.gameplay_active("v02-weather-dyn"));
+}
+#[test]
+fn luau_v031_script_call_reaches_get_pos() {
+    // #8471: `api = "0.3.1"` is newer than 0.2, so the `script.call` binding
+    // (gated on "0.2 or newer") must be present and able to reach the gameplay
+    // catalogue. Before the fix the gate was an exact `== "0.2"` list, so a 0.3.1
+    // mod lost `script.call`; this test fails if that regresses.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("codemod.toml"),
+        r#"id = "v031-getpos"
+name = "V031 GetPos"
+version = "0.1.0"
+api = "0.3.1"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "script.call reaches GetPos on 0.3.1"
+permissions = ["game.write", "save"]
+function-prefix = "V31Gp_"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("main.luau"),
+        r#"
+function on_init()
+    assert(type(script) == "table" and type(script.call) == "function",
+        "script.call must be bound on 0.3.1")
+    local x, err = script.call("GetPos", 0x14, { "X" })
+    assert(x ~= nil and err == nil, "GetPos X failed: " .. tostring(err and err.message))
+    assert(type(x) == "number", "GetPos X must return a number, got " .. type(x))
+    storage.set("pos-x", tostring(x))
+end
+"#,
+    )
+    .unwrap();
+    let pkg = Package::open(dir.path()).unwrap();
+    let world = WorldFixture::new();
+    let mut game = world.game();
+    let mut h = host();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game)
+        .unwrap();
+    assert!(h.gameplay_active("v031-getpos"));
+    // The player sits at the origin in the fixture, so GetPos X is 0.
+    assert_eq!(h.snapshot()["v031-getpos"].storage["pos-x"], b"0");
+}
+
+#[test]
+fn luau_v04_inherits_v02_content_api() {
+    // #8471: `api = "0.4"` is newer than 0.2, so the 0.2 `content` API (installed
+    // on "0.2 or newer") must be present and usable. Before the fix the gate was
+    // an exact `== "0.2"` list, so a 0.4 mod lost `content`; this test fails if
+    // that regresses.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("codemod.toml"),
+        r#"id = "v04-content"
+name = "V04 Content"
+version = "0.1.0"
+api = "0.4"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "0.4 inherits the 0.2 content API"
+permissions = ["content.define", "save"]
+function-prefix = "V4Ct_"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("main.luau"),
+        r#"
+function on_init()
+    assert(type(content) == "table", "content must be bound on 0.4")
+    local res, err = content.define_misc({ key = "v04_misc", name = "V04 Misc" })
+    assert(res ~= nil and err == nil,
+        "define_misc failed: " .. tostring(err and err.message))
+    storage.set("defined", "1")
+end
+"#,
+    )
+    .unwrap();
+    let pkg = Package::open(dir.path()).unwrap();
+    let world = WorldFixture::new();
+    let mut game = world.game();
+    let mut h = host();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game)
+        .unwrap();
+    assert!(h.gameplay_active("v04-content"));
+    assert_eq!(h.snapshot()["v04-content"].storage["defined"], b"1");
+}
+
+
+#[test]
+fn luau_v04_inherits_v031_bindings() {
+    // #8471: `api = "0.4"` is newer than 0.3.1, so the 0.3.1 bindings (installed on
+    // "0.3.1 or newer") must be present. `audio.play_voice_with_lip` is added only by
+    // the 0.3.1 install, so a 0.4 mod losing it is the exact-match bug this fixes.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("codemod.toml"),
+        r#"id = "v04-v031"
+name = "V04 V031"
+version = "0.1.0"
+api = "0.4"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "0.4 inherits the 0.3.1 bindings"
+permissions = ["save"]
+function-prefix = "V4V31_"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("main.luau"),
+        r#"
+function on_init()
+    assert(type(audio) == "table", "audio must be bound on 0.4")
+    assert(type(audio.play_voice_with_lip) == "function",
+        "play_voice_with_lip (0.3.1) must be bound on 0.4")
+    storage.set("v031", "1")
+end
+"#,
+    )
+    .unwrap();
+    let pkg = Package::open(dir.path()).unwrap();
+    let world = WorldFixture::new();
+    let mut game = world.game();
+    let mut h = host();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game)
+        .unwrap();
+    assert!(h.gameplay_active("v04-v031"));
+    assert_eq!(h.snapshot()["v04-v031"].storage["v031"], b"1");
 }

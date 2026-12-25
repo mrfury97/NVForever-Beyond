@@ -1,0 +1,45 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "Headless TTW Star Paladin Cross Companion Hire (FollowersHireCross): recruit Star Paladin Cross at the Citadel with good karma",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "quest", "quest": "MQ05", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "actor_value", "of": "player", "av": "Karma", "value": 300}
+  ],
+  "actions": [
+    {"op": "note", "text": "Given: Capital Wasteland past MQ05 (200) with Karma 300. Clean-room chain covering Fallout3.esm FollowersHireCross (0x0A062736)."},
+    {"op": "go_to_cell", "cell": "CitadelARing"},
+    {"op": "move_player", "to": "StarPaladinCrossREF"},
+    {"op": "talk", "actor": "StarPaladinCrossREF", "label": "cross greeting"},
+    {"op": "choose", "topic": "FollowersHireCrossTopic", "label": "cross hire topic"},
+    {"op": "choose", "topic": "FollowersHireCrossTopic1", "label": "cross topic 1"},
+    {"op": "choose", "topic": "FollowersHireCrossTopic1a", "label": "cross topic 1a"},
+    {"op": "choose", "topic": "FollowersHireCrossTopicComeWith1", "label": "cross come with 1"},
+    {"op": "choose", "topic": "FollowersHireCrossTopicComeWith2", "label": "cross come with 2"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "get_quest", "quest": "Followers", "fields": ["var.StarPaladinCrossHired"], "label": "final: Cross hired"}
+  ]
+}

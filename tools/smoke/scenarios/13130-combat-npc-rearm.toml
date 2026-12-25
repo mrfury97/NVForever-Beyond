@@ -3,7 +3,7 @@ name = "combat-npc-rearm"
 source = "owner request 2026-10-25: a Viper Gunslinger fought with her fists after losing her weapon; NPCs go for a better weapon by damage per second, a gunman keeps to guns, a gun needs ammunition found too (copied, the source keeps it), fists last, with the pick-up animation (docs/design/combat-ai.md §22)"
 note = "Violet (FiendVioletRef 0x000F570B, placed at -46910,64897) loses all her items at 3 s (scripts' clock); a service rifle and a box of 5.56mm rounds are laid at the player's feet about 1,000 units away, and she is set on the player at 4 s, god mode. Unarmed, she runs to the rounds and the rifle, plays the pick-up idle at each, copies one round (the box stays), takes the rifle and fights with it"
 areas = ["combat"]
-paths = ["crates/fnv-ai/src/rearm.rs", "crates/fnv-game/src/rearm.rs", "crates/fnv-ai/src/alert.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/outfits.rs"]
+paths = ["crates/fnv-ai/src/rearm.rs", "crates/fnv-game/src/rearm.rs", "crates/fnv-ai/src/alert.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/outfits.rs", "engine/nvforever/src/residents.rs", "crates/fnv-nav/src/follow.rs"]
 env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:call:FiendVioletRef:RemoveAllItems,3.2:call:player:PlaceAtMe:WeapNVServiceRifle:1,3.3:call:player:PlaceAtMe:Ammo556mm:1,4:combat:FiendVioletRef:player" }
 args = ["--cell", "Goodsprings", "--pos=-45900,64896,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "FiendVioletRef"]
 run_seconds = 30

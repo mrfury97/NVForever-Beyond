@@ -325,6 +325,7 @@ mod tests {
 
     #[test]
     fn the_keys_move_and_cancel_puts_back() {
+        let _lock = crate::hdr::test_lock();
         let mut c = Calibration { step: Step::Peak, before: (0, 200), peak: 1000, ..default() };
         c.act(Act::Up);
         assert_eq!(c.peak, 1000 + PEAK_STEP);
@@ -342,6 +343,7 @@ mod tests {
 
     #[test]
     fn the_peak_stays_in_its_range() {
+        let _lock = crate::hdr::test_lock();
         let mut c = Calibration { step: Step::Peak, peak: crate::hdr::PEAK_MIN, ..default() };
         c.act(Act::Down);
         assert_eq!(c.peak, crate::hdr::PEAK_MIN);

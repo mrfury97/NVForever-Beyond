@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use nvf_settings_layout::MOBILE_TAB;
-const TABS: [&str; 5] = ["Gameplay", "Display", MOBILE_TAB, "Graphics", nvf_settings_layout::TWEAKS_TAB];
+const TABS: [&str; 6] = ["Gameplay", "Display", MOBILE_TAB, "Graphics", nvf_settings_layout::COOP_TAB, nvf_settings_layout::TWEAKS_TAB];
 const IMPORT_FIRST: &str = "Import a complete Fallout: New Vegas folder before starting.";
 
 #[derive(Deserialize)]
@@ -21,6 +21,8 @@ enum Request {
     Settings { edits: BTreeMap<String, String> },
     SaveSettings { edits: BTreeMap<String, String> },
     Mods,
+    ModFolder { name: String, change: PluginChange },
+    ImportMod { path: PathBuf, name: Option<String>, #[serde(default)] replace: bool },
     Plugin { name: String, change: PluginChange },
     SaveStart { fields: start::Fields },
     SetNews { enabled: bool },
@@ -91,8 +93,17 @@ fn handle(home: &EngineHome, req: Request, get: &mut impl FnMut(&str) -> Result<
             } else {
                 launch::Start::MainMenu
             };
+            let layers = mods::enabled_mod_layers(home, &ini);
             // This selects the platform defaults without recording them as explicit row overrides.
             let mut args = start.args();
+            if layers.is_empty() {
+                args.push("--no-mod-layers".into());
+            } else {
+                for layer in layers {
+                    args.push("--mod-layer".into());
+                    args.push(layer.display().to_string());
+                }
+            }
             args.push("--android-player-start".into());
             Ok(json!(args))
         }
@@ -111,13 +122,89 @@ fn handle(home: &EngineHome, req: Request, get: &mut impl FnMut(&str) -> Result<
             Ok(Value::Null)
         }
         Request::Mods => {
-            if let Some(game) = ready() {
-                plugins::sync(home, &game).map_err(|e| e.to_string())?;
+            let game = ready();
+            if let Some(game) = game.as_ref() {
+                plugins::sync(home, game).map_err(|e| e.to_string())?;
             }
+            let mod_rows = mods::load_mod_rows(home, &ini);
+            mods::deactivate_disabled_folder_plugins(home, game.as_ref(), &mod_rows)?;
             let list = plugin_list(home)?;
             let ttw = list.entries.iter().find(|p| p.name.eq_ignore_ascii_case(start::TTW_PLUGIN)).map(|p| p.active);
             let entries: Vec<_> = list.entries.iter().map(|p| json!({"name": p.name, "active": p.active})).collect();
-            Ok(json!({"fields": start::Fields::read(&ini), "ttw": ttw, "ttwDefaults": start::Fields::ttw(), "entries": entries}))
+            let mods_dir = home.mods();
+            let mod_folders: Vec<_> = mod_rows
+                .iter()
+                .filter(|r| !r.separator)
+                .map(|r| {
+                    let folder = mods_dir.join(&r.name);
+                    let count = plugins::plugins_in_tree(&folder).len();
+                    let kind = crate::mod_archive::folder_kind(&mods::folder_file_keys(&folder));
+                    json!({
+                        "name": r.name,
+                        "enabled": r.on,
+                        "pluginCount": count,
+                        "kind": kind,
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "fields": start::Fields::read(&ini),
+                "ttw": ttw,
+                "ttwDefaults": start::Fields::ttw(),
+                "entries": entries,
+                "modFolders": mod_folders,
+            }))
+        }
+        Request::ModFolder { name, change } => {
+            let game = ready();
+            let mut rows = mods::load_mod_rows(home, &ini);
+            let Some(i) = rows.iter().position(|r| !r.separator && r.name.eq_ignore_ascii_case(&name)) else {
+                return Err("The mod folder list has changed.".into());
+            };
+            let folder_name = rows[i].name.clone();
+            let mut toggled_to: Option<bool> = None;
+            match change {
+                PluginChange::Toggle => {
+                    rows[i].on = !rows[i].on;
+                    toggled_to = Some(rows[i].on);
+                }
+                PluginChange::Up => {
+                    if let Some(prev) = (0..i).rev().find(|&j| !rows[j].separator) {
+                        rows.swap(prev, i);
+                    } else {
+                        return Ok(Value::Null);
+                    }
+                }
+                PluginChange::Down => {
+                    if let Some(next) = ((i + 1)..rows.len()).find(|&j| !rows[j].separator) {
+                        rows.swap(i, next);
+                    } else {
+                        return Ok(Value::Null);
+                    }
+                }
+            }
+            mods::write_mod_order(home, game.as_ref(), &rows)?;
+            match toggled_to {
+                Some(false) => {
+                    mods::deactivate_disabled_folder_plugins(home, game.as_ref(), &rows)?;
+                }
+                Some(true) => {
+                    if let Some(g) = game.as_ref() {
+                        plugins::sync(home, g).map_err(|e| e.to_string())?;
+                    }
+                    mods::activate_folder_plugins(home, game.as_ref(), &folder_name)?;
+                }
+                None => {}
+            }
+            Ok(Value::Null)
+        }
+        Request::ImportMod { path, name, replace } => {
+            let game = ready();
+            let (imported_name, imported_plugins) = mods::import_mod(home, game.as_ref(), &ini, &path, name.as_deref(), replace)?;
+            Ok(json!({
+                "name": imported_name,
+                "plugins": imported_plugins,
+            }))
         }
         Request::Plugin { name, change } => {
             let game = ready().ok_or(IMPORT_FIRST)?;
@@ -127,7 +214,13 @@ fn handle(home: &EngineHome, req: Request, get: &mut impl FnMut(&str) -> Result<
                 return Err("FalloutNV.esm always loads first.".into());
             }
             match change {
-                PluginChange::Toggle => list.entries[i].active = !list.entries[i].active,
+                PluginChange::Toggle => {
+                    let rows = mods::load_mod_rows(home, &ini);
+                    if !list.entries[i].active && mods::plugin_only_in_disabled_folder(home, Some(&game), &rows, &name) {
+                        return Err(format!("Enable the mod folder holding {name} before turning this plugin on."));
+                    }
+                    list.entries[i].active = !list.entries[i].active;
+                }
                 PluginChange::Up if i > 0 && !list.entries[i - 1].name.eq_ignore_ascii_case("FalloutNV.esm") => list.entries.swap(i - 1, i),
                 PluginChange::Down if i + 1 < list.entries.len() && !list.entries[i + 1].name.eq_ignore_ascii_case("FalloutNV.esm") => list.entries.swap(i, i + 1),
                 _ => return Ok(Value::Null),
@@ -176,7 +269,6 @@ fn handle(home: &EngineHome, req: Request, get: &mut impl FnMut(&str) -> Result<
     }
 }
 
-const REPO_DOWNLOADS: &str = "https://github.com/LootJunkieAzza/NVForever/releases/download/";
 const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 
 fn safe_component(s: &str) -> bool {
@@ -186,10 +278,12 @@ fn safe_component(s: &str) -> bool {
 fn repo_asset_url(url: &str, tag: &str, name: &str) -> bool {
     safe_component(tag)
         && safe_component(name)
-        && url.strip_prefix(REPO_DOWNLOADS)
-            .and_then(|rest| rest.strip_prefix(tag))
-            .and_then(|rest| rest.strip_prefix('/'))
-            .is_some_and(|file| file == name)
+        && news::REPO_DOWNLOADS.iter().any(|base| {
+            url.strip_prefix(base)
+                .and_then(|rest| rest.strip_prefix(tag))
+                .and_then(|rest| rest.strip_prefix('/'))
+                .is_some_and(|file| file == name)
+        })
 }
 
 fn checksum_for(sums: &str, name: &str) -> Option<String> {
@@ -489,5 +583,6 @@ fn control(row: &catalog::Row, value: &str, home: &Path) -> Value {
     }
 }
 
+mod mods;
 #[cfg(test)]
 mod tests;

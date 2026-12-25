@@ -1,0 +1,20 @@
+[[scenario]]
+name = "hh-three-marys-ravine"
+source = "#8576: Honest Hearts, Joshua's path: the walk through the Three Marys ravine leaves Chaos in Zion (NVDLC02MQ06) unset. The scripted Sorrow by the third massacre trigger (NVDLC02DeadHorse3M05, in NVDLC02TribalsFaction only, which names no reactions) took up a White Leg guard's fight against the player; its script's OnStartCombat player block set NVDLC02MQ06 10, which makes both tribes enemies, fails the running quests and keeps the finale trigger from fading (docs/spec-notes/factions.md section 9)"
+note = "FalloutNV.esm + HonestHearts.esm, Zion at the rockslide; setstage NVDLC02MQ04 10 at 5 s, then walk aids into MarysRockSlideTrigger (8 s; its script puts Joshua at the pool), Massacre01Trigger (18 s), Massacre02Trigger (26 s), Massacre03Trigger (34 s); at 44 s the console saves hh-ravine-exit for hh-three-marys-finale-after-load; god mode, the guards do fight the player"
+areas = ["quests", "combat", "save"]
+paths = ["crates/fnv-game/src/provocation.rs", "crates/fnv-game/src/combat_group.rs", "engine/nvf-play/src/script_trigger.rs"]
+env = { NVFOREVER_HOME = "hh-finale-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "5:setstage NVDLC02MQ04 10;5.5:close;44:save hh-ravine-exit;44.5:close", NVF_PLAY_TEST_SCRIPT = "8:walk:MarysRockSlideTrigger,18:walk:Massacre01Trigger,26:walk:Massacre02Trigger,34:walk:Massacre03Trigger" }
+args = ["--world", "NVDLC02ZionCanyon", "--pos=-22000,-23400,5200", "--play", "--hour", "3", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "HonestHearts.esm"]
+run_seconds = 56
+expect = [
+  { text = "script: NVDLC02MQ04 stage 10 set", label = "Crush the White Legs begins" },
+  { re = 'script: NVDLC02JoshuaRef moved to .*-27810', label = "the rockslide trigger's script puts Joshua at the pool" },
+  { text = "script: player entered trigger Massacre03Trigger", label = "the player reaches the third massacre" },
+  { re = 'use weapon: NVDLC02DeadHorse3M05 .* on MarysVictim05', label = "the scripted Sorrow kills its captive" },
+  { re = 'save: wrote .*hh-ravine-exit\.nvfsave', label = "the save at the ravine's exit" },
+]
+forbid = [
+  { text = "script: NVDLC02MQ06 stage 10 set" },
+  { re = 'provocation: NVDLC02DeadHorse3M0\d .* helps .* against the player' },
+]

@@ -6,8 +6,8 @@ use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::fos_convert::{
     convert_fos, convert_fos_with_cosave, inspect_fos_with_cosave, ConvertOptions,
 };
-use fnv_game::game::{Game, GameConfig, GameSnapshot, InstKey};
-use fnv_game::nvse_jip10::ADDED_VAR_BASE;
+use fnv_game::game::{GameConfig, GameSnapshot, InstKey};
+use fnv_extender::nvse_jip10::ADDED_VAR_BASE;
 use fnv_game::GameData;
 use fnv_save::fos::{Fos, PLAYER_BASE, PLAYER_REF, TYPE_QUST, TYPE_REFR};
 use fnv_save::nvse::{
@@ -598,7 +598,7 @@ fn cosave_inspect_and_convert_remaps_plugins_and_0xff_and_roundtrips() {
 
     // Restoring into a live Game succeeds and preserves imported extender state.
     let world = World::new(&fx.forms, &fx.refs, fnv_sim::SimConfig::default());
-    let mut restored = Game::restore(&fx.data, world, GameConfig::default(), snap)
+    let mut restored = fnv_extender::restore(&fx.data, world, GameConfig::default(), snap)
         .expect("Game::restore succeeds");
     // New array allocated after restore must not collide with imported IDs 1 and 2.
     let fresh_id = restored.ext.new_array(ArrayKind::List, Vec::new());
@@ -702,7 +702,7 @@ fn cosave_nested_values_only_point_to_imported_arrays() {
     let converted = convert_fos_with_cosave(&fos, Some(&cosave), &fx.data, &fx.forms, &fx.refs, &opts).unwrap();
     let snap = &converted.body.game;
     let world = World::new(&fx.forms, &fx.refs, fnv_sim::SimConfig::default());
-    let mut restored = Game::restore(&fx.data, world, GameConfig::default(), snap).unwrap();
+    let mut restored = fnv_extender::restore(&fx.data, world, GameConfig::default(), snap).unwrap();
     assert!(restored.ext.array(4).is_none());
     assert_eq!(restored.ext.new_array(ArrayKind::List, Vec::new()), 4);
     assert_eq!(restored.ext.array(1).unwrap().entries, vec![
@@ -732,7 +732,7 @@ fn cosave_rejects_max_array_id_before_the_next_allocation() {
     assert_eq!(converted.report.skipped["cosave_array: array ID leaves no room for the next allocation"], 1);
 
     let world = World::new(&fx.forms, &fx.refs, fnv_sim::SimConfig::default());
-    let mut restored = Game::restore(&fx.data, world, GameConfig::default(), &converted.body.game).unwrap();
+    let mut restored = fnv_extender::restore(&fx.data, world, GameConfig::default(), &converted.body.game).unwrap();
     assert!(restored.ext.array(u32::MAX).is_none());
     assert_eq!(restored.ext.array(1).unwrap().entries, [(XKey::Num(0.0), XVal::Ref(0))]);
     let id = restored.ext.new_array(ArrayKind::List, Vec::new());
@@ -759,7 +759,7 @@ fn cosave_array_allocation_wraps_past_live_imported_ids() {
     };
     let converted = convert_fos_with_cosave(&fos, Some(&cosave), &fx.data, &fx.forms, &fx.refs, &opts).unwrap();
     let world = World::new(&fx.forms, &fx.refs, fnv_sim::SimConfig::default());
-    let mut restored = Game::restore(&fx.data, world, GameConfig::default(), &converted.body.game).unwrap();
+    let mut restored = fnv_extender::restore(&fx.data, world, GameConfig::default(), &converted.body.game).unwrap();
 
     let ids: [u32; 3] = std::array::from_fn(|_| restored.ext.new_array(ArrayKind::List, Vec::new()));
     assert_eq!(ids, [u32::MAX, 2, 3]);

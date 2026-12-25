@@ -78,9 +78,23 @@ replaced by a fixed `IM_AmmoSwap` image (`interface\icons\typeicons\hot_keys_ico
   `pipboy-hotkey-assign-pad` and `tiles-items-hotkey-pad`.
 - **Empty slot**: a tap says nothing happens [design: the HUD message "Hotkey N is empty"
   replaces today's "not available yet"]; on the wheel the slice reads EMPTY.
-- **Item gone** (sold, dropped, used up): the slot keeps the item and shows it at half
-  strength with count 0; a tap does nothing [hypothesis: the original clears it; design
-  until a capture says]. A new copy picked up fills it again.
+- **Item gone** (sold, dropped, used up, taken by a script): once the player carries none
+  of the slot's item the slot is emptied, so the wheel's slice reads EMPTY, the HUD's
+  hotkeys and the Pip-Boy's panel show it empty [hypothesis: the original clears it then;
+  observer check 9283-hotkey-gone-item; #9283, a player's report expects it too]. The
+  slot remembers the item (`hotkeys::GoneHotkeys`, saved under `hotkeys_gone`): once the
+  player carries it again (a script that took the player's things gives them back) it is
+  back in its slot, unless the slot holds something else by then or the item was put in
+  another slot [the owner 2026-12-21, as base game behaviour; the observer check asks]. One
+  unit of several going keeps the slot, and so does another unit of the same item (a
+  modded gun hotkeyed, a plain one still carried: the plain one is used). Checked once a
+  frame, after the frame's other systems (`hotkeys::ClearGone` in `Last`): a count that
+  reaches 0 and comes back within one frame (a script's RemoveItem then AddItem, a stack
+  moved to new extra data) keeps the slot [design: a slot is not lost to a move that is
+  not a loss; the original may clear it even then]. Not while a save is being put back.
+  Until #9283 the slot kept the item, drawn at half strength [design]; the wheel still
+  draws a gone item so for the one frame before the check empties it. A save from before
+  that still holds a gone item is emptied on its first frame.
 - **Saved** in NVForever's save (docs/design/save-load.md's "Hotkeys | not built" row):
   the slot's item form and, for a modded or damaged weapon, the stack it came from
   (`Extra`), so the same gun comes back.

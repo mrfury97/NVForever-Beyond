@@ -196,7 +196,7 @@ fn armor_dt(g: &Game<'_>, item: FormId, value: &Json, explicit_form: bool) -> Ma
         .effective_armor_dt(item)
         .or_else(|| g.world.effective_armor_dt(base))
         .map(f64::from)
-        .or_else(|| match crate::nvse::record_value(g, item, "DNAM", "damage_threshold") {
+        .or_else(|| match crate::live_reads::record_value(g, item, "DNAM", "damage_threshold") {
             Some(XVal::Num(n)) if n.is_finite() => Some(n),
             _ => None,
         })
@@ -227,7 +227,7 @@ fn weapon_threshold_ge(g: &Game<'_>, item: FormId, sub: &str, path: &str, value:
     if g.data.sig(item) != Some(*b"WEAP") {
         return mismatched_type(explicit_form);
     }
-    match crate::nvse::record_value(g, item, sub, path) {
+    match crate::live_reads::record_value(g, item, sub, path) {
         Some(XVal::Num(n)) if n.is_finite() => threshold_ge(value, n.trunc() as i64),
         _ => Match::Unknown,
     }
@@ -237,7 +237,7 @@ fn weapon_int_field(g: &Game<'_>, item: FormId, sub: &str, path: &str, value: &J
     if g.data.sig(item) != Some(*b"WEAP") {
         return mismatched_type(explicit_form);
     }
-    match crate::nvse::record_value(g, item, sub, path) {
+    match crate::live_reads::record_value(g, item, sub, path) {
         Some(XVal::Num(n)) if n.is_finite() => number_set(value, n.trunc() as i64),
         // [hypothesis: ysi-filename.md, observer check 295] For a weapon with no VNAM,
         // compare weaponSoundLevel against 0 (Loud).

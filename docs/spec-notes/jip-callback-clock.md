@@ -19,7 +19,8 @@ and [clock functions](https://github.com/LootJunkieAzza/NVForever/blob/576d39630
 Compiled function invocations use temporary locals and have no persistent script
 instance. GetSecondsPassed returns zero without such an instance, and main-loop
 dispatch supplies no callback-specific clock. The existing game clock is
-quantized to 1/64 second and pauses during menus/loading. Ordinary instance and
+not rounded to clock steps (it was rounded to 1/64 s until #9145) and pauses
+during menus/loading. Ordinary instance and
 trigger clocks are separate consumers and retain their existing behavior.
 
 [observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-24,

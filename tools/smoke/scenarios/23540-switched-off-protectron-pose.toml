@@ -1,0 +1,16 @@
+[[scenario]]
+name = "switched-off-protectron-pose"
+source = "#9167 (player report R-LEUUB352, TTW): a protectron a script set unconscious stands in its pod in the powered-down pose, not in its waking stance with an arm raised"
+note = "HELIOSOneTower as in calm-creature-idles: p5 (VHeliosStasisProtectron5REF 0x0009A256) stands calm in its pod; SetUnconscious 1 at 6 s switches it off, SetUnconscious 0 at 16 s on again. TTW's own pods (GenericFactoryProtectron 0x0A0035E6, Nuka-Cola plant 0x0A017F45) do the same from their OnLoad script"
+areas = ["idles", "creatures"]
+paths = ["engine/nvforever/src/idles.rs", "crates/fnv-game/src/idles.rs", "crates/fnv-game/src/unconscious.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "6:call:0x0009A256:SetUnconscious:1,16:call:0x0009A256:SetUnconscious:0" }
+args = ["--cell", "HELIOSOneTower", "--play", "--no-voice", "--no-messages", "--pos=-2995,-650,6600", "--heading", "0"]
+run_seconds = 28
+expect = [
+  { re = 'idle: VHeliosStasisProtectron5REF plays ProtectronTurnedOff .*\(Standing\)', label = "switched off, it takes the powered-down pose" },
+]
+order = [[
+  { re = 'idle: VHeliosStasisProtectron5REF plays ProtectronTurnedOff', label = "the powered-down pose while it is off" },
+  { re = 'idle: VHeliosStasisProtectron5REF plays (IdleSearch|IdleLookLeft|IdleLookRight) .*\(CalmIdle\)', label = "switched on again, it looks about" },
+]]

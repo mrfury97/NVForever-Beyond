@@ -1,0 +1,99 @@
+name: Mod overlaps a built-in feature
+description: A mod for the original game does what one of NVForever's own features does (or two mods clash), and with both on something shows or acts twice.
+title: "[Mod conflict] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks. NVForever warns about mods it knows overlap one of its features (the launcher's
+        Mods page and the game's log; the list is `crates/nvf-settings-layout/src/mod_overlap.rs`).
+        A report here can add one. Write what **you saw in your own game**, not what a mod page
+        or a guide says: an entry needs a check we can repeat.
+
+        If the game closed by itself, use the **Crash** form instead.
+
+        **Never attach game files or mod files** (plugins, BSAs, scripts, meshes or textures).
+        Screenshots, short videos and the run log are welcome.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Conflict type
+      options:
+        - A mod for the original vs. an NVForever feature
+        - A mod for the original vs. a code mod
+        - A mod vs. another mod
+        - A mod NVForever already does the work of (the mod is not needed)
+    validations:
+      required: true
+
+  - type: textarea
+    id: mod
+    attributes:
+      label: The mod and its files
+      description: |
+        Its name, its version and where you got it (a link to its page is fine). Then the
+        file names that bring the part that overlaps: its plugin (`.esp`, `.esm`), a script
+        file or an INI. Spell them as they are in your load order.
+      placeholder: |
+        Example Mod 1.2 (link to its page)
+        ExampleMod.esp
+    validations:
+      required: true
+
+  - type: input
+    id: feature
+    attributes:
+      label: NVForever feature or setting (or the second mod)
+      description: The settings page's tab, heading and row, or the other mod's name and files.
+      placeholder: NVF Features > Quick Loot > Enabled
+    validations:
+      required: true
+
+  - type: textarea
+    id: both-on
+    attributes:
+      label: What happens with both on
+      description: What you see, hear or feel that is wrong. Then whether it stops with one of the two off (which one).
+      placeholder: Two loot lists show on the same container, and pressing E takes from one while the other stays.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+      description: From a new game or a save that has the mod on, each step in order.
+      render: text
+    validations:
+      required: true
+
+  - type: dropdown
+    id: resolution
+    attributes:
+      label: Suggested resolution
+      options:
+        - Pick one only (a warning that names both)
+        - Turn off one part of the mod (its MCM or INI)
+        - Mark the mod as not needed with NVForever
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: NVForever version
+      description: The first line of the run log names the build.
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Run log
+      description: |
+        The game's log from that run. Lines that start `mod overlap` are the game's own
+        warning; say if there was none.
+      render: text

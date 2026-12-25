@@ -15,7 +15,10 @@ script writes is in the capture directory or the paths given with -o / --trace-d
 
 The default console lines, `load <save>` and `qqq`, loaded the save and closed the game
 on the owner's install [observed 2026-10-08, xnvse-capture.md section 6]; both can be
-changed with --menu-console / --quit-console (no plugin rebuild needed). Manual steps
+changed with --menu-console / --quit-console (no plugin rebuild needed). A game set up by
+a mod manager is started through it with --launcher (one word per use: the program, then
+its arguments, the last one the loader); --save may then be left out when --menu-console
+loads a game (a job starts only after a save has loaded, so `coc <cell>` alone is not enough). Manual steps
 (Wait menu, doors, container menu) still wait for End; jobs that have them are refused
 unless --attended is given.
 
@@ -181,13 +184,16 @@ def log_since(capture_dir, since):
 class Game:
     """The original game's process (Windows). Replaced by a fake in the tests."""
 
-    def __init__(self, game_dir):
+    def __init__(self, game_dir, launcher=None):
         self.game_dir = game_dir
+        self.launcher = list(launcher or [])
 
     def check(self):
         """A problem text if the game cannot be started from this folder, else None."""
         if not os.path.isfile(os.path.join(self.game_dir, LOADER_EXE)):
             return f"no {LOADER_EXE} in {self.game_dir} (install xNVSE first)"
+        if self.launcher and not os.path.isfile(self.launcher[0]):
+            return f"no launcher {self.launcher[0]}"
         return None
 
     def running(self):
@@ -205,6 +211,11 @@ class Game:
         loader = os.path.join(self.game_dir, LOADER_EXE)
         # The loader starts the game and injects xNVSE; it may exit straight away, so
         # the game is watched by process name, not through this handle.
+        if self.launcher:
+            # A mod manager (Mod Organizer 2) starts the loader inside its virtual Data
+            # folder. It may hand the start over to a copy of itself that is already open.
+            subprocess.Popen(self.launcher, cwd=os.path.dirname(self.launcher[0]) or None)
+            return
         subprocess.Popen([loader], cwd=self.game_dir)
 
     def kill(self):
@@ -357,7 +368,11 @@ def main(argv=None, game=None, clock=time.time, sleep=time.sleep):
     ap = argparse.ArgumentParser(prog="capture_run.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("jobs", nargs="+", metavar="JOB.steps.json")
     ap.add_argument("--game", required=True, help="the game folder (holds nvse_loader.exe); only read")
-    ap.add_argument("--save", required=True, help="save to load from the main menu (file name without .fos)")
+    ap.add_argument("--save", help="save to load from the main menu (file name without .fos); needed unless "
+                                   "--menu-console is given")
+    ap.add_argument("--launcher", action="append", metavar="WORD",
+                    help="start the game with this program instead of the loader: the program's full path, then one "
+                         "--launcher=WORD per argument (Mod Organizer 2: ModOrganizer.exe, -p, PROFILE, run, LOADER)")
     ap.add_argument("--capture-dir", default=DEFAULT_CAPTURE_DIR)
     ap.add_argument("--saves-dir", default=os.path.join(os.path.expanduser("~"), "Documents", "My Games", "FalloutNV", "Saves"),
                     help="where to check that the save exists, back up the rolling saves from and watch for changes (only read)")
@@ -373,11 +388,13 @@ def main(argv=None, game=None, clock=time.time, sleep=time.sleep):
     ap.add_argument("--trace-dir", help="also write <job>.trace.json goldens (fnv.sim.trace/1) for ended jobs here")
     ap.add_argument("-o", "--output", help="report file (default: stdout)")
     args = ap.parse_args(argv)
-    game = game or Game(args.game)
+    game = game or Game(args.game, args.launcher)
     try:
         if args.timeout <= 0:
             raise InputError("--timeout must be positive")
-        problem = game.check() or check_save(args.save, args.saves_dir)
+        if not args.save and not args.menu_console:
+            raise InputError("give --save, or --menu-console lines that start the game")
+        problem = game.check() or (check_save(args.save, args.saves_dir) if args.save else None)
         if problem:
             raise InputError(problem)
         jobs, names = plan(args.jobs, args.capture_dir, args.attended, args.include_pending)

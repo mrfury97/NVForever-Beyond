@@ -1,0 +1,13 @@
+[[scenario]]
+name = "turned-weapon-model-on-the-shoulder"
+source = "issue #9461: in third person Elijah's Tesla cannon was held over the head pointing sideways, its model root's own quarter turn kept under the Weapon node (docs/spec-notes/actors.md §9.2 \"The held model's own root is left out\")"
+note = "WeapNVTeslaCannonUnique (0x0015A47F) has Elijah's cannon's model; third person at 4 s, drawn at 11 s. Screenshots from the player's side: turned_weapon_holstered.png on the back, turned_weapon_held.png on the shoulder, muzzle forward"
+areas = ["animation"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/weapons.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "0015A47F", NVF_PLAY_TEST_CONTROL = "4:view,11:weapon", NVF_PLAY_TEST_PHOTO = "7:open,7.2:hide,7.3:set=camera=1,7.4:near=170,7.6:orbit=60,10:close,16:open,16.2:hide,16.3:set=camera=1,16.4:near=170,16.6:orbit=60", NVF_PLAY_TEST_SHOTS = "9:turned_weapon_holstered.png,18.5:turned_weapon_held.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 20
+expect = [
+  { re = 'player weapon model \(Third person\): .*teslacannonproto\.nif: its root.s own transform \(90\.0 degrees\) left out under the Weapon node', label = "the cannon hangs without its model root's turn" },
+]
+forbid = [{ re = 'panicked', label = "nothing panics" }]

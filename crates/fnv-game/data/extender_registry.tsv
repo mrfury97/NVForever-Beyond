@@ -3633,5 +3633,6 @@ xlsreadfloat	script
 xlsreadstring	script
 xlswritefloat	script
 xlswritestring	script
+ysigettagtrait	nvse_small
 ysigettrait	nvse_small
 ysisettrait	nvse_small

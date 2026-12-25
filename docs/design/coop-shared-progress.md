@@ -28,7 +28,7 @@ Code: `fnv_game::coop` (the host's story as a guest reads it, story gate, checkp
 | XP and level | Character: quest XP, script XP and a share of kill XP (§4.2). |
 | Perks, skills, S.P.E.C.I.A.L. | Character. Perks the host's story gives a guest are taken back when it leaves, unless they are a unique reward of a claimed stage (§4.1). |
 | Karma | Character: a kill moves the killer's karma. |
-| Reputation | The host's applies in the host's world. A guest's own changes through the stages it claims and through its own acts inside those quests (§3.6). |
+| Reputation | The host's applies in the host's world. A guest's own changes through the stages it claims and through its own acts inside those quests (§3.6). With the host's lobby row "Shared faction standing" on, a guest's talk and Pip-Boy read the host's reputations and each player's own disguises count (`fnv_game::coop_standing`); the guest's own save keeps its own. |
 | Caps, inventory | Character. Unique rewards go only to claimers (§4.1); other story items are taken back when it leaves, hand-outs included unless the character claimed the stage that handed them out (§4.1). |
 | Map markers found | Host world, and also written into the guest's own save. |
 | Challenges, achievements | Each player's own acts only; a claimed stage gives no achievement. |
@@ -130,9 +130,9 @@ lost on leaving) [design].
 ### 4.2 Kill credit
 
 The killer keeps the kill's whole XP, as for the player's own kill in the original. Each other
-player in the fight (the target fought it, or it hit the target within the share window) gets a
-share. Karma and the kill count go to the killer; damage and hit challenges count each player's
-own hits [design; the share and the window are numbers to tune in play].
+player in the fight (the target fought it, or it hit the target within the share window, or its
+hit began the fight the target is still in) gets a share. Karma and the kill count go to the
+killer; damage and hit challenges count each player's own hits [design; the share and the window are numbers to tune in play].
 
 ## 5. Saving, leaving, coming back
 
@@ -142,9 +142,49 @@ own hits [design; the share and the window are numbers to tune in play].
 | The same guest rejoins | It is asked again; the host's presence record says which stages it was there for. |
 | A guest joins another host | Only the character carries over; the ledger waits. |
 | A guest plays solo later | Its own world loads and the ledger replays (§3.5). |
+| The host saves its game | With shared progression on, the save also keeps where each guest's character was (§5.1). |
+| The same character joins a session started from that save | It spawns at that place instead of beside the host (§5.1). |
 
 A guest's save never makes the host write a save of its own (`Progress::Save`, host checks in
 `nvf_coop::guard`).
+
+### 5.1 A guest's place [design]
+
+With a guest's shared progression on, the host's save keeps where that guest's character was
+(`coop_joint::SavedPlaces`, an optional field of the save like the presence record, absent in
+a solo save and in a save of a host that never had such a guest): a worldspace or an interior
+cell, the feet and the heading, by the character's ID (§3.2).
+
+- **Who writes it.** The host, from the place it sees on that guest's own connection
+  (`nvforever` `coop/places.rs`). A guest sends no place. The only thing it names is its
+  character, in the join choice, which the host already holds to one character per
+  connection. A character that another heard connection holds is answered with
+  "no place" and not followed.
+- **What is kept.** A place whose cell (an interior cell, for an interior place) or worldspace is a record of the host's load order
+  and whose numbers are finite and within `SavedPlace::LIMIT`; nothing else. Recording starts
+  once the guest has arrived where the host sent it (within 1500 units of its saved place, or
+  of the host when it had none), or 30 s after the join choice, so the place a guest's own
+  save left it at is never kept. At most 64 characters are kept.
+- **The answer.** To each join choice that shares progress, the host answers that guest
+  alone (`Progress::Spawn`, required feature 5942 revision 1): its saved place if it still exists in the
+  load order, else "none".
+- **The guest.** The joining trip (`rejoin.rs`) waits up to 5 s for the answer when the guest
+  shares progress, then goes to the saved place; with no place, no answer, sharing off, or
+  after everyone was down (the party goes back beside the host), it goes beside the host as
+  before. A guest already within 1000 units of its saved place stays.
+  Only the first trip into a lobby can use the saved place, and later trips in the same
+  session go beside the host, including after the host loads a save.
+- **Edge cases.**
+
+| Case | Result |
+|---|---|
+| The saved cell or worldspace is not in the load order | Beside the host; the old place is replaced by the next real one. |
+| The character is new to this host's save | Beside the host; kept from when it has arrived. |
+| Saved inside an interior the host is not in | It spawns in that interior; guests roam on their own. |
+| Shared progression off | Nothing is answered or kept; beside the host, as today. |
+| A guest names a character another connection holds | No place given, none kept. |
+
+Single player is unchanged.
 
 ## 6. Story guards and the story gate
 
@@ -162,7 +202,10 @@ A guest's save never makes the host write a save of its own (`Progress::Save`, h
   the host is still pulled. A guest summoned within the last 15 s counts as at the summon's
   place while it loads. Single player has no guests and is unchanged.
 - **Story guards.** NVForever's fallbacks for scenes seen to stall with several players
-  (`crate::story_guards`); they run only in a co-op game.
+  (`crate::story_guards`); they run only in a co-op game. At each step the log says
+  what the scene's actors do and what could hold their greeting (`Game::greeting_state`,
+  #9673): the story gate above holds one with no limit, also while the scene has the host's
+  controls.
 
 ## The world's pause (`[design]`)
 - The shared world pauses only when every player in play is in a menu at once; one player in a menu never stops it for the others. Single player is unchanged.

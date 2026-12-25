@@ -314,18 +314,19 @@ fn motion_key(mod_id: &str) -> String {
     format!("{mod_id}#motion")
 }
 
-/// Stable id of a live skeleton: its root entity and size.
-fn skeleton_id(root: Entity, bones: usize) -> u32 {
+/// Stable id of a live skeleton: its root entity, size and attachment generation (a
+/// held weapon swapped for one of as many nodes still changes it, #8910).
+fn skeleton_id(root: Entity, bones: usize, generation: u32) -> u32 {
     let bits = root.to_bits();
     let mixed = (bits ^ (bits >> 32)) as u32;
-    (mixed.rotate_left(7) ^ bones as u32).max(1)
+    (mixed.rotate_left(7) ^ bones as u32 ^ generation.rotate_left(16)).max(1)
 }
 
 fn skeleton_info(root: Entity, skeleton: &LiveSkeleton, path: &str) -> SkeletonInfo {
     let bones: Vec<_> = skeleton.bones().collect();
     let index_of = |i: u32| bones.iter().position(|(b, _)| *b == i);
     SkeletonInfo {
-        skeleton_id: skeleton_id(root, bones.len()),
+        skeleton_id: skeleton_id(root, bones.len(), skeleton.generation()),
         skeleton_path: path.to_owned(),
         names: bones
             .iter()
@@ -390,7 +391,7 @@ fn track_claimed(
         };
         overrides.track_actor(root);
         actors.roots.insert(actor, root);
-        let id = skeleton_id(root, skeleton.bones().count());
+        let id = skeleton_id(root, skeleton.bones().count(), skeleton.generation());
         if frame.skeletons.get(&actor).map(|s| s.skeleton_id) != Some(id) {
             frame
                 .skeletons
@@ -760,9 +761,11 @@ mod tests {
     fn skeleton_ids_change_with_the_skeleton() {
         let a = Entity::from_bits(5 << 32 | 7);
         let b = Entity::from_bits(6 << 32 | 7);
-        assert_ne!(skeleton_id(a, 60), skeleton_id(b, 60));
-        assert_ne!(skeleton_id(a, 60), skeleton_id(a, 61));
-        assert_ne!(skeleton_id(a, 60), 0);
+        assert_ne!(skeleton_id(a, 60, 60), skeleton_id(b, 60, 60));
+        assert_ne!(skeleton_id(a, 60, 60), skeleton_id(a, 61, 61));
+        assert_ne!(skeleton_id(a, 60, 60), 0);
+        // A held weapon swapped for one of as many nodes (#8910).
+        assert_ne!(skeleton_id(a, 70, 70), skeleton_id(a, 70, 80));
     }
 
     fn motion_test_app(

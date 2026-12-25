@@ -124,7 +124,7 @@ pub fn run(cmd: VoiceCmd) -> anyhow::Result<Value> {
 fn with_bank(a: &LoadOrderArgs, f: impl FnOnce(&VoiceBank, &LoadOrder<'_>) -> anyhow::Result<Value>) -> anyhow::Result<Value> {
     let plugins = open_load_order(a)?;
     let lo = LoadOrder::new(&plugins)?;
-    let vfs = Arc::new(open_vfs(&a.data_dir, &a.plugins)?);
+    let vfs = Arc::new(open_vfs(&a.data_dir, &a.resolved()?)?);
     f(&VoiceBank::build(&lo, vfs), &lo)
 }
 

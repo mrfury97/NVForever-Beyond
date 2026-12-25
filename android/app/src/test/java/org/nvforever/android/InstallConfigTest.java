@@ -19,6 +19,11 @@ public final class InstallConfigTest {
         boolean rejectedNull = false;
         try { InstallConfig.checkName(null); } catch (java.io.IOException e) { rejectedNull = true; }
         require(rejectedNull, "rejects null document name");
+        require("CoolMod.zip".equals(InstallConfig.sanitizePickedName("CoolMod.zip", "mod.zip")), "keeps safe archive name");
+        require("CoolMod.zip".equals(InstallConfig.sanitizePickedName("sub/../../CoolMod.zip", "mod.zip")), "strips path prefix from display name");
+        require("mod.zip".equals(InstallConfig.sanitizePickedName("..", "mod.zip")), "falls back for dot-dot");
+        require("mod.zip".equals(InstallConfig.sanitizePickedName(".hidden", "mod.zip")), "falls back for leading dot");
+        require("mod.zip".equals(InstallConfig.sanitizePickedName(null, "mod.zip")), "falls back for null");
         java.nio.file.Path temp = java.nio.file.Files.createTempDirectory("nvf-import-test-");
         try {
             java.io.File imported = new java.io.File(temp.toFile(), "game-" + java.util.UUID.randomUUID());

@@ -49,6 +49,43 @@ class AfterTests(unittest.TestCase):
             with self.subTest(item=item), self.assertRaises(ScenarioError):
                 Expect.parse(item)
 
+    def test_forbid_with_after_and_until_checks_only_the_bounded_window(self):
+        pursuit_log = [
+            "combat: Ganger hits the player for 3.0",
+            "seamless: crossed 0x000D6FB0 into the room",
+            "body watch: Actor 000E375E x: 0 in the current place, 1 in the staged place",
+            "ai [12:00] Ganger: put at (0, 0, 0) in BisonSteve02 following the player through a door: goes on from there",
+            "detection: Ganger 000E375E → the player",
+            "combat: Ganger hits the player for 3.0",
+        ]
+        rule = {
+            "re": "hits the player",
+            "after": "seamless: crossed 0x000D6FB0",
+            "until": "following the player through a door",
+        }
+        # Hits before the crossing and after arrival are outside the staged window.
+        self.assertTrue(check_forbid(Expect.parse(rule), pursuit_log).ok)
+        # A hit leaked while the actor is still in the staged floor fails.
+        leaked = pursuit_log[:3] + ["combat: Ganger hits the player for 3.0"] + pursuit_log[3:]
+        res = check_forbid(Expect.parse(rule), leaked)
+        self.assertFalse(res.ok)
+        self.assertEqual(res.context, ["combat: Ganger hits the player for 3.0"])
+        # If the until line never appears, the prohibition holds to the end of the log.
+        no_arrival = pursuit_log[:3] + ["combat: Ganger hits the player for 3.0"]
+        self.assertFalse(check_forbid(Expect.parse(rule), no_arrival).ok)
+
+    def test_until_bounds_expect_count_and_order(self):
+        rule = {"re": "seamless: crossed", "until": "Combat → Lost"}
+        self.assertTrue(check_one(Expect.parse({**rule, "count": 1}), LOG).ok)
+        self.assertFalse(check_one(Expect.parse({"re": "crossed 0x000D7031", "until": "Combat → Lost"}), LOG).ok)
+        seq = [Expect.parse({"re": "hits the player"}), Expect.parse({"re": "crossed 0x000D7031", "until": "Combat → Lost"})]
+        self.assertFalse(check_order(seq, LOG)[-1].ok)
+
+    def test_until_needs_text_or_re_and_a_good_regex(self):
+        for item in [{"json": "a.b", "until": "x"}, {"gap": ["a", "b"], "range": [0, 1], "until": "x"}, {"re": "x", "until": "("}]:
+            with self.subTest(item=item), self.assertRaises(ScenarioError):
+                Expect.parse(item)
+
 
 if __name__ == "__main__":
     unittest.main()

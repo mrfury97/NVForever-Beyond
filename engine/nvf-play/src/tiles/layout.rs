@@ -520,11 +520,21 @@ pub struct TileBox {
 /// [design] Lay out one live tile (including `<hotrect>` containers) using the exact
 /// ancestor walk of [`layout`]; returns `None` when the tile or any ancestor is not live.
 pub fn tile_box(ui: &Ui, root: TileId, measure: &Measure<'_>, t15: bool) -> Option<TileBox> {
+    tile_box_in(ui, root, measure, Context { t15, ..Default::default() })
+}
+
+/// [design] [`tile_box`] as [`layout_hud_overlay`] places a HUD mod tile (a tile's
+/// `<locus> &false;` kept): where the drawing puts it.
+pub(super) fn hud_overlay_box(ui: &Ui, root: TileId, measure: &Measure<'_>) -> Option<TileBox> {
+    tile_box_in(ui, root, measure, Context { locus: Locus::ExplicitFalse, ..Default::default() })
+}
+
+fn tile_box_in(ui: &Ui, root: TileId, measure: &Measure<'_>, start: Context) -> Option<TileBox> {
     let tile = ui.tile(root);
     if !tile.live {
         return None;
     }
-    let parent = ancestor_context(ui, root, measure, Context { t15, ..Default::default() })?;
+    let parent = ancestor_context(ui, root, measure, start)?;
     let context = place(tile, &kind(tile), parent, measure);
     Some(TileBox { rect: context.rect, clip: context.clip, visible: context.visible })
 }

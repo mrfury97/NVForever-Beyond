@@ -1,0 +1,23 @@
+[[scenario]]
+name = "vats-realtime-pad-b-leaves"
+source = "issue #5257: in real time B on a controller just leaves V.A.T.S.; nothing is queued, and B opens no Pip-Boy (docs/design/vats-mode.md §22) [design]"
+note = "vats-classic-pad-b-returns' setup in real time: RB at 10 s turns it on, B at 11 s held 1.5 s leaves it with no Pip-Boy and no light (also not on the release). B at 14 s, out of it, opens the Pip-Boy as usual, the only open of the run. Not yet run"
+areas = ["combat", "vats", "controller"]
+paths = ["engine/nvf-play/src/vats_mode/realtime.rs", "engine/nvf-play/src/bindings.rs"]
+env = { NVFOREVER_HOME = "vats-realtime-pad-b-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_PAUSE = "1:2.5", NVF_PLAY_TEST_SETTINGS = "2:device:Controller", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimvats", NVF_PLAY_TEST_KEYS = "10:pad-RB,11:pad-B:1.5,14:pad-B", NVF_PLAY_TEST_VATS_STYLE = "realtime" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 20
+order = [[
+  { text = "controls: input device Controller", label = "the controller is picked" },
+  { re = 'vats realtime: on \(WeapNV357Revolver', label = "RB turns real time on" },
+  { re = 'vats realtime: off \(B pressed\)', label = "B leaves it" },
+  { text = "test aid: real input Pad(East) pressed", label = "B again, out of real time" },
+  { re = 'menu: open Inventory', label = "the second B opens the Pip-Boy as usual" },
+]]
+expect = [
+  { re = 'menu: open Inventory', count = 1, label = "the B that left opened no Pip-Boy" },
+]
+forbid = [
+  { text = "flashlight: on", label = "the held B switched the flashlight" },
+  { text = "vats mode: firing", label = "nothing is queued in real time" },
+]

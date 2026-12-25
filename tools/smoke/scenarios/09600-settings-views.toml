@@ -9,10 +9,10 @@ run_seconds = 20
 expect = [
   { text = "pause menu: settings list in 2 column(s)", count = 1, label = "two columns at 16:9, in Advanced only" },
   { re = 'pause menu: settings window of \d+ lines in 2 columns', label = "the window counts a column's lines" },
-  { re = 'pause menu: inspect: words Advanced View \| Search \| Changed \| Gameplay \| Display \| Audio \| Controls \| Graphics \| NVF Features \| Tweaks \| Debug \| ', label = "Simple: every tab, the View line first, naming Advanced" },
+  { re = 'pause menu: inspect: words Advanced View \| Changed \| Gameplay \| Display \| Audio \| Controls \| Graphics \| Co-op \| NVF Features \| Tweaks \| Debug \| Search: ', label = "Simple: every tab, the View line first, naming Advanced (#7674); no Search line, its box over the rows (#6625)" },
   { text = "pause menu: Advanced view", count = 1, label = "F2 switches" },
-  { re = 'pause menu: inspect: words Simple View \| Search \| Changed \| Gameplay \| Display \| Audio \| Controls \| Graphics \| NVF Features \| Tweaks \| Debug \| ', label = "Advanced: every tab, the View line naming Simple" },
+  { re = 'pause menu: inspect: words Simple View \| Changed \| Gameplay \| Display \| Audio \| Controls \| Graphics \| Co-op \| NVF Features \| Tweaks \| Debug \| Search: ', label = "Advanced: every tab, the View line naming Simple (#7674); no Search line, its box over the rows (#6625)" },
   { re = 'pause menu: rows 13-36 of \d+ shown', label = "a notch of the wheel moves the window a column (12 lines in two columns at 1280x720, the rows spaced apart, owner 2026-12-14)" },
 ]
-order = [["pause menu: inspect: words Advanced View | Search", "pause menu: Advanced view", "pause menu: inspect: words Simple View | Search"]]
+order = [["pause menu: inspect: words Advanced View | Changed", "pause menu: Advanced view", "pause menu: inspect: words Simple View | Changed"]]
 forbid = [{ re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" }]

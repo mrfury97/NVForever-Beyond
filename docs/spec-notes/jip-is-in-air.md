@@ -8,7 +8,7 @@ the calling actor is airborne (not standing on solid ground) or `0` otherwise.
 and uses `!grounded && !swimming` as the airborne predicate for fast travel
 (`nvf_play::pipboy::data::travel`) and combat (`nvf_play::combat`). This change adds
 `in_air: bool` to `fnv_game::functions::senses::Motion` and routes `IsInAir` in
-`crates/fnv-game/src/nvse_jip2.rs` to `g.senses.motion.get(&a).is_some_and(|m| m.in_air)`
+`crates/fnv-extender/src/nvse_jip2.rs` to `g.senses.motion.get(&a).is_some_and(|m| m.in_air)`
 (defaulting an omitted receiver to `FormId::PLAYER_REF`, matching `IsInWater`, while the
 VM rejects an explicit empty receiver like `emptyRef.IsInAir` with `"isinair called on no
 reference"`). Because `nvse_showoff3` (`IsJumping`) and `nvse_showoff5`

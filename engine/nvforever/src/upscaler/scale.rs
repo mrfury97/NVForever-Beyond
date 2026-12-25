@@ -10,18 +10,22 @@
 //!   (`fsr::FsrQuality::render_size`: Quality 1.5, Balanced 1.7, Performance 2, Ultra
 //!   Performance 3 on each side; Native AA draws at the window's size, nothing to stretch).
 //!   [design: the issue asks for the FSR steps, so the mode row means the same for every choice]
-//! - **macOS full screen below the display's size** (`window_mode.rs`): on macOS a
-//!   full-screen resolution below the display's own used to switch the display's video mode
-//!   (exclusive full screen), which drops the whole desktop to that mode and, when the mode's
-//!   aspect is not the display's (1920x1080 on a 3440x1440 ultrawide), shows the game as a box
-//!   in the middle. There, the window stays borderless at the display's size and the chosen
-//!   resolution becomes this render scale instead ([`RenderScaleWanted`]).
+//! - **Full screen below the display's size** (`window_mode.rs` `full_screen_render_scale`):
+//!   on macOS a full-screen resolution below the display's own used to switch the display's
+//!   video mode (exclusive full screen), which drops the whole desktop to that mode and, when
+//!   the mode's aspect is not the display's (1920x1080 on a 3440x1440 ultrawide), shows the
+//!   game as a box in the middle (#5424). A Wayland window has no video modes at all, so full
+//!   screen drew the scene at the display's whole size (3840x2160 for 1920x1080, #5657); on
+//!   Windows and X11 the same happened when the monitor lists no mode of the size. On AMD's
+//!   Windows driver the switch of the video mode can freeze the game (#8608). There, the
+//!   window stays borderless at the display's size and the chosen resolution becomes this
+//!   render scale instead ([`RenderScaleWanted`]).
 //!
 //! It runs on the temporal upscalers' common preparation (`prep.rs`: the render-size
 //! override, the resolution uniform, the expanded depth) as [`UpscaleSettings::Bilinear`] or
 //! [`UpscaleSettings::Scale`], and its pass is the common spatial fallback
 //! (`prep::Pipelines::fallback`). A temporal upscaler, or Bilinear, when one is on, wins over
-//! the macOS scale: it already draws below the window's size.
+//! the full-screen scale: it already draws below the window's size.
 
 use bevy::camera::Hdr;
 use bevy::core_pipeline::{prepass::ViewPrepassTextures, Core3d, Core3dSystems};
@@ -36,7 +40,7 @@ use super::prep::{Policy, PreparedUpscale, UpscaleRenderer, UpscaleSettings};
 
 /// The resolution the 3D scene is asked to cost, as a size: the scene is drawn with the same
 /// number of pixels at the window's aspect ([`render_size`]). `None`: drawn at the window's
-/// size. Written by `window_mode::apply_display` (macOS), read by `graphics::apply`.
+/// size. Written by `window_mode::apply_display`, read by `graphics::apply`.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderScaleWanted(pub Option<UVec2>);
 
@@ -109,7 +113,7 @@ pub(crate) fn bilinear_policy(quality: crate::upscaler::UpscaleQuality, output: 
 }
 
 /// The log line [`scale_pass`] says once per size and kind: Bilinear names itself and its mode
-/// (the smoke scenario `bilinear-upscaler` expects it), the macOS render scale its sizes.
+/// (the smoke scenario `bilinear-upscaler` expects it), the full-screen render scale its sizes.
 pub(crate) fn active_line(settings: UpscaleSettings, render: UVec2, output: UVec2) -> Option<String> {
     let sizes = format!("{}x{} -> {}x{}", render.x, render.y, output.x, output.y);
     match settings {

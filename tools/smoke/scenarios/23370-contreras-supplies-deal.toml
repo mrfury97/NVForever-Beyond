@@ -1,0 +1,14 @@
+[[scenario]]
+name = "contreras-supplies-deal"
+kind = "tool"
+source = "issue #8211 (player report): the peaceful end of Contreras's supplies: the player lets on to Keller (iNCRAgent 1), Contreras agrees to work with the Rangers (3), Keller takes the deal (iSuppliesNCRAgentStatus 1), and Contreras is told (INFO 0x000F8D49)"
+note = "The reward line 0x000FCD55 follows 0x000F8D49 only with Keller dead, by its own condition: whether the original says it here all the same is observer check 8211-follow-up-whose-conditions-fail, so nothing is expected of it"
+areas = ["quests", "dialogue"]
+paths = ["crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/cond.rs"]
+commands = [["dialogue", "talk", "--schema", "schemas/fnv", "--no-voice-lengths", "--actions", "tools/smoke/actions/contreras-supplies-deal.actions.json", "{data}", "FalloutNV.esm"]]
+expect = [
+  { json = "observations.?label=caught.value", equals = 1 },
+  { json = "observations.?label=agreed.value", equals = 3 },
+  { json = "observations.?label=deal.value", equals = 1 },
+  { json = "events.?kind=line_started.info", equals = "0x000F8D49" },
+]

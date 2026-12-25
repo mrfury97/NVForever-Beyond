@@ -43,6 +43,12 @@
 //!   an attack, a reload, sneaking, no AP and the rest); after a stop it waits for a new
 //!   press, it never comes back by itself. A press while a stop holds does nothing. Keyboard
 //!   and controller alike: the Sprint control is whichever key or button it is bound to.
+//! - **A press that does not sprint** ([`SprintStep::refused`], issue #8286): a new press
+//!   that a stop keeps from sprinting is logged with the stop (`sprint: pressed but blocked`),
+//!   once a press, never each frame; the keys not going ahead is left out (pressing before
+//!   moving is ordinary). Over-encumbered and out of AP, the two the player cannot see
+//!   otherwise, also put a corner message ([`refusal_note`]) [design, #8286: a player whose
+//!   Run While Overencumbered tweak kept them running found Sprint silently dead].
 //! - **Out of breath** ([`StanceMotion::winded`]): stopping a sprint with AP under
 //!   [`WINDED_BELOW`] of the most leaves the player winded, more the lower the AP
 //!   ([`winded_strength`]): it comes on over [`WINDED_ONSET_SECONDS`] and fades over
@@ -375,6 +381,19 @@ pub struct SprintStep {
     pub ended: Option<Blocked>,
     /// The stop left the player winded this much.
     pub winded: Option<f32>,
+    /// A new press of the control did not sprint, and why (not for the keys not going
+    /// ahead, nor Toggle's press that switches it off).
+    pub refused: Option<Blocked>,
+}
+
+/// The corner message for a press refused by `why`, for the stops the player cannot see
+/// otherwise; NVForever's own words [design, #8286].
+pub fn refusal_note(why: Blocked) -> Option<&'static str> {
+    match why {
+        Blocked::Encumbered => Some("Carrying too much to sprint."),
+        Blocked::OutOfAp => Some("Not enough Action Points to sprint."),
+        _ => None,
+    }
 }
 
 /// The sprint's state across frames.
@@ -466,6 +485,9 @@ impl Sprint {
         // Toggle: whatever stops it ends it; it waits for a new press.
         if blocked.is_some() {
             self.latched = false;
+        }
+        if pressed {
+            step.refused = blocked.filter(|b| !matches!(b, Blocked::NotAhead | Blocked::PressedAgain | Blocked::KeyLetGo | Blocked::SwitchedOff));
         }
         let mut sprinting = blocked.is_none();
         let mut ended = blocked;
@@ -580,6 +602,7 @@ pub fn update(
     (mut sprint, mut stance, tuning, mode): (ResMut<Sprint>, ResMut<StanceMotion>, Res<SprintTuning>, Option<Res<SprintMode>>),
     mut script: Option<ResMut<crate::script::ScriptState>>,
     mut sim: Option<ResMut<crate::sim::SimState>>,
+    mut corner: Option<ResMut<crate::corner_messages::CornerMessages>>,
 ) {
     let on = inertia.as_deref().is_some_and(MovementInertia::sprint_on);
     // At rest with the switch off and nothing left to ease out: nothing to read.
@@ -622,6 +645,12 @@ pub fn update(
     if let Some(why) = step.ended {
         let left = ap.map(|a| Ap { now: a.now - step.spend, max: a.max });
         info!("sprint: ended ({}) after {:.1} s, {:.1} AP spent, {} left", why.text(), sprint.seconds, sprint.spent, ap_text(left));
+    }
+    if let Some(why) = step.refused {
+        info!("sprint: pressed but blocked ({}), {}", why.text(), ap_text(ap));
+        if let (Some(text), Some(corner)) = (refusal_note(why), corner.as_deref_mut()) {
+            corner.push(text.into());
+        }
     }
     if let Some(w) = step.winded {
         info!("sprint: out of breath, strength {w:.2}");
@@ -679,11 +708,12 @@ pub struct SprintPlugin;
 
 impl Plugin for SprintPlugin {
     fn build(&self, app: &mut App) {
+        crate::player::MoveStep::Sprint.configure(app);
         app.init_resource::<Sprint>()
             .init_resource::<StanceMotion>()
             .init_resource::<SprintMode>()
             .insert_resource(SprintTuning::from_env())
-            .add_systems(Update, update.after(crate::control::detach_camera).after(crate::PlaySet::Input).before(crate::PlaySet::Physics));
+            .add_systems(Update, update.in_set(crate::player::MoveStep::Sprint).after(crate::control::detach_camera));
     }
 }
 
@@ -1085,5 +1115,34 @@ mod tests {
         let steps = run(&mut s, held(None), 1.0);
         assert!(s.sprinting && steps.iter().all(|st| st.spend == 0.0), "god mode or no runtime: free, unlimited");
         assert_eq!(s.winded(), 0.0);
+    }
+
+    /// #8286: a press that a stop keeps from sprinting says why, once a press; pressing
+    /// before moving says nothing; only the stops the player cannot see get a note.
+    #[test]
+    fn a_refused_press_says_why_once_and_not_for_standing_still() {
+        let ap = Some(Ap { now: 50.0, max: 50.0 });
+        let mut s = Sprint::default();
+        let steps = run(&mut s, SprintInput { encumbered: true, ..held(ap) }, 1.0);
+        assert_eq!(steps[0].refused, Some(Blocked::Encumbered), "the press says over-encumbered");
+        assert!(steps[1..].iter().all(|st| st.refused.is_none() && !st.started), "held on: said once, no sprint");
+        // Let go and pressed again: said again.
+        s.update(SprintInput { held: false, ..held(ap) });
+        assert_eq!(s.update(SprintInput { encumbered: true, ..held(ap) }).refused, Some(Blocked::Encumbered));
+        // Pressed standing still: nothing; then moving ahead it sprints.
+        let mut s = Sprint::default();
+        assert_eq!(s.update(SprintInput { forward: 0.0, ..held(ap) }).refused, None);
+        assert!(s.update(held(ap)).started);
+        // Out of AP is refused too; a sprinting press is not.
+        let mut s = Sprint::default();
+        assert_eq!(s.update(held(Some(Ap { now: 0.0, max: 50.0 }))).refused, Some(Blocked::OutOfAp));
+        let mut s = Sprint::default();
+        assert_eq!(s.update(held(ap)).refused, None);
+        // Toggle: a refused press says why too.
+        let mut s = Sprint::default();
+        assert_eq!(s.update(SprintInput { mode: SprintMode::Toggle, encumbered: true, ..held(ap) }).refused, Some(Blocked::Encumbered));
+        // The notes: the two hidden stops only, each short.
+        assert!(refusal_note(Blocked::Encumbered).is_some() && refusal_note(Blocked::OutOfAp).is_some());
+        assert!(refusal_note(Blocked::Sneaking).is_none() && refusal_note(Blocked::Aiming).is_none());
     }
 }

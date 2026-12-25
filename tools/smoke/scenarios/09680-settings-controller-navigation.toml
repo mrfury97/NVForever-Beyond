@@ -11,7 +11,7 @@ order = [[
   "controls: input device Controller",
   "pause menu: tab Gameplay; selected difficulty",
   "pause menu: RB presses PageDown",
-  { text = "pause menu: heading Gameplay > V.A.T.S.; selected vats-style", label = "RB: the next heading" },
+  { text = "pause menu: heading Gameplay > Rules; selected reload-slows", label = "RB: the next heading" },
   "pause menu: LB presses PageUp",
   { text = "pause menu: heading Gameplay > Game; selected difficulty", label = "LB: the heading before" },
   "pause menu: RT presses Tab",

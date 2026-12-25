@@ -23,7 +23,7 @@ fn a_container_whose_lid_plays_answers_is_anim_playing() {
     let forms = FormStore::build(&order,&schema);
     let refs = RefTable::build(&order,&schema);
     let data = GameData::build(&order,&schema,FunctionTable::load(&path).unwrap(),&json,&refs);
-    let mut game = Game::new(&data,World::new(&forms,&refs,SimConfig::default()),GameConfig {strict:true,..Default::default()});
+    let mut game = fnv_extender::new_game(&data,World::new(&forms,&refs,SimConfig::default()),GameConfig {strict:true,..Default::default()});
     let query = |game: &mut Game<'_>| game.run_query("ref absent\nBegin Function {}\nSetFunctionValue OwnTrunkRef.IsAnimPlaying\nEnd",Default::default()).unwrap();
     assert_eq!(query(&mut game),XVal::Num(0.0),"a closed trunk plays nothing");
     // nvf-play's container_anim reports the lid's Open while it plays.

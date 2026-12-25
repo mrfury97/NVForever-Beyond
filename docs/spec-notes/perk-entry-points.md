@@ -27,11 +27,16 @@ Every perk of the masters and whether NVForever acts on it: [perk-audit-2026-10-
   Add Leveled List eighth and Add Activate Choice ninth as the data shows [hypothesis for
   every code and parameter layout below: no record of the masters uses them]:
   4 Add Range To Value (EPFD two floats, low and high: a number rolled between them is
-  added), 5 Add Actor Value Mult (EPFD the actor value code as a 4-byte integer, then a
+  added), 5 Add Actor Value Mult (EPFD the actor value code as a 4-byte integer or integral float, then a
   float factor: the owner's actor value × the factor is added), 6 Absolute Value, 7
   Negative Absolute Value, 12 Set to Actor Value Mult, 13 Multiply Actor Value Mult, 14
   Multiply 1 + Actor Value Mult. `fnv_game::perks::resolve` turns each into an `Op`
   (Set, Add, Mul, Abs, NegAbs) when it is used; Add Range rolls on the game's RNG.
+- [design, #8899] For the four actor value multiplier functions accept both encodings
+  of the selector. Preserve integer codes that fit in u16. Otherwise accept only finite
+  whole floats in the same range. Ignore invalid entries instead of truncating the
+  selector to its low bits, which can accidentally read Aggression. This does not
+  change Add Range or the multiplier itself.
 - Of a perk with several ranks only the highest owned rank's entries apply; entries apply
   by ascending priority, then perk FormID [hypothesis, as aid-items.md §10].
 - Only the player has perks (AddPerk on another actor is refused), so only the player's
@@ -323,11 +328,10 @@ special moves next" (perk-audit-2026-10-23 §3.6).
 ### 11.1 Knockdown Chance (52)
 
 [observed: the entries] Super Slam Set 0.15 and 0.30 (conditions on tab 0: IsWeaponInList
-and GetWeaponAnimType; the fandom wiki: "15% for Unarmed or one-handed melee, 30% for
-two-handed melee"; the conditions want the weapon in WeaponListMeleeALL or
+and GetWeaponAnimType, which gives two-handed melee weapons the higher chance and unarmed
+and one-handed ones the lower [observed: PERK 0x0014609E]; the conditions want the weapon in WeaponListMeleeALL or
 WeaponsAutomaticMeleeLIST, which the Fists are not in [observed: the FLSTs], so bare fists
-get no roll whatever the fandom page says), And Stay Back Set 0.1 (IsWeaponInList on tab 0, the shotguns; the
-fandom wiki: "per pellet"), Elijah's Last Words Set 0.25 (Melee on tab 1).
+get no roll), And Stay Back Set 0.1 (IsWeaponInList on tab 0, the shotguns), Elijah's Last Words Set 0.25 (Melee on tab 1).
 
 NVForever [design where the wiki is silent]: from 0, the attacker's entries with its
 weapon on tab 1 (`combat::perk_knockdown`), rolled once a hit that does not kill: each
@@ -353,13 +357,14 @@ NVForever:
   the player has is that move (`combat::special_move`, logged `combat: <move> (<dir> power
   attack, unarmed)`): Ranger Takedown and Khan Trick put the DOBJ's effect on the target
   with the blow (as a weapon's object effect, `apply_hit`'s items); Legion Assault knocks
-  the target back [the fandom wiki, "Knock back opponents"; design: as a knockdown away
-  from the player].
-- Scribe Counter [the fandom wiki: "Quick counter-attack after Block"; design]: an unarmed
+  the target back [hypothesis: observer check 9672-unarmed-perk-moves; design: as a
+  knockdown away from the player].
+- Scribe Counter [design; hypothesis: that it follows a block, the same check]: an unarmed
   blow begun within `COUNTER_WINDOW` (1 s) of the player's block stopping one is a
   standing power attack (its damage bonus, breaking a block), without the power attack's
   hold; logged `combat: Scribe Counter: the blow after the block is a power attack`.
-- Not built: Khan Trick's need for dirt or sand underfoot (the fandom wiki), the crouched
+- Not built: a need for dirt or sand underfoot for Khan Trick [hypothesis: that there is
+  one, the same check], the crouched
   move (no perk), the moves in VATS mode. Khan Trick's forced hit reaction and Legion
   Assault's lunge: §11.4.
 
@@ -466,8 +471,8 @@ DOBJ's effect shaders [observed: FalloutNV.esm DOBJ slot 31 Spotter Effect
 slot 32 Item Detected Effect `fxSearchAndMark` 0015FF61, a green fill (0, 255, 0) with
 `effects\fxparttinyglowy.dds` pulsing and a green edge (85, 195, 85)].
 
-- When: "whenever the player is actively aiming" (the fandom wiki, for both; the GECK wiki
-  gives no time) [hypothesis]: while the player aims with a weapon out
+- When (the GECK wiki gives no time) [observed for Spotter 2026-10-31, owner, observer
+  check 19; hypothesis for Search and Mark, the same check, still open]: while the player aims with a weapon out
   (`nvf_play::perk_marks`, ten times a second), the marks play as effect shaders
   (nvforever `effect_shaders`, a play of its own per reference and shader, until the
   player stops aiming or the mark leaves the list; logged `effect shader: <shader> on
@@ -486,10 +491,9 @@ slot 32 Item Detected Effect `fxSearchAndMark` 0015FF61, a green fill (0, 255, 0
   reach was the detection reach (fSneakMaxDistance x the exterior multiplier: 2,500 /
   5,000 units, #1094).
 - Search and Mark: items lying in the loaded cells, placed or dropped at run time
-  (`World::created`), within `SEARCH_RANGE` 1500 units [design: "within a short
-  distance", the fandom wiki; no setting names it]: ALCH of equip type Chems or Stimpak,
-  WEAP of skill Guns or Energy Weapons, AMMO [hypothesis: the fandom wiki's "chems,
-  firearms & ammunition"].
+  (`World::created`), within `SEARCH_RANGE` 1500 units [design; no setting names
+  it]: ALCH of equip type Chems or Stimpak,
+  WEAP of skill Guns or Energy Weapons, AMMO [hypothesis: observer check 19].
 - Enhanced Sensors, compass: the compass's actor range is Perception 10's, the most a
   SPECIAL reaches, whatever the player's Perception (`compass::actor_range`) [hypothesis:
   "max compass range" read as the range at the top of the scale].
@@ -507,10 +511,9 @@ the dogs glow red, the dropped pistol green), `perk-vats-cloaked`, `perk-enhance
 
 ## 14. Better Healing: Modify Recovered Health (12) (2026-10-25)
 
-The sources disagree: the GECK wiki's entry point is "Run when the player's natural
-healing rate is calculated; Modifies a bonus to the natural healing rate" [documented],
-the fandom wiki's Better Healing "Regain +20% more health from all consumable sources".
-The records: Better Healing multiplies point 12 by 1.2 with no conditions [observed:
+The source and the game disagree: the GECK wiki's entry point is "Run when the player's natural
+healing rate is calculated; Modifies a bonus to the natural healing rate" [documented].
+Another reading is that it scales the health consumables restore. The records: Better Healing multiplies point 12 by 1.2 with no conditions [observed:
 DATA 0c 03 01, EPFD 1.2]; Cardiac Arrest (Old World Blues) by 1.25. So the original game
 was asked (unattended captures with nvf_capture, the `nvftest` save, Health 200,
 2026-10-25; private: `C:\fnv-private\capture\out\pk_better_healing*.jsonl`) [observed]:
@@ -526,8 +529,7 @@ was asked (unattended captures with nvf_capture, the `nvftest` save, Health 200,
 Every figure is the effect's magnitude × the skill potency (aid-items.md §4) × 1.2 with the
 perk, the per-second amount of an effect over time cut to a whole number (32 Survival:
 5 × 1.64 = 8.2 → 8 a second, with the perk 9.84 → 9) and an effect at once's total too
-(40.2 → 40, 48.24 → 48). So the entry point applies to the health ingestibles restore,
-the fandom wiki's reading, and the GECK wiki's "natural healing" has nothing to act on.
+(40.2 → 40, 48.24 → 48). So the entry point applies to the health ingestibles restore, and the GECK wiki's "natural healing" has nothing to act on.
 
 As built: `Game::ingest_on` (and the Pip-Boy's EFFECTS figure, `Game::aid_preview`) asks
 point 12 for the user from 1, and `aid::Mods::health` multiplies a beneficial change of

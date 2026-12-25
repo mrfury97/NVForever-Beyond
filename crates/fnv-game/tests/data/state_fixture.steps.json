@@ -1,0 +1,151 @@
+{
+ "format": "fnv.capture.steps/1",
+ "name": "state_fixture",
+ "title": "State fixture",
+ "start": "load the save none",
+ "forms": {
+  "quest": "ObserveJob.esm:600",
+  "a": "ObserveJob.esm:300",
+  "item": "ObserveJob.esm:700",
+  "f1": "ObserveJob.esm:000301"
+ },
+ "steps": [
+  {
+   "query": "GetQuestRunning @quest",
+   "label": "before",
+   "field": "quest_running.@quest"
+  },
+  {
+   "query": "GetStageDone @quest 10",
+   "label": "before",
+   "field": "stage_done.@quest.10"
+  },
+  {
+   "query": "StateJobGlobal",
+   "label": "before",
+   "field": "global.StateJobGlobal"
+  },
+  {
+   "query": "@a.GetItemCount @item",
+   "label": "before",
+   "field": "item_count.@a.@item"
+  },
+  {
+   "query": "@a.GetAV Strength",
+   "label": "before",
+   "field": "av.@a.Strength"
+  },
+  {
+   "query": "@f1.GetDisabled",
+   "label": "before",
+   "field": "disabled.0x00000301"
+  },
+  {
+   "query": "GetStage @quest",
+   "label": "before",
+   "field": "stage"
+  },
+  {
+   "query": "GetStageDone @quest 20",
+   "label": "before",
+   "field": "stage_20_not_done"
+  },
+  {
+   "script": [
+    "StartQuest @quest"
+   ]
+  },
+  {
+   "frames": 10
+  },
+  {
+   "script": [
+    "SetStage @quest 10"
+   ]
+  },
+  {
+   "frames": 10
+  },
+  {
+   "console": "set StateJobGlobal to 7"
+  },
+  {
+   "frames": 10
+  },
+  {
+   "script": [
+    "@a.AddItem @item 3 1"
+   ]
+  },
+  {
+   "frames": 10
+  },
+  {
+   "script": [
+    "@a.SetAV Strength 9"
+   ]
+  },
+  {
+   "frames": 10
+  },
+  {
+   "script": [
+    "@f1.Disable"
+   ]
+  },
+  {
+   "frames": 10
+  },
+  {
+   "script": [
+    "@a.AddItem @item 2 1"
+   ]
+  },
+  {
+   "frames": 10
+  },
+  {
+   "frames": 120
+  },
+  {
+   "query": "GetQuestRunning @quest",
+   "label": "after",
+   "field": "quest_running.@quest"
+  },
+  {
+   "query": "GetStageDone @quest 10",
+   "label": "after",
+   "field": "stage_done.@quest.10"
+  },
+  {
+   "query": "StateJobGlobal",
+   "label": "after",
+   "field": "global.StateJobGlobal"
+  },
+  {
+   "query": "@a.GetItemCount @item",
+   "label": "after",
+   "field": "item_count.@a.@item"
+  },
+  {
+   "query": "@a.GetAV Strength",
+   "label": "after",
+   "field": "av.@a.Strength"
+  },
+  {
+   "query": "@f1.GetDisabled",
+   "label": "after",
+   "field": "disabled.0x00000301"
+  },
+  {
+   "query": "GetStage @quest",
+   "label": "after",
+   "field": "stage"
+  },
+  {
+   "query": "GetStageDone @quest 20",
+   "label": "after",
+   "field": "stage_20_not_done"
+  }
+ ]
+}

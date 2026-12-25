@@ -71,6 +71,33 @@ classification together. A fraction-only host report cannot inherit an old
 classification. No measurement is added to saves. Pending weather requests retain their
 existing `GetIsCurrentWeather` precedence but do not masquerade as a measured sky.
 
+## Under a stretched fade (#5492)
+
+[design, #5492: a graphics setting does not change what scripts see, the maintainer's
+decision of 15 Dec 2026] With the Volumetric clouds row on and the archetype march able to
+draw (Physical lighting), NVForever draws a weather fade 90 real seconds longer than its WTHR
+record asks (docs/design/graphics-enhanced.md, "The length of a weather fade with the volume
+drawn"). That longer fade is the picture's alone: the sky keeps two fades, the game's
+(`SkyState::prev`, `SkyState::fade`) and the drawn one (`SkyState::look`, sky.rs `Look`). Every
+reader on this page reads the game's fade, which keeps the record's timing whatever the
+graphics settings:
+
+- `GetCurrentWeatherPercent` climbs over the record's length (30 s for a Trans Delta 255
+  weather at TimeScale 30), in the game clock's half-minute steps, with the rows on or off.
+- `IsPleasant` and `IsCloudy` are that fraction times the destination class, as above.
+- `IsRaining` and `IsSnowing`'s "settled" turn true when the game's fade is over, as
+  described above (main.rs `report_script_weather` passes `sky.prev.is_none()`).
+- `GetOutgoingWeather`, `GetIsCurrentWeather`, `GetCurrentSkyColor`, the stealth light
+  (detection.rs, `SkyState::color_bytes`) and the Code Mods' weather values
+  (codemod_weather.rs `transition`, outgoing weather, fog and wind, codemod_anim.rs, the
+  visual API's wind) follow the same fade.
+
+So under the stretch a script can read a finished fade, or rain, up to 90 s before the picture
+shows it: the drawn rain, the ripples, the precipitation's sound and the lightning drawn follow
+the drawn fade [design, #5492: the pull request author's decisions, 15 Dec 2026, after the
+maintainer's decision on #8079]. A script's `SetWeatherTransitionTimeOverride` is taken as asked
+by both fades. None of this is a claim about the original's timing.
+
 ## Authored controls and qualification
 
 The seven original percent controls are retained byte-for-byte as a prefix.

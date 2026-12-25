@@ -1246,7 +1246,7 @@ INFO 0x0010A2B3  "You're the one who..."   quest VMS38 (priority 55)   ✗ fails
     3  GetQuestVariable VMS38.bMet          == 0     ...              1.00  ✗  OR
     4  GetPCIsSex Female                    == 1     ...              0.00  ✗
   combined: (1 AND 2) AND (3 OR 4) = false
-  winner of this topic now: INFO 0x0010A2C0 "What do you want?" (first passing line)
+  winner of this topic now: INFO 0x0010A2C0 "<its first words>" (first passing line)
 ```
 
 - every condition: function, parameters by name (Editor ID and name), run-on target

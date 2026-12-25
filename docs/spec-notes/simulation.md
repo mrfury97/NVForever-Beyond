@@ -331,7 +331,7 @@ not visible in the data and stays **[hypothesis]** until the in-game captures of
   (SCPT 0x01010918) sets `bDetected` and activates `X13FAILREF`, whose
   `NVDLC03X13FailureSwitchSCRIPT` (SCPT 0x01014FFC) does `X13TestSafeREF.RemoveItem` of
   the document [observed: decompiled]. The quest pilot's run of 2026-11-19 was seen by
-  a robobrain 9 s after the AddItem ("Test failed. You have been spotted by a patrol.")
+  a robobrain 9 s after the AddItem (its message says the test failed)
   and that script then ran [observed: the pilot log, 02:34:07.84]. The empty safe was
   the authored result of a failed test.
 - **Non-playable items**: ARMO BMDT general flag bit 6 is "Non-Playable" [documented:
@@ -347,6 +347,16 @@ not visible in the data and stays **[hypothesis]** until the in-game captures of
   player wearing them and `World::remove_all_items` / `transfer_all` (the same script
   function with a target) keep non-playable items [observed for the player and these two
   items; hypothesis for other holders and items]. Both weigh 0 (ARMO DATA) [observed].
+- **Carried entries that are not items** (#9520): the Omerta thug `VGOMBouncer02`
+  0x0011D21F and its template `vGOMBouncer01` 0x001164B5 name `GomorrahLightAmbWarm`
+  0x0011995F in a CNTO, a LIGH whose "Can be Carried" flag is not set and that has no FULL
+  [observed: `fnvtool esm decode`]. Such an entry, or one naming a record of a type that is
+  no inventory item, is not listed or counted in the loot, quick-loot, pickpocket, barter
+  or inventory menus, does not keep a body from reading "[Empty]", and stays with its
+  holder (`FormStore::is_not_an_item`, `menu::model::shown`) [hypothesis: observer check
+  9520-light-in-an-inventory]. An entry naming a form the load order does not define is
+  still listed, by its FormID [design]. Whether the light lights its carrier in the
+  original is open; ours does not.
 - **Non-playable weapons and ammo; Can't Drop.** WEAP DNAM flags 1 bit 7 and AMMO DATA
   flags bit 1 are "Non-Playable", WEAP DNAM flags 1 bit 3 is "Can't Drop" [documented:
   xEdit `wbDefinitionsFNV.pas`, `schemas/fnv/objects.json`]. Boone's rifle
@@ -788,6 +798,17 @@ average either way, but 60–140 in the original. A container's CNTO count is ta
     the floor [hypothesis]): any other box the ray enters before the first collision hit
     wins over it, nearer or not, so an item beside a body is taken rather than the body
     searched; with no such box the body is picked by its box as before (#3125) [design].
+    **A talking activator without collision is no target** (#9466): the box of a reference
+    whose base is a TACT and which has no collision body is left out [hypothesis: from the
+    data; the original not captured]. Dead Money's fountain hologram of Elijah 0x01013A5F
+    has a model without collision blocks; the add-on places an activator 0x01013C86 with a
+    collision-only model at the same spot, whose script activates the hologram, and a
+    trigger's script sets that activator destroyed when the talk is over [observed:
+    DeadMoney.esm, the models]. Picked by its drawn box, the hologram could still be spoken
+    to afterwards. In FalloutNV.esm, Fallout3.esm and their add-ons, the named TACTs with a
+    drawn model without collision are the two Elijah projectors and three of Mothership
+    Zeta's (`DLC05SteamSallyTACT`, `DLC05MZ3Viewscreen`, `DLC05FF01sallyBarkPoint`), all
+    five spoken through by scripts only [observed].
     **A bed yields to what lies in it**: when a box of a bed (furniture whose FURN marker
     flags include Sleep, bit 31; furniture.md §1) holds, along the ray, the whole stretch
     through another reference's precise box (not an actor's rough one) that the player

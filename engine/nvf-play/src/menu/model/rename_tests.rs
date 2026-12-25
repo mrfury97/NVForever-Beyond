@@ -67,7 +67,7 @@ fn set_name_renames_the_item_in_every_menu() {
     }
     run(&mut script, "SetName \"Tin Can\" RenameTinCan\nSetName \"Bozar\" RenameBozar");
     let rt = script.rt.as_mut().unwrap();
-    assert_eq!(fnv_game::nvse::call(&mut rt.game, &Default::default(), "getname", None, &[fnv_script::vm::XVal::Ref(TIN.0)]).unwrap().unwrap(), fnv_script::vm::XVal::Str("Tin Can".into()), "GetName reads the same name");
+    assert_eq!(fnv_extender::nvse::call(&mut rt.game, &Default::default(), "getname", None, &[fnv_script::vm::XVal::Ref(TIN.0)]).unwrap().unwrap(), fnv_script::vm::XVal::Str("Tin Can".into()), "GetName reads the same name");
     let world = &mut rt.game.world;
 
     // The Pip-Boy's inventory, a container (Quick Loot lists one the same way) and

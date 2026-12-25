@@ -24,6 +24,68 @@
 
 use super::menus::Tiled;
 use fnv_ui::{TileId, Ui, Value};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+/// A row key that can be indexed in one pass without changing the row models: most use
+/// their [`Hash`] impl; keys carrying a float `Extra` hash its fields explicitly.
+pub trait ReconcileKey: PartialEq + Clone {
+    fn hash_into<H: Hasher>(&self, state: &mut H);
+
+    fn reconcile_hash(&self) -> u64 {
+        let mut state = std::collections::hash_map::DefaultHasher::new();
+        self.hash_into(&mut state);
+        state.finish()
+    }
+}
+
+macro_rules! impl_reconcile_key_hash {
+    ($($ty:ty),* $(,)?) => {
+        $(impl ReconcileKey for $ty {
+            fn hash_into<H: Hasher>(&self, state: &mut H) {
+                std::hash::Hash::hash(self, state);
+            }
+        })*
+    };
+}
+
+impl_reconcile_key_hash!(u8, u32, usize, bool, fnv_sim::FormId, crate::menu::model::RowKey);
+
+impl ReconcileKey for fnv_sim::inventory::Extra {
+    fn hash_into<H: Hasher>(&self, state: &mut H) {
+        let condition = self.condition.map(|c| if c == 0.0 { 0.0f32.to_bits() } else { c.to_bits() });
+        condition.hash(state);
+        self.owner.hash(state);
+        self.equipped.hash(state);
+        self.mods.hash(state);
+        self.live.hash(state);
+        self.magazine.hash(state);
+    }
+}
+
+impl<T: ReconcileKey> ReconcileKey for Option<T> {
+    fn hash_into<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        if let Some(value) = self {
+            value.hash_into(state);
+        }
+    }
+}
+
+impl<A: ReconcileKey, B: ReconcileKey> ReconcileKey for (A, B) {
+    fn hash_into<H: Hasher>(&self, state: &mut H) {
+        self.0.hash_into(state);
+        self.1.hash_into(state);
+    }
+}
+
+impl<A: ReconcileKey, B: ReconcileKey, C: ReconcileKey> ReconcileKey for (A, B, C) {
+    fn hash_into<H: Hasher>(&self, state: &mut H) {
+        self.0.hash_into(state);
+        self.1.hash_into(state);
+        self.2.hash_into(state);
+    }
+}
 
 /// The scrollbar's and the row's names [documented: list_box.xml, scrollbar_vert.xml].
 pub const SCROLLBAR: &str = "lb_scrollbar";
@@ -78,23 +140,80 @@ pub struct Wanted<'a, K> {
 /// (the click on it is then on a dead tile), a new key gets a tile from `template` under
 /// `list`. `listindex` is written [documented: the template's `visible`]. Returns false when
 /// a tile could not be made.
-pub fn reconcile<K: PartialEq + Clone>(ui: &mut Ui, list: &str, template: &str, rows: &mut Vec<RowTile<K>>, wanted: &[Wanted<'_, K>]) -> bool {
+pub fn reconcile<K: ReconcileKey>(ui: &mut Ui, list: &str, template: &str, rows: &mut Vec<RowTile<K>>, wanted: &[Wanted<'_, K>]) -> bool {
     reconcile_at(ui, list, template, rows, wanted, 0)
 }
 
-pub(super) fn reconcile_at<K: PartialEq + Clone>(
+pub(super) fn reconcile_at<K: ReconcileKey>(
     ui: &mut Ui, list: &str, template: &str, rows: &mut Vec<RowTile<K>>, wanted: &[Wanted<'_, K>], start: usize,
 ) -> bool {
-    let mut had = std::mem::take(rows);
-    had.retain(|r| ui.is_live(r.tile));
+    // Steady frame: the same live rows in the same order need no index, allocation or
+    // template work, only their list positions kept in step.
+    if rows.len() == wanted.len() && rows.iter().zip(wanted).all(|(row, want)| row.key == *want.key && ui.is_live(row.tile)) {
+        for (i, row) in rows.iter().enumerate() {
+            ui.set_trait(row.tile, "listindex", Value::Num((start + i) as f64));
+        }
+        return true;
+    }
+    let mut had: Vec<Option<RowTile<K>>> = std::mem::take(rows).into_iter().filter(|r| ui.is_live(r.tile)).map(Some).collect();
+    // Head of each hash's FIFO chain; equal hashes are walked and compared by key, so
+    // collisions stay correct and no row allocates its own queue.
+    let mut next_same: Vec<Option<usize>> = vec![None; had.len()];
+    let mut by_hash: HashMap<u64, usize> = HashMap::with_capacity(had.len());
+    for index in (0..had.len()).rev() {
+        if let Some(row) = &had[index] {
+            let next = by_hash.insert(row.key.reconcile_hash(), index);
+            next_same[index] = next;
+        }
+    }
+    let list_id = find_or_resolve(ui, list);
+    let mem = fnv_ui::MemSource::default();
+    let mut compiled: Option<fnv_ui::CompiledTemplate> = None;
+    let mut compile_checked = false;
     let mut ok = true;
     for (i, w) in wanted.iter().enumerate() {
-        let row = match had.iter().position(|r| r.key == *w.key) {
-            Some(at) => had.remove(at),
+        let hash = w.key.reconcile_hash();
+        let mut existing = None;
+        let mut previous = None;
+        let mut cursor = by_hash.get(&hash).copied();
+        while let Some(at) = cursor {
+            if had[at].as_ref().is_some_and(|row| row.key == *w.key) {
+                let next = next_same[at];
+                match (previous, next) {
+                    (Some(prev), _) => next_same[prev] = next,
+                    (None, Some(next)) => {
+                        by_hash.insert(hash, next);
+                    }
+                    (None, None) => {
+                        by_hash.remove(&hash);
+                    }
+                }
+                existing = Some(at);
+                break;
+            }
+            previous = Some(at);
+            cursor = next_same[at];
+        }
+        let row = match existing {
+            Some(at) => had[at].take().expect("a queued row index is used once"),
             None => {
-                // The template's includes were spliced in when the file was read, so no
-                // files are needed to make a row (`super::menus::write_message`).
-                let Some(tile) = ui.add_code_tile_from_template(&fnv_ui::MemSource::default(), list, template, Some(w.name)) else {
+                let Some(parent) = list_id else {
+                    ok = false;
+                    continue;
+                };
+                // Compile the row template once for this reconcile pass: every new row then
+                // clones its parsed traits and tile shape instead of re-walking the XML.
+                if !compile_checked {
+                    compile_checked = true;
+                    compiled = ui.compile_template_under(&mem, parent, template);
+                }
+                let made = match compiled.as_ref() {
+                    Some(compiled) => ui.add_compiled_template_under(parent, compiled, Some(w.name), fnv_ui::Origin::Code),
+                    // A template with a deferred include (rare) keeps the direct path, which
+                    // can still read its source.
+                    None => ui.add_code_tile_from_template_under(&mem, parent, template, Some(w.name)),
+                };
+                let Some(tile) = made else {
                     ok = false;
                     continue;
                 };
@@ -105,7 +224,7 @@ pub(super) fn reconcile_at<K: PartialEq + Clone>(
         ui.set_trait(row.tile, "listindex", Value::Num((start + i) as f64));
         rows.push(row);
     }
-    for r in had {
+    for r in had.into_iter().flatten() {
         ui.unload_tile(r.tile);
     }
     ok
@@ -1166,6 +1285,42 @@ mod tests {
         assert_ne!(rows[0].tile, a);
         ui.update();
         assert_eq!(ui.tile(list).children.iter().filter(|&&c| ui.tile(c).get("listindex").is_some()).count(), 3);
+    }
+
+    #[test]
+    fn reconcile_reuses_duplicate_keys_in_fifo_order_and_unloads_removed_rows() {
+        let (mut ui, _) = menu();
+        let mut rows = Vec::new();
+        sync(&mut ui, &mut rows, &[1, 1, 2]);
+        let (first, second, third) = (rows[0].tile, rows[1].tile, rows[2].tile);
+        assert_ne!(first, second, "each duplicate key gets its own row tile");
+        sync(&mut ui, &mut rows, &[2, 1]);
+        assert_eq!((rows[0].tile, rows[1].tile), (third, first), "first matching row of a duplicate key is reused");
+        assert!(!ui.is_live(second), "the unused duplicate row is unloaded");
+        sync(&mut ui, &mut rows, &[1, 1, 2]);
+        assert_eq!(rows[0].tile, first);
+        assert_eq!(rows[2].tile, third);
+        assert_ne!(rows[1].tile, first);
+        assert_ne!(rows[1].tile, third);
+        assert_eq!(ui.tile(rows[1].tile).name, "Item 1");
+        assert_eq!(rows.iter().map(|r| ui.tile(r.tile).get("listindex").map(Value::num)).collect::<Vec<_>>(), [Some(0.0), Some(1.0), Some(2.0)]);
+    }
+
+    #[test]
+    fn compiled_row_template_keeps_expression_traits_on_every_row() {
+        let xml = XML.replace(
+            r#"<text name="ListItemText"/>"#,
+            r#"<text name="ListItemText"><x><copy src="me()" trait="_y"/><add>7</add></x></text>"#,
+        );
+        let mut ui = Ui::new();
+        ui.load_menu(&MemSource::default().with("m.xml", &xml), "m.xml").unwrap();
+        ui.update();
+        let mut rows = Vec::new();
+        sync(&mut ui, &mut rows, &[1, 2]);
+        ui.update();
+        for row in &rows {
+            assert_eq!(child(&ui, row.tile, "ListItemText").and_then(|text| ui.tile(text).get("x")).map(Value::num), Some(7.0));
+        }
     }
 
     #[test]

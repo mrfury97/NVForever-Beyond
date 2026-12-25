@@ -526,7 +526,7 @@ pub struct Dispatch;
 pub(super) fn install(app:&mut App) {
     app.init_resource::<NormalServices>().add_message::<crate::repair::RepairServicesInput>()
         .add_message::<crate::crafting::RecipeInput>()
-        .add_systems(Update,dispatch.in_set(Dispatch).before(crate::tiles::input::feed)
+        .add_systems(Update,dispatch.in_set(Dispatch).after(crate::PlaySet::Physics).before(crate::tiles::input::feed)
             .before(crate::repair::NormalInput).before(crate::crafting::NormalInput));
 }
 

@@ -13,14 +13,26 @@
 //!
 //! Values [hypothesis, nif.md §6 "Emissive light"]: the drawn emissive is colour ×
 //! multiplier, as for a stored material; a track replaces the member it drives, the
-//! others keep their stored value. A texture offset track moves the texture by its value
-//! (`uv + offset`) [hypothesis: the direction is not documented; the textures tile, so
-//! only the direction of the scroll depends on it]. An alpha track replaces the
-//! material's alpha [hypothesis]; it shows only on a shape drawn blended or tested (one
-//! with an `NiAlphaProperty`). Scale and rotation tracks scale and turn the texture about
-//! its centre (0.5, 0.5), then the offset moves it: `uv' = c + R·S·(uv − c) + offset`
-//! [hypothesis: nif.xml gives TexDesc a Center and a Transform Method but not the
-//! formula; with scale 1 and no rotation it is the offset alone].
+//! others keep their stored value. A texture offset track (`TT_TRANSLATE_U/V`) moves the
+//! picture by its value in the frame of the tool the model was made in, 3ds Max
+//! (`transform_method` 1, "Max" [documented: nif.xml TransformMethod]), whose V runs up
+//! while the file's runs down. In the file's UVs that is: a U offset carries the picture
+//! toward higher U (the lookup is `u − offset`), a V offset toward lower V (the lookup
+//! is `v + offset`) [hypothesis, #9072; docs/spec-notes/nif.md §6 "Texture scroll
+//! direction"]. It fits both scrolls whose look is known: the Old World Blues waterfall
+//! (`nvdlc03waterfall.nif`, U keyed 0 → −11) falls into its pool, where the lookup
+//! `u + offset` drew it running up toward its source [observed: player report
+//! R-7NDXUS6G]; the ground smoke (V keyed 0 → 1, V 0.84–1.0 at its foot) rises, as it
+//! did before. The textures tile, so only the direction of a scroll depends on it.
+//! Observer check: docs/handoff/observer-checks/9072-texture-scroll-direction.md. An
+//! alpha track replaces the material's alpha [hypothesis]; it shows only on a shape drawn
+//! blended or tested (one with an `NiAlphaProperty`). Scale and rotation tracks scale and
+//! turn the texture about its centre (0.5, 0.5), then the offset moves it: `uv' = c +
+//! R·S·(uv − c) + (−offset_u, offset_v)` [hypothesis: nif.xml gives TexDesc a Center and
+//! a Transform Method but not the formula; with scale 1 and no rotation it is the offset
+//! alone]. Scale and rotation keep the sense they had before #9072 (no report says
+//! either is wrong; whether Max's upward V turns a rotation's sense is in the observer
+//! check).
 //!
 //! Actors: the clips an actor's [`BlendPlayer`] plays drive the materials of its parts'
 //! shapes by name too (the Securitron screen's flicker, roll and static,
@@ -103,13 +115,21 @@ impl Look {
         }
     }
 
-    /// The base texture's transform (module notes).
+    /// The base texture's transform (module notes): the lookup coordinate for a vertex's
+    /// `uv`, `c + R·S·(uv − c) + (−offset_u, offset_v)`.
     pub fn uv_transform(&self) -> Affine2 {
         let c = Vec2::splat(0.5);
-        Affine2::from_translation(c + Vec2::from_array(self.uv))
+        Affine2::from_translation(c + Self::lookup_shift(self.uv))
             * Affine2::from_angle(self.rotate)
             * Affine2::from_scale(Vec2::from_array(self.scale))
             * Affine2::from_translation(-c)
+    }
+
+    /// How far the texture lookup moves for a `TT_TRANSLATE_U/V` offset (module notes):
+    /// U against the offset, V with it, so the picture moves by `+u` and `−v` in the
+    /// file's UVs (`+u`, `+v` in Max's, whose V runs up) [hypothesis, #9072].
+    pub fn lookup_shift(offset: [f32; 2]) -> Vec2 {
+        Vec2::new(-offset[0], offset[1])
     }
 }
 
@@ -639,9 +659,11 @@ mod tests {
     fn scale_and_rotation_turn_the_texture_about_its_centre() {
         let mut l = Look::stored([0.0; 3], 1.0, 1.0);
         assert!(l.uv_transform().abs_diff_eq(Affine2::IDENTITY, 1e-6));
-        // An offset alone moves the texture as before.
+        // An offset alone moves the lookup: V with the offset, U against it (#9072).
         l.take(MaterialTarget::UvOffset(1), [0.25; 3]);
         assert!(l.uv_transform().abs_diff_eq(Affine2::from_translation(Vec2::new(0.0, 0.25)), 1e-6));
+        l.take(MaterialTarget::UvOffset(0), [0.125; 3]);
+        assert!(l.uv_transform().abs_diff_eq(Affine2::from_translation(Vec2::new(-0.125, 0.25)), 1e-6));
         // Scale 2 about the centre: the centre stays, a corner goes twice as far.
         let mut l = Look::stored([0.0; 3], 1.0, 1.0);
         l.take(MaterialTarget::UvScale(0), [2.0; 3]);
@@ -716,6 +738,69 @@ mod tests {
         l.take(MaterialTarget::EmissiveMult, [30.0; 3]);
         pose_actor_material(&mut m, &l, 30.0, emissive, emissive, |_| None);
         assert!((m.base.base_color.to_linear().red - 0.96).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_falling_key_carries_the_picture_toward_lower_u() {
+        // #9072, the shape of `nvdlc03waterfall.nif`'s Idle on `FXWaterFallMesh01:0`:
+        // `TT_TRANSLATE_U` keyed 0 → −11 over 6.67 s. Follow one texel of the picture
+        // (the one the model's UVs put at u = 0.3): where it is drawn is the `uv` whose
+        // lookup gives it, and it must move as the key does, toward lower U, steadily
+        // (before #9072 it moved the other way, up the fall).
+        let track = MaterialTrack {
+            shape: "FXWaterFallMesh01:0".into(),
+            target: MaterialTarget::UvOffset(0),
+            values: Arc::new(ValueTrack::Float(Channel::Keys(keys(&[(0.0, [0.0]), (6.666667, [-11.0])])))),
+            cycle: None,
+            priority: 0,
+        };
+        let slots = [slot("FXWaterFallMesh01:0")];
+        let texel = Vec2::new(0.3, 0.6);
+        let drawn_at = |t: f32| {
+            let look = sample(&slots, std::slice::from_ref(&track), t, t, false)[0];
+            let m = look.uv_transform();
+            // Each vertex looks the texture up at m(uv); the texel shows where m(uv) = texel.
+            let at = m.inverse().transform_point2(texel);
+            assert!(m.transform_point2(at).abs_diff_eq(texel, 1e-5));
+            at
+        };
+        let mut last = drawn_at(0.0);
+        assert!(last.abs_diff_eq(texel, 1e-6), "at rest the picture is where the UVs put it: {last:?}");
+        for step in 1..=10 {
+            let t = step as f32 * 0.5;
+            let now = drawn_at(t);
+            let key = -11.0 * t / 6.666667;
+            assert!((now.x - (texel.x + key)).abs() < 1e-3, "at {t} s the texel is drawn at u {} (key {key})", now.x);
+            assert!(now.x < last.x, "at {t} s the picture moved toward lower U: {last:?} -> {now:?}");
+            assert!((now.y - texel.y).abs() < 1e-6, "a U track leaves V alone: {now:?}");
+            last = now;
+        }
+    }
+
+    #[test]
+    fn a_rising_v_key_carries_the_picture_toward_lower_v() {
+        // nif.md §6, `dlcpittfxgroundsmoke01.nif`: TT_TRANSLATE_V keyed 0 → 1 over 13.3 s,
+        // its UVs' V 0.84–1.0 at the foot (V falls going up), so the smoke rises; the
+        // V sense is the one from before #9072.
+        let track = MaterialTrack {
+            shape: "GroundSmoke:0".into(),
+            target: MaterialTarget::UvOffset(1),
+            values: Arc::new(ValueTrack::Float(Channel::Keys(keys(&[(0.0, [0.0]), (13.3, [1.0])])))),
+            cycle: None,
+            priority: 0,
+        };
+        let slots = [slot("GroundSmoke:0")];
+        let texel = Vec2::new(0.5, 0.9);
+        let drawn_at = |t: f32| sample(&slots, std::slice::from_ref(&track), t, t, false)[0].uv_transform().inverse().transform_point2(texel);
+        let mut last = drawn_at(0.0);
+        assert!(last.abs_diff_eq(texel, 1e-6), "{last:?}");
+        for step in 1..=6 {
+            let t = step as f32 * 2.0;
+            let now = drawn_at(t);
+            assert!((now.y - (texel.y - t / 13.3)).abs() < 1e-4, "at {t} s: {now:?}");
+            assert!(now.y < last.y && (now.x - texel.x).abs() < 1e-6, "at {t} s the picture rose: {last:?} -> {now:?}");
+            last = now;
+        }
     }
 
     #[test]

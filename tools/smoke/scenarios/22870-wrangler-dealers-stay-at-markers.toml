@@ -21,8 +21,8 @@ expect = [
   { text = "AtomicWranglerDealer2REF: waits 38s at patrol point 0x00161507", label = "the roulette dealer holds at his marker's point" },
 ]
 forbid = [
-  { re = 'AtomicWranglerDealer2REF: walks to .*\(patrol point 0x00119E7E\)', label = "the roulette dealer does not walk on to the table point (his marker script's RouletteDealerPackage0/1 come and go, and the patrol holds him at his marker between them)", known_failing = "#7147, roulette dealer: in the original his script's RouletteDealerPackage0/1 (Travel to his marker) and the evp 60 s later keep the Patrol package to about 10 s a round, so he never comes to the table; here a script package ends when the Travel is done and the Patrol comes back for the rest of the minute, so once its 0.32 h hold is over he steps to the table point and back [hypothesis: a script package lasts until evp in the original]" },
+  { re = 'AtomicWranglerDealer2REF: walks to .*\(patrol point 0x00119E7E\)', label = "the roulette dealer does not walk on to the table point (his marker script's RouletteDealerPackage0/1 come and go, and the patrol holds him at his marker between them)" },
   { text = "AtomicWranglerDealer2REF: is to use furniture 0x00161507", label = "the roulette dealer does not get on his marker", known_failing = "#7147, roulette dealer: RouletteDealerPackage0/1 travel to his marker, furniture, and our Travel settles on furniture it ends at; in the original he never sits (GetSitting 0, observer run o38)" },
-  { text = "no clip for getting onto marker 22", label = "so no roulette-marker clip is looked for", known_failing = "#7147, roulette dealer: RouletteDealerPackage0/1 travel to his marker, furniture, and our Travel settles on furniture it ends at; in the original he never sits (GetSitting 0, observer run o38)" },
+  { text = "no clip for getting onto marker 22", label = "so no roulette-marker clip is looked for" },
   { text = "panicked", label = "no panic" },
 ]

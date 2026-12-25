@@ -46,8 +46,18 @@ pub struct Texts {
     /// hud_main_menu.xml, HardcoreMode; hud.md §13].
     pub needs: [String; 5],
     pub sneak: Option<String>,
+    /// The sneak word is a warning (`[CAUTION]`, `[DANGER]`): drawn in the HUD's
+    /// alternative colour, the calm words in its own [observed: hud.md §9]. Written with
+    /// [`Texts::sneak`], ignored when that is absent.
+    pub sneak_warning: bool,
     pub prompt_key: Option<String>,
     pub prompt_verb: Option<String>,
+    /// The thing under the crosshair is another's: taking it is a crime (the verb is
+    /// "Steal"). The prompt box and the crosshair draw in the HUD's alternative colour
+    /// then [documented: GECK wiki IsCrimeOrEnemy, "the red color of the crosshair or the
+    /// activation prompt"; reticle.md §6]. Read with the prompt strings for the box, and
+    /// beside [`Frame::aim_hostile`] for the crosshair, which reddens for either.
+    pub target_crime: bool,
     /// Code-made tiles' changing inputs; defaults need no engine types [design].
     pub frame: Frame,
 }
@@ -204,6 +214,16 @@ pub fn write(ui: &mut Ui, shown: Shown, texts: &Texts) {
             }
         }
     }
+    // The sneak word's colour goes with its string: `systemcolor` 2 (`&hudalt;`) for the
+    // warnings, 1 (`&hudmain;`) for the calm words, as the original draws them [observed:
+    // hud.md §9, the colours]. That the original does it through this trait is NVForever's
+    // reading: the trait's value while a warning shows was not captured [hypothesis:
+    // docs/handoff/observer-checks/9054-sneak-word-systemcolor.md].
+    if texts.sneak.is_some() {
+        if let Some(tile) = ui.find_child_path(root, "SneakMeter/sneak_nif") {
+            ui.set_trait(tile, "systemcolor", Value::Num(if texts.sneak_warning { 2.0 } else { 1.0 }));
+        }
+    }
     if let Some(info) = find_info(ui, root) {
         for (path, value) in [
             ("justify_center_hotrect/PCShortcutLabel", texts.prompt_key.as_deref()),
@@ -213,6 +233,32 @@ pub fn write(ui: &mut Ui, shown: Shown, texts: &Texts) {
             if let Some(value) = value {
                 if let Some(tile) = ui.find_child_path(info, path) {
                     ui.set_trait_str(tile, "string", value);
+                }
+            }
+        }
+        // The prompt's colour goes with its strings: over something another owns the box
+        // is the crime colour, `systemcolor` 2 (`&hudalt;`), else 1 (`&hudmain;`)
+        // [documented: GECK wiki IsCrimeOrEnemy, "the red color of the crosshair or the
+        // activation prompt"; reticle.md §6]. The hand-built prompt draws the key, the
+        // verb, the name, the figures and the divider in one colour
+        // (`reticle::spawn_texts`), so every tile of the box takes it [design: #9093].
+        // That the original says it in this trait, rather than in a colour outside the
+        // traits, is NVForever's reading [hypothesis:
+        // docs/handoff/observer-checks/9093-steal-prompt-systemcolor.md]. Written only
+        // while a prompt shows, so the tiles keep their last colour once it goes, as the
+        // strings above keep their last value.
+        // The cost, the one #9086 accepts for the sneak word: writing 1 for a prompt that
+        // is no crime sets a trait a mod's own tile may have set otherwise, so a HUD mod
+        // that colours these three file tiles itself (its own `systemcolor`, or
+        // `&nosystemcolor;` with `red`/`green`/`blue`) loses that choice while a prompt is
+        // up. The reported HUDs leave them on `&hudmain;`, where writing 1 changes nothing;
+        // leaving 1 unwritten instead would strand the box red after the first Steal
+        // prompt [design, #9093].
+        if texts.prompt_verb.is_some() {
+            let colour = if texts.target_crime { 2.0 } else { 1.0 };
+            for path in ["justify_center_hotrect", "justify_center_hotrect/button_text", "justify_center_hotrect/PCShortcutLabel"] {
+                if let Some(tile) = ui.find_child_path(info, path) {
+                    ui.set_trait(tile, "systemcolor", Value::Num(colour));
                 }
             }
         }
@@ -229,6 +275,29 @@ pub fn write(ui: &mut Ui, shown: Shown, texts: &Texts) {
         }
     }
     copies::write_under(ui, root, shown, texts);
+    // The rest of the prompt box is code-made (§14.6): our own copies only, the paths
+    // `copies::write_prompt` fills. Coloured after `write_under`, so a copy made this
+    // frame draws in the prompt's colour from its first frame [design: maintainer's
+    // review of #9118].
+    if texts.prompt_verb.is_some() {
+        if let Some(info) = find_info(ui, root) {
+            let colour = if texts.target_crime { 2.0 } else { 1.0 };
+            for path in [
+                "info_seperator",
+                "justify_left_text:0",
+                "justify_right_text:0",
+                "justify_left_text:1",
+                "justify_right_text:1",
+                "justify_center_text:0",
+                "justify_center_text:1",
+                "justify_center_text:2",
+            ] {
+                if let Some(tile) = copies::find_under(ui, info, path) {
+                    ui.set_trait(tile, "systemcolor", Value::Num(colour));
+                }
+            }
+        }
+    }
 }
 
 /// Measures a text: font number (0 when absent) and string to its width in interface

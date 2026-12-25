@@ -1,0 +1,19 @@
+[[scenario]]
+name = "owb-think-tank-emitter-handover"
+source = "issue #8178 (player report R-7Z7TEHEQ), in a game: the Think Tank hands over the Sonic Emitter. With X-8 under way (NVDLC03MQ02 10, as agreeing to help leaves it) Dr. Klein is made to say a line of the first talk that ends on the closing choices (topic NVDLC03DialogueKleinNVDLC03DoctorKleinLVLTopic039). The closing choice (topic 01014328) has no line of its own; it shares the Say Once scene line 010153F9, which is also the follow-up of a line elsewhere, ahead of the plain line 01013559 (docs/spec-notes/dialogue.md 3.4). Before the fix a chosen topic passed every follow-up line over, shared ones too, the choice said 01013559 and no emitter was given. The scene's first choice starts the 15-line chain whose last line (INFO 0101540B) gives the emitter and 150 small energy cells in its end script"
+note = "the test aid skips the responses (about 250 s of lines otherwise); its steps run out at the choices after the hand-over, where it breaks off. Headless, from a new game: mq-old-world-blues-emitter-handover"
+areas = ["dialogue", "quests", "scripts"]
+paths = ["crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/data.rs", "engine/nvf-play/src/dialogue.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "4:setstage NVDLC03MQ02 10;4.3:NVDLC03DoctorKleinREF.StartConversation player NVDLC03DialogueKleinNVDLC03DoctorKleinLVLTopic039;4.6:close;60:player.getitemcount NVDLC03WeapSonicGunRevelation;60.3:player.getitemcount AmmoSmallEnergyCell;60.6:close", NVF_PLAY_TEST_TALK = "4:*=skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|NVDLC03DialogueKleinNVDLC03DoctorDalaLVLTopic000|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|NVDLC03DialogueKleinNVDLC03DoctorKleinLVLTopic049|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip|skip" }
+args = ["--cell", "NVDLC03ThinkTank", "--play", "--no-voice", "--no-messages"]
+run_seconds = 66
+order = [[
+  { re = 'dialogue: choice \d+ made: .*answers with 0x\w\w0153F9', label = "the closing choice says the scene line" },
+  { re = 'dialogue: choice \d+ made: .*answers with 0x\w\w0153FD', label = "the scene's first choice starts the hand-over chain" },
+  { re = 'ended line 0x\w\w01540B', label = "the chain is said to its last line" },
+  { re = 'console: GetItemCount on player >> 1\.00', label = "the player holds one Sonic Emitter" },
+  { re = 'console: GetItemCount on player >> 150\.00', label = "and 150 small energy cells" },
+]]
+expect = [
+  { re = 'answers with 0x\w\w013559', count = 0, label = "the closing choice does not say the plain line" },
+]

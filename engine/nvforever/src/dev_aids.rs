@@ -55,18 +55,24 @@ pub fn var_os(name: &str) -> Option<std::ffi::OsString> {
 
 #[cfg(test)]
 mod tests {
-    /// The volumetric medium's and its sources' aids, and the bounce light's (the made volume, the
-    /// collected room), come through this module alone.
+    /// The volumetric medium's and its sources' aids, the bounce light's (the made volume, the
+    /// collected room) and the archetype clouds' (`NVF_CLOUD_LAB`, `NVF_PLAY_DEBUG_CLOUD_DAY`,
+    /// `NVF_PLAY_DEBUG_CLOUD_HEIGHT`) and the air's (`NVF_PLAY_DEBUG_LOW_AIR`), come through this
+    /// module alone.
     #[test]
     fn the_volumetric_aids_read_the_environment_here_only() {
         let read = ["env", "::var"].concat();
         for (name, text) in [
+            ("cloud_archetypes.rs", include_str!("cloud_archetypes.rs")),
+            ("cloud_ground_carve.rs", include_str!("cloud_ground_carve.rs")),
+            ("cloud_height.rs", include_str!("cloud_height.rs")),
             ("medium.rs", include_str!("medium.rs")),
             ("medium_air.rs", include_str!("medium_air.rs")),
             ("medium_air_compose.rs", include_str!("medium_air_compose.rs")),
             ("medium_air_demand.rs", include_str!("medium_air_demand.rs")),
             ("medium_air_grid.rs", include_str!("medium_air_grid.rs")),
             ("medium_air_light.rs", include_str!("medium_air_light.rs")),
+            ("physical_aerial/medium.rs", include_str!("physical_aerial/medium.rs")),
             ("rtgi_collect.rs", include_str!("rtgi_collect.rs")),
             ("rtgi_collect/assemble/translucent.rs", include_str!("rtgi_collect/assemble/translucent.rs")),
             ("rtgi_volume.rs", include_str!("rtgi_volume.rs")),
@@ -93,5 +99,18 @@ mod tests {
         }
         assert!(!include_str!("sky.rs").contains(&[&read, "(\"NVF_PLAY_DEBUG_FAIR_SUN"].concat()));
         assert!(!include_str!("cloud_shadows.rs").contains(&[&read, "(\"NVF_PLAY_DEBUG_CLOUD_SHADOWS_SOURCE"].concat()));
+        // The Physical sky's dawn and dusk steps (#8403, `NVF_PLAY_DEBUG_SKY_STEPS`, read once in
+        // sky.rs `SkyStepsAid::get`): neither the file that reads it nor the files whose terms it
+        // switches look at the environment themselves (cloud_archetypes.rs reads its preview
+        // export folder directly, so only the aid's own name is checked there).
+        for (name, text) in [
+            ("sky.rs", include_str!("sky.rs")),
+            ("atmo_luts.rs", include_str!("atmo_luts.rs")),
+            ("physical_aerial.rs", include_str!("physical_aerial.rs")),
+        ] {
+            assert!(!text.contains(&read), "{name}: use crate::dev_aids::var");
+        }
+        assert!(!include_str!("cloud_archetypes.rs").contains(&[&read, "(\"NVF_PLAY_DEBUG_SKY_STEPS"].concat()));
+        assert!(include_str!("sky.rs").contains("crate::dev_aids::var(SKY_STEPS_AID)"), "the aid comes through this module");
     }
 }

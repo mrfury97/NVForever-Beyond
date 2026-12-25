@@ -376,7 +376,7 @@ fn wrap_render_fx_handle(lua: &Lua, h: RenderFxOwnedHandle) -> Result<MultiValue
     Ok(MultiValue::from_iter([Value::UserData(ud)]))
 }
 
-fn extract_render_fx_handle(value: &Value) -> Result<RenderFxOwnedHandle> {
+pub(crate) fn extract_render_fx_handle(value: &Value) -> Result<RenderFxOwnedHandle> {
     match value {
         Value::UserData(ud) => ud
             .borrow::<RenderFxHandle>()
@@ -388,8 +388,8 @@ fn extract_render_fx_handle(value: &Value) -> Result<RenderFxOwnedHandle> {
 
 pub(crate) fn checked_i32(v: &Value, field: &str) -> Result<i32> {
     match v {
-        Value::Integer(n) => i32::try_from(*n)
-            .map_err(|_| Error::runtime(format!("{field} must be an i32 integer"))),
+        // Luau integer values already have the WIT s32 representation.
+        Value::Integer(n) => Ok(*n),
         Value::Number(n) => {
             if !n.is_finite() || n.fract() != 0.0 || *n < f64::from(i32::MIN) || *n > f64::from(i32::MAX) {
                 return Err(Error::runtime(format!("{field} must be an i32 integer")));
@@ -760,7 +760,7 @@ pub fn invoke_interop_call(
     let payload_str = lua.create_string(payload).map_err(|e| e.to_string())?;
     match func.call::<MultiValue>((caller_str, fn_str, payload_str)) {
         Ok(values) => {
-            let first = values.get(0).cloned().unwrap_or(Value::Nil);
+            let first = values.front().cloned().unwrap_or(Value::Nil);
             if matches!(first, Value::Nil) {
                 let err_msg = match values.get(1) {
                     Some(Value::String(s)) => s.to_string_lossy(),
@@ -1338,6 +1338,12 @@ pub fn install(lua: &Lua) -> Result<()> {
         lua.create_function(
             |lua, (cam_val, mesh_val, part_val): (Value, Value, Value)| {
                 let cam = extract_render_fx_handle(&cam_val)?;
+                if crate::is_v031_or_newer() && matches!(&mesh_val, Value::String(s) if s.as_bytes().as_ref() == b"pipboy-screen") {
+                    return match nvforever_codemod::v031::render_ext::bind_render_camera_to_pipboy(cam) {
+                        Ok(()) => multi_ok_unit(),
+                        Err(e) => multi_err(lua, e),
+                    };
+                }
                 let mesh = crate::api_v02::handle(&mesh_val)?;
                 let part_name = match part_val {
                     Value::Nil => None,

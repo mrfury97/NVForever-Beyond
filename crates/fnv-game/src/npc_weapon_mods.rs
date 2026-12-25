@@ -158,7 +158,7 @@ impl Game<'_> {
 
     /// Clear the per-NPC weapon mod roll marker without inserting into `self.extra` when
     /// absent (used when resetting an actor's inventory or resurrecting it fresh).
-    pub(crate) fn clear_npc_weapon_mods_roll(&mut self, actor: FormId) {
+    pub fn clear_npc_weapon_mods_roll(&mut self, actor: FormId) {
         if let Some(e) = self.extra.get_mut(&actor) {
             e.npc_weapon_mods_rolled = false;
         }

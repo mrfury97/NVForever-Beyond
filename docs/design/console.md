@@ -103,12 +103,12 @@ Console commands of its own:
 | `help` | how lines are written |
 | `help <text>` | search every record: functions, then records (FormID, record type, Editor ID, name) whose name or Editor ID contains the text; see below |
 | `prid <reference>` | select the reference |
-| `coc <cell>` | travel to the cell's COC spot (`player::safe::cell_spot`: COCMarkerHeading, else XMarker, else a door arrival); interior or exterior cell by Editor ID or FormID |
+| `coc <cell>` | travel to the cell's COC spot (`player::safe::cell_spot`: COCMarkerHeading, else XMarker, else a door arrival; an exterior cell with none of them, such as Novac, its centre on the land or water as `cow` [hypothesis], #9268; a spot outdoors more than 1000 units under the land is taken straight up to the land or water there [design], #9615); interior or exterior cell by Editor ID or FormID |
 | `cow <world> <x> <y>` (`CenterOnWorld`), `coe <x> <y>` (`CenterOnExterior`) | travel to the exterior cell at grid square (x, y) of the worldspace named (Editor ID or FormID), or of the current one for `coe` (inside an interior, the one last walked in) [documented: GECK wiki]; arriving at the cell's centre on its landscape (no landscape: the worldspace's default land height; water above it: its surface) [hypothesis: where in the cell is undocumented], settled by the arrival rule; a square the worldspace has no cell at prints `No exterior cell at …` |
 | `tgm` | god mode on or off while no script runs (with scripts running it is ToggleGodMode, below) |
 | `cls`, `clear` | empty the scrollback |
 | `repl`, `repl on`, `repl off`, `repl vars`, `repl reset` | toggle OBScript REPL mode (`REPL>` prompt; same as `Ctrl+Space`), turn it on or off, list persistent session locals (`repl vars`), or clear them and release their `string_var`/`array_var` handles (`repl reset`) [design: NVForever's own] |
-| `tcg [radius]` (ToggleCollisionGeometry) | the collision view: every physics collider's outline drawn as lines, coloured by kind (terrain, static, keyframed, dynamic awake and asleep, characters, hit volumes, ragdolls, gore, triggers), within the radius of the camera (3000 game units unless given); again: off. The original's command for a colour-coded view of collision geometry [documented: Fallout Wiki "Fallout: New Vegas console commands", GECK wiki ToggleCollisionGeometry]; not in the function catalogue, so the console handles the word itself; our colours, by kind not by modelled layer [design]. At start: `NVF_COLLISION_VIEW=1` or `=<radius>`. Log: `console: Collision geometry on (within … units of the camera)` / `off`, then `collision view: <n> segments …`. Details: docs/spec-notes/physics.md §9 |
+| `tcg [radius]` (ToggleCollisionGeometry) | the collision view: every physics collider's outline drawn as lines, coloured by kind (terrain, static, keyframed, dynamic awake and asleep, characters, hit volumes, ragdolls, gore, triggers), within the radius of the camera (3000 game units unless given); again: off. The original's command for a colour-coded view of collision geometry [documented: GECK wiki, Category:Designer Debug Tools]; not in the function catalogue, so the console handles the word itself; our colours, by kind not by modelled layer [design]. At start: `NVF_COLLISION_VIEW=1` or `=<radius>`. Log: `console: Collision geometry on (within … units of the camera)` / `off`, then `collision view: <n> segments …`. Details: docs/spec-notes/physics.md §9 |
 
 ## Console-only functions
 
@@ -166,9 +166,14 @@ KillAllActors is a vanilla function the catalogue gives neither an opcode nor th
 category, so the table does not number it; the console finds such a function by name or
 alias among the table's unnumbered functions (`console::lookup_word`).
 
-Not built: `GetINISetting` / `SetINISetting` (the engine keeps no store of the original's
-INI values; they are constants in the code that uses them: the commands say so), the
-other console-only functions not listed here or in the camera/toggle tables (see "What
+`GetINISetting "<setting:section>"` / `SetINISetting "<setting:section>" <value>` use the
+INI store the extender's `con_GetINISetting` / `con_SetINISetting` use (`nvse_settings`:
+the game's INI text, then the session's changes; `nvse_console::ini_get` / `ini_set`):
+Get prints `name = value` or `No INI setting <name>` [design: the console's line is not
+documented], Set prints nothing and never writes the game's INI files [decision];
+`RefreshINI` reads the files again (#9048).
+
+Not built: the other console-only functions not listed here or in the camera/toggle tables (see "What
 the console does not handle").
 
 ## What the console does not handle
@@ -218,6 +223,8 @@ including that census, passed in hosted checkout `098f6d07` (parents `72b385a5`,
 The two independent #5258 registrations, GetWindSpeed and GetIsPlayableRace, each
 lower the other-functions count by one, as do GetArmorRatingUpperBody (#5444),
 GetWalkSpeed (#6306), ChallengeLocked (#5605), and IsContinuingPackagePCNear (#7376).
+IsActorEvil (#6397) and SameFactionAsPC (#8788) lower it by one too, and SameRace,
+SameRaceAsPC and GetPCIsClass (#9047) by three.
 Earlier partial results remain recorded in PR #2772. Native
 encoding remains unmeasured: [player source commands](../spec-notes/player-source-commands.md). Thirteen that Fallout 3's scripts call came
 off the list on 2026-11-03 (`functions::fo3`, Tale of Two Wastelands), and fourteen more

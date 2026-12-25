@@ -8,7 +8,7 @@ env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST
 args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
 run_seconds = 18
 expect = [
-  { re = 'hud: enemy health .* \(See Enemy Health: "Health \d+  DT \d+\.\d"\)', label = "Living Anatomy: the line under the name, our own form Health 250  DT 15.0 (#2984)" },
+  { re = 'hud: enemy health .* \(See Enemy Health: "HP:\d+ DT:\d+\.\d\d"\)', label = "Living Anatomy: the line under the name, as the original writes it: HP:250 DT:15.00 (o40, #7613)" },
   { re = 'combat: Meltdown: 0x[0-9A-F]{8} gives off MinePlasmaExplosion \(0x00000014.s kill with WeapLaserPistol\)', label = "a laser kill gives off the Meltdown Explosion" },
   { re = 'combat: explosion MinePlasmaExplosion at', label = "and it goes off" },
 ]

@@ -36,6 +36,7 @@ pub mod lists;
 pub mod name;
 pub mod vigor;
 
+use fnv_extender::traits::*;
 use crate::pause::AidTime;
 use crate::script::ScriptState;
 use crate::sim::SimState;
@@ -302,7 +303,7 @@ pub struct ChargenSet;
 
 fn sync(mut st: ResMut<ChargenMenus>, script: Option<ResMut<ScriptState>>, sim: Option<ResMut<SimState>>, vigor: Option<Res<vigor::VigorMenu>>) {
     let (Some(mut script), Some(mut sim)) = (script, sim) else { return };
-    // SetTextInputString on a script's text input menu (`fnv_game::nvse_jip12`).
+    // SetTextInputString on a script's text input menu (`fnv_extender::nvse_jip12`).
     if matches!(&st.open, Some(OpenMenu::Name(n)) if n.script.is_some()) {
         if let Some(t) = with_game(&mut script, &mut sim, |g| g.take_text_input_string()).flatten() {
             if let Some(OpenMenu::Name(m)) = st.open.as_mut() {

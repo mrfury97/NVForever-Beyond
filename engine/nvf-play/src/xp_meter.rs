@@ -10,7 +10,8 @@
 //! - Any rise of the experience shows the meter, whatever gave it (kills, locks, places
 //!   found, `RewardXP`): the model compares with what it saw last. A fall (`ResetXP`) or
 //!   a new level only resets what it saw.
-//! - When the next level is earned, the bar's "LEVEL UP" plays `UILevelUpText` and the
+//! - When the next level is earned, `UILevelUpText` plays on the frame the "LEVEL UP" word
+//!   comes up (never while "+n XP" is still drawn, #8579) and the
 //!   level-up menu opens [`LEVEL_UP_DELAY`] seconds later, once the player is also in the
 //!   world, out of every menu and hunted by nobody ([`fnv_game::experience::level_up`]);
 //!   one level at a time, the next (sound and wait again) after the menu closes.
@@ -130,14 +131,17 @@ const LEVEL_UP_START: f32 = METER_SECONDS + 1.2;
 const LEVEL_UP_FADE: f32 = 0.34;
 const LEVEL_UP_HOLD: f32 = 1.3;
 const LEVEL_UP_SECONDS: f32 = 2.0 * LEVEL_UP_FADE + LEVEL_UP_HOLD;
-/// From the filled-bar level-up sound (`FADE + SLIDE = 4.0 s`) to the level-up menu,
-/// counted while the HUD is up [observed: private job hud_xp_limbs2, x9_level_up_long:
-/// original menu opened at 9.35 s after the gain; design: #3438 brings `4.0 + 5.35 =
-/// 9.35 s` in line with that observation while keeping the owner's 2026-10-24 filled-bar
-/// sound trigger and letting the 9.18 s LEVEL UP fade finish cleanly].
-pub const LEVEL_UP_DELAY: f32 = 5.35;
-/// The level-up sound, when the bar is filled [owner, 2026-10-24: "when the xp bar is
-/// filled it should play the ui_leveluptext.wav"; observed: SOUN `UILevelUpText` names it].
+/// From the level-up sound (with the LEVEL UP word, [`LEVEL_UP_START`] = 7.2 s) to the
+/// level-up menu, counted while the HUD is up [observed: private job hud_xp_limbs2,
+/// x9_level_up_long: original menu opened at 9.35 s after the gain; design: #8579 keeps
+/// `7.2 + 2.15 = 9.35 s`, as #3438 did with `4.0 + 5.35`, so the 9.18 s LEVEL UP fade
+/// finishes before the menu].
+pub const LEVEL_UP_DELAY: f32 = 9.35 - LEVEL_UP_START;
+/// The level-up sound, with the LEVEL UP word [observed: player report R-LYFN7XAV, #8579:
+/// "in original they were appearing togehter [sic]"; owner, 2026-10-24: "when the xp bar is
+/// filled it should play the ui_leveluptext.wav", from when LEVEL UP replaced the amount
+/// during the meter (experience.md §6, History); observed: SOUN `UILevelUpText` names it;
+/// the original's sound moment is not captured: observer check 8579-level-up-sound-moment].
 const LEVEL_UP_SOUND: &str = "UILevelUpText";
 
 /// What the meter shows.
@@ -258,12 +262,6 @@ impl Meter {
         self.show.as_ref().is_some_and(|s| s.level_up && s.since_gain >= LEVEL_UP_START)
     }
 
-    /// Keep the owner's sound trigger at the filled pointer, separately from the later
-    /// visual notice [owner 2026-10-24, LEVEL_UP_SOUND; design: separate phases].
-    fn level_up_filled(&self) -> bool {
-        self.show.as_ref().is_some_and(|s| s.level_up && s.since_gain >= FADE + SLIDE)
-    }
-
     /// The meter is gone (the level-up menu waits for this).
     pub fn idle(&self) -> bool {
         self.show.is_none()
@@ -375,10 +373,11 @@ fn play_sound(sfx: Option<&Sfx>, cache: &mut HashMap<&'static str, Option<FormId
     }
 }
 
-/// For an earned level: the level-up sound once the pointer fills (or at once when
-/// no bar is up, as for the second of two levels earned together), then the level-up menu
+/// For an earned level: the level-up sound on the frame the LEVEL UP word comes up (or at
+/// once when no bar is up, as for the second of two levels earned together), then the level-up menu
 /// [`LEVEL_UP_DELAY`] seconds later once the player can take it: in the world, out of
-/// every menu, nobody drawn fighting or searching for them (the owner's rule; counted over
+/// every menu, nobody drawn in their fight (`Game::in_players_fight`: fighting or searching
+/// for them, or an enemy near in a companion's fight, #9444; the owner's rule; counted over
 /// the drawn actors as `crate::after_combat` counts them, since an actor left in an
 /// unloaded cell keeps its combat state, #3030), and the last fight over for a while
 /// (`crate::after_combat`, #1050). The wait counts only while the HUD is up. Each new
@@ -432,8 +431,10 @@ fn level_up(
             note_wait(&mut waiting, Some("the player is in a fight (the No XP Meter in Combat tweak)".to_string()));
             return;
         }
-        if !(meter.level_up_filled() || meter.idle()) {
-            note_wait(&mut waiting, Some("the XP meter is still filling".to_string()));
+        // With the LEVEL UP word, not while "+n XP" is drawn (#8579): a later gain puts
+        // the meter back and the word (and so the sound) after it.
+        if !(meter.level_up_word() || meter.idle()) {
+            note_wait(&mut waiting, Some("the XP meter has not shown LEVEL UP yet".to_string()));
         } else {
             info!("xp: level up sound; the menu follows after {LEVEL_UP_DELAY:.1} s of play once nothing holds it");
             // The player's tweak: every so many levels another sound [design: docs/design/tweaks.md].
@@ -498,7 +499,7 @@ fn held_before_sound(state: PlayState, view: &HudView, g: &fnv_game::Game) -> Op
 /// open: drawn actors hunting the player, or the last fight not over for long enough.
 fn level_up_wait(hunters: usize, after: Option<&crate::after_combat::AfterCombat>) -> Option<String> {
     if hunters > 0 {
-        return Some(format!("{hunters} actors fighting or searching for the player"));
+        return Some(format!("{hunters} actors in the player's fight (fighting or searching)"));
     }
     if after.is_some_and(|a| !a.settled()) {
         return Some(format!("the last fight is not over for {:.1} s of play yet", crate::after_combat::AFTER_COMBAT_DELAY));
@@ -986,7 +987,6 @@ mod tests {
         assert_eq!(m.show.as_ref().unwrap().to, 1.0);
         assert_eq!(m.texts().unwrap().2, "+60");
         assert!(!run(&mut m, 4.1));
-        assert!(m.level_up_filled());
         assert!(!m.level_up_word());
         assert_eq!(m.texts().unwrap().2, "+60");
         assert!(!run(&mut m, 2.1));
@@ -1007,11 +1007,32 @@ mod tests {
     const LEVEL_UP_SOUND_ID: FormId = FormId(0x9002);
 
     fn sync_app(start_xp: f64) -> App {
+        sync_app_over(start_xp, &[])
+    }
+
+    /// An NPC base the tests can place a foe from (`World::place` needs its base form).
+    const FOE_BASE: FormId = FormId(0x800);
+
+    /// A plugin holding only [`FOE_BASE`].
+    fn foe_plugin() -> fnv_esm::Plugin {
+        use fnv_esm::raw::{write_subrecords, Subrecord};
+        let record = |sig: &[u8; 4], id: u32, subs: &[Subrecord]| {
+            let body = write_subrecords(subs);
+            [&sig[..], &(body.len() as u32).to_le_bytes(), &[0; 4], &id.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &body].concat()
+        };
+        let sub = |sig: [u8; 4], data: Vec<u8>| Subrecord { sig, data, extended: false };
+        let header = record(b"TES4", 0, &[sub(*b"HEDR", vec![0; 12])]);
+        let npc = record(b"NPC_", FOE_BASE.0, &[sub(*b"EDID", b"TestFoe\0".to_vec()), sub(*b"DATA", [100i32.to_le_bytes().as_slice(), &[5; 7]].concat())]);
+        let group = [&b"GRUP"[..], &((24 + npc.len()) as u32).to_le_bytes(), b"NPC_", &[0; 12], &npc].concat();
+        fnv_esm::Plugin::parse(&[header, group].concat(), "XpMeterFoe.esm".into()).unwrap()
+    }
+
+    fn sync_app_over(start_xp: f64, plugins: &[fnv_esm::Plugin]) -> App {
         let mut forms = fnv_combat::fx::FxForms::default();
         forms.sounds.insert(XP_SOUND_ID, fnv_combat::fx::Sound { edid: Some("UIPopUpExperienceUp".into()), ..default() });
         forms.sounds.insert(LEVEL_UP_SOUND_ID, fnv_combat::fx::Sound { edid: Some(LEVEL_UP_SOUND.into()), ..default() });
 
-        let mut script = ScriptState::over_no_plugins();
+        let mut script = ScriptState::over_plugins(plugins);
         script.rt.as_mut().unwrap().game.player.xp = start_xp;
         let sim = SimState::new(&fnv_esm::LoadOrder::new(&[]).unwrap(), &fnv_esm::Schema::default(), &fnv_world::WorldIndex::default());
 
@@ -1056,79 +1077,95 @@ mod tests {
         app.world_mut().query::<&Text>().iter(app.world()).map(|t| t.0.clone()).collect()
     }
 
-    /// #3438: `UILevelUpText` (and level-up music) plays when the XP bar fills (4.0 s,
-    /// owner's 2026-10-24 rule), and the level-up menu opens `LEVEL_UP_DELAY` (5.35 s)
-    /// later at 9.35 s — matching the observed 9.35 s menu opening without interrupting
-    /// the LEVEL UP notice fade (which ends at 9.18 s).
+    /// Step `seconds` frame by frame, checking on every frame that the level-up sound never
+    /// plays while the meter's "+n" (or anything but LEVEL UP) is drawn, and that it plays
+    /// on the frame the LEVEL UP word first comes up (#8579). Returns when it played, in
+    /// seconds from the call, if it did.
+    fn run_watching_level_up_sound(app: &mut App, seconds: f32) -> Option<f32> {
+        let mut played = None;
+        let mut word_before = app.world().resource::<Meter>().level_up_word();
+        for i in 0..(seconds * 60.0).round() as usize {
+            let sounds = step_app(app, 1.0 / 60.0);
+            let meter = app.world().resource::<Meter>();
+            let (word, idle) = (meter.level_up_word(), meter.idle());
+            let texts = hud_texts(app);
+            if sounds.contains(&LEVEL_UP_SOUND_ID) {
+                assert!(played.is_none(), "the level-up sound played twice");
+                assert!(idle || word, "the level-up sound played while the meter showed {texts:?}");
+                if word {
+                    assert_eq!(texts, vec![LEVEL_UP_WORD], "the level-up sound without the LEVEL UP text");
+                }
+                assert!(app.world().resource::<crate::music::MusicCues>().level_up);
+                played = Some((i + 1) as f32 / 60.0);
+            } else if word && !word_before {
+                panic!("LEVEL UP came up at {:.2} s without its sound", (i + 1) as f32 / 60.0);
+            }
+            word_before = word;
+        }
+        played
+    }
+
+    /// #8579: `UILevelUpText` (and the level-up music) starts with the LEVEL UP word
+    /// (7.2 s), not at the filled bar (4.0 s) while "+60" is still on screen; the menu
+    /// opens `LEVEL_UP_DELAY` (2.15 s) later at the observed 9.35 s, after the LEVEL UP
+    /// fade (9.18 s).
     #[test]
-    fn level_up_sound_plays_at_bar_fill_and_menu_opens_at_observed_9_35s() {
+    fn level_up_sound_starts_with_the_level_up_word_and_menu_opens_at_observed_9_35s() {
         let mut app = sync_app(150.0);
         app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.player.xp = 210.0;
         let on_gain = step_app(&mut app, 1.0 / 60.0);
         assert_eq!(on_gain, vec![XP_SOUND_ID]);
         assert!(!app.world().resource::<crate::music::MusicCues>().level_up);
 
-        // Before the XP pointer reaches full at 4.0 s: neither sound nor LEVEL UP has fired.
-        assert!(step_many(&mut app, 3.8).is_empty(), "sound must not fire before the pointer fills");
-        assert!(!app.world().resource::<Meter>().level_up_filled());
-        assert!(!app.world().resource::<crate::music::MusicCues>().level_up);
+        // The bar has filled (4.0 s) and "+60" is still drawn: no level-up sound yet.
+        assert_eq!(run_watching_level_up_sound(&mut app, 4.5), None, "the level-up sound must wait for LEVEL UP");
         assert!(hud_texts(&mut app).contains(&"+60".into()));
+        assert!(!app.world().resource::<crate::music::MusicCues>().level_up);
 
-        // Crossing 4.0 s: UILevelUpText and music cue fire on the exact frame the bar fills.
-        let mut trigger_frame_sounds = Vec::new();
-        for _ in 0..30 {
-            let sounds = step_app(&mut app, 1.0 / 60.0);
-            let filled = app.world().resource::<Meter>().level_up_filled();
-            if !sounds.is_empty() || filled {
-                assert!(filled, "sound fired before the XP bar filled");
-                assert_eq!(sounds, vec![LEVEL_UP_SOUND_ID], "bar filled without UILevelUpText on the same frame");
-                assert!(app.world().resource::<crate::music::MusicCues>().level_up);
-                trigger_frame_sounds = sounds;
-                break;
-            }
-        }
-        assert_eq!(trigger_frame_sounds, vec![LEVEL_UP_SOUND_ID]);
-
-        // Through the LEVEL UP notice (7.2 s .. 9.18 s): no duplicate sound, LEVEL UP
-        // displays and finishes fading out without being interrupted at 9.0 s.
-        assert!(step_many(&mut app, 3.5).is_empty(), "no duplicate level-up sound");
-        assert!(app.world().resource::<Meter>().level_up_word());
-        assert_eq!(hud_texts(&mut app), vec!["LEVEL UP"]);
+        // It plays on the frame LEVEL UP comes up, 7.2 s after the gain.
+        let at = run_watching_level_up_sound(&mut app, 3.0).expect("the level-up sound with LEVEL UP");
+        assert!((4.5 + 1.0 / 60.0 + at - LEVEL_UP_START).abs() < 0.05, "the sound at {:.2} s, not with LEVEL UP at {LEVEL_UP_START} s", 4.5 + at);
         assert!(!app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.in_menu());
 
-        // At ~9.25 s after gain (5.25 s after sound): LEVEL UP has finished fading out
-        // (idle), and the menu is still waiting for 9.35 s.
-        assert!(step_many(&mut app, 1.75).is_empty());
+        // The LEVEL UP fade finishes (9.18 s) before the menu; no second sound.
+        assert!(step_many(&mut app, 9.25 - 7.5 - 1.0 / 60.0).is_empty());
         assert!(app.world().resource::<Meter>().idle());
         assert!(!app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.in_menu());
 
-        // Crossing 5.35 s after the filled-bar sound (~9.35 s after gain) opens the menu.
+        // The menu opens about 9.35 s after the gain.
         assert!(step_many(&mut app, 0.2).is_empty());
         let g = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
         assert!(g.in_menu());
         assert_eq!(g.player_level(), 2.0);
     }
 
+    /// #8579: gains that keep coming while the level is earned put the meter (and so the
+    /// LEVEL UP word) back each time; the sound follows the word, never the "+n" counter.
     #[test]
-    fn repeated_xp_gains_do_not_play_level_up_sound_early_or_twice() {
+    fn queued_gains_push_the_level_up_sound_back_with_the_level_up_word() {
         let mut app = sync_app(150.0);
-        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.player.xp = 210.0;
+        let set_xp = |app: &mut App, xp: f64| app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.player.xp = xp;
+        set_xp(&mut app, 210.0);
         assert_eq!(step_app(&mut app, 1.0 / 60.0), vec![XP_SOUND_ID]);
 
-        // Before the 4.0 s filled-bar mark, award another XP gain: timer resets, no early sound.
-        assert!(step_many(&mut app, 3.0).is_empty());
-        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.player.xp = 230.0;
+        // A second gain at 3 s (meter full), a third at 6.5 s (the meter faded, LEVEL UP
+        // not yet up): each restarts the meter and the wait for the word.
+        assert_eq!(run_watching_level_up_sound(&mut app, 3.0), None);
+        set_xp(&mut app, 230.0);
         assert_eq!(step_app(&mut app, 1.0 / 60.0), vec![XP_SOUND_ID]);
-
-        // Still no level-up sound 3.0 s after the second gain; plays once when the bar fills at 4.0 s.
-        assert!(step_many(&mut app, 3.0).is_empty());
-        let played = step_many(&mut app, 1.5);
-        assert_eq!(played, vec![LEVEL_UP_SOUND_ID]);
-
-        // Another XP gain after the sound played does not replay UILevelUpText.
-        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.player.xp = 250.0;
+        assert_eq!(run_watching_level_up_sound(&mut app, 6.5), None);
+        set_xp(&mut app, 250.0);
         assert_eq!(step_app(&mut app, 1.0 / 60.0), vec![XP_SOUND_ID]);
-        assert!(step_many(&mut app, 4.5).is_empty());
+        assert!(hud_texts(&mut app).contains(&"+100".into()));
+
+        // The sound comes with LEVEL UP, 7.2 s after the last gain.
+        let at = run_watching_level_up_sound(&mut app, 8.0).expect("the level-up sound with LEVEL UP");
+        assert!((at + 1.0 / 60.0 - LEVEL_UP_START).abs() < 0.05, "the sound {at:.2} s after the last gain");
+
+        // A gain after the sound does not play it again.
+        set_xp(&mut app, 260.0);
+        assert_eq!(step_app(&mut app, 1.0 / 60.0), vec![XP_SOUND_ID]);
+        assert!(step_many(&mut app, 1.0).is_empty());
     }
 
     #[test]
@@ -1152,18 +1189,17 @@ mod tests {
         app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.player.xp = 600.0;
         assert_eq!(step_app(&mut app, 1.0 / 60.0), vec![XP_SOUND_ID]);
 
-        // While the HUD is hidden, neither filled-bar sound nor LEVEL UP triggers.
+        // While the HUD is hidden, neither the level-up sound nor LEVEL UP comes.
         assert!(step_many(&mut app, 10.0).is_empty());
-        assert!(!app.world().resource::<Meter>().level_up_filled());
+        assert!(!app.world().resource::<Meter>().level_up_word());
 
-        // Restore HUD: sound fires when the XP bar fills at 4.0 s.
+        // Restore HUD: the sound comes with LEVEL UP, 7.2 s of shown HUD after the gain.
         app.world_mut().resource_mut::<HudView>().shown = true;
-        assert!(step_many(&mut app, 3.5).is_empty());
-        assert_eq!(step_many(&mut app, 0.7), vec![LEVEL_UP_SOUND_ID]);
-        assert!(app.world().resource::<Meter>().level_up_filled());
+        let at = run_watching_level_up_sound(&mut app, 7.5).expect("the level-up sound with LEVEL UP");
+        assert!((at - LEVEL_UP_START).abs() < 0.05, "the sound {at:.2} s after the HUD came back");
 
-        // 5.35 s later (~9.35 s after HUD returned), level 2's menu opens.
-        assert!(step_many(&mut app, 5.5).is_empty());
+        // 2.15 s later (~9.35 s after HUD returned), level 2's menu opens.
+        assert!(step_many(&mut app, 2.3).is_empty());
         {
             let mut script = app.world_mut().resource_mut::<ScriptState>();
             let g = &mut script.rt.as_mut().unwrap().game;
@@ -1177,13 +1213,15 @@ mod tests {
 
     #[test]
     fn no_xp_meter_in_combat_defers_level_up_sound_until_combat_ends() {
-        let mut app = sync_app(150.0);
+        let mut app = sync_app_over(150.0, &[foe_plugin()]);
         app.insert_resource(crate::tweaks::TweakSettings { no_xp_meter_in_combat: true, ..default() });
-        // Put a hostile actor in combat with the player so sneak_now reports Danger.
+        // Put a hostile actor in combat with the player so sneak_now reports Danger. It is
+        // placed (enabled, beside the cell-less player), so its fight reaches the player
+        // (#8268: a foe in no loaded space is not [DANGER]).
         {
             let mut script = app.world_mut().resource_mut::<ScriptState>();
             let g = &mut script.rt.as_mut().unwrap().game;
-            let foe = FormId(0x5000);
+            let foe = g.world.place(FOE_BASE, None, [0.0; 3], [0.0; 3], 1).expect("the foe is placed");
             let a = g.awareness.actors.entry(foe).or_default();
             a.state = fnv_game::awareness::State::Combat;
             a.targets.insert(FormId::PLAYER_REF, fnv_game::awareness::Target {
@@ -1201,13 +1239,66 @@ mod tests {
         assert!(step_many(&mut app, 5.0).is_empty());
         assert!(app.world().resource::<Meter>().idle());
 
-        // Once combat ends, watch shows the deferred gain and sound waits for bar fill at 4.0 s.
+        // Once combat ends, watch shows the deferred gain and the sound waits for LEVEL UP.
         app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.awareness.actors.clear();
         assert_eq!(step_app(&mut app, 1.0 / 60.0), vec![XP_SOUND_ID]);
         assert!(!app.world().resource::<Meter>().idle());
-        assert!(step_many(&mut app, 3.5).is_empty());
-        assert_eq!(step_many(&mut app, 0.7), vec![LEVEL_UP_SOUND_ID]);
-        assert!(app.world().resource::<Meter>().level_up_filled());
+        let at = run_watching_level_up_sound(&mut app, 7.5).expect("the level-up sound with LEVEL UP");
+        assert!((at + 1.0 / 60.0 - LEVEL_UP_START).abs() < 0.05);
+    }
+
+    /// #9444: two enemies fight the player and one dies: the menu stays shut while the
+    /// other still fights, then searches, and opens only once the fight has been over for
+    /// the delay.
+    #[test]
+    fn an_enemy_left_in_the_fight_holds_the_level_up_menu_when_another_dies() {
+        use crate::after_combat::{AfterCombat, AfterCombatPlugin, AFTER_COMBAT_DELAY};
+        use fnv_game::awareness::{State as Aware, Target};
+        let mut app = sync_app_over(150.0, &[foe_plugin()]);
+        app.add_plugins(AfterCombatPlugin);
+        let foes = {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            let g = &mut script.rt.as_mut().unwrap().game;
+            let foes = [0, 1].map(|_| g.world.place(FOE_BASE, None, [0.0; 3], [0.0; 3], 1).expect("the foe is placed"));
+            for foe in foes {
+                let a = g.awareness.actors.entry(foe).or_default();
+                a.state = Aware::Combat;
+                a.targets.insert(FormId::PLAYER_REF, Target { band: fnv_game::detection::Band::Detected, value: 100.0, at: [0.0; 3], detected: Some(0.0), hidden_since: None });
+            }
+            g.player.xp = 210.0;
+            foes
+        };
+        let living = |foes: &[FormId]| crate::hitvol::HitVolumes { living: foes.iter().map(|f| (f.0, [0.0; 3])).collect(), ..default() };
+        app.insert_resource(living(&foes));
+        // The sound has played and the menu would open but for the fight.
+        step_many(&mut app, 12.0);
+        let game = |app: &mut App, f: &dyn Fn(&mut fnv_game::Game)| f(&mut app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game);
+        // Each frame: no menu, and the fight not over even for a frame.
+        let held = |app: &mut App, seconds: f32| {
+            for _ in 0..(seconds * 60.0) as usize {
+                step_app(app, 1.0 / 60.0);
+                assert!(app.world().resource::<AfterCombat>().fighting, "a gap in the fight");
+                assert!(!app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.in_menu(), "the menu opened in the fight");
+            }
+        };
+        held(&mut app, 0.5);
+        // The first dies: dropped from the drawn list, and from the table at the settle.
+        game(&mut app, &|g| {
+            g.kill(foes[0], Some(FormId::PLAYER_REF));
+            g.awareness.actors.remove(&foes[0]);
+        });
+        app.insert_resource(living(&foes[1..]));
+        held(&mut app, AFTER_COMBAT_DELAY + 1.0);
+        // The second loses the player and searches.
+        game(&mut app, &|g| g.awareness.actors.get_mut(&foes[1]).unwrap().state = Aware::Lost);
+        held(&mut app, AFTER_COMBAT_DELAY + 1.0);
+        // It gives up: the menu comes after the delay, not before.
+        game(&mut app, &|g| g.awareness.actors.clear());
+        step_many(&mut app, AFTER_COMBAT_DELAY - 0.2);
+        let open = |app: &App| app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.in_menu();
+        assert!(!open(&app));
+        step_many(&mut app, 0.4);
+        assert!(open(&app));
     }
 
     #[test]

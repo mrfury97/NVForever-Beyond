@@ -1,0 +1,25 @@
+[[scenario]]
+name = "misfits-range-drills"
+source = "issue #8274 (engine/nvforever/src/use_weapon.rs, attack_anims.rs, npc_combat.rs Fighters::set_users): Flags of Our Foul-Ups' two drills at Camp Golf. A Use Weapon shooter had no aim pose, so attack_anims dropped its shots' clips, and a package's named weapon was never equipped: the Misfits' grenades (MisfitsGrenades 0x00175B96 names WeapGrenadeFragMisfits) flew while they held their service rifles"
+note = "the player by the range; the Misfits are put beside their marks at 3 s and sent to the shooting range by line 0x001482BA at 4 s; line 0x001068BB (the good result) gives them MisfitsShootGood at 16 s; right after it, at 24 s, line 0x00106A87 sends them to the grenade range and at 32 s line 0x00106D75 gives them MisfitsGrenades. Razz (RazzREF 0x00104318) is the one followed"
+areas = ["ai", "combat", "use-weapon"]
+paths = ["crates/fnv-game/src/use_weapon.rs", "engine/nvforever/src/use_weapon.rs", "engine/nvforever/src/attack_anims.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/outfits.rs"]
+env = { NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SHOTS = "19:misfits_rifles.png,36:misfits_grenades.png", NVF_PLAY_TEST_SCRIPT = "2:start:VFreeformCampGolf,3:moveto:MagsREF:0x0012FEEC:60:-60:0,3:moveto:PoindexterREF:0x0010B341:60:-60:0,3:moveto:OHanrahanREF:0x0012FEEB:60:-60:0,3:moveto:RazzREF:0x0012FEEA:60:-60:0,4:info:0x001482BA:OHanrahanREF,16:info:0x001068BB:MagsREF,24:info:0x00106A87:MagsREF,32:info:0x00106D75:MagsREF" }
+args = ["--play", "--world", "WastelandNV", "--pos=26700,61900,3800", "--heading", "235", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "all,RazzREF"]
+run_seconds = 75
+order = [[
+  { re = 'use weapon: \S+ 0x00104318 uses \S+ on .*\(its package MisfitsShootGood\)', label = "Razz takes up the shooting drill" },
+  { re = 'weapon grip: 00104318 Attack3IS at', label = "his rifle shot plays its clip, down the sights" },
+  { re = 'use weapon: RazzREF 0x00104318 has fired its 4 shots', label = "all four shots" },
+  { re = 'use weapon: RazzREF 0x00104318 takes up WeapGrenadeFragMisfits in place of', label = "the grenade drill: he puts the rifle away for his grenade" },
+  { re = 'outfit: actor 00104318: weapon 0x00176ABB.* now held', label = "the grenade is put on him" },
+  { re = 'weapon grip: 00104318 AttackThrow at', label = "he plays the throw" },
+  { re = 'use weapon: RazzREF 0x00104318 has fired its 3 shots', label = "three throws" },
+  { re = 'use weapon: RazzREF 0x00104318 holds its .* again, its use over', label = "and he holds his rifle again" },
+]]
+expect = [
+  { re = 'use weapon: \S+ 0x00104318 throws its WeapGrenadeFragMisfits: it leaves the hand in (?P<n>[0-9.]+) s', range = [0.05, 2], all = true, label = "each grenade leaves the hand during the throw" },
+  { re = 'use weapon: \S+ 0x001043(18|19|1A|1B) takes up WeapGrenadeFragMisfits', min = 4, label = "all four Misfits take up their grenades" },
+]
+forbid = [{ re = 'without holding it: no model of it', label = "a shot fired without its weapon in hand" }]
+manual = "misfits_rifles.png: the four aim their rifles at the range wall; misfits_grenades.png: they hold or throw grenades, no rifle in hand"

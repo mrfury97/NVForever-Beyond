@@ -19,7 +19,7 @@ use bevy_ecs::{
 use bevy_log::error;
 use bevy_platform::collections::{hash_map::RawEntryMut, HashMap, HashSet};
 use bevy_shader::{
-    CachedPipelineId, ModuleStep, Shader, ShaderCache, ShaderCacheError, ShaderCacheSource,
+    CachedPipelineId, ModuleStep, PreparedModule, Shader, ShaderCache, ShaderCacheError, ShaderCacheSource,
     ShaderDefVal, ValidateShader,
 };
 use super::nvf_manifest::{self, Asked, Claim, PipelineManifest, Recipe};
@@ -366,7 +366,7 @@ fn load_module_inner(
 
 type NvfShaderCache = ShaderCache<WgpuShaderModule, RenderDevice>;
 
-/// NVForever modules off the lock (bevy_shader `ModuleStep`): make the modules `prepare`
+/// NVForever modules off the lock (bevy_shader `ModuleStep`): make the modules `prepare_deferred`
 /// left to this thread without the shader cache's lock (naga runs on every compile thread at
 /// once; wgpu's error scopes are per thread with its `std` feature, this crate's Cargo.toml),
 /// then wait for those another thread is making. All of this thread's are made before any
@@ -374,13 +374,13 @@ type NvfShaderCache = ShaderCache<WgpuShaderModule, RenderDevice>;
 fn nvf_modules(
     shader_cache: &Mutex<NvfShaderCache>,
     device: &RenderDevice,
-    steps: Vec<Option<ModuleStep<WgpuShaderModule>>>,
+    steps: Vec<Option<PreparedModule<WgpuShaderModule>>>,
 ) -> Result<Vec<Option<Arc<WgpuShaderModule>>>, ShaderCacheError> {
     let mut out: Vec<Option<Arc<WgpuShaderModule>>> = steps.iter().map(|_| None).collect();
     let mut failed = None;
     let mut waits = Vec::new();
     for (i, step) in steps.into_iter().enumerate() {
-        match step {
+        match step.map(|step| step.compose(shader_cache)).transpose()? {
             None => {}
             Some(ModuleStep::Ready(module)) => out[i] = Some(module),
             Some(ModuleStep::Build(build)) => {
@@ -694,6 +694,7 @@ impl PipelineCache {
 
         let state = &mut self.pipelines[id.id()].state;
         if let CachedPipelineState::Creating(task) = state {
+            let _inside = crate::nvf_waits::PIPELINE_WAIT.enter();
             *state = match bevy_tasks::block_on(task).into_inner() {
                 Ok(p) => CachedPipelineState::Ok(p),
                 Err(e) => CachedPipelineState::Err(e),
@@ -863,15 +864,15 @@ impl PipelineCache {
                 let mut layout_cache = layout_cache.lock().unwrap();
                 spans.locked();
 
-                // NVForever modules off the lock: composed here, made below without the lock.
-                let vertex_step = cache.prepare(
+                // NVForever modules off the lock: reserved here, composed and made below without the lock.
+                let vertex_step = cache.prepare_deferred(
                     Some(id),
                     descriptor.vertex.shader.id(),
                     &descriptor.vertex.shader_defs,
                 )?;
                 let fragment_step = match &descriptor.fragment {
                     Some(fragment) => {
-                        Some(cache.prepare(Some(id), fragment.shader.id(), &fragment.shader_defs)?)
+                        Some(cache.prepare_deferred(Some(id), fragment.shader.id(), &fragment.shader_defs)?)
                     }
                     None => None,
                 };
@@ -1007,8 +1008,8 @@ impl PipelineCache {
                 let mut layout_cache = layout_cache.lock().unwrap();
                 spans.locked();
 
-                // NVForever modules off the lock: composed here, made below without the lock.
-                let step = cache.prepare(Some(id), descriptor.shader.id(), &descriptor.shader_defs)?;
+                // NVForever modules off the lock: reserved here, composed and made below without the lock.
+                let step = cache.prepare_deferred(Some(id), descriptor.shader.id(), &descriptor.shader_defs)?;
                 let recipe = manifest.as_ref().and_then(|_| {
                     Recipe::compute(&descriptor, |s| cache.shader_path(s).map(str::to_owned))
                 });
@@ -1091,20 +1092,20 @@ impl PipelineCache {
                 let mut layout_cache = layout_cache.lock().unwrap();
                 spans.locked();
 
-                // NVForever modules off the lock: composed here, made below without the lock.
-                let mesh_step = cache.prepare(
+                // NVForever modules off the lock: reserved here, composed and made below without the lock.
+                let mesh_step = cache.prepare_deferred(
                     Some(id),
                     descriptor.mesh.shader.id(),
                     &descriptor.mesh.shader_defs,
                 )?;
                 let fragment_step = match &descriptor.fragment {
                     Some(fragment) => {
-                        Some(cache.prepare(Some(id), fragment.shader.id(), &fragment.shader_defs)?)
+                        Some(cache.prepare_deferred(Some(id), fragment.shader.id(), &fragment.shader_defs)?)
                     }
                     None => None,
                 };
                 let task_step = match &descriptor.task {
-                    Some(task) => Some(cache.prepare(Some(id), task.shader.id(), &task.shader_defs)?),
+                    Some(task) => Some(cache.prepare_deferred(Some(id), task.shader.id(), &task.shader_defs)?),
                     None => None,
                 };
 
@@ -1339,7 +1340,7 @@ impl PipelineCache {
         if in_flight >= cap || manifest.queued() == 0 {
             return;
         }
-        // Not while a compile thread composes under the lock: the render thread does not wait.
+        // Keep the render thread from waiting on cache bookkeeping.
         let Ok(cache) = self.shader_cache.try_lock() else {
             return;
         };
@@ -1497,7 +1498,7 @@ impl NvfListJob {
                     self.manifest.retry(entry);
                     return;
                 };
-                match cache.prepare(None, id, &stage.defs) {
+                match cache.prepare_deferred(None, id, &stage.defs) {
                     Ok(step) => steps.push(Some(step)),
                     Err(
                         ShaderCacheError::ShaderNotLoaded(_)
@@ -1748,7 +1749,10 @@ fn create_pipeline_task(
 ) -> CachedPipelineState {
     // NVForever Streamline integration: the compilation futures below contain synchronous
     // driver work. Keep the guard inside the task, including while it waits to start.
+    let asked = crate::nvf_waits::PIPELINES_ASKED.enter();
     let task = async move {
+        let _asked = asked;
+        let _inside = crate::nvf_waits::PIPELINES_COMPILING.enter();
         let _gate = RENDER_DEVICE_API_GATE
             .read()
             .unwrap_or_else(PoisonError::into_inner);
@@ -1862,9 +1866,13 @@ pub fn nvf_screen_paced() -> bool {
 /// pipelines), but it keeps drawing instead of freezing for 9-13 s [observed 2026-12-04, M5 Pro].
 const NVF_SCREEN_FRAME_BUDGET: core::time::Duration = core::time::Duration::from_millis(50);
 
-/// NVForever pipeline list: the pool that builds the list's pipelines, half the compile
-/// pool's default threads (at least one), apart from it so the game's own pipelines never
-/// queue behind the list's (`nvf_manifest.rs`).
+/// [design] Match the default compile budget without copying a foreground override.
+#[cfg(any(test, all(not(target_arch = "wasm32"), not(target_os = "macos"), feature = "multi_threaded")))]
+fn nvf_list_threads(cores: usize) -> usize {
+    nvf_compile_threads(None, cores)
+}
+
+/// Dedicated workers keep speculative jobs out of the game's compile queue.
 #[cfg(all(
     not(target_arch = "wasm32"),
     not(target_os = "macos"),
@@ -1877,7 +1885,7 @@ fn nvf_list_pool() -> Option<&'static bevy_tasks::TaskPool> {
     nvf_compile_pool()?;
     Some(POOL.get_or_init(|| {
         let cores = std::thread::available_parallelism().map_or(4, usize::from);
-        let threads = (nvf_compile_threads(None, cores) / 2).max(1);
+        let threads = nvf_list_threads(cores);
         bevy_log::info!("pipeline list pool: {threads} threads");
         bevy_tasks::TaskPoolBuilder::new()
             .num_threads(threads)
@@ -1934,6 +1942,13 @@ mod task_output_tests {
         drop(PipelineTaskOutput(Some(DropProbe(&destroyed))));
         assert!(destroyed.load(Ordering::Relaxed));
         assert!(RENDER_DEVICE_API_GATE.try_write().is_ok());
+    }
+
+    #[test]
+    fn pipeline_list_workers_match_the_default_compile_budget() {
+        for (cores, expected) in [(2, 2), (4, 2), (8, 2), (12, 3), (20, 5), (32, 8), (64, 8)] {
+            assert_eq!(super::nvf_list_threads(cores), expected);
+        }
     }
 
     // NVForever compile pool.

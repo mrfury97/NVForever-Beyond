@@ -1,0 +1,17 @@
+[[scenario]]
+name = "robot-refuses-human-idle"
+source = "#9488, #9545 (engine/nvforever/src/idles.rs foreign_creature_clip): a robot asked for a person's idle (LooseDoctorHealPlayer, Characters\\_Male\\IdleAnims\\DoctorHeal.kf, Sawbones's; LooseNPCGiving, the Vault 112 robobrain's) does not play it, and still plays its own skeleton's (CutCake)"
+note = "Andy (CG02Andy, a Mister Handy on the Mister Gutsy skeleton, as Sawbones is) placed 300 units from the player and held; the reported actors themselves need TTW's quests"
+areas = ["actors", "creatures", "idles"]
+paths = ["engine/nvforever/src/idles.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:CG02Andy:1:300:0,3.2:call:0xFF000000:SetRestrained:1,5:call:0xFF000000:PlayIdle:LooseDoctorHealPlayer,6.5:call:0xFF000000:PlayIdle:LooseNPCGiving,8:call:0xFF000000:PlayIdle:CutCake", NVF_PLAY_TEST_CONTROL = "4:aimactor", NVF_PLAY_TEST_SHOTS = "6:09488-andy-doctorheal.png,7.5:09488-andy-giving.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm"]
+run_seconds = 10
+expect = [
+  { re = 'idle: \S+ does not play \S*LooseDoctorHealPlayer.*made for the skeleton in characters\\_male', label = "the healing idle is refused" },
+  { re = 'idle: \S+ does not play \S*LooseNPCGiving.*made for the skeleton in characters\\_male', label = "the giving idle is refused" },
+  { re = 'idle: \S+ plays CutCake', label = "its own skeleton's idle still plays" },
+]
+forbid = [
+  { re = 'idle: \S+ plays (LooseDoctorHealPlayer|LooseNPCGiving)', label = "no person's idle on the robot" },
+]

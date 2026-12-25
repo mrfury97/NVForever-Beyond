@@ -1,6 +1,6 @@
 //! The editor's panel, drawn with the tool kit (`nvf_play::tool_kit`, docs/design/live-tools.md)
 //! on the tool panel (`crate::tool_panel`): the presets, the tabs' sliders, the buttons and
-//! the two dialogs. It changes nothing itself: every press and slider is an [`Intent`] for
+//! the three dialogs. It changes nothing itself: every press and slider is an [`Intent`] for
 //! `apply_intents` [design].
 //!
 //! Utilitarian New Vegas look (`Surface::Framed`) in the HUD colour, anchored at the view's
@@ -10,7 +10,7 @@
 
 use super::{draft, rows, Intent, Modal, PresetEditor, Tab, TABS};
 use crate::sky::SkyState;
-use crate::tone_presets::{PresetCurve, TonePreset, TonePresets};
+use crate::tone_presets::{PresetCurve, TonePresets};
 use crate::tool_panel::ToolPanel;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
@@ -80,7 +80,6 @@ fn ui(ctx: &egui::Context, e: &mut PresetEditor, presets: &TonePresets, linear: 
     let mut out = Vec::new();
     let dirty = presets.is_dirty();
     let active = presets.active_preset_ref();
-    let savable = !TonePreset::is_builtin_name(&presets.active);
     let names = presets.names();
     let chosen = names.iter().position(|n| n.eq_ignore_ascii_case(&presets.active));
     let tabs: Vec<&str> = TABS.iter().map(|t| t.label()).collect();
@@ -143,7 +142,10 @@ fn ui(ctx: &egui::Context, e: &mut PresetEditor, presets: &TonePresets, linear: 
                 out.push(Intent::Edit(Box::new(edit)));
             }
             s.rule();
-            s.rows(|r| match r.buttons(&[(tr("Save"), dirty && savable), (tr("Duplicate"), true), (tr("Revert"), presets.draft.is_some()), (tr("Close"), true)]) {
+            // Save is on whenever there are edits, built-in preset or not: on a built-in one
+            // it opens the notice (`Modal::BuiltIn`) rather than sitting greyed with no
+            // reason given (#7667).
+            s.rows(|r| match r.buttons(&[(tr("Save"), dirty), (tr("Duplicate"), true), (tr("Revert"), presets.draft.is_some()), (tr("Close"), true)]) {
                 Some(0) => out.push(Intent::Save),
                 Some(1) => out.push(Intent::AskName),
                 Some(2) => out.push(Intent::Revert),
@@ -182,10 +184,21 @@ fn ui(ctx: &egui::Context, e: &mut PresetEditor, presets: &TonePresets, linear: 
         }
         Modal::CloseAsk => {
             let asked = ToolModal::new("nvf-preset-editor-close").title(tr("Unsaved changes")).surface(Surface::Framed).show(ctx, |r| {
-                match r.buttons(&[(tr("Save"), savable), (tr("Discard"), true), (tr("Back"), true)]) {
+                match r.buttons(&[(tr("Save"), true), (tr("Discard"), true), (tr("Back"), true)]) {
                     Some(0) => out.push(Intent::SaveAndClose),
                     Some(1) => out.push(Intent::Discard),
                     Some(2) => out.push(Intent::Back),
+                    _ => {}
+                }
+            });
+            drawn.extend(asked.rows);
+        }
+        Modal::BuiltIn => {
+            let asked = ToolModal::new("nvf-preset-editor-built-in").title(tr("Built-in preset")).surface(Surface::Framed).show(ctx, |r| {
+                r.line(tr("Built-in looks cannot be overwritten: use Duplicate."), Tone::Normal);
+                match r.buttons(&[(tr("Duplicate"), true), (tr("Cancel"), true)]) {
+                    Some(0) => out.push(Intent::AskName),
+                    Some(1) => out.push(Intent::Back),
                     _ => {}
                 }
             });
@@ -207,7 +220,7 @@ fn ui(ctx: &egui::Context, e: &mut PresetEditor, presets: &TonePresets, linear: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tone_presets::MOJAVE_FILMIC_NAME;
+    use crate::tone_presets::{TonePreset, MOJAVE_FILMIC_NAME};
     use nvf_play::tool_kit::headless::Headless;
     use nvf_play::tool_kit::RowKind;
 
@@ -510,6 +523,32 @@ mod tests {
     }
 
     #[test]
+    fn save_on_a_built_in_preset_is_on() {
+        // #7667: with edits, Save is pressable on a built-in preset (apply_intents answers
+        // it with the notice), and off still while nothing changed.
+        let mut b = Bench::new();
+        assert!(TonePreset::is_builtin_name(&b.p.active));
+        b.p.draft = Some(TonePreset { exposure: b.p.base_preset_ref().exposure + 0.5, ..b.p.base_preset_ref().clone() });
+        let save = bar(&b.settle()).parts[0];
+        assert_eq!(b.click(save.center()), vec![Intent::Save]);
+    }
+
+    #[test]
+    fn built_in_notice_offers_duplicate_or_cancel() {
+        let mut b = Bench::new();
+        b.p.draft = Some(TonePreset { exposure: b.p.base_preset_ref().exposure + 0.5, ..b.p.base_preset_ref().clone() });
+        b.e.modal = Modal::BuiltIn;
+        let rows = b.settle();
+        assert!(rows.iter().any(|r| r.label == tr("Built-in looks cannot be overwritten: use Duplicate.")), "the notice says why: {rows:?}");
+        let ask = bar(&rows);
+        assert_eq!(ask.kind, RowKind::Buttons(2));
+        let parts = ask.parts.clone();
+        assert_eq!(b.click(parts[0].center()), vec![Intent::AskName], "Duplicate opens the name dialog");
+        b.settle();
+        assert_eq!(b.click(parts[1].center()), vec![Intent::Back]);
+    }
+
+    #[test]
     fn close_ask_buttons_map_to_intents() {
         let mut b = Bench::new();
         b.e.modal = Modal::CloseAsk;
@@ -517,7 +556,7 @@ mod tests {
         let ask = bar(&rows);
         assert_eq!(ask.kind, RowKind::Buttons(3));
         let parts = ask.parts.clone();
-        assert!(b.click(parts[0].center()).is_empty(), "a built-in preset: Save is off");
+        assert_eq!(b.click(parts[0].center()), vec![Intent::SaveAndClose], "a built-in preset: Save is on (it opens the notice)");
         b.settle();
         assert_eq!(b.click(parts[1].center()), vec![Intent::Discard]);
         b.settle();

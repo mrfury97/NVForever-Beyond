@@ -1,0 +1,12 @@
+[[scenario]]
+name = "first-person-outfit-body-on"
+source = "#3227: stock Vault 21 jumpsuit and NCR fatigues with the optional first-person body on"
+areas = ["actors", "player-body"]
+paths = ["crates/fnv-actor/src/first_person.rs", "engine/nvf-assets/src/actor.rs", "engine/nvforever/src/player_body.rs"]
+args = ["--play", "--plugins", "FalloutNV.esm", "--cell", "Goodsprings", "--pos=-61000,4500,8500", "--hour", "12", "--no-voice", "--no-music", "--no-messages", "--first-person-body"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_EQUIP = "00104184,0000434F", NVF_PLAY_TEST_GIVE = "00004240:30", NVF_PLAY_TEST_CONTROL = "5:weapon,18:equip=0010D2CD", NVF_PLAY_TEST_LOOK = "7:180:-5,10:180:-76,14:180:-86,21:180:-5,24:180:-76,28:180:-86", NVF_PLAY_TEST_SHOTS = "8:outfit-on-jumpsuit-weapon.png,12:outfit-on-jumpsuit-down.png,16:outfit-on-jumpsuit-steep.png,22:outfit-on-fatigues-weapon.png,26:outfit-on-fatigues-down.png,30:outfit-on-fatigues-steep.png" }
+run_seconds = 34
+expect = [
+  { re = 'player First rig part 0x00104184 .*first-person arms by name \([1-9]\d* shapes\)', label = "Vault 21 jumpsuit by name (body on)" },
+  { re = 'player First rig part 0x0010D2CD .*first-person arms by partition \([1-9]\d* shapes\)', label = "NCR fatigues by partition (body on)" },
+]

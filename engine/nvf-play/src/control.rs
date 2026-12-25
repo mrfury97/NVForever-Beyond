@@ -39,7 +39,10 @@
 //!   person with your weapon holstered"; 2026-12-07, #6536, its rows; not in the original].
 //!   With the weapon out (unless its experimental row says otherwise), aiming, or a posture
 //!   its sneaking row leaves out, the player turns to where the camera looks and the camera
-//!   is behind them again; a special idle pauses the turning ([`free_mode`]).
+//!   is behind them again; a special idle pauses the turning ([`free_mode`]). Firing (Use
+//!   held with the weapon out: shots, melee swings, throws) does so too, while the trigger is
+//!   held and for [`FIRE_HOLD`] seconds after, so the shot goes where the crosshair points
+//!   [design: owner 2026-12-16, #8374].
 //! - VATS (V) is VATS mode's (`crate::vats_mode`, docs/design/vats-mode.md), which also
 //!   takes Use, Block and Activate while it is on.
 //! - Grab (Z) held picks up what is under the crosshair and carries it (`crate::grab`,
@@ -186,6 +189,11 @@ pub struct PlayerControl {
     pub reload_wait: Option<f32>,
     /// Use held with the weapon out (the trigger; `crate::combat` reads it).
     pub trigger: bool,
+    /// The VATS mode or a kill camera struck a held [`Self::trigger`] this frame
+    /// ([`Self::suspend_trigger`]): a Use still held when they give the controls back fires
+    /// without a new press, so an automatic weapon keeps firing (#9034) [design: the
+    /// player's report; the original's behaviour is not captured].
+    pub trigger_suspended: bool,
     /// A reload was asked for (Ready Item tapped with the weapon out); `crate::combat`
     /// clears it.
     pub reload: bool,
@@ -239,6 +247,7 @@ impl Default for PlayerControl {
             ready_held: None,
             reload_wait: None,
             trigger: false,
+            trigger_suspended: false,
             reload: false,
             lowered: false,
             ammo_swap: false,
@@ -273,7 +282,18 @@ impl PlayerControl {
         self.reload_wait = None;
         self.drop_aim();
         self.trigger = false;
+        self.trigger_suspended = false;
         self.sprint_held = false;
+    }
+
+    /// Holds the trigger back for a mode that has Use for itself (the VATS mode, a kill
+    /// camera): it does not fire, but a Use held through is still the trigger when the mode
+    /// gives the controls back ([`Self::trigger_suspended`], #9034).
+    pub fn suspend_trigger(&mut self) {
+        if self.trigger {
+            self.trigger = false;
+            self.trigger_suspended = true;
+        }
     }
 
     /// Whether the player's own view is from outside (third person, or circling), whatever a
@@ -400,6 +420,149 @@ pub struct ControlLocks {
     pub sneaking: bool,
 }
 
+/// The player's weapon, view and stance as they were when an activation idle (a drink)
+/// began (#8933): unlike [`ControlLocks::apply`] for fighting, POV and sneaking, which
+/// holster the weapon, force first person and stand the player up, the drink leaves weapon,
+/// view and stance as they were while turning down requests to change them or act with the
+/// weapon [observed: 2026-12-19, Fallout: New Vegas 1.4.0.525 (Steam), owner, first and
+/// third person, crouched and standing, several weapon types].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrozenState {
+    /// Whether the weapon was out when the drink began.
+    pub weapon_out: bool,
+    /// Whether the drawn weapon was lowered when the drink began (`PlayerControl::lowered`).
+    pub lowered: bool,
+    /// First- or third-person view when the drink began.
+    pub pov: Pov,
+    /// Whether the player was sneaking when the drink began: the toggle (`PlayerControl::sneak`).
+    pub sneak: bool,
+    /// The stance the player stood in (`MoveIntent::sneak`): with Sneak on hold the held key
+    /// crouches over the toggle (`HeldSneakInput`), so the two can differ, and each is kept.
+    pub intent_sneak: bool,
+}
+
+/// The kinds of request [`FrozenState::apply`] turns down, in its return array's order, for
+/// [`enforce_locks`]'s edge log.
+pub mod frozen_kind {
+    pub const WEAPON: usize = 0;
+    pub const VIEW: usize = 1;
+    pub const SNEAKING: usize = 2;
+    pub const NAMES: [&str; 3] = ["weapon", "view", "sneaking"];
+}
+
+impl FrozenState {
+    /// Snapshot the player's weapon, view and stance as they stand now; without the frame's
+    /// intent the stance is the toggle's.
+    pub fn from_control(control: &PlayerControl, intent: Option<&MoveIntent>) -> FrozenState {
+        FrozenState {
+            weapon_out: control.weapon_out,
+            lowered: control.lowered,
+            pov: control.pov,
+            sneak: control.sneak,
+            intent_sneak: intent.map_or(control.sneak, |i| i.sneak),
+        }
+    }
+
+    /// Hold weapon, view and stance at their captured values and strike the frame's
+    /// fire, aim, reload, ammo-swap, ready-hold, holster and view-switch requests, skipping
+    /// any group a script's [`ControlLocks`] already locks. Returns `[weapon, view,
+    /// sneaking]` ([`frozen_kind`]) for what was reverted or struck this frame.
+    pub fn apply(&self, intent: &mut MoveIntent, control: &mut PlayerControl, locks: &ControlLocks) -> [bool; 3] {
+        let mut struck = [false; 3];
+        // A double-tap reload pending from before the drink or a script's lock never fires
+        // after it, whoever holds the weapon [design, #8933].
+        let reload_pending = control.reload_wait.take().is_some();
+        if !locks.fighting {
+            let had_aim = control.aiming || control.aim_latched;
+            let weapon_changed = control.weapon_out != self.weapon_out
+                || control.lowered != self.lowered
+                || control.trigger
+                || had_aim
+                || control.reload
+                || reload_pending
+                || control.ammo_swap
+                || control.ready_held.is_some()
+                || control.holstered_by_input;
+            control.weapon_out = self.weapon_out;
+            control.lowered = self.lowered;
+            control.holstered_by_input = false;
+            control.ready_held = None;
+            (control.trigger, control.aiming, control.aim_latched, control.reload, control.ammo_swap) = (false, false, false, false, false);
+            if had_aim {
+                control.aim_held = true;
+            }
+            struck[frozen_kind::WEAPON] = weapon_changed;
+        }
+        if !locks.pov {
+            let view_changed = control.pov != self.pov || control.orbit.held || control.orbit.zooming;
+            control.pov = self.pov;
+            if control.orbit.held || control.orbit.zooming {
+                control.orbit = control.orbit.released();
+                control.orbit.moved = false;
+            }
+            struck[frozen_kind::VIEW] = view_changed;
+        }
+        if !locks.sneaking {
+            let sneak_changed = control.sneak != self.sneak || intent.sneak != self.intent_sneak;
+            control.sneak = self.sneak;
+            intent.sneak = self.intent_sneak;
+            struck[frozen_kind::SNEAKING] = sneak_changed;
+        }
+        struck
+    }
+}
+
+/// What the player's activation idle (a drink) holds this frame beside the scripts' own
+/// (`nvforever` `idles.rs`, #8582, #8933):
+/// - `added`: the [`ControlLocks`] groups it turned on that scripts had left off (movement,
+///   looking, Pip-Boy), for `release_activate_idle` to turn off again, for refusals to name
+///   the drink (`seamless::fade::lock_holder`), and so [`LockStats::held`] does not count
+///   them;
+/// - `frozen`: the weapon, view and stance captured when the drink began, held unchanged by
+///   [`enforce_locks`] without holstering, switching to first person or standing up.
+/// - `by`: what holds them, the drink or the Cannibal act (#9523), for the refusals.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IdleHold {
+    pub added: Option<ControlLocks>,
+    pub frozen: Option<FrozenState>,
+    pub by: HeldBy,
+}
+
+/// What an [`IdleHold`] is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HeldBy {
+    /// An activation idle: drinking from placeable water.
+    #[default]
+    Drink,
+    /// Cannibal's Devour (`fnv_game::activate_choices`).
+    Devour,
+}
+
+impl HeldBy {
+    pub fn holder(self) -> crate::seamless::fade::LockHolder {
+        match self {
+            HeldBy::Drink => crate::seamless::fade::LockHolder::Drink,
+            HeldBy::Devour => crate::seamless::fade::LockHolder::Devour,
+        }
+    }
+}
+
+/// Why an [`IdleHold`] turns something down, for the log.
+pub fn idle_hold_why(hold: Option<&IdleHold>) -> &'static str {
+    hold.map_or(HeldBy::Drink, |h| h.by).holder().why()
+}
+
+/// The player's own view while the Cannibal act shows them in third person (#9523,
+/// `nvforever` `idles.rs`): it comes back when the act ends, and a save made meanwhile
+/// keeps it. A load drops it: the save's view stands.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ViewBeforeAct(pub Option<Pov>);
+
+/// Whether the player's drink or Cannibal act currently freezes weapon, view and stance (`IdleHold::frozen`).
+pub fn drink_frozen(hold: Option<&IdleHold>) -> bool {
+    hold.is_some_and(|h| h.frozen.is_some())
+}
+
 /// The groups' places in the functions' parameter lists (and in [`LockStats::held`]).
 pub mod group {
     pub const MOVEMENT: usize = 0;
@@ -500,31 +663,53 @@ impl LockStats {
 }
 
 /// After the frame's input (keys, mouse, test aids), before anything acts on it: what
-/// scripts have locked is struck from it ([`ControlLocks::apply`]). A locked movement
-/// control does not get the player up from furniture either [hypothesis].
+/// scripts have locked is struck from it ([`ControlLocks::apply`]), and while an activation
+/// idle (a drink) freezes weapon, view and stance ([`IdleHold::frozen`]), those are held as
+/// they were when the drink began with one log line per turned-down kind on the rising edge
+/// (#8933). A locked movement control does not get the player up from furniture either
+/// [hypothesis]; groups added by a crossing or a drink are not counted in [`LockStats::held`].
+#[allow(clippy::too_many_arguments)]
 pub fn enforce_locks(
     locks: Res<ControlLocks>,
+    crossing: Option<Res<crate::seamless::fade::Held>>,
+    idle_hold: Option<Res<IdleHold>>,
     mut stats: ResMut<LockStats>,
     mut intent: ResMut<MoveIntent>,
     mut control: ResMut<PlayerControl>,
     mut seat: ResMut<crate::furniture::PlayerSeat>,
+    mut turned_down: Local<[bool; 3]>,
 ) {
-    if !locks.any() {
+    let frozen = idle_hold.as_deref().and_then(|h| h.frozen);
+    if frozen.is_none() {
+        *turned_down = [false; 3];
+    }
+    if !locks.any() && frozen.is_none() {
         return;
     }
     let (mut i, mut c) = (*intent, *control);
-    let mut struck = locks.apply(&mut i, &mut c);
-    intent.set_if_neq(i);
-    control.set_if_neq(c);
+    let mut struck = if locks.any() { locks.apply(&mut i, &mut c) } else { [false; 7] };
     if locks.movement && seat.leave {
         seat.leave = false;
         struck[group::MOVEMENT] = true;
     }
     if struck != [false; 7] {
-        for (n, s) in stats.held.iter_mut().zip(struck) {
-            *n += u32::from(s);
+        for (k, (n, s)) in stats.held.iter_mut().zip(struck).enumerate() {
+            if s && crate::seamless::fade::lock_holder(crossing.as_deref(), idle_hold.as_deref(), k) == crate::seamless::fade::LockHolder::Script {
+                *n += 1;
+            }
         }
     }
+    if let Some(frozen) = frozen {
+        let drink_struck = frozen.apply(&mut i, &mut c, &locks);
+        for (k, s) in drink_struck.into_iter().enumerate() {
+            if s && !turned_down[k] {
+                info!("controls: {} turned down, {}", frozen_kind::NAMES[k], idle_hold_why(idle_hold.as_deref()));
+            }
+            turned_down[k] = s;
+        }
+    }
+    intent.set_if_neq(i);
+    control.set_if_neq(c);
 }
 
 /// At exit, when scripts ever changed the player's controls: how often, what is off now
@@ -532,7 +717,7 @@ pub fn enforce_locks(
 /// Tell the scripts the camera's view (IsPC1stPerson) and whether the player sneaks
 /// (IsSneaking) every frame; movement is told by detection (`nvforever` `detection.rs`).
 /// First JIP's ToggleFirstPerson and TogglePlayerSneaking take effect
-/// (`fnv_game::nvse_gaps`), and the scripted draws and holsters (`fnv_game::nvse_hud`).
+/// (`fnv_extender::nvse_gaps`), and the scripted draws and holsters (`fnv_extender::nvse_hud`).
 pub fn tell_scripts(mut control: ResMut<PlayerControl>, mut script: Option<ResMut<crate::script::ScriptState>>, mut held_sneak: Option<ResMut<HeldSneakInput>>) {
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     let g = &mut rt.game;
@@ -543,7 +728,7 @@ pub fn tell_scripts(mut control: ResMut<PlayerControl>, mut script: Option<ResMu
         control.sneak = sneak;
         if let Some(held) = held_sneak.as_deref_mut() { held.record_base(sneak); }
     }
-    // SetWeaponOut and HolsterWeapon on the player (`fnv_game::nvse_hud`); an NPC's draw
+    // SetWeaponOut and HolsterWeapon on the player (`fnv_extender::nvse_hud`); an NPC's draw
     // follows the rule the engine draws by, which SetWeaponOut 1 holds.
     for (who, out) in std::mem::take(&mut g.hud.weapon_asks) {
         if who == fnv_sim::FormId::PLAYER_REF {
@@ -911,6 +1096,7 @@ pub fn read_controls(
         }
         control.drop_aim();
         control.trigger = false;
+        control.trigger_suspended = false;
         control.ready_held = None;
         control.reload_wait = None;
         control.orbit = control.orbit.released();
@@ -1019,13 +1205,21 @@ pub fn read_controls(
     // press that draws does not fire. A pending hotkey swap owns the holster until
     // the next weapon is equipped. Ready Item can still explicitly draw and cancel it.
     let swapping = weapon_wheel.as_deref().is_some_and(crate::weapon_wheel::WeaponWheel::swap_pending);
-    if c.wheel || swapping {
+    // A trigger the VATS mode or a kill camera held back last frame is still latched
+    // (#9034): held through, it fires when they let go of it.
+    let latched = c.trigger || std::mem::take(&mut c.trigger_suspended);
+    if input.kill_cam.as_ref().is_some_and(|k| k.active()) {
+        // A playing kill camera hides Use from the frame (`ControlInput::held`): the latch
+        // waits it out, and Use still held when it ends fires (#9034).
+        c.trigger = false;
+        c.trigger_suspended = latched;
+    } else if c.wheel || swapping {
         c.trigger = false;
     } else if input.just_pressed(Control::Use) && !c.weapon_out {
         c.weapon_out = true;
         c.trigger = false;
     } else {
-        c.trigger = c.weapon_out && input.pressed(Control::Use) && (c.trigger || input.just_pressed(Control::Use));
+        c.trigger = c.weapon_out && input.pressed(Control::Use) && (latched || input.just_pressed(Control::Use));
     }
     for ctl in NOT_BUILT {
         if input.just_pressed(ctl) {
@@ -1136,7 +1330,7 @@ pub fn read_controls(
     let wheel = switches.is_none_or(|s| s.vanity_wheel);
     // The player's tweak: the wheel moves the camera only with Toggle View held [design: docs/design/tweaks.md].
     let wheel = wheel && !(tweaks.as_ref().is_some_and(|t| t.camera_wheel_needs_pov) && !input.pressed(Control::TogglePov));
-    if wheel && c.third_person_view() && scroll.delta.y != 0.0 && !input.suppressed() && !input.hold.as_deref().is_some_and(|h| h.glance) && !crate::quick_loot::holds_input() && !vats.as_deref().is_some_and(|v| v.holds_view()) {
+    if wheel && !input.wheel_consumed(scroll.delta.y) && c.third_person_view() && scroll.delta.y != 0.0 && !input.suppressed() && !input.hold.as_deref().is_some_and(|h| h.glance) && !crate::quick_loot::holds_input() && !vats.as_deref().is_some_and(|v| v.holds_view()) {
         c.distance = zoom(c.distance, scroll.delta.y);
     }
     // The player's tweak: drawing goes to first person, holstering to third [design: docs/design/tweaks.md].
@@ -1275,6 +1469,9 @@ pub const TRAVEL_SHARE: f32 = 0.1;
 /// `detached-camera-face-turn`'s default: a fifth each 60th of a second, a half turn within 3
 /// degrees in 0.33 s [design: owner 2026-12-07, #6536: 0.2 a frame].
 pub const FACE_SHARE: f32 = 0.2;
+/// How long after the trigger is let go the detached camera keeps the body facing the
+/// camera's way ([`fire_hold`]) [design: owner 2026-12-16, #8374: 2 s; not in the original].
+pub const FIRE_HOLD: f32 = 2.0;
 /// The turn rows' least share and their step [engineering choice: below a fiftieth the body
 /// takes seconds to turn round].
 pub const MIN_SHARE: f32 = 0.02;
@@ -1391,10 +1588,12 @@ pub enum FreeMode {
 }
 
 /// What the detached camera does with the body while it applies: by the rows, the player's
-/// posture and weapon, and whether a special idle pauses it (`idle`, the row's switch already
-/// taken into account) [design: owner 2026-12-07, #6536: with the weapon out the body stays as
-/// the original has it unless the experimental row is on; aiming faces the camera's way].
-pub fn free_mode(settings: &DetachedCamera, c: &PlayerControl, idle: bool) -> FreeMode {
+/// posture and weapon, whether a special idle pauses it (`idle`, the row's switch already
+/// taken into account) and whether the player fired lately (`fired`: [`fire_hold`] left)
+/// [design: owner 2026-12-07, #6536: with the weapon out the body stays as the original has
+/// it unless the experimental row is on; aiming faces the camera's way; owner 2026-12-16,
+/// #8374: so does firing, for [`FIRE_HOLD`] after the last shot].
+pub fn free_mode(settings: &DetachedCamera, c: &PlayerControl, idle: bool, fired: bool) -> FreeMode {
     if idle {
         return FreeMode::Paused;
     }
@@ -1407,11 +1606,20 @@ pub fn free_mode(settings: &DetachedCamera, c: &PlayerControl, idle: bool) -> Fr
     } else {
         !c.weapon_out || settings.weapon_out
     };
-    if travels && !(c.aiming && c.weapon_out) {
+    if travels && !(c.weapon_out && (c.aiming || fired)) {
         FreeMode::Travel
     } else {
         FreeMode::Face
     }
+}
+
+/// One frame of the fire hold: the seconds left of it, from `left` last frame. Use held with
+/// the weapon out ([`PlayerControl::trigger`]) fills it, every frame it is held, so a held
+/// automatic counts from its last shot; let go, it runs down over [`FIRE_HOLD`] [design:
+/// owner 2026-12-16, #8374: each new shot restarts the 2 s; melee swings and throws, which
+/// the same trigger drives, count too].
+pub fn fire_hold(left: f32, trigger: bool, dt: f32) -> f32 {
+    if trigger { FIRE_HOLD } else { (left - dt).max(0.0) }
 }
 
 /// Whether a special idle plays on the player: what the game's IsIdlePlaying answers for them
@@ -1428,6 +1636,8 @@ pub struct FreeTurn {
     pub mode: FreeMode,
     /// Radians a second.
     pub spin: f32,
+    /// Seconds left of the fire hold ([`fire_hold`]).
+    pub fired: f32,
 }
 
 /// What the detached camera did this run, for the exit summary ([`report_free_turn`], a smoke
@@ -1481,6 +1691,8 @@ fn posture(c: &PlayerControl) -> String {
     s.push_str(if c.weapon_out { ", weapon out" } else { ", weapon away" });
     if c.aiming && c.weapon_out {
         s.push_str(", aiming");
+    } else if c.trigger && c.weapon_out {
+        s.push_str(", firing");
     }
     if c.auto_move {
         s.push_str(", Auto Move");
@@ -1523,8 +1735,12 @@ pub fn detach_camera(
         return;
     }
     let c = *control;
+    let dt = time.delta_secs();
     let applies = settings.on && c.pov == Pov::Third && c.portrait.is_none() && !c.cinematic && seat.hold.is_none() && !driven.is_some_and(|d| d.0);
-    let want = if applies { free_mode(&settings, &c, settings.pause_for_idles && special_idle(script.as_deref())) } else { FreeMode::Behind };
+    // The hold ends with the weapon put away or the detached camera not applying: a quick
+    // redraw or a return to third person starts without it.
+    turn.fired = if applies && c.weapon_out { fire_hold(turn.fired, c.trigger, dt) } else { 0.0 };
+    let want = if applies { free_mode(&settings, &c, settings.pause_for_idles && special_idle(script.as_deref()), turn.fired > 0.0) } else { FreeMode::Behind };
     // Detached while it turns to travel, and while a face turn or a pause began detached.
     let free = match want {
         FreeMode::Travel => true,
@@ -1552,7 +1768,6 @@ pub fn detach_camera(
         turn.mode = mode;
     }
     let moving = intent.forward != 0.0 || intent.right != 0.0;
-    let dt = time.delta_secs();
     match mode {
         FreeMode::Behind => turn.spin = 0.0,
         FreeMode::Travel => {
@@ -1691,7 +1906,7 @@ pub(crate) fn add_detached_camera(app: &mut App) {
         switch(
             "detached-camera-weapon-out",
             "360 with the weapon out",
-            "Experimental. On: with your weapon out you turn to run whichever way you push too, and face the camera's way to aim. Off: you face where the camera looks.",
+            "Experimental. On: weapon out, you run the way you push and face the camera's way to aim or fire. Off: you face where the camera looks.",
             |w| w.resource::<DetachedCamera>().weapon_out,
             |w, on| w.resource_mut::<DetachedCamera>().weapon_out = on,
         ),
@@ -2064,6 +2279,7 @@ mod tests {
         assert!(!c.weapon_out && !c.aiming && !c.aim_latched, "{c:?}");
     }
     include!("control/toggle_pov_tests.rs");
+    include!("control/steep_hill_tests.rs");
     use std::f32::consts::FRAC_PI_2;
 
     #[test]
@@ -2229,24 +2445,30 @@ mod tests {
         let c = |sneak: bool, weapon_out: bool, aiming: bool| PlayerControl { pov: Pov::Third, sneak, weapon_out, aiming, ..default() };
         // By default: 360 with the weapon away, standing or sneaking, and sneaking with it out
         // too; standing with it out the body faces where the camera looks.
-        assert_eq!(free_mode(&on, &c(false, false, false), false), FreeMode::Travel);
-        assert_eq!(free_mode(&on, &c(false, true, false), false), FreeMode::Face);
-        assert_eq!(free_mode(&on, &c(true, false, false), false), FreeMode::Travel);
-        assert_eq!(free_mode(&on, &c(true, true, false), false), FreeMode::Travel);
+        assert_eq!(free_mode(&on, &c(false, false, false), false, false), FreeMode::Travel);
+        assert_eq!(free_mode(&on, &c(false, true, false), false, false), FreeMode::Face);
+        assert_eq!(free_mode(&on, &c(true, false, false), false, false), FreeMode::Travel);
+        assert_eq!(free_mode(&on, &c(true, true, false), false, false), FreeMode::Travel);
         // Aiming faces the camera's way, whatever the rows.
-        assert_eq!(free_mode(&on, &c(true, true, true), false), FreeMode::Face);
+        assert_eq!(free_mode(&on, &c(true, true, true), false, false), FreeMode::Face);
         let out = DetachedCamera { weapon_out: true, ..on };
-        assert_eq!(free_mode(&out, &c(false, true, false), false), FreeMode::Travel);
-        assert_eq!(free_mode(&out, &c(false, true, true), false), FreeMode::Face);
+        assert_eq!(free_mode(&out, &c(false, true, false), false, false), FreeMode::Travel);
+        assert_eq!(free_mode(&out, &c(false, true, true), false, false), FreeMode::Face);
         // Sneaking's list.
         let away = DetachedCamera { sneak: SneakTurn::WeaponAway, ..on };
-        assert_eq!(free_mode(&away, &c(true, false, false), false), FreeMode::Travel);
-        assert_eq!(free_mode(&away, &c(true, true, false), false), FreeMode::Face);
+        assert_eq!(free_mode(&away, &c(true, false, false), false, false), FreeMode::Travel);
+        assert_eq!(free_mode(&away, &c(true, true, false), false, false), FreeMode::Face);
         let off = DetachedCamera { sneak: SneakTurn::Off, ..on };
-        assert_eq!(free_mode(&off, &c(true, false, false), false), FreeMode::Face);
-        assert_eq!(free_mode(&off, &c(false, false, false), false), FreeMode::Travel, "standing is not sneaking");
+        assert_eq!(free_mode(&off, &c(true, false, false), false, false), FreeMode::Face);
+        assert_eq!(free_mode(&off, &c(false, false, false), false, false), FreeMode::Travel, "standing is not sneaking");
         // A special idle pauses it.
-        assert_eq!(free_mode(&on, &c(false, false, false), true), FreeMode::Paused);
+        assert_eq!(free_mode(&on, &c(false, false, false), true, false), FreeMode::Paused);
+        // Firing lately with the weapon out faces the camera's way too, whatever the rows
+        // (#8374); with the weapon away there is nothing to fire.
+        assert_eq!(free_mode(&out, &c(false, true, false), false, true), FreeMode::Face);
+        assert_eq!(free_mode(&on, &c(true, true, false), false, true), FreeMode::Face);
+        assert_eq!(free_mode(&out, &c(false, false, false), false, true), FreeMode::Travel);
+        assert_eq!(free_mode(&on, &c(false, true, false), true, true), FreeMode::Paused, "a special idle still pauses it");
         // The INI keeps the choice by its name.
         for s in SneakTurn::ALL {
             assert_eq!(SneakTurn::by_name(s.name()), Some(s));
@@ -2322,6 +2544,135 @@ mod tests {
         let s = app.world().resource::<FreeTurnStats>();
         assert!(s.travel[0] > 0 && s.face > 0 && s.behind[1] > 0 && s.travel[2] == 0, "{s:?}");
         assert!(s.away[0] > 170f32.to_radians() && s.away[2] < 1e-3, "{s:?}");
+    }
+
+    /// The fire hold (#8374): fire, the hold is full; held (an automatic), it stays full; let
+    /// go, it runs down and is out after [`FIRE_HOLD`]; a new shot fills it again.
+    #[test]
+    fn the_fire_hold_lasts_two_seconds_after_the_last_shot() {
+        let out = DetachedCamera { on: true, weapon_out: true, ..default() };
+        let c = PlayerControl { pov: Pov::Third, weapon_out: true, ..default() };
+        let dt = 1.0 / 60.0;
+        let mut left = 0.0;
+        assert_eq!(free_mode(&out, &c, false, left > 0.0), FreeMode::Travel, "before the shot");
+        for _ in 0..90 {
+            left = fire_hold(left, true, dt);
+            assert_eq!(free_mode(&out, &c, false, left > 0.0), FreeMode::Face, "the trigger held");
+        }
+        assert_eq!(left, FIRE_HOLD);
+        // 1.9 s after: still facing; past 2 s: 360 again.
+        for _ in 0..114 {
+            left = fire_hold(left, false, dt);
+        }
+        assert_eq!(free_mode(&out, &c, false, left > 0.0), FreeMode::Face, "1.9 s after the last shot: {left}");
+        // A new shot restarts the 2 s.
+        left = fire_hold(left, true, dt);
+        assert_eq!(left, FIRE_HOLD);
+        for _ in 0..114 {
+            left = fire_hold(left, false, dt);
+        }
+        assert_eq!(free_mode(&out, &c, false, left > 0.0), FreeMode::Face, "1.9 s after the new shot: {left}");
+        for _ in 0..7 {
+            left = fire_hold(left, false, dt);
+        }
+        assert_eq!(left, 0.0);
+        assert_eq!(free_mode(&out, &c, false, left > 0.0), FreeMode::Travel, "over 2 s after the last shot");
+    }
+
+    /// The fire hold ends when the weapon is put away (#8374 review): a shot, the weapon put
+    /// away and drawn again at once, and the body runs the way it goes, not to the camera.
+    #[test]
+    fn holstering_ends_the_fire_hold() {
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(PlayState::Playing)
+            .init_resource::<Time>()
+            .init_resource::<crate::furniture::PlayerSeat>()
+            .init_resource::<MoveIntent>()
+            .init_resource::<FreeTurn>()
+            .init_resource::<FreeTurnStats>()
+            .insert_resource(DetachedCamera { on: true, weapon_out: true, ..default() })
+            .insert_resource(PlayerControl { pov: Pov::Third, weapon_out: true, ..default() })
+            .insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 120.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+            .add_systems(Update, detach_camera);
+        let frame = |app: &mut App, trigger: bool, out: bool| {
+            *app.world_mut().resource_mut::<MoveIntent>() = MoveIntent { forward: -1.0, ..default() };
+            {
+                let mut c = app.world_mut().resource_mut::<PlayerControl>();
+                (c.trigger, c.weapon_out) = (trigger, out);
+            }
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(1.0 / 60.0));
+            app.update();
+        };
+        frame(&mut app, false, true);
+        frame(&mut app, true, true);
+        assert_eq!(app.world().resource::<FreeTurn>().mode, FreeMode::Face, "the shot");
+        frame(&mut app, false, false);
+        assert_eq!(app.world().resource::<FreeTurn>().fired, 0.0, "put away");
+        frame(&mut app, false, true);
+        assert_eq!(app.world().resource::<FreeTurn>().mode, FreeMode::Travel, "drawn again: no hold left");
+    }
+
+    /// The detached camera with 360 with the weapon out on, through a shot (#8374): running
+    /// back to the camera the body faces it; firing turns it to where the camera looks and
+    /// the camera goes behind it, the keys keeping their meaning; it stays so for 2 s after
+    /// the last shot, a new shot restarting them; then it turns to the way it runs again.
+    #[test]
+    fn firing_turns_the_body_to_the_camera_for_two_seconds_after_the_last_shot() {
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(PlayState::Playing)
+            .init_resource::<Time>()
+            .init_resource::<crate::furniture::PlayerSeat>()
+            .init_resource::<MoveIntent>()
+            .init_resource::<FreeTurn>()
+            .init_resource::<FreeTurnStats>()
+            .insert_resource(DetachedCamera { on: true, weapon_out: true, ..default() })
+            .insert_resource(PlayerControl { pov: Pov::Third, weapon_out: true, ..default() })
+            .insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 120.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+            .add_systems(Update, detach_camera);
+        // Frames of 60th of a second with Back held, and Use as given.
+        let frames = |app: &mut App, n: usize, trigger: bool| {
+            for _ in 0..n {
+                *app.world_mut().resource_mut::<MoveIntent>() = MoveIntent { forward: -1.0, ..default() };
+                app.world_mut().resource_mut::<PlayerControl>().trigger = trigger;
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(1.0 / 60.0));
+                app.update();
+            }
+        };
+        let heading = |app: &App| app.world().resource::<Player>().heading;
+        let view = |app: &App| control(app).view_heading(heading(app));
+        let facing_camera = |app: &App| !control(app).orbit.free && wrap_angle(heading(app)).abs() < 1f32.to_radians();
+        let running_back = |app: &App| control(app).orbit.free && wrap_angle(heading(app) - std::f32::consts::PI).abs() < 3f32.to_radians();
+        // Before: the weapon out, 360 as the row says; the body runs to the camera.
+        frames(&mut app, 60, false);
+        assert!(running_back(&app), "{}", heading(&app));
+        assert_eq!(app.world().resource::<FreeTurn>().mode, FreeMode::Travel);
+        // The shot: the body turns to where the camera looks; the view stays.
+        frames(&mut app, 1, true);
+        assert_eq!(app.world().resource::<FreeTurn>().mode, FreeMode::Face);
+        assert!(wrap_angle(view(&app)).abs() < 1e-4, "the view does not move while the body turns");
+        // Held (an automatic), it ends facing the camera's way, the camera behind it, backing
+        // towards the camera.
+        frames(&mut app, 30, true);
+        assert!(facing_camera(&app), "{} {:?}", heading(&app), control(&app).orbit);
+        assert_eq!(*app.world().resource::<MoveIntent>(), MoveIntent { forward: -1.0, ..default() }, "backing towards the camera");
+        // Let go: 1.9 s on it still faces the camera's way.
+        frames(&mut app, 114, false);
+        assert!(facing_camera(&app), "1.9 s after the last shot: {}", heading(&app));
+        assert_ne!(app.world().resource::<FreeTurn>().mode, FreeMode::Travel);
+        // A new shot restarts the 2 s: 1.9 s after it, still facing.
+        frames(&mut app, 1, true);
+        frames(&mut app, 114, false);
+        assert!(facing_camera(&app), "1.9 s after the new shot: {}", heading(&app));
+        // Past 2 s it is 360 again: the body turns to run to the camera.
+        frames(&mut app, 7, false);
+        assert_eq!(app.world().resource::<FreeTurn>().mode, FreeMode::Travel);
+        assert!(control(&app).orbit.free);
+        frames(&mut app, 60, false);
+        assert!(running_back(&app), "{}", heading(&app));
+        let s = app.world().resource::<FreeTurnStats>();
+        assert!(s.face > 0 && s.behind[1] > 0 && s.travel[2] > 0, "{s:?}");
     }
 
     #[test]
@@ -2550,7 +2901,7 @@ mod tests {
             app.world_mut().resource_mut::<HeldSneakInput>().active=true;
             match case {
                 0=>{app.insert_resource(crate::bindings::KeyboardCapture(true));},
-                1=>{app.insert_resource(crate::script_input::ScriptBlocked {keys:vec![KeyCode::ControlLeft],mouse:vec![]});},
+                1=>{app.insert_resource(crate::script_input::ScriptBlocked {keys:vec![KeyCode::ControlLeft],..default()});},
                 2=>app.world_mut().resource_mut::<Bindings>().device=crate::bindings::InputDevice::Controller,
                 _=>{app.insert_state(PlayState::Menu);},
             }
@@ -2561,7 +2912,7 @@ mod tests {
     fn momentary_sneak_uses_the_same_primary_binding_as_touch_translation() {
         let mut app=app();app.init_resource::<HeldSneakInput>();
         app.world_mut().resource_mut::<Bindings>().set(Control::CrouchSneak,crate::bindings::Binding {key:Some(KeyCode::ControlLeft),mouse:Some(MouseButton::Right)});
-        app.insert_resource(crate::script_input::ScriptBlocked {keys:vec![KeyCode::ControlLeft],mouse:vec![]});
+        app.insert_resource(crate::script_input::ScriptBlocked {keys:vec![KeyCode::ControlLeft],..default()});
         app.world_mut().resource_mut::<HeldSneakInput>().active=true;app.update();
         assert!(!control(&app).sneak,"touch cannot bypass its disabled primary through a secondary binding");
         app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);app.update();
@@ -2816,6 +3167,150 @@ mod tests {
         assert_eq!(stats.held, [1, 0, 0, 0, 0, 0, 0]);
         assert_eq!(stats.summary(), "movement 1");
         assert_eq!(LockStats::default().summary(), "nothing");
+    }
+
+    /// #8933: a double-tap reload pending when a drink begins is cleared even while a script's
+    /// fighting lock holds the weapon group, so it cannot fire once both have let go.
+    #[test]
+    fn a_drink_clears_a_pending_reload_under_a_scripts_fighting_lock() {
+        let fighting = ControlLocks { fighting: true, ..ControlLocks::default() };
+        let frozen = FrozenState { weapon_out: true, lowered: false, pov: Pov::First, sneak: false, intent_sneak: false };
+        let mut intent = MoveIntent::default();
+        let mut c = PlayerControl { weapon_out: true, reload_wait: Some(0.05), ..default() };
+        assert_eq!(frozen.apply(&mut intent, &mut c, &fighting), [false, false, false], "the weapon group stays the script's");
+        assert!(c.reload_wait.is_none(), "the pending reload is gone");
+    }
+
+    /// #8933: while a drink freezes weapon, view and stance, drawn stays drawn (and lowered
+    /// stays lowered), third person stays third person, crouched stays crouched (and vice
+    /// versa), while fire/aim/reload/pending-double-tap-reload/ammo-swap/ready-hold/holster
+    /// and view-switch requests are struck; a script's own lock still takes precedence.
+    #[test]
+    fn a_drink_freezes_weapon_view_and_stance_without_holstering_or_standing() {
+        let none = ControlLocks::default();
+        let frozen = FrozenState { weapon_out: true, lowered: true, pov: Pov::Third, sneak: true, intent_sneak: true };
+        let mut intent = MoveIntent { sneak: false, ..default() };
+        let mut c = PlayerControl {
+            weapon_out: false,
+            lowered: false,
+            holstered_by_input: true,
+            trigger: true,
+            aiming: true,
+            aim_latched: true,
+            reload: true,
+            reload_wait: Some(0.1),
+            ammo_swap: true,
+            ready_held: Some(0.2),
+            pov: Pov::First,
+            orbit: Orbit { yaw: 0.8, pitch: 0.1, held: true, moved: true, free: true, zooming: true, look_after: None },
+            sneak: false,
+            ..default()
+        };
+        assert_eq!(frozen.apply(&mut intent, &mut c, &none), [true, true, true]);
+        assert!(c.weapon_out && c.lowered && c.pov == Pov::Third && c.sneak && intent.sneak);
+        assert!(!c.trigger && !c.aiming && !c.aim_latched && c.aim_held && !c.reload && c.reload_wait.is_none() && !c.ammo_swap && c.ready_held.is_none() && !c.holstered_by_input);
+        assert!(!c.orbit.held && !c.orbit.moved && !c.orbit.zooming && c.orbit.free && (c.orbit.yaw - 0.8).abs() < 1e-6);
+        assert_eq!(frozen.apply(&mut intent, &mut c, &none), [false, false, false], "nothing left to strike");
+
+        // Lowered toggled or a pending double-tap reload alone counts as a struck weapon request.
+        c.lowered = false;
+        assert_eq!(frozen.apply(&mut intent, &mut c, &none), [true, false, false]);
+        assert!(c.lowered, "lowered restored");
+        c.reload_wait = Some(0.05);
+        assert_eq!(frozen.apply(&mut intent, &mut c, &none), [true, false, false]);
+        assert!(c.reload_wait.is_none(), "pending double-tap reload cleared");
+
+        // Holstered, first person, standing: drawing, lowering, switching to third or crouching are reverted.
+        let frozen_away = FrozenState { weapon_out: false, lowered: false, pov: Pov::First, sneak: false, intent_sneak: false };
+        let mut intent = MoveIntent { sneak: true, ..default() };
+        let mut c = PlayerControl { weapon_out: true, lowered: true, pov: Pov::Third, sneak: true, ..default() };
+        assert_eq!(frozen_away.apply(&mut intent, &mut c, &none), [true, true, true]);
+        assert!(!c.weapon_out && !c.lowered && c.pov == Pov::First && !c.sneak && !intent.sneak);
+
+        // Sneak on hold: crouched by the held key over a standing toggle, the player stays
+        // crouched when the key is let go, and the toggle stays standing for after the drink.
+        let held = FrozenState { weapon_out: false, lowered: false, pov: Pov::First, sneak: false, intent_sneak: true };
+        let mut intent = MoveIntent { sneak: false, ..default() };
+        let mut c = PlayerControl { sneak: false, ..default() };
+        assert!(held.apply(&mut intent, &mut c, &none)[frozen_kind::SNEAKING]);
+        assert!(intent.sneak && !c.sneak);
+
+        // A script's own fighting/POV/sneaking locks still win over the drink's frozen snapshot.
+        let script = ControlLocks { fighting: true, pov: true, sneaking: true, ..default() };
+        let mut intent = MoveIntent { sneak: true, ..default() };
+        let mut c = PlayerControl { weapon_out: true, lowered: true, pov: Pov::Third, sneak: true, ..default() };
+        script.apply(&mut intent, &mut c);
+        assert_eq!(frozen.apply(&mut intent, &mut c, &script), [false, false, false]);
+        assert!(!c.weapon_out && c.pov == Pov::First && !c.sneak && !intent.sneak);
+
+        // `drink_frozen` keys on `frozen`, not `added`.
+        assert!(!drink_frozen(None));
+        assert!(!drink_frozen(Some(&IdleHold { added: Some(ControlLocks::ALL), frozen: None, ..Default::default() })));
+        assert!(drink_frozen(Some(&IdleHold { added: None, frozen: Some(frozen), ..Default::default() })));
+    }
+
+    /// #8933: real key input through `read_controls` + `enforce_locks` during a drink cannot
+    /// change weapon, view or stance or act with the weapon, and what the drink added to
+    /// `ControlLocks` is not counted in the scripts' `LockStats::held`.
+    #[test]
+    fn drink_hold_blocks_keys_and_does_not_count_in_lock_stats() {
+        let drink_locks = ControlLocks { movement: true, pipboy: true, looking: true, ..default() };
+        let mut app = locked_app(drink_locks);
+        {
+            let mut c = app.world_mut().resource_mut::<PlayerControl>();
+            (c.weapon_out, c.pov, c.sneak) = (true, Pov::Third, true);
+        }
+        let snap = FrozenState::from_control(&control(&app), None);
+        app.insert_resource(IdleHold { added: Some(drink_locks), frozen: Some(snap), ..Default::default() });
+        app.world_mut().resource_mut::<MoveIntent>().sneak = true;
+        app.world_mut().resource_mut::<MoveIntent>().forward = 1.0;
+        app.world_mut().resource_mut::<crate::furniture::PlayerSeat>().leave = true;
+        // Press F (view), Ctrl (sneak), R (ready/holster), fire and aim during the drink.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyF);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ControlLeft);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyR);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+        app.update();
+        let c = control(&app);
+        assert!(c.weapon_out && c.pov == Pov::Third && c.sneak && app.world().resource::<MoveIntent>().sneak);
+        assert!(!c.trigger && !c.aiming && !c.aim_latched && !c.reload && !c.ammo_swap && c.ready_held.is_none() && !c.holstered_by_input && !c.orbit.held);
+        assert_eq!(app.world().resource::<MoveIntent>().forward, 0.0);
+        assert!(!app.world().resource::<crate::furniture::PlayerSeat>().leave);
+        assert_eq!(app.world().resource::<LockStats>().held, [0; 7], "what the drink added is not counted in LockStats");
+        // Release the keys: F releasing does not flip the view either.
+        {
+            let mut k = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            k.clear();
+            k.release(KeyCode::KeyF);
+            k.release(KeyCode::ControlLeft);
+            k.release(KeyCode::KeyR);
+            let mut m = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            m.clear();
+            m.release(MouseButton::Left);
+            m.release(MouseButton::Right);
+        }
+        app.update();
+        let c = control(&app);
+        assert!(c.weapon_out && c.pov == Pov::Third && c.sneak);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear();
+
+        // When a script already locked movement (not added by the drink), LockStats still counts it.
+        app.world_mut().resource_mut::<IdleHold>().added = Some(ControlLocks { pipboy: true, looking: true, ..default() });
+        app.world_mut().resource_mut::<MoveIntent>().forward = 1.0;
+        app.update();
+        assert_eq!(app.world().resource::<LockStats>().held[group::MOVEMENT], 1);
+
+        // Once the drink ends, the preserved state stays and keys work again.
+        *app.world_mut().resource_mut::<IdleHold>() = IdleHold::default();
+        *app.world_mut().resource_mut::<ControlLocks>() = ControlLocks::default();
+        app.update();
+        assert!(control(&app).weapon_out && control(&app).pov == Pov::Third && control(&app).sneak);
+        tap(&mut app, KeyCode::KeyF);
+        tap(&mut app, KeyCode::ControlLeft);
+        assert_eq!(control(&app).pov, Pov::First);
+        assert!(!control(&app).sneak);
     }
 
     #[test]

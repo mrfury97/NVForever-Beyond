@@ -15,7 +15,8 @@
 //!   (`sKarmaMinorGained` … and their `…Image` settings) and plays `UIKarmaUp` or
 //!   `UIKarmaDown` [observed: the settings and sounds in FalloutNV.esm; hypothesis: which
 //!   is used when, a change of `fKarmaModKillingEvilActor` or more being "major"].
-//! - **Reputation**: a seen theft or kill adds infamy with the victim's reputations
+//! - **Reputation**: a seen theft or kill adds infamy with the victim's reputations, a
+//!   kill's once for each of the victim's factions that names one
 //!   (`fnv_game::functions::crime_infamy`, noted as `Note::Infamy`).
 //! - **Log**: `crime:` lines for each crime, warning and karma change, and a
 //!   `crime summary` at exit.
@@ -282,6 +283,10 @@ fn show_notes(
             Note::TakeBackEnded { actor, given_back, attacked } => {
                 let how = if given_back { "the player gave the item up" } else if attacked { "it turned on the player" } else { "it can no longer try" };
                 info!("crime: {}'s take-back ended: {how}", name(g, actor));
+            }
+            // Every NPC the player kills, karma or not: the verdict and its reason (#9702).
+            Note::KillJudged { victim, alignment, karma, why, .. } => {
+                info!("crime: the player killed {} ({}), karma {karma:+}: {why}", name(g, victim), alignment.name());
             }
             Note::NoAlarm { door, cell } => info!("crime: the player came through {door}, a No Alarm door, into {}: no trespass alarm there", g.data.name(cell)),
         }

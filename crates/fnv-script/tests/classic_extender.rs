@@ -205,3 +205,59 @@ fn classic_extender_errors_recover_in_lenient_mode_and_propagate_in_strict_mode(
     assert!(lenient_host.loaded);
     assert_eq!(lenient_host.value, Value::Num(1.0));
 }
+
+#[test]
+fn shipped_begin_function_decodes_and_dispatches_set_ui_string_with_crlf() {
+    let table = table();
+    let mut host = HostState::default();
+
+    let s = |text: &str| {
+        let mut out = (text.len() as u16).to_le_bytes().to_vec();
+        out.extend_from_slice(text.as_bytes());
+        out
+    };
+    let st = |opcode: u16, body: &[u8]| {
+        let mut out = opcode.to_le_bytes().to_vec();
+        out.extend_from_slice(&(body.len() as u16).to_le_bytes());
+        out.extend_from_slice(body);
+        out
+    };
+    let mut set_str_body = 2u16.to_le_bytes().to_vec();
+    set_str_body.extend_from_slice(&s("ExampleMenu/Panel/Tip/string"));
+    set_str_body.extend_from_slice(&s("Line one.\r\n"));
+    let set_str = st(0x14A6, &set_str_body);
+
+    let mut set_flt_body = 2u16.to_le_bytes().to_vec();
+    set_flt_body.extend_from_slice(&s("ExampleMenu/Panel/Opt/value"));
+    set_flt_body.push(b'z');
+    set_flt_body.extend_from_slice(&3.5f64.to_le_bytes());
+    let set_flt = st(0x14A5, &set_flt_body);
+
+    let end = st(0x0011, &[]);
+    let block_len = (set_str.len() + set_flt.len() + end.len()) as u32;
+    let mut begin_body = 0x000Du16.to_le_bytes().to_vec();
+    begin_body.extend_from_slice(&block_len.to_le_bytes());
+    begin_body.extend_from_slice(&[1, 2, 1, 0, 1, 2, 0, 1, 0]);
+    let mut script = st(0x001D, &[]);
+    script.extend_from_slice(&st(0x0010, &begin_body));
+    script.extend_from_slice(&set_str);
+    script.extend_from_slice(&set_flt);
+    script.extend_from_slice(&end);
+
+    let decoded = fnv_script::decode(&script, &table);
+    assert_eq!(decoded.report.raw_total(), 0, "{:?}", decoded.report.issues);
+    assert_eq!(decoded.program.blocks.len(), 1);
+    assert_eq!(decoded.program.blocks[0].event, fnv_script::ir::FUNCTION_BLOCK);
+    assert_eq!(decoded.program.blocks[0].params.as_ref().map(Vec::len), Some(2));
+
+    let mut vm = Vm::new(&table, &mut host, RunOpts { strict: true, ..RunOpts::default() });
+    vm.run(&decoded.program.blocks[0].body).unwrap();
+    assert_eq!(host.call_names, ["setuistring", "setuifloat"]);
+    assert_eq!(
+        host.calls,
+        [
+            (None, vec![XVal::Str("ExampleMenu/Panel/Tip/string".into()), XVal::Str("Line one.\r\n".into())]),
+            (None, vec![XVal::Str("ExampleMenu/Panel/Opt/value".into()), XVal::Num(3.5)]),
+        ]
+    );
+}

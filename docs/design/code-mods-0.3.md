@@ -10,7 +10,7 @@ Code Mods `0.3` (`api = "0.3"`) extends NVForever's sandboxed WebAssembly Compon
   - `schemas/codemod/wit-v03/world.wit` (`nvforever:api@0.3.0`) includes `nvforever:api/code-mod-host-v02@0.2.0` / `code-mod-v02@0.2.0` and adds `0.3` interfaces cleanly. Its SDK mirror `crates/nvforever-codemod/wit-v03/world.wit` stays byte-identical.
 - **Strict API Gating (Defense in Depth):**
   - Compiled `.wasm` components targeting `api = "0.1"` or `api = "0.2"` link against their dedicated linkers (`linker` / `linker_v02`) and cannot import `0.3` interfaces.
-  - The bundled Luau script host (`luau_host.wasm`) targets `code-mod-v03` and exposes `0.2` modules only when `api >= "0.2"` and `0.3` modules (`coop_net` / `events_v03` / `world_builder` / `render_fx` / `mod_interop` / `anim_ik` / `ui_menus` / `world_sim`) for API 0.3 and 0.3.1.
+  - The bundled Luau script host (`luau_host.wasm`) targets `code-mod-v03` and exposes `0.2` modules only when `api >= "0.2"` and `0.3` modules (`coop_net` / `events_v03` / `world_builder` / `render_fx` / `mod_interop` / `anim_ik` / `ui_menus` / `world_sim`) for API 0.3 or newer.
   - Every `0.3` host function re-checks `self.api >= ApiVersion::V03`, manifest capability approval, gameplay tier, and `!in_hook && !in_shutdown`.
 
 ## 2. Pillar 1 (`3A`): Co-op & Multiplayer Mod Sync (`coop-net` over `nvf-coop`)
@@ -223,6 +223,16 @@ Code Mods `0.3` (`api = "0.3"`) extends NVForever's sandboxed WebAssembly Compon
   - Snapshots persistent `ModStorage` KV entries & RNG state before retiring the old generation (`RetireReason::Reload`) and restores them directly into the new generation, ensuring zero duplicate handles, modifier layers, HUD panels, or sim agents.
   - **Fault-safe recovery:** syntax or init errors are reported cleanly in red in the DevTools panel and log ring buffer without crashing the game, and saving a valid edit automatically recovers with storage intact.
 
+### Refresh: changes made outside the game (#8186) [design]
+File edits of a loaded mod reload as above. Everything else done outside the running game (a mod switched on or off in `codemods.ini`, a package folder replaced by an update, a new or removed package) applies on one press of **Refresh code mods** in the `F8` panel's toolbar, or of the refresh key. Developer mode only; without it nothing is read or changed.
+
+- **What it does:** finds the packages again, re-reads `NVForever.ini`'s switch, `codemods.txt` and `codemods.ini`, makes the plan again and restarts the running session's mods from it, in the plan's order (`Host::restart_plan_in_game`). Every mod restarts, changed or not, so a changed file is read too: saved mod storage carries over as for a reload, while what the mods made while running (quests, markers, orders) goes. Mods are retired from the last of the load order to the first, so a dependent's `on-shutdown` runs while its dependencies are loaded. One mod's failure leaves the others running; the status line and the Logs tab name every mod that was running, or is switched on, and did not start, with the reason. A press without a loaded game is dropped. It is the only path that takes a replaced folder: reload and the file watcher still refuse it.
+- **Caches:** what the engine read from mods' `assets/` goes with each mod's retired owner; the prop-mesh cache, remembered failures included, is emptied too.
+- **Permissions:** a refresh does not ask again. A mod switched on with any approval on record runs, even when it now asks for more; a mod that is off, or was never approved, stays off. The approval on disk is not rewritten, so a later start asks as usual.
+- **Key:** none by default. `Refresh_Key=<Controls-page name>` under `[CodeMods]` of `codemods.ini`; a game control bound to the same key wins, and a value that is not a key is logged and ignored. `F8` opens the panel and cannot be it. The key does nothing while the console is open or a text field has the keyboard. The developer rows (`Developer_Mode`, `Developer_Notice_Seen`, `Refresh_Key`, `File_Reload`) hold a `_`, which no mod ID can.
+- **Launcher:** the Code Mods page's "Developer mode" box makes Play pass `--codemod-dev`; "Developer options…" sets the refresh key and "Reload when files change" (`File_Reload=0` stops the file watcher). The first tick opens those options; starting the game with `--codemod-dev` by hand skips that pop-up.
+- **Limits:** a package that arrives in `Data` or in a mod layer during the game is found at the next start (the file index is made at start-up); packages in the home's `codemods/` are found at once. A mod's menu XML is read again at the next load, as for a switch in the pause menu.
+
 ### In-Game Code Mod Inspector (`tool_panel.rs` + `codemod_devtools.rs`)
 - **Developer shortcut [design]:** DevTools registers only in developer mode. `F8` toggles the panel when no game control is bound to that key.
 - **Built directly on `tool_panel.rs` (`bevy_egui 0.43.1`, `"nvf"` bundled font):** extends `ToolPanel` with multi-owner coordination (`open` + `spike_open` + `devtools_open` via `any_open()`) and `is_ready()`, preserving the zero-cost-when-closed `PrimaryEguiContext` invariant and `drop_stale_view` render-world cleanup (`0` stale `EguiCameraView` warnings) while sharing the toolkit with the Visual Preset Editor.
@@ -266,3 +276,52 @@ Code Mods `0.3` (`api = "0.3"`) extends NVForever's sandboxed WebAssembly Compon
   `raw_stick_readings_are_whole_readings_in_order_and_carry_over_frames`,
   `the_pad_snapshot_is_empty_unless_mod_input_is_allowed_and_focused` (nvf-play) and
   the capability table test (fnv-codemod). Not yet seen in game. [design]
+
+## 11. The player's heading (`player-facing`, gated by `physics.write`, #8074)
+
+**Why.** `physics-movement.set-velocity` lets a mod move the player (the skate mod,
+#7302), but only the look input turns the player: a mod that steers with the left
+stick and does tricks with the right had no way to face the player along its path.
+[design]
+
+**Held, not set.** `hold-facing` lasts one frame: the bridge's command fills
+`nvf_play::codemod_p2b::HeldFacing`, and `apply_held_facing` puts it on
+`Player::heading` once, after the look input and `control::detach_camera` and before
+physics, then takes it. A mod holds the heading by calling every frame; one that stops
+(unloaded, failed, or done) can never leave the player stuck facing one way.
+`release-facing` drops the frame's hold when the same mod set it (another mod's hold
+stays; the latest `hold-facing` of the frame wins and belongs to its mod). The heading is wrapped to 0..2pi; non-finite
+values are refused by the host and ignored by the engine. [design]
+
+**Weapon away.** `put-weapon-away` sends one command that clears
+`PlayerControl::weapon_out` (and a lowered weapon, a held Ready Item or trigger, the
+aim), the same change the Holster Weapon key makes, so the game's holster clip plays.
+A mod that takes the player's hands (a board, a vehicle) calls it once and consumes
+`Attack` and `ReadyItem` while it needs them. [design]
+
+**Token.** `physics.write`, the token that already moves the player: facing is part
+of moving the player, and a new token would ask players to approve the same power
+twice. [design]
+
+**Checked.** nvf-play `a_held_facing_turns_the_player_once_and_lapses_unless_renewed`
+and the capability table test (fnv-codemod). [design]
+
+## 12. Gameplay to the visual tier (`visual-share`, gated by `visual.bones`, #8088)
+
+**Why.** A mod's gameplay and visual instances share no memory (code-mods.md §6.1;
+one instance is #6194), and the visual tier may call no gameplay API, storage
+included. A mod that decides a pose in gameplay (the skate mod's crouch, push and
+trick) had no way to apply it in `on-visual-tick`. [design]
+
+**Shape.** One byte buffer per mod, shared by its two instances
+(`Runtime::visual_shares`, by id): `publish` replaces it from the gameplay tier
+(4096 bytes at most, refused on the visual tier and in hooks), `latest` reads it on
+either tier. A new gameplay instance (a reload) starts it empty. Bytes, not a record:
+the mod picks its encoding, and the host keeps no schema. [design]
+
+**Token.** `visual.bones`: the buffer only reaches the mod's own visual tier, which
+that token already grants; a new token would ask players to approve nothing new.
+[design]
+
+**Checked.** The capability table test (fnv-codemod) and the skate mod in game, which
+poses its rider from it. [design]

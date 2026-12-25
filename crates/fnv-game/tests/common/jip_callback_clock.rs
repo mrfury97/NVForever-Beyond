@@ -278,3 +278,79 @@ fn ordinary_udfs_results_and_persistent_instance_clocks_keep_their_contracts() {
     assert_eq!(g.world.global(FormId(GLOBAL)).unwrap(), 0.0);
     assert!(read(&mut g, NPC_REF, "sum") > 1.0);
 }
+
+/// The ticks (1-based, of the next `n`) on which each subject's callback ran.
+fn run_ticks(g: &mut Game, subjects: &[u32], n: usize) -> Vec<Vec<usize>> {
+    let mut seen: Vec<f64> = subjects.iter().map(|&a| read(g, a, "count")).collect();
+    let mut ran = vec![Vec::new(); subjects.len()];
+    for t in 1..=n {
+        g.tick();
+        for (k, &a) in subjects.iter().enumerate() {
+            let count = read(g, a, "count");
+            if count != seen[k] {
+                ran[k].push(t);
+                seen[k] = count;
+            }
+        }
+    }
+    ran
+}
+
+/// #8763: a menu held open longer than the delay must not make every game-mode callback
+/// due at once; each resumes its own countdown, so staggered callbacks stay staggered.
+#[test]
+fn menu_pause_keeps_game_mode_callbacks_staggered() {
+    let f = clock_fixture();
+    let mut g = game(&f);
+    configure(&mut g);
+    register(&mut g, NPC_REF, 10, 1);
+    ticks(&mut g, 5);
+    register(&mut g, 0x14, 10, 1);
+    g.open_menu(1002);
+    assert_eq!(run_ticks(&mut g, &[NPC_REF, 0x14], 15), vec![Vec::<usize>::new(), Vec::new()]);
+    g.close_menu();
+    // Five game frames were left on the first, ten on the second, as when the menu opened.
+    assert_eq!(run_ticks(&mut g, &[NPC_REF, 0x14], 20), vec![vec![5, 15], vec![10, 20]]);
+    // Again with a menu that closes mid-countdown: the stagger is still five frames.
+    g.open_menu(1008);
+    ticks(&mut g, 37);
+    g.close_menu();
+    assert_eq!(run_ticks(&mut g, &[NPC_REF, 0x14], 20), vec![vec![5, 15], vec![10, 20]]);
+}
+
+/// The same for menu-only callbacks across a stretch of game mode, and a callback of both
+/// modes counts every frame.
+#[test]
+fn game_mode_frames_do_not_age_menu_mode_callbacks() {
+    let f = clock_fixture();
+    let mut g = game(&f);
+    configure(&mut g);
+    g.open_menu(1002);
+    register(&mut g, NPC_REF, 4, 2);
+    register(&mut g, NPC_AUTO_REF, 4, 3);
+    ticks(&mut g, 2);
+    register(&mut g, 0x14, 4, 2);
+    g.close_menu();
+    let ran = run_ticks(&mut g, &[NPC_REF, 0x14, NPC_AUTO_REF], 9);
+    assert_eq!(ran, vec![Vec::<usize>::new(), Vec::new(), vec![2, 6]]);
+    g.open_menu(1002);
+    assert_eq!(run_ticks(&mut g, &[NPC_REF, 0x14, NPC_AUTO_REF], 8), vec![vec![2, 6], vec![4, 8], vec![1, 5]]);
+}
+
+/// A load carries each kept callback's remaining frames, so it does not line them up on
+/// the first frame after the load either [design].
+#[test]
+fn load_keeps_the_stagger_of_carried_callbacks() {
+    let f = clock_fixture();
+    let mut g = game(&f);
+    configure(&mut g);
+    register(&mut g, NPC_REF, 6, 1);
+    ticks(&mut g, 3);
+    register(&mut g, 0x14, 6, 1);
+    ticks(&mut g, 1);
+    let session = g.take_session();
+    let mut loaded = game(&f);
+    configure(&mut loaded);
+    loaded.put_session(session);
+    assert_eq!(run_ticks(&mut loaded, &[NPC_REF, 0x14], 12), vec![vec![2, 8], vec![5, 11]]);
+}

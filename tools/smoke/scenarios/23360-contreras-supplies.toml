@@ -1,0 +1,14 @@
+[[scenario]]
+name = "contreras-supplies"
+kind = "tool"
+source = "issue #8211 (player report): Contreras's supplies, VFreeformMcCarran 0x000E7363, walked from the records: the shop once (iSupplyCheckOnce), the job, Isaac's metal, Blake's medical supplies, the day's wait, the delivery to Keller, who is killed (iNCRAgent 5), and Contreras's thanks with the rifle and iSuppliesStatus 5 (INFO 0x000FCD55); every topic must be offered in its turn"
+note = "The quest has no stages or objectives in the data, so the Pip-Boy lists nothing for it. The other branch is contreras-supplies-deal"
+areas = ["quests", "dialogue"]
+paths = ["crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/cond.rs"]
+commands = [["dialogue", "talk", "--schema", "schemas/fnv", "--no-voice-lengths", "--actions", "tools/smoke/actions/contreras-supplies.actions.json", "{data}", "FalloutNV.esm"]]
+expect = [
+  { json = "observations.?label=agent killed.value", equals = 5 },
+  { json = "events.?kind=line_started.info", equals = "0x000FCD55" },
+  { json = "observations.?label=done.value", equals = 5 },
+  { json = "observations.?label=rifle.count", equals = 1 },
+]

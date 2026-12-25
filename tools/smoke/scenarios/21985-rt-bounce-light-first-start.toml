@@ -1,0 +1,33 @@
+[[scenario]]
+name = "rt-bounce-light-first-start"
+source = "[design, #3009, #8527] engine/nvforever/src/rtgi_volume/entry/device.rs, engine/nvforever/src/pipeline_disk_cache.rs: the first half of the pair with rt-bounce-light-row, the same start in a home that has no pipeline cache yet, as a fresh install's (or the first start after an update that changed the kernels). The kernels are built here, the saloon is admitted (under the loading screen or late, whichever the driver's own shader cache allows: said, not judged), and the pipeline cache is saved with them for the next start"
+note = "needs a GPU with ray queries. No developer aid. The same paths as rt-bounce-light-row, so a change that selects that one selects this one, which leaves the pipeline cache it starts from; with --only, name both. How long the kernels take here is outside the run's control (the driver's shader cache on the machine): on a cold one they took about 2.5 s on an RTX 5070 Ti, past the 1.5 s the loading screen waits for the room (#8527)."
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_settings.rs", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/main.rs", "engine/nvforever/src/rtgi_volume/entry.rs", "engine/nvforever/src/rtgi_volume/entry/**",
+  "engine/nvforever/src/rtgi_window.rs", "engine/nvforever/src/rtgi_window/**", "crates/nvf-settings-layout/src/lib.rs",
+  "engine/nvforever/src/pipeline_disk_cache.rs",
+]
+env = { NVFOREVER_HOME = "rt-bounce-light-row-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--size", "1280x720", "--no-voice", "--no-messages", "--graphics-only", "rt-bounce-light,rt-bounce-light-outdoors"]
+run_seconds = 16
+order = [[
+  { text = "pipeline cache: none yet at", label = "a home with no pipeline cache: the kernels are built in this start (rt-bounce-light-first-start)" },
+  "rtgi entry: on, each interior lit under its loading screen",
+  "rtgi entry: the device: admitted",
+  { re = 'rtgi entry: the kernels: [\d.]+ ms on a thread of their own \(made\)', label = "the kernels built (rt-bounce-light-first-start)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted', label = "the saloon admitted, under the screen or late (rt-bounce-light-first-start)" },
+  "loading screen down after",
+]]
+expect = [
+  { re = 'pipeline cache: saved \d+ bytes', after = 'rtgi entry: the kernels: ', label = "the pipeline cache saved after the kernels were built, for rt-bounce-light-row (rt-bounce-light-first-start)" },
+  { text = "ray-traced lighting: bounce light on, look Faithful, lamp shadows off", count = 1, label = "the run's choice from the command line (rt-bounce-light-first-start)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: (admitted|refused)', count = 1, label = "one line for the visit (rt-bounce-light-first-start)" },
+]
+forbid = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the saloon falls back to the stock light (rt-bounce-light-first-start)" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (rt-bounce-light-first-start)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (rt-bounce-light-first-start)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-bounce-light-first-start)" },
+  { text = "GPU validation error", label = "a validation error (rt-bounce-light-first-start)" },
+]

@@ -1,0 +1,59 @@
+{
+  "schema": "nvf.nvse.probe.catalog/1",
+  "catalog_id": "issue8400_npc_natural_health",
+  "description": "Manual selected-reference natural Health probe. On isolated staging only: place a disposable NPC, select it, strip its equipment and let effects settle. Confirm no Health override and no relevant temporary, permanent or damage pools before each run. Call the emitted UDF from the console with that NPC selected; do not stage the automatic loop. Discard the modified reference after reading the console.",
+  "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
+  "xnvse_version": "6.4.9",
+  "official_masters": ["FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "CaravanPack.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm"],
+  "extender_versions": {"JIP LN NVSE": "57.30 (5730)", "ShowOffNVSE Plugin": "184"},
+  "batches": [
+    {
+      "id": "i8400_manual",
+      "title": "Issue #8400: computed NPC Health versus effective Endurance",
+      "extender": "xNVSE",
+      "required_plugins": [],
+      "probes": [
+        {
+          "id": "i8400_end",
+          "bucket": "actor_values",
+          "extender": "xNVSE",
+          "required_plugins": [],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": null,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/npc-natural-health.md",
+          "spec_line": 5,
+          "functions_tested": ["GetLevel", "GetActorValue", "GetBaseActorValue", "ModActorValue", "SetActorValue"],
+          "claim": "Measure the computed Health response to signed permanent Endurance deltas and an Endurance override at fixed level.",
+          "expected": "Computed base holds on automatic NPCs and follows permanent Endurance on hand-set controls.",
+          "script_lines": [
+            "ref rNpc = GetSelf",
+            "if rNpc == 0 || rNpc == Player",
+            "  return",
+            "endif",
+            "int iLevel = rNpc.GetLevel",
+            "float fE0 = rNpc.GetAV Endurance",
+            "float fH0 = rNpc.GetBaseAV Health",
+            "rNpc.ModAV Endurance 1",
+            "float fE1 = rNpc.GetAV Endurance",
+            "float fH1 = rNpc.GetBaseAV Health",
+            "rNpc.ModAV Endurance -2",
+            "float fE2 = rNpc.GetAV Endurance",
+            "float fH2 = rNpc.GetBaseAV Health",
+            "rNpc.ModAV Endurance 1",
+            "float fE3 = rNpc.GetAV Endurance",
+            "float fH3 = rNpc.GetBaseAV Health",
+            "rNpc.SetAV Endurance (fE0 + 2)",
+            "float fE4 = rNpc.GetAV Endurance",
+            "float fH4 = rNpc.GetBaseAV Health",
+            "string_var sOut = sv_Construct \"PROBE|i8400_end|L=%g E/H=%g/%g,%g/%g\" iLevel fE0 fH0 fE1 fH1",
+            "let sOut += sv_Construct \",%g/%g,%g/%g,%g/%g\" fE2 fH2 fE3 fH3 fE4 fH4",
+            "PrintToConsole \"%z\" sOut"
+          ]
+        }
+      ]
+    }
+  ]
+}

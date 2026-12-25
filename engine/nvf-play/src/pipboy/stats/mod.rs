@@ -28,7 +28,9 @@
 //!   whole body; X cycles through the limbs and body; the pointer on a limb's bar
 //!   chooses it while there), Page Up/Down
 //!   scroll the description, the wheel
-//!   scrolls the list or, over it, the description; R switches General's lists. The
+//!   scrolls the list or, over it, the description (on EFF the list of effects); on a
+//!   controller the right stick scrolls the description, or on EFF the list (#9475);
+//!   R switches General's lists. The
 //!   pointer selects the row it moves onto (as the list boxes do), clicks the buttons and
 //!   the scroll arrows.
 //!
@@ -43,6 +45,7 @@ pub mod read;
 #[cfg(test)]
 mod input_tests;
 
+use fnv_extender::traits::*;
 use super::frame::{self, Align, Card, Ctx, Kit, DIMMED, FADE, FILL, LINE, THICK};
 use super::labels::{built_in_label, label};
 use super::{Page, PageBody, PipBoy, PipBoyScreen};
@@ -172,6 +175,12 @@ const SEPARATOR: (f32, f32) = (22.0, 319.0);
 const DESC_Y: f32 = 333.0;
 const DESC_HEIGHT: f32 = 175.0;
 pub(crate) const DESC_STEP: f32 = 20.0;
+/// The controller's right stick scrolls a list tab's description and the EFF list this fast at
+/// a full push, canvas units a second [design: as the DATA page's right pane
+/// (`super::data`'s `PANE_STICK_SPEED`, one note window of 385 a second); that the original
+/// scrolls such text panes with the right stick is observed on DATA (#1667), on STATS a
+/// player's report (#9475)].
+const STICK_SPEED: f32 = 385.0;
 const DESC_TOP: f32 = 5.0;
 const DESC_BAR: (f32, f32) = (35.0, 130.0);
 /// Lines of a paragraph are 35 apart [observed: message-menu.md §3, font 2].
@@ -307,6 +316,18 @@ impl StatsView {
         self.top[tab] = self.top[tab].min(self.list_most(tab));
     }
 
+    /// Scroll the EFF list by `by` rows: Status's list (`top[0]`, as long as the effects,
+    /// [`StatsView::set_effects`]) within the rows the view that draws it shows (#9475).
+    pub fn scroll_effects(&mut self, by: i32) {
+        self.scroll(0, by);
+    }
+
+    /// How many EFF lines there are, for [`StatsView::scroll_effects`].
+    pub fn set_effects(&mut self, len: usize) {
+        self.lens[0] = len;
+        self.top[0] = self.top[0].min(self.list_most(0));
+    }
+
     pub fn scroll_desc(&mut self, by: i32) {
         self.desc = (self.desc as i32 + by).clamp(0, self.desc_max as i32) as usize;
     }
@@ -408,6 +429,8 @@ pub struct Input<'w, 's> {
     asks: MessageWriter<'w, UseHint>,
     tiles: Option<Res<'w, crate::tiles::stats_menu::StatsTiles>>,
     taken: Option<Res<'w, super::KeysTaken>>,
+    pads: crate::pad::ActionPads<'w, 's>,
+    bindings: Option<Res<'w, crate::bindings::Bindings>>,
 }
 
 /// Keep a cached [`read::Forms`] aligned with the active [`crate::PlayWorld`]'s load
@@ -429,6 +452,9 @@ pub struct StateMemory {
     forms: Option<read::Forms>,
     last: Option<Snapshot>,
     wheel: f32,
+    /// The right stick's scroll short of a whole step, and whether it scrolled last frame.
+    stick: f32,
+    sticking: bool,
     aid: Option<Vec<(f32, AidStep)>>,
     logged: String,
     /// The tab and frame the page last showed, while it shows.
@@ -493,6 +519,7 @@ pub fn prepare(
             v.highlight = false;
             v.hover = None;
             v.limb = None;
+            v.top[0] = 0;
         });
     }
     // Test aid and keys.
@@ -554,8 +581,25 @@ pub fn prepare(
                 change(&mut view, |v| v.scroll_desc(-whole as i32));
             } else if tab > 0 {
                 change(&mut view, |v| v.scroll(tab, -whole as i32));
+            } else if view.status == 2 {
+                change(&mut view, |v| v.scroll_effects(-whole as i32));
             }
         }
+        // On a controller the right stick's up and down scrolls the EFF list on Status and the
+        // description on S.P.E.C.I.A.L., Skills and Perks while held (#9475; [`STICK_SPEED`]).
+        let controller = input.bindings.as_ref().is_some_and(|b| b.device == crate::bindings::InputDevice::Controller);
+        let eff = tab == 0 && view.status == 2;
+        let push = if controller && (eff || (1..=3).contains(&tab)) { crate::pad::stick(&input.pads, false).y } else { 0.0 };
+        let step = if eff { EFF_ROW } else { DESC_STEP };
+        let by = stick_steps(&mut mem.stick, push, input.time.delta_secs_f64() as f32, step);
+        if by != 0 {
+            change(&mut view, |v| if eff { v.scroll_effects(by) } else { v.scroll_desc(by) });
+        }
+        if mem.sticking && push == 0.0 {
+            let (what, at, most) = if eff { ("EFF list", view.top[0], view.list_most(0)) } else { ("description", view.desc, view.desc_bound()) };
+            info!("pipboy stats: {what} scrolled by the right stick to {at} of {most}");
+        }
+        mem.sticking = push != 0.0;
     } else {
         input.wheel.clear();
     }
@@ -619,7 +663,10 @@ pub fn prepare(
         }
     }
     // Keep the selection within the lists.
-    let lens = [0, snap.special.len(), snap.skills.len(), snap.perks.len(), snap.rows(4, view.reputation).len()];
+    if view.lens[0] != snap.effects.len() {
+        change(&mut view, |v| v.set_effects(snap.effects.len()));
+    }
+    let lens = [snap.effects.len(), snap.special.len(), snap.skills.len(), snap.perks.len(), snap.rows(4, view.reputation).len()];
     if view.lens != lens {
         change(&mut view, |v| {
             v.lens = lens;
@@ -943,7 +990,7 @@ fn status(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &Snap
     match v.status {
         0 => condition(p, c, v, s, &mut spots),
         1 => radiation(p, c, s),
-        _ => effects(p, c, s),
+        _ => effects(p, c, v, s),
     }
     for (r, sp) in spots {
         spot(p, r, sp);
@@ -1049,8 +1096,9 @@ fn radiation(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) {
     let arrow = Vec2::new(RAD_ARROW.0, RAD_ARROW.1) * z;
     let ax = mx + zero - arrow.x / 2.0 + (full - zero) * (s.rads.min(RAD_MAX) / RAD_MAX) as f32;
     c.image_cut(p, "Interface\\Shared\\Arrow\\pointer_tail.dds", ax, top + RAD_ARROW.2, arrow.x, arrow.y, z, c.bright());
-    if s.rads >= 0.5 {
-        c.text(p, 2, &model::whole(s.rads), ax, top + RAD_ARROW.2 + arrow.y - 24.0, Align::Right, c.bright());
+    let figure = model::meter_figure(s.rads);
+    if !figure.is_empty() {
+        c.text(p, 2, &figure, ax, top + RAD_ARROW.2 + arrow.y - 24.0, Align::Right, c.bright());
     }
 }
 
@@ -1077,8 +1125,30 @@ fn fit_text_width(c: &Ctx, font: usize, s: &str, max_w: f32) -> String {
     }
 }
 
-/// EFF: one line per source of changes, the list in the middle of the status area.
-fn effects(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) {
+/// The steps of `step` canvas units the right stick's push `y` (up positive, dead zone taken
+/// off) scrolls in `dt` seconds at [`STICK_SPEED`], what is short of a whole step carried in
+/// `carry`: up scrolls back toward the top, as on DATA. A stick let go drops the carry.
+fn stick_steps(carry: &mut f32, y: f32, dt: f32, step: f32) -> i32 {
+    if y == 0.0 {
+        *carry = 0.0;
+        return 0;
+    }
+    *carry -= y * STICK_SPEED * dt / step;
+    let whole = carry.trunc();
+    *carry -= whole;
+    whole as i32
+}
+
+/// How many EFF lines the hand-built status area shows at once.
+fn effects_shown() -> usize {
+    ((STATUS.height() / EFF_ROW).floor() as usize).max(1)
+}
+
+/// EFF: one line per source of changes, the list in the middle of the status area, from the
+/// first line scrolled to (`top[0]`, #9475).
+fn effects(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &Snapshot) {
+    v.set_rows_shown(0, effects_shown());
+    let first = v.top[0].min(s.effects.len());
     let th = c.line_height(2);
     if s.effects.is_empty() {
         // [hypothesis: the words; `sStatsNoEffects` is not in the masters.]
@@ -1088,12 +1158,12 @@ fn effects(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) {
     // The list is as high as its lines [hypothesis: fitted to the owner's screenshot,
     // where the one line stands at the middle].
     let x = STATUS.min.x + STATUS.width() - EFF_WIDTH + SCROLLBAR / 2.0 + EFF_ROW_X;
-    let height = EFF_ROW * s.effects.len() as f32;
+    let height = EFF_ROW * (s.effects.len() - first) as f32;
     let mut y = STATUS.min.y + ((STATUS.height() - height) / 2.0).max(0.0);
     let line_w = EFF_WIDTH - SCROLLBAR - ITEM_OFFSET / 2.0 - HIGHLIGHT_END - EFF_ROW_X;
     let gap = 24.0;
     let max_name_w = (line_w * 0.55).max(EFF_CHANGES_X - gap);
-    for (i, e) in s.effects.iter().enumerate() {
+    for (i, e) in s.effects.iter().enumerate().skip(first) {
         if y + EFF_ROW > STATUS.max.y {
             break;
         }

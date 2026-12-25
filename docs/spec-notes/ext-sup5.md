@@ -4,7 +4,7 @@
 the load-order dump (4), screenshots and QR codes (5), and the functions of the network,
 the desktop, the clipboard and the computer's fonts and language (18), which give their
 pages' nothing values by the owner's decisions of 2026-11-08. Code:
-`crates/fnv-game/src/nvse_sup5.rs` (the functions), `crates/fnv-game/src/xls.rs` (the
+`crates/fnv-extender/src/nvse_sup5.rs` (the functions), `crates/fnv-game/src/xls.rs` (the
 workbook format), `crates/fnv-game/src/image_files.rs` (the picture files),
 `crates/fnv-game/src/mod_files.rs` (binary files in NVForever's layer) and the engine's
 side in `engine/nvf-play/src/sup_shots.rs`. Tests: `crates/fnv-game/tests/sup5.rs` and the
@@ -18,9 +18,11 @@ the run did not answer is still a [hypothesis].
 
 Every file is under the game's folder unless said otherwise, read through
 `ModFiles::read_root` (this session's write, then NVForever's copy in its layer's
-`GameRoot` folder, then the game folder's) and written only into NVForever's layer, never
-the game folder (CLAUDE.md charter). A path that could leave the folder (a root, a drive,
-`.` or `..`) is not used [decision: the charter, as `mod_files::on_disk`].
+`GameRoot` folder, then for a `Data\...` path the Data the game sees, then the game
+folder's: file-enumeration-data-roots.md, "Reads of `Data\...` paths") and written only
+into NVForever's layer, never the game folder (CLAUDE.md charter). A path that could leave
+the folder (a root, a drive, `.` or `..`) is not used [decision: the charter, as
+`mod_files::on_disk`].
 
 ## 1. Excel workbooks
 

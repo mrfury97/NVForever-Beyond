@@ -91,6 +91,20 @@ The files go into the `dlss` folder beside `nvforever.exe` (or the folder `NVF_D
 names), never into the game folder. The game downloads only when you choose Download DLSS…
 and accept: there are no automatic updates and no checks in the background.
 
+## Stable and Nightly share one dlss folder
+
+[design: #8793, `nvf-dlss-files` `resolve_folder`] The Nightly build is an install of its own
+in the stable install's `nightly` folder, with its own `nvforever.exe`, while both read the same
+`NVForever.ini`: DLSS chosen in one is chosen in the other. So the files are needed once. When
+the `dlss` folder beside `nvforever.exe` lacks one of the four upscaling files and the other
+build's install has all four in its `dlss` folder, the game uses that folder: the Nightly
+uses Stable's, and Stable uses the Nightly's. Nothing is copied. The checks below are the same
+for that folder, and a Download DLSS… that adds the frame generation files adds them there, for
+both builds. A folder of its own with all four files always wins, as does `NVF_DLSS_DIR`. A
+nightly unpacked by hand somewhere else has no stable install above it and uses only its own
+folder. **Remove Nightly** in the launcher moves the Nightly's `dlss` folder into the stable
+install first when the stable install has none, so the files stay.
+
 [design] Before creating anything, the download checks its destination and temporary folder
 with the install guard, including a destination set through `NVF_DLSS_DIR`. The guard refuses
 the game install and the original game's user folders. **Open dlss folder** uses the same
@@ -162,8 +176,8 @@ it.
   in the `dlss` folder open so that no other program can change, rename or delete it: the files'
   contents cannot be swapped while the game runs. The `dlss` folder must be a real folder and
   each DLL in it a real file, not a link (a symbolic link or junction), or DLSS stays off. The
-  folder is your own, beside `nvforever.exe` and outside the game folder; the folders above it
-  are not checked.
+  folder is your own, beside `nvforever.exe` (or the other build's install's, above) and
+  outside the game folder; the folders above it are not checked.
 - **NVIDIA's Streamline** then checks the plugins it loads (`sl.common.dll`, `sl.dlss.dll`) for
   NVIDIA's signature and refuses unsigned ones. The game's log shows it, in lines such as
   "File 'sl.common.dll' is signed by NVIDIA and the signature was verified".
@@ -236,8 +250,7 @@ While DLSS is on:
 - the anti-aliasing row reads "Off (upscaling active)": DLSS does the anti-aliasing, and the
   saved anti-aliasing comes back when Upscaler is Off;
 - the Sharpening switch drives NVForever's ordinary sharpening pass;
-- FSR 3.1's frame generation is not available (its choice reads "Not with DLSS"); DLSS Frame
-  Generation is (below).
+- FSR 3.1 frame generation and DLSS Frame Generation (below) are both available.
 
 Whenever the files are in the `dlss` folder, NVIDIA's driver may update DLSS in the background,
 as it does for other games that use DLSS, whichever upscaler is chosen: NVForever loads NVIDIA's
@@ -295,6 +308,12 @@ as before, and FSR 3.1 or Off can still be chosen, taking effect at once. A DLSS
 saved stays saved, so it is tried again at every start: fix what the reason says and start the
 game again. The log
 (`Documents\My Games\NVForever\logs`) has the details in its lines starting `DLSS:`.
+
+[design: #8793, `upscaler::missing_files_notice`] When DLSS is the chosen upscaler and its files
+are missing, the game also says so once at the start, in the corner messages when play begins:
+"DLSS is chosen, but its files are not in the dlss folder: the game draws at full size without
+it. Download DLSS… on the Upscaler row (Settings > Display) gets them; restart after." So a
+DLSS choice that draws at full size is never silent.
 
 | Reason shown | What it means |
 |---|---|
@@ -368,7 +387,8 @@ has no such approval and uses none of them, in the game or in its pages beyond n
 
 ## Removing it
 
-Set Upscaler to Off or to FSR 3.1, quit the game, then delete the `dlss` folder. If the folder
+Set Upscaler to Off or to FSR 3.1, quit the game, then delete the `dlss` folder (and the
+other build's, when both Stable and Nightly are installed: above). If the folder
 is deleted while DLSS is still chosen, the next start draws without upscaling and DLSS reads
 "DLSS files missing".
 

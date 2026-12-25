@@ -12,12 +12,13 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 
-from smoke import choose, cli, front  # noqa: E402
+from smoke import choose, cli, front, runner  # noqa: E402
 from smoke.expect import Expect, ScenarioError, check_forbid, check_one, check_order  # noqa: E402
 from smoke.plan import merge, plan, shift  # noqa: E402
 from smoke.runner import FROM_SCRIPTS, MUTE, Locks, Queue, aid_free_environ, game_env, judge  # noqa: E402
@@ -234,6 +235,109 @@ class ExeTests(unittest.TestCase):
             self.assertEqual(cli.newest_build(t, "x.exe"), t / "release-quick" / "x.exe")
             os.utime(t / "release" / "x.exe", (3000, 3000))
             self.assertEqual(cli.newest_build(t, "x.exe"), t / "release" / "x.exe")
+
+
+class BuildCommitTests(unittest.TestCase):
+    """The exe must be a build of the checkout as it is now (#7894): the commit its stamp
+    records (nvf_build::stamp_of) is HEAD, and no uncommitted build input is newer."""
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                       check=True, capture_output=True)
+
+    def head(self) -> str:
+        return subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def exe(self, commit: str, when: float | None = None) -> Path:
+        """A file with the stamp as the game's binary holds it: mark, commit, zeros."""
+        exe = self.repo.parent / "nvforever.exe"
+        exe.write_bytes(b"\x7fELF..." + runner.COMMIT_MARK + commit.encode() + b"\0" * 20 + b"more")
+        if when is not None:
+            os.utime(exe, (when, when))
+        return exe
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name) / "repo"
+        (self.repo / "engine" / "x" / "src").mkdir(parents=True)
+        (self.repo / "engine" / "x" / "src" / "lib.rs").write_text("fn a() {}\n")
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "n.md").write_text("notes\n")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "one")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_stamp_is_read_out_of_the_file(self):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        self.assertEqual(runner.exe_commit(self.exe(sha)), sha)
+        self.assertEqual(runner.exe_commit(self.exe("unknown")), None, "a build without git")
+        exe = self.repo.parent / "old.exe"
+        exe.write_bytes(b"no stamp here")
+        self.assertEqual(runner.exe_commit(exe), None, "built before #7894")
+        exe.write_bytes(b"")
+        self.assertEqual(runner.exe_commit(exe), None, "empty")
+        self.assertEqual(runner.exe_commit(self.repo / "missing.exe"), None)
+
+    def test_a_build_of_head_is_fresh(self):
+        f = runner.exe_freshness(self.exe(self.head()), self.repo)
+        self.assertEqual(f.problems, [])
+        self.assertEqual(f.label(), self.head()[:10])
+
+    def test_a_build_of_an_earlier_commit_is_stale(self):
+        exe = self.exe(self.head())
+        (self.repo / "docs" / "n.md").write_text("more notes\n")
+        self.git("commit", "-qam", "two")
+        [p] = runner.exe_freshness(exe, self.repo).problems
+        self.assertIn(f"the checkout is at {self.head()[:10]} (1 commits behind)", p)
+
+    def test_another_checkouts_build_is_stale(self):
+        [p] = runner.exe_freshness(self.exe("ab" * 20), self.repo).problems
+        self.assertIn("built from ababababab", p)
+        self.assertIn("a commit this checkout does not have", p)
+
+    def test_no_stamp_is_stale(self):
+        exe = self.repo.parent / "old.exe"
+        exe.write_bytes(b"no stamp here")
+        [p] = runner.exe_freshness(exe, self.repo).problems
+        self.assertIn("records no commit", p)
+        self.assertEqual(runner.exe_freshness(exe, self.repo).label(), "an unrecorded commit")
+
+    def test_uncommitted_sources_count_by_their_time(self):
+        src = self.repo / "engine" / "x" / "src" / "lib.rs"
+        src.write_text("fn b() {}\n")
+        (self.repo / "engine" / "x" / "src" / "new.rs").write_text("fn c() {}\n")
+        os.utime(src, (1000, 1000))
+        os.utime(self.repo / "engine" / "x" / "src" / "new.rs", (1000, 1000))
+        (self.repo / "docs" / "n.md").write_text("not built\n")  # newer, but not a build input
+        f = runner.exe_freshness(self.exe(self.head(), when=2000), self.repo)
+        self.assertEqual(f.problems, [], "the build saw both changes")
+        self.assertEqual(sorted(f.dirty), ["engine/x/src/lib.rs", "engine/x/src/new.rs"])
+        self.assertEqual(f.label(), f"{self.head()[:10]} with uncommitted changes")
+        os.utime(src, (3000, 3000))
+        [p] = runner.exe_freshness(self.exe(self.head(), when=2000), self.repo).problems
+        self.assertIn("1 uncommitted sources are newer than nvforever.exe (e.g. engine/x/src/lib.rs)", p)
+
+    def test_a_run_stops_unless_allowed(self):
+        sc = self.repo / "s.toml"
+        sc.write_text(game("p"), encoding="utf-8")
+        exe = self.exe("ab" * 20)
+        argv = ["run", "--all", "--scenarios", str(sc), "--repo", str(self.repo), "--out", str(self.repo / "o"),
+                "--no-locks", "--exe", str(exe), "--data", "D"]
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit) as stop:
+            cli.main(argv)
+        self.assertIn("--allow-stale", str(stop.exception.code))
+        self.assertIn("stale build: nvforever.exe was built from ababababab", out.getvalue())
+        # Allowed: a warning, and the summary line names the build (the fake exe cannot start).
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.object(cli, "run_launch", return_value=(0, "", 1.0)):
+            cli.main([*argv, "--allow-stale"])
+        self.assertIn("warning: nvforever.exe was built from ababababab", out.getvalue())
+        self.assertIn("; nvforever built from ababababab (stale, allowed)", out.getvalue())
 
 
 class SelectionTests(unittest.TestCase):

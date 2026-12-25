@@ -39,7 +39,7 @@ fn with_game(test: impl FnOnce(&mut Game<'_>)) {
     let forms = FormStore::build(&load, &schema);
     let refs = RefTable::build(&load, &schema);
     let data = GameData::build(&load, &schema, table, &json, &refs);
-    let mut g = Game::new(&data, World::new(&forms, &refs, Default::default()), GameConfig { strict: true, ..Default::default() });
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, Default::default()), GameConfig { strict: true, ..Default::default() });
     test(&mut g);
 }
 

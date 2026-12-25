@@ -1,6 +1,6 @@
 # Which contested rules still rest on a hypothesis?
 
-Priority: P2 (quests and saves rely on two of them)
+Priority: P2 (quests rely on one of them)
 Needs: see each rule's check below.
 Spec: #7902; the register [contested-rules.md](../contested-rules.md).
 
@@ -16,9 +16,11 @@ rules; two are the base game's.
   negative delete takes out; the edges read in one run. Check 7902-generic-form-index-edges.
 - `is-in-chargen` (JIP LN IsInCharGen): the new game's own character creation. Check
   7902-is-in-chargen-new-game.
-- `set-persistent` (JIP LN SetPersistent, saves): whether the change is saved, and the
-  return value. Check 7902-set-persistent-across-save.
+- `interior-fog-power` (interior fog): whether the stored fog power shapes an interior's fog,
+  and which way. Check 5330-interior-fog-power.
 
 Not here, as their evidence holds no hypothesis: `say-to-no-target-look` (observed and
-documented; check 7902-say-to-listener-look would firm up the target's part) and
-`angles-between-points-heading` (settled by w6_t1_01_angles_between_points).
+documented; check 7902-say-to-listener-look would firm up the target's part),
+`angles-between-points-heading` (settled by w6_t1_01_angles_between_points) and
+`set-persistent` (settled by o46e_setpersistent_7902 and o46e2_setpersistent_reload_7902:
+session only, returns 0; #9128).

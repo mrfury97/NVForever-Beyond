@@ -6,14 +6,14 @@
 use fnv_esm::{LoadOrder, Schema};
 use fnv_game::chargen::{self, SpecialSheet, TagSheet, TraitSheet};
 use fnv_game::functions::av_by_name;
-use fnv_game::game::{Game, GameConfig};
+use fnv_game::game::GameConfig;
 use fnv_game::GameData;
 use fnv_sim::{FormStore, RefTable, SimConfig, World};
 use serde_json::{json, Value};
 
 pub fn run(lo: &LoadOrder, schema: &Schema, data: &GameData, refs: &RefTable, special: Option<&str>, tags: &[String]) -> anyhow::Result<Value> {
     let forms = FormStore::build(lo, schema);
-    let mut g = Game::new(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
     let mut sheet = SpecialSheet::of_player(&mut g);
     let start = sheet;
     if let Some(s) = special {

@@ -17,7 +17,7 @@ static C: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 #[repr(usize)]
 pub enum K {
     /// Driven-material poses (an actor with material tracks, a frame), track names
-    /// lower-cased, their bytes, hierarchy searches, nodes visited, searches that found
+    /// looked up, their bytes, hierarchy searches, nodes visited, searches that found
     /// nothing, poses that looked again at every name.
     MatPoses,
     MatNames,
@@ -72,6 +72,8 @@ pub fn on() -> bool {
 
 #[inline]
 pub fn add(k: K, n: u64) {
+    #[cfg(test)]
+    HERE.with_borrow_mut(|c| c[k as usize] += n);
     if on() {
         C[k as usize].fetch_add(n, Relaxed);
     }
@@ -80,6 +82,18 @@ pub fn add(k: K, n: u64) {
 /// The sums since the last call, in [`K`] order, each reset to 0.
 pub fn take() -> [u64; N] {
     std::array::from_fn(|i| C[i].swap(0, Relaxed))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread counted: a test's own, whatever the tests beside it count.
+    static HERE: std::cell::RefCell<[u64; N]> = const { std::cell::RefCell::new([0; N]) };
+}
+
+/// This thread's sums since its last call (tests), counted whether enabled or not.
+#[cfg(test)]
+pub(crate) fn take_here() -> [u64; N] {
+    HERE.replace([0; N])
 }
 
 #[cfg(test)]

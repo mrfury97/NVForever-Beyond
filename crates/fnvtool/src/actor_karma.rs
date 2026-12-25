@@ -31,7 +31,7 @@ const GLOBALS: &[&str] = &["KarmaVeryEvil", "KarmaEvil", "KarmaGood", "KarmaVery
 
 pub fn run(lo: &LoadOrder, schema: &Schema, data: &GameData, refs: &RefTable, actors: &[String], cells: &[String], survey: bool) -> anyhow::Result<Value> {
     let forms = FormStore::build(lo, schema);
-    let mut g = Game::new(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
     let s = g.crime_settings();
     let mut out = json!({
         "schema": "fnv.actor.karma/1",

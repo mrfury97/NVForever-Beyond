@@ -9,7 +9,7 @@ args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hou
 run_seconds = 29
 expect = [
   { text = "tiles: MapMenu draws misc from tiles", min = 1, label = "Misc is drawn from its file" },
-  { re = 'tiles: MapMenu page from tiles: tab misc notes, 2 rows, "[^"]+" selected, audio, hints: X [^,]+ \[X\], Y [^,]+ \[R\], device$', min = 1, label = "the two notes, the audio note's pane, the filter and Challenges hints, written" },
+  { re = 'tiles: MapMenu page from tiles: tab misc notes, 2 rows, "[^"]+" selected, audio, hints: X [^,]+ X\), Y [^,]+ R\), device$', min = 1, label = "the two notes, the audio note's pane, the filter and Challenges hints, written" },
   { re = 'pipboy data: note .+ \(0x001618BF\) picked', min = 1, label = "the aid picks the voice note" },
   { re = 'tiles: MapMenu page from tiles: tab misc notes, 2 rows, "[^"]+" selected, text, ', min = 1, label = "Down selects the text note: its text from the file" },
   { text = "tiles: MapMenu Row(0) on its tiles", count = 1, label = "the click on the first note acted once, through its tile" },
@@ -20,7 +20,7 @@ expect = [
   { re = 'tiles: MapMenu page from tiles: tab misc challenges, \d+ rows, ', min = 1, label = "the challenges written in their list" },
   { text = "pipboy data: notes shown", count = 1, label = "and the notes again" },
   { text = "tiles: MapMenu Button(X) on its tiles", count = 1, label = "the notes' filter's click, through its tile" },
-  { re = 'pipboy hints: data misc: All Notes \[X\]', min = 1, label = "the filter acted once: its hint now offers all the notes" },
+  { re = 'pipboy hints: data misc: Show All Notes X\)', min = 1, label = "the filter acted once: its hint now offers all the notes" },
   { text = "tiles: MapMenu draws radio from tiles", min = 1, label = "Radio is drawn from its file too since #1513's Radio slice (tiles-data-radio); before: it kept the hand-built page" },
   { text = "MapMenu drawn by hand", count = 0, label = "the file has every name Misc needs, and its panes show (a challenge's short text without a scroll bar)" },
   { re = 'MapMenu: Button\(.\) does not take the pointer', count = 0, label = "the hints take the pointer at their words, not their keys beside the box" },

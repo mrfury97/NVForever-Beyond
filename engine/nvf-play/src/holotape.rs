@@ -26,6 +26,7 @@
 //! counted as a holotape stop in `sfx declicks: …`); the tape no longer holds it, so its
 //! pause leaves it alone while the fade plays out.
 
+use fnv_extender::traits::*;
 use crate::audio_out::{stop_sound, Retiring, SoundCategory, StopReason};
 use crate::script::ScriptState;
 use crate::sfx::PlaySound;
@@ -147,23 +148,23 @@ fn play(
         }
     }
     let Some(rt) = script.rt.as_mut() else { return };
-    // PlayHolotape and StopHolotape (`fnv_game::nvse_jg9`): a note is played as one
+    // PlayHolotape and StopHolotape (`fnv_extender::nvse_jg9`): a note is played as one
     // picked, but picking the one playing goes on with it rather than pausing it; a stop
     // ends the tape as its end does, without its end script [hypothesis: the page says
     // only that it stops].
     for r in rt.game.take_holotape_requests() {
         match r {
-            fnv_game::nvse_jg9::HolotapeRequest::Play(note) if st.playing == Some(note) => {
+            fnv_extender::nvse_jg9::HolotapeRequest::Play(note) if st.playing == Some(note) => {
                 if st.paused {
                     st.paused = false;
                     info!("holotape: a script goes on with {}", rt.game.data.name(note));
                 }
             }
-            fnv_game::nvse_jg9::HolotapeRequest::Play(note) => {
+            fnv_extender::nvse_jg9::HolotapeRequest::Play(note) => {
                 info!("holotape: a script plays {}", rt.game.data.name(note));
                 st.picks.push(note);
             }
-            fnv_game::nvse_jg9::HolotapeRequest::Stop => {
+            fnv_extender::nvse_jg9::HolotapeRequest::Stop => {
                 st.picks.clear();
                 if let Some(note) = st.playing {
                     info!("holotape: a script stops {}", rt.game.data.name(note));

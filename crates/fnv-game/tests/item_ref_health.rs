@@ -74,7 +74,7 @@ fn fixture() -> Fixture {
 }
 
 fn game<'a>(f: &'a Fixture, world: World<'a>) -> Game<'a> {
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g
 }
@@ -158,7 +158,7 @@ fn the_saloon_revolver_reads_forty_percent() {
     let forms = FormStore::build(&lo, &schema);
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     const REVOLVER: u32 = 0x0010_6643;
     let full = on(&mut g, REVOLVER, "GetBaseHealth");
     let hp = on(&mut g, REVOLVER, "GetCurrentHealth");

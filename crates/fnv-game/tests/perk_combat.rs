@@ -210,7 +210,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.new_game();
     g.player_entered(Some(FormId(CELL)));
     g
@@ -285,6 +285,25 @@ fn defender_dt_by_rank_and_by_the_attackers_weapon() {
     // A hit with neither (a blast nobody set off): Toughness has no condition, and Hit
     // the Deck's has no weapon to run on.
     assert_eq!(value(&mut g, dt, &[None, None], None, 5.0), 11.0);
+}
+
+#[test]
+fn actor_value_selectors_accept_integers_and_whole_floats_without_truncation() {
+    let resolve = |selector: [u8; 4], function| {
+        let raw = [selector, 0.25_f32.to_le_bytes()].concat();
+        let ep = EntryPointDef { function, raw, ..EntryPointDef::default() };
+        perks::resolve(&ep, &mut |code| if code == 37 { 12.0 } else { 2.0 }, &mut || unreachable!())
+    };
+    for selector in [37_u32.to_le_bytes(), 37_f32.to_le_bytes()] {
+        assert_eq!(resolve(selector, perks::ADD_ACTOR_VALUE_MULT), Some(Op::Add(3.0)));
+        assert_eq!(resolve(selector, perks::SET_TO_ACTOR_VALUE_MULT), Some(Op::Set(3.0)));
+        assert_eq!(resolve(selector, perks::MULTIPLY_ACTOR_VALUE_MULT), Some(Op::Mul(3.0)));
+        assert_eq!(resolve(selector, perks::MULTIPLY_1_PLUS_ACTOR_VALUE_MULT), Some(Op::Mul(4.0)));
+    }
+    assert_eq!(resolve([0; 4], perks::ADD_ACTOR_VALUE_MULT), Some(Op::Add(0.5)));
+    for invalid in [-1.0, 37.5, 65536.0, f32::INFINITY, f32::NAN] {
+        assert_eq!(resolve(invalid.to_le_bytes(), perks::ADD_ACTOR_VALUE_MULT), None);
+    }
 }
 
 #[test]

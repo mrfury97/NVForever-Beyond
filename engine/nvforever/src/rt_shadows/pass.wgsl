@@ -193,10 +193,28 @@ fn neighbour(p: vec2<i32>, step: vec2<i32>, full: vec2<i32>) -> Neighbour {
         return Neighbour(vec3<f32>(0.0), false);
     }
     let d = depth_at(q);
-    if d <= 0.0 {
+    if !(d > 1e-7) || first_person(d) {
         return Neighbour(vec3<f32>(0.0), false);
     }
-    return Neighbour(world_at(q, d), true);
+    let w = world_at(q, d);
+    let vd = view_dist(w);
+    // 60000 units of view distance: past it the neighbour counts as no sample (fully lit); the main
+    // pass takes the darker of this and the shadow map, which still applies there [design, #8340].
+    if !(vd > 0.0 && vd < 60000.0 && all(abs(w) < vec3<f32>(1e15))) {
+        return Neighbour(vec3<f32>(0.0), false);
+    }
+    return Neighbour(w, true);
+}
+
+// The share of the depth range the first-person shapes (the arms and weapon in view) are squeezed
+// into, [1 - share, 1] (reverse z): nvf_assets first_person_depth.wesl, the same value as
+// nif_material.rs `FIRST_PERSON_DEPTH_SHARE` (tests.rs holds the two the same).
+const FIRST_PERSON_DEPTH_SHARE: f32 = 0.015625;
+
+// A first-person shape's depth: its world position is not where it is drawn, so no ray is traced
+// from it and it is no neighbour's surface; the texel is left lit, as nothing drawn (#8342).
+fn first_person(d: f32) -> bool {
+    return d > 1.0 - FIRST_PERSON_DEPTH_SHARE;
 }
 
 // The world position of the main pass's pixel `p` (relative to its viewport's origin) at depth `d`.
@@ -229,10 +247,16 @@ fn visibility_pass(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_
         var vis = vec4<f32>(1.0);
         var dist = 0.0;
         // HALF: var contact = -1.0;
-        // Reverse depth: 0 is nothing drawn.
-        if d > 0.0 {
-            let world = world_at(p, d);
-            dist = -dot(params.view_z, vec4<f32>(world, 1.0));
+        // Reverse depth: 0 is nothing drawn; a near-zero depth overflows world_at. The position and
+        // its view distance are worked out before the one branch, so the lamp block below sits where
+        // it did before #8340 (its comment: the shape is not to change without a run on that driver);
+        // what a tiny depth gives is computed and then refused. Past 60000 units of view distance the
+        // texel is left lit and its distance 0 (nothing drawn): the main pass takes the darker of
+        // this and the shadow map, which still applies there [design, #8340].
+        let world = world_at(p, d);
+        let raw_dist = -dot(params.view_z, vec4<f32>(world, 1.0));
+        if d > 1e-7 && !first_person(d) && raw_dist > 0.0 && raw_dist < 60000.0 && all(abs(world) < vec3<f32>(1e15)) {
+            dist = raw_dist;
             // The normal from the neighbour on each axis whose distance is nearer the texel's (the
             // texel's own surface across a silhouette), each difference taken along +x and +y.
             let xl = neighbour(p, vec2<i32>(-1, 0), full);
@@ -247,7 +271,9 @@ fn visibility_pass(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_
             if sx == 0 || sy == 0 {
                 n = vec3<f32>(0.0);
             }
-            let ok = dot(n, n) > 1e-12;
+            let n2 = dot(n, n);
+            let ok = n2 > 1e-12 && n2 < 1e30;
+            // A normal that is not usable is 0 (the select drops what normalize gives for it).
             n = select(vec3<f32>(0.0), normalize(n), ok);
             if dot(n, params.eye.xyz - world) < 0.0 {
                 n = -n;

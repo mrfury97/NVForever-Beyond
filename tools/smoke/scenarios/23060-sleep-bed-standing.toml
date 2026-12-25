@@ -1,0 +1,18 @@
+[[scenario]]
+name = "sleep-bed-standing"
+source = "issue #7423 (docs/spec-notes/furniture.md §7, wait-menu.md §8): with Lie down in beds off (the default), activating a bed opens the Sleep menu at once for a sleep in that bed and the player stays standing, as in the original"
+note = "Easy Pete's bed 0x00176ACE at 15:00, as sleep-goodsprings-24h (he is not on it then), with the default settings: no NVFOREVER_HOME of its own. The Sleep menu opens with the activation at 16 s; three hours are slept"
+areas = ["wait"]
+paths = ["engine/nvf-play/src/wait*", "engine/nvf-play/src/furniture.rs", "engine/nvforever/src/furniture.rs"]
+env = { NVF_PLAY_TEST_NEAR = "00176ACE", NVF_PLAY_TEST_ACTIVATE = "16", NVF_PLAY_TEST_WAIT = "19:hours=3,20:accept" }
+args = ["--cell", "GSHouseInterior03", "--play", "--hour", "15"]
+run_seconds = 28
+expect = [
+  { text = "furniture: the player activated the bed 00176ACE; the Sleep menu opens without lying down (Lie Down in Beds off)", count = 1, label = "the bed's activation asks for the Sleep menu" },
+  "wait menu: open as sleep (the player activated a bed and stays standing)",
+  { re = 'sleep: hour \d+ of 3 passed:', count = 3 },
+]
+forbid = [
+  { text = "furniture: the player lies down on", label = "the player never lies down" },
+  { text = "furniture: the player is on 00176ACE", label = "the bed never holds the player" },
+]

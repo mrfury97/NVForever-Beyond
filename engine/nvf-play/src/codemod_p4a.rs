@@ -776,6 +776,36 @@ impl MotionFrame {
         self.states.retain(|(m, _), _| m != mod_id);
         self.sent_skeleton.retain(|(m, _), _| m != mod_id);
     }
+
+    /// Forget every mod's per-actor state and sent skeleton cache (session refresh).
+    pub fn forget_all(&mut self) {
+        self.states.clear();
+        self.sent_skeleton.clear();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed_mod_state_for_test(
+        &mut self,
+        mod_id: &str,
+        actor: u32,
+        skeleton_id: u32,
+        state: Vec<u8>,
+    ) {
+        let key = (mod_id.to_owned(), actor);
+        self.sent_skeleton.insert(key.clone(), skeleton_id);
+        self.states.insert(key, state);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_cached_skeleton_for_test(&self, mod_id: &str, actor: u32) -> bool {
+        self.sent_skeleton
+            .contains_key(&(mod_id.to_owned(), actor))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_mod_state_for_test(&self, mod_id: &str, actor: u32) -> bool {
+        self.states.contains_key(&(mod_id.to_owned(), actor))
+    }
 }
 
 /// Mods that hold a pose claim on `actor`, best first: priority, then later
@@ -2414,6 +2444,39 @@ mod tests {
         assert!(frame.skeleton_for("m", PLAYER).1.is_some());
         frame.forget_mod("m");
         assert!(frame.skeleton_for("m", PLAYER).1.is_some());
+    }
+
+    #[test]
+    fn forget_all_clears_sent_skeleton_and_states_across_mods() {
+        let mut frame = MotionFrame::default();
+        frame.skeletons.insert(
+            PLAYER,
+            SkeletonInfo {
+                skeleton_id: 7,
+                ..Default::default()
+            },
+        );
+        const NPC: u32 = 0x801;
+        frame.skeletons.insert(
+            NPC,
+            SkeletonInfo {
+                skeleton_id: 9,
+                ..Default::default()
+            },
+        );
+
+        assert!(frame.skeleton_for("mod-a", PLAYER).1.is_some());
+        assert!(frame.skeleton_for("mod-b", NPC).1.is_some());
+        frame.states.insert(("mod-a".into(), PLAYER), vec![1, 2, 3]);
+        frame.states.insert(("mod-b".into(), NPC), vec![4, 5, 6]);
+        assert_eq!(frame.skeleton_for("mod-a", PLAYER), (7, None));
+        assert_eq!(frame.skeleton_for("mod-b", NPC), (9, None));
+
+        frame.forget_all();
+        assert!(frame.sent_skeleton.is_empty());
+        assert!(frame.states.is_empty());
+        assert!(frame.skeleton_for("mod-a", PLAYER).1.is_some());
+        assert!(frame.skeleton_for("mod-b", NPC).1.is_some());
     }
 
     #[test]

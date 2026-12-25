@@ -274,7 +274,7 @@ fn fixture() -> Fixture {
 /// The player at Health 50 of 100.
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     set_actor_value_current(&mut g, P, HEALTH, 100.0).unwrap();
     add_actor_value_damage(&mut g, P, HEALTH, 50.0);

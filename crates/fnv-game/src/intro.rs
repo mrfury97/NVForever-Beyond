@@ -36,7 +36,7 @@ pub fn quest_scope<'d>(data: &'d GameData, refs: &RefTable, quests: Vec<FormId>)
     let mut conditions = Vec::new();
     for q in &quests {
         let def = &data.quests[q];
-        if let Some(&u) = def.script.and_then(|s| data.scripts.get(&s)) {
+        if let Some(&u) = def.script.and_then(|s| data.scripts.get(&s)).filter(|&&u| data.units[u].is_enabled()) {
             units.insert(u);
         }
         conditions.extend(def.conditions.iter());
@@ -67,7 +67,7 @@ pub fn quest_scope<'d>(data: &'d GameData, refs: &RefTable, quests: Vec<FormId>)
                 Some(p) => data.script_of_base(p.base),
                 None => data.quests.get(&f).and_then(|q| q.script).or_else(|| data.script_of_base(f)),
             };
-            if let Some(&su) = script.and_then(|s| data.scripts.get(&s)) {
+            if let Some(&su) = script.and_then(|s| data.scripts.get(&s)).filter(|&&u| data.units[u].is_enabled()) {
                 units.insert(su);
             }
         }

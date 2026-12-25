@@ -12,7 +12,7 @@
     {"op": "note", "text": "Starts with the player out of Vault 101 (the given): Escape! (CG04) done at stage 200, whose script starts Following in His Footsteps (MQ01 stage 10) and Trouble on the Homefront (MS16). [observed: CG04 stage 200 script]"},
     {"op": "note", "text": "Stand-in for the walk to Rivet City: the player at Zimmer."},
     {"op": "move_player", "to": "ZimmerRef"},
-    {"op": "note", "text": "Engine gap [observed: a run]: Zimmer's GREETING picks MS08Fin's 'Our dealings are done' line (INFO 0x0A0C84FF, only GetIsID Zimmer; stored at position 5161, before MS08's own Zimmer greetings at 5504-5509, both quests priority 50), so his hiring line (0x0A02026A) is never reached. In the original he hires the player first. Stand-in: the conversation is opened on his answer topic MS08GREETINGYes (the player's 'Sure. I'll look into finding your android'), whose end script sets stage 10."},
+    {"op": "note", "text": "Engine gap [observed: a run]: Zimmer's GREETING picks MS08Fin's closing line (INFO 0x0A0C84FF, only GetIsID Zimmer; stored at position 5161, before MS08's own Zimmer greetings at 5504-5509, both quests priority 50), so his hiring line (0x0A02026A) is never reached. In the original he hires the player first. Stand-in: the conversation is opened on his answer topic MS08GREETINGYes (the player's 'Sure. I'll look into finding your android'), whose end script sets stage 10."},
     {"op": "talk", "actor": "ZimmerRef", "topic": "MS08GREETINGYes", "label": "zimmer: I'll look into it"},
     {"op": "wait_talk"},
     {"op": "end_talk"},

@@ -1,0 +1,58 @@
+# NVFModsPageLate.esp, NVFModsPageMod's twin that joins MCM's list later than the
+# second of start menu frames before the game: only under the Mods page itself (#2944).
+# Built by tools/smoke/smoke/esp.py [design: our own; the page's traits are the guide's,
+# docs/spec-notes/mcm.md 1].
+
+masters = ["NVFModsPage.esp"]
+
+[[form]]
+type = "MISC"
+id = 0x801
+edid = "NVFModsPageLateItem"
+name = "Smoke Late Mod"
+
+[[form]]
+type = "SCPT"
+id = 0x810
+edid = "NVFModsPageLateScript"
+quest = true
+source = '''
+scn NVFModsPageLateScript
+float fTimer
+short iListed
+float fValue
+
+Begin MenuMode 1013
+  if iListed == 0
+    set fTimer to fTimer + GetSecondsPassed
+    if fTimer >= 1.25
+      ListAddForm MCMMods NVFModsPageLateItem
+      set iListed to 1
+    endif
+  endif
+  if GetUIFloat "StartMenu/MCM/_ActiveMod" != GetSelfModIndex
+    return
+  endif
+  if GetUIFloat "StartMenu/MCM/_NewValue" == 1
+    set fValue to GetUIFloat "StartMenu/MCM/_Value"
+    SetUIFloat "StartMenu/MCM/_NewValue" 0
+    SetUIFloat "StartMenu/MCM/_Reset" 1
+  endif
+  if GetUIFloat "StartMenu/MCM/_Reset" == 1
+    SetUIString "StartMenu/MCM/MCM_Options/Option1/title/string" "Late option"
+    SetUIFloat "StartMenu/MCM/MCM_Options/Option1/_type" 5
+    SetUIFloat "StartMenu/MCM/MCM_Options/Option1/_enable" 1
+    SetUIFloat "StartMenu/MCM/MCM_Options/Option1/_value" fValue
+    SetUIStringEx "StartMenu/MCM/MCM_Options/Option1/value/text/string" "%g" fValue
+    SetUIString "StartMenu/MCM/MCM_Options/Option2/title/string" "Second option"
+    SetUIFloat "StartMenu/MCM/MCM_Options/Option2/_enable" 1
+    SetUIFloat "StartMenu/MCM/_Reset" 0
+  endif
+End
+'''
+
+[[form]]
+type = "QUST"
+id = 0x811
+edid = "NVFModsPageLateQuest"
+script = 0x810

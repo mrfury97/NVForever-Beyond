@@ -124,3 +124,42 @@ fn unnumbered_actor_value_params_resolve_bare_keywords_without_unquoted_warning(
     assert_eq!(unknown.errors().count(), 0, "{:?}", unknown.diags);
     assert!(unknown.diags.iter().any(|d| d.kind == "unquoted_argument" && !d.error), "{:?}", unknown.diags);
 }
+
+/// #9158: a catalogue parameter with no name (the page shows none) still takes its
+/// argument. SetNoGunWobble has no opcode and went through the extender path, which
+/// counted only named parameters, so `SetNoGunWobble 0` compiled without its 0. Every
+/// row with an unnamed parameter is checked, so a new one is caught too.
+#[test]
+fn unnamed_catalogue_parameters_keep_their_argument() {
+    let t = table();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+    let rows: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+    let mut unnamed: Vec<String> = rows["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["params"].as_array().is_some_and(|ps| ps.iter().any(|p| p["name"].as_str() == Some(""))))
+        .map(|f| f["name"].as_str().unwrap().to_string())
+        .collect();
+    unnamed.sort();
+    // Each call with one argument per parameter, and the arguments the decoded call holds.
+    let calls = [
+        ("GetInCell", "PlayerREF.GetInCell TestQuest", 1),
+        ("IsPlayerInRegion", "IsPlayerInRegion TestQuest", 1),
+        ("PlayerInRegion", "PlayerInRegion TestQuest", 1),
+        ("SetCellImageSpace", "SetCellImageSpace TestQuest TestQuest", 2),
+        ("SetNoGunWobble", "PlayerREF.SetNoGunWobble 0", 1),
+    ];
+    assert_eq!(unnamed, calls.iter().map(|c| c.0.to_string()).collect::<Vec<_>>(), "the catalogue's unnamed-parameter rows changed: add the new one here");
+    for (name, line, n) in calls {
+        let c = compile(&format!("float fOut\nBegin GameMode\n{line}\nEnd\n"), &t, &TestEnv, None);
+        assert_eq!(c.errors().count(), 0, "{name}: {:?}", c.diags);
+        let body = decoded_body(&c, &t);
+        let got = match &body[0] {
+            Stmt::Call { call } => call.args.len(),
+            Stmt::Eval { expr: XExpr::Call { call } } => call.args.len(),
+            other => panic!("{name}: expected a call, got {other:?}"),
+        };
+        assert_eq!(got, n, "{name}: {:?}", body[0]);
+    }
+}

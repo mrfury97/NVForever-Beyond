@@ -150,15 +150,27 @@ impl MonitorHandle {
         MonitorHandle(hmonitor)
     }
 
+    /// NVForever invalid monitor handle: this monitor's rectangle, or the primary monitor's
+    /// when the handle is no longer valid (its monitor turned off or unplugged), or an empty
+    /// one at the origin.
+    fn rect(&self) -> RECT {
+        get_monitor_info(self.0)
+            .or_else(|_| get_monitor_info(primary_monitor().0))
+            .map(|info| info.monitorInfo.rcMonitor)
+            .unwrap_or(RECT { left: 0, top: 0, right: 0, bottom: 0 })
+    }
+
     #[inline]
     pub fn name(&self) -> Option<String> {
-        let monitor_info = get_monitor_info(self.0).unwrap();
+        // NVForever invalid monitor handle: no name instead of a panic.
+        let monitor_info = get_monitor_info(self.0).ok()?;
         Some(decode_wide(&monitor_info.szDevice).to_string_lossy().to_string())
     }
 
     #[inline]
     pub fn native_identifier(&self) -> String {
-        self.name().unwrap()
+        // NVForever invalid monitor handle: an empty identifier instead of a panic.
+        self.name().unwrap_or_default()
     }
 
     #[inline]
@@ -168,7 +180,8 @@ impl MonitorHandle {
 
     #[inline]
     pub fn size(&self) -> PhysicalSize<u32> {
-        let rc_monitor = get_monitor_info(self.0).unwrap().monitorInfo.rcMonitor;
+        // NVForever invalid monitor handle: the primary monitor's instead of a panic.
+        let rc_monitor = self.rect();
         PhysicalSize {
             width: (rc_monitor.right - rc_monitor.left) as u32,
             height: (rc_monitor.bottom - rc_monitor.top) as u32,
@@ -194,17 +207,16 @@ impl MonitorHandle {
 
     #[inline]
     pub fn position(&self) -> PhysicalPosition<i32> {
-        get_monitor_info(self.0)
-            .map(|info| {
-                let rc_monitor = info.monitorInfo.rcMonitor;
-                PhysicalPosition { x: rc_monitor.left, y: rc_monitor.top }
-            })
-            .unwrap_or(PhysicalPosition { x: 0, y: 0 })
+        // NVForever invalid monitor handle: of the same monitor as `size`.
+        let rc_monitor = self.rect();
+        PhysicalPosition { x: rc_monitor.left, y: rc_monitor.top }
     }
 
     #[inline]
     pub fn scale_factor(&self) -> f64 {
-        dpi_to_scale_factor(get_monitor_dpi(self.0).unwrap_or(96))
+        // NVForever invalid monitor handle: of the same monitor as `size`.
+        let dpi = get_monitor_dpi(self.0).or_else(|| get_monitor_dpi(primary_monitor().0));
+        dpi_to_scale_factor(dpi.unwrap_or(96))
     }
 
     #[inline]
@@ -252,5 +264,26 @@ impl MonitorHandle {
         }
 
         modes.into_iter().map(mod_map)
+    }
+}
+
+// NVForever invalid monitor handle.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No query of a handle Windows does not know panics; sizes come from the primary monitor.
+    #[test]
+    fn an_invalid_handle_answers_as_the_primary_monitor() {
+        let gone = MonitorHandle::new(0x7fff_fff1);
+        assert!(get_monitor_info(gone.0).is_err());
+        let primary = primary_monitor();
+        assert_eq!(gone.name(), None);
+        assert_eq!(gone.native_identifier(), "");
+        assert_eq!(gone.size(), primary.size());
+        assert_eq!(gone.position(), primary.position());
+        assert_eq!(gone.scale_factor(), primary.scale_factor());
+        assert_eq!(gone.refresh_rate_millihertz(), None);
+        assert_eq!(gone.video_modes().count(), 0);
     }
 }

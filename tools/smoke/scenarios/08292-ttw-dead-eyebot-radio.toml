@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ttw-dead-eyebot-radio"
+source = "#8292 (player report, TTW): an Enclave eyebot killed without exploding kept playing Enclave Radio from its body"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). The Enclave eyebot 0x0A01B773 (CrEyebotEnclave, whose ability EnclaveBroadcastEffectSCRIPT runs SetNPCRadio 1 RadioEnclaveREF) is moved to the player and killed by console; the kill leaves a body. Its station falls silent at its death; on main it plays on"
+areas = ["radio"]
+paths = ["engine/nvf-play/src/radio.rs"]
+data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "6:0A01B773.moveto player 200 0 60;10:0A01B773.kill;10.5:close" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--cell", "zJuryStreetGrocer", "--play", "--no-voice", "--no-messages"]
+run_seconds = 16
+timeout = 900
+order = [[
+  { re = 'radio: 0x0A01B773 plays .*\(SetNPCRadio\)', label = "the eyebot broadcasts while alive" },
+  { re = 'console: > 0A01B773\.kill' },
+  { re = 'radio: 0x0A01B773 is dead: its .*\(SetNPCRadio\) is silent', label = "its station falls silent at its death" },
+]]

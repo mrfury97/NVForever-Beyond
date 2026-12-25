@@ -1,0 +1,123 @@
+{
+ "format": "fnv.observe.campaign/1",
+ "name": "silver_rush_intro",
+ "title": "Issue #8759, for #5181 and observer check 6091-companions-scripted-fights-and-console-reputation: the Silver Rush entrance scene watched by a player who does nothing. Gloria and the customer talk, Jean-Baptiste shoots the volunteer, then the customer is given a StartCombat on the player (INFO 0x0012423E) and runs out to the trigger by the door that disables him. Who enters combat with whom, when, and whether Birds of a Feather (VMS29a) is failed (stage 200). Run in the original and, with tools/capture/observe_ours.py, in NVForever from the same save.",
+ "save": "nvfstrip",
+ "defaults": {
+  "fields": "full",
+  "every": 5,
+  "depth": 1,
+  "settle_frames": 30,
+  "events": "fight",
+  "close_menus_after": 0,
+  "track": [
+   "VFSVanGraffCustomerREF",
+   "VFSJeanBaptisteCuttingREF",
+   "VFSVanGraffThug01REF",
+   "VFSVanGraffThug02REF",
+   "VFSVanGraffThug03REF"
+  ],
+  "extra_header": [
+   [
+    "vms29a_stage",
+    "num",
+    "player.GetAV Variable01"
+   ],
+   [
+    "menu",
+    "num",
+    "MenuMode"
+   ]
+  ],
+  "console_first": [
+   "tgm"
+  ],
+  "timed": [
+   {
+    "after": 10,
+    "repeat": true,
+    "script": {
+     "decls": [
+      "float fV"
+     ],
+     "names": [
+      "VMS29a"
+     ],
+     "lines": [
+      "let fV := GetStage {0}",
+      "player.SetAV Variable01 fV"
+     ]
+    }
+   }
+  ]
+ },
+ "sessions": [
+  {
+   "name": "alone",
+   "go": {
+    "coc": "FreesideSilverRush"
+   },
+   "hours": 1.2,
+   "do_first": [
+    [
+     "player.SetPos x 2884"
+    ],
+    [
+     "player.SetPos y -3479"
+    ],
+    [
+     "player.SetPos z 780"
+    ],
+    [
+     "player.SetAngle z 45"
+    ]
+   ],
+   "note": "The player stands inside the door (the place of the smoke scenario silver-rush-intro-customer-flees: 2884, -3479, 780, heading 45) and touches nothing for 1.2 game hours (144 real seconds at TimeScale 30; the customer's StartCombat comes about 50 s in). Needs a game in which VMS29a has not started: the first samples' vms29a_stage says so (0). God mode by tgm, so that a fight the scene should not have cannot kill the player and reload the save."
+  },
+  {
+   "name": "with_boone",
+   "go": {
+    "coc": "FreesideSilverRush"
+   },
+   "hours": 1.2,
+   "do_first": [
+    [
+     "player.SetPos x 2884"
+    ],
+    [
+     "player.SetPos y -3479"
+    ],
+    [
+     "player.SetPos z 780"
+    ],
+    [
+     "player.SetAngle z 45"
+    ]
+   ],
+   "track": [
+    "VFSVanGraffCustomerREF",
+    "VFSJeanBaptisteCuttingREF",
+    "VFSVanGraffThug01REF",
+    "VFSVanGraffThug02REF",
+    "VFSVanGraffThug03REF",
+    "CraigBooneREF"
+   ],
+   "do": [
+    [
+     "{0}.MoveTo player -120 0 0",
+     "CraigBooneREF"
+    ],
+    "set VNPCFollowers.bBooneHired to 1",
+    [
+     "{0}.SetPlayerTeammate 1",
+     "CraigBooneREF"
+    ],
+    [
+     "{0}.EvaluatePackage",
+     "CraigBooneREF"
+    ]
+   ],
+   "note": "The same with Boone, hired by script as the campaign followers does it (VNPCFollowers.bBooneHired, SetPlayerTeammate, EvaluatePackage) and put beside the player. Does he fire at the customer, and does any Van Graff then turn on him or on the player? In the original one load serves both sessions, so this one starts where 'alone' ended (the scene may already have played): run it by itself (--only with_boone) from the save. ED-E is left out: how its hire is set by script is not known here; a save with ED-E hired answers that part of the check."
+  }
+ ]
+}

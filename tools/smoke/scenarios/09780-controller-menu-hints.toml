@@ -10,10 +10,10 @@ run_seconds = 32
 expect = [
   { text = "controls: input device Controller", label = "the Controls tab's first row picks the controller" },
   { text = "hints: Xbox labels", label = "the hints take the controller's names" },
-  { re = 'caravan: hints: Auto Match \[Y\], Raise \[RT\], Accept \[A\], Exit \[B\]; help: \S.* \[B\]', label = "the bet screen under its help box: the buttons, and B closes the box" },
-  { text = "caravan: hints: Auto Match [Y], Raise [RT], Accept [A], Exit [B]", label = "the bet screen's buttons once the help box is closed" },
-  { re = 'caravan: hints: Randomize Caravan Deck \[Y\], Add \[A\], Remove \[X\], Play Caravan \[RT\]', label = "the deck builder's buttons" },
-  { re = 'caravan: hints: Select Card \[A\], Discard Card \[X\], Discard Track \[Y\], Cancel \[B\]', label = "the game's buttons" },
+  { re = 'caravan: hints: Auto Match Y\), Raise RT\), Accept A\), Exit B\); help: \S.* \[B\]', label = "the bet screen under its help box: the buttons, and B closes the box" },
+  { text = "caravan: hints: Auto Match Y), Raise RT), Accept A), Exit B)", label = "the bet screen's buttons once the help box is closed" },
+  { re = 'caravan: hints: Randomize Caravan Deck Y\), Add A\), Remove X\), Play Caravan RT\)', label = "the deck builder's buttons" },
+  { re = 'caravan: hints: Select Card A\), Discard Card X\), Discard Track Y\), Cancel B\)', label = "the game's buttons" },
   { re = 'caravan: hints: [^;]* [WQFRS]\)', max = 0, label = "no keyboard key left in a caravan hint" },
 ]
-order = [["controls: input device Controller", "caravan: hints: Auto Match [Y]", "caravan: hints: Randomize Caravan Deck [Y]", "caravan: hints: Select Card [A]"]]
+order = [["controls: input device Controller", "caravan: hints: Auto Match Y)", "caravan: hints: Randomize Caravan Deck Y)", "caravan: hints: Select Card A)"]]

@@ -441,6 +441,7 @@ impl Plugin for CodemodAssetPrepPlugin {
         app.init_resource::<CodemodAssetPrepPool>().add_systems(
             Update,
             drive_asset_prep_pool
+                .after(crate::codemod_devtools::CodemodHotReloadEvictSet)
                 .after(PlaySet::Scripts)
                 .before(crate::codemod_world_builder::WorldBuilderSystems),
         );
@@ -723,6 +724,120 @@ mod tests {
         assert!(matches!(new.prepare_shell(&key.0, &key.1, true), Err(e) if e != "old cap"));
         assert!(matches!(pool.inner.0.lock().unwrap().shells.get(&key),
             Some(ShellPrepStatus::Failed(_, limits)) if *limits == CodeModAssetBudget::high()));
+    }
+
+    #[test]
+    fn hot_reload_asset_plugin_schedule_builds_with_and_without_devtools() {
+        use crate::codemod_devtools::CodemodDevToolsConfig;
+        use bevy::ecs::schedule::Schedules;
+        use nvf_play::sfx::SfxSet;
+
+        for dev_mode in [false, true] {
+            let mut app = App::new();
+            app.configure_sets(Update, (PlaySet::Scripts, PlaySet::Ui, PlaySet::Sync, SfxSet).chain())
+                .add_plugins((
+                    crate::register_codemod_asset_consumers,
+                    crate::codemod_world_builder::WorldBuilderPlugin,
+                    CodemodAssetPrepPlugin,
+                ))
+                .add_systems(Update, crate::imagespace::update_grade.before(SfxSet));
+            crate::register_codemod_devtools(&mut app, CodemodDevToolsConfig { dev_mode, ..default() });
+            let mut update = app.world_mut().resource_mut::<Schedules>().remove(Update).unwrap();
+            update
+                .initialize(app.world_mut())
+                .expect("asset Update schedule builds");
+            if dev_mode {
+                let names: Vec<_> = update.systems().unwrap().map(|(_, s)| s.name().to_string()).collect();
+                let at = |name: &str| {
+                    names
+                        .iter()
+                        .position(|n| n.ends_with(name))
+                        .unwrap_or_else(|| panic!("missing {name}: {names:?}"))
+                };
+                let eviction = at("evict_reloaded_assets");
+                assert!(at("poll_hot_reload_and_actions_system") < eviction);
+                for consumer in [
+                    "drive_vfx",
+                    "drive_codemod_content",
+                    "drive_codemod_projectiles",
+                    "drive_vehicles",
+                    "drive_asset_prep_pool",
+                    "sync_world_builder_visuals",
+                ] {
+                    assert!(eviction < at(consumer), "{consumer} ran before eviction");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hot_reload_ui_evicts_handles_and_shells_before_same_frame_consumer() {
+        use crate::codemod_devtools::{evict_reloaded_assets, CodemodHotReloadEvictSet};
+        use crate::codemod_gltf_pbr::CachedGltfEntry;
+        use nvf_play::codemod_p3g::Phase3gBridge;
+
+        let mut app = App::new();
+        let bridge = Phase3gBridge::default();
+        bridge.set_dev_mode(true);
+        let pool = CodemodAssetPrepPool::default();
+        let mut cache = CodemodAssetCache::default();
+        for owner in ["reload", "keep"] {
+            let key = AssetCacheKey {
+                mod_id: owner.into(),
+                asset_path: "shell.glb".into(),
+                legacy_profile: false,
+            };
+            cache
+                .admit(key, 1, |k| CachedGltfEntry {
+                    key: k.clone(),
+                    roots: vec![],
+                    images: BTreeMap::new(),
+                    skins: vec![],
+                    animations: vec![],
+                    inverse_bindposes: vec![],
+                    gpu_bytes: 1,
+                    last_used_seq: 0,
+                })
+                .unwrap();
+            pool.inner.0.lock().unwrap().shells.insert(
+                (owner.into(), "shell.glb".into()),
+                ShellPrepStatus::Ready {
+                    collision: PreparedShellCollision {
+                        verts: Arc::new(vec![]),
+                        indices: Arc::new(vec![]),
+                    },
+                    parsed: None,
+                    legacy_profile: false,
+                },
+            );
+        }
+        #[derive(Resource, Default)]
+        struct Checked(bool);
+        let consume = |cache: Res<CodemodAssetCache>, pool: Res<CodemodAssetPrepPool>, mut checked: ResMut<Checked>| {
+            assert_eq!(cache.entries.len(), 1);
+            assert_eq!(cache.entries.keys().next().unwrap().mod_id, "keep");
+            let guard = pool.inner.0.lock().unwrap();
+            assert_eq!(guard.shells.len(), 1);
+            assert!(guard.shells.contains_key(&("keep".into(), "shell.glb".into())));
+            checked.0 = true;
+        };
+        app.insert_resource(cache)
+            .insert_resource(pool)
+            .insert_resource(bridge)
+            .init_resource::<Checked>()
+            .add_systems(Update, consume.after(CodemodHotReloadEvictSet))
+            .add_systems(
+                Update,
+                evict_reloaded_assets
+                    .in_set(CodemodHotReloadEvictSet)
+                    .after(PlaySet::Ui),
+            )
+            .add_systems(
+                Update,
+                (|b: Res<Phase3gBridge>| b.note_reload("reload")).in_set(PlaySet::Ui),
+            );
+        app.update();
+        assert!(app.world().resource::<Checked>().0);
     }
 
     #[test]

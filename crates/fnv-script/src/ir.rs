@@ -313,29 +313,38 @@ mod hex_bytes {
     }
 }
 
+/// Every statement of `s` and of the bodies in it, in order.
+fn walk_body<'a>(s: &'a [Stmt], f: &mut impl FnMut(&'a Stmt)) {
+    for st in s {
+        f(st);
+        match st {
+            Stmt::If { arms, otherwise } => {
+                for a in arms {
+                    walk_body(&a.body, f);
+                }
+                if let Some(o) = otherwise {
+                    walk_body(o, f);
+                }
+            }
+            Stmt::While { body, .. } | Stmt::ForEach { body, .. } => walk_body(body, f),
+            _ => {}
+        }
+    }
+}
+
 impl Program {
     /// Every statement in compiled order (block bodies included, `Begin`/`End` not).
     pub fn walk<'a>(&'a self, f: &mut impl FnMut(&'a Stmt)) {
-        fn rec<'a>(s: &'a [Stmt], f: &mut impl FnMut(&'a Stmt)) {
-            for st in s {
-                f(st);
-                match st {
-                    Stmt::If { arms, otherwise } => {
-                        for a in arms {
-                            rec(&a.body, f);
-                        }
-                        if let Some(o) = otherwise {
-                            rec(o, f);
-                        }
-                    }
-                    Stmt::While { body, .. } | Stmt::ForEach { body, .. } => rec(body, f),
-                    _ => {}
-                }
-            }
-        }
-        rec(&self.top, f);
+        walk_body(&self.top, f);
         for b in &self.blocks {
-            rec(&b.body, f);
+            walk_body(&b.body, f);
+        }
+    }
+
+    /// Every statement of the blocks of the event `event`, in compiled order.
+    pub fn walk_event<'a>(&'a self, event: u16, f: &mut impl FnMut(&'a Stmt)) {
+        for b in self.blocks.iter().filter(|b| b.event == event) {
+            walk_body(&b.body, f);
         }
     }
 }

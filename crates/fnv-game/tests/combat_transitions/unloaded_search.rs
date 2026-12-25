@@ -6,7 +6,7 @@ use super::*;
 fn a_headless_place_at_me_attacker_counts_until_the_player_enters_a_cell() {
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.new_game();
     let player = FormId::PLAYER_REF;
     let place_at_me = g.data.table.by_name("PlaceAtMe").unwrap();

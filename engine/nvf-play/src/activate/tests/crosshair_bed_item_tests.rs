@@ -66,6 +66,31 @@ fn the_bare_mattress_is_the_bed() {
     let mut app = bed_scene(false, false);
     app.update();
     assert_eq!(target(&app), Some((BED_REF, Source::Collision)));
+    let t = app.world().resource::<Target>().0.as_ref().unwrap();
+    assert_eq!((&t.action, t.crime), (&Action::Sleep, false), "a bed nobody owns: E) Sleep, not red");
+    assert_eq!(crate::reticle::Prompt::of(t, app.world().resource::<SimState>()).action, "Sleep");
+}
+
+/// #9607: the prompt over a bed is red when the bed would refuse the player for its owner
+/// (crime-karma.md §3.8), and back to amber when the player's own.
+#[test]
+fn a_bed_owned_by_another_is_marked() {
+    /// An owner the player is not: neither their base nor a faction of theirs.
+    const OWNER: u32 = 0x00109776;
+    let mut app = bed_scene(false, false);
+    let mut owned_by = |owner: Option<u32>| {
+        app.world_mut().resource_mut::<SimState>().world.get(FormId(BED_REF)).unwrap().extra.owner = owner.map(FormId);
+        app.update();
+        app.world().resource::<Target>().0.as_ref().map(|t| (t.form_id, t.action.clone(), t.crime))
+    };
+    assert_eq!(owned_by(Some(OWNER)), Some((BED_REF, Action::Sleep, true)));
+    assert_eq!(owned_by(Some(FormId::PLAYER_BASE.0)), Some((BED_REF, Action::Sleep, false)));
+    assert_eq!(owned_by(None), Some((BED_REF, Action::Sleep, false)));
+    // The player's tweak lets them sleep in it: nothing to warn of.
+    app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.tweaks.sleep_in_owned_beds = true;
+    app.world_mut().resource_mut::<SimState>().world.get(FormId(BED_REF)).unwrap().extra.owner = Some(FormId(OWNER));
+    app.update();
+    assert!(!app.world().resource::<Target>().0.as_ref().unwrap().crime);
 }
 
 #[test]

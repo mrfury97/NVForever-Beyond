@@ -1,7 +1,8 @@
 //! Seamless doors: which door's far side is staged (#5771, docs/design/seamless-doors.md).
 //!
-//! Every frame [`stage`] writes [`Staged::on`]: the `seamless-doors` row on and no co-op
-//! session ([`coop_session`]); and while the game is played with no loading screen up and no
+//! Every frame [`stage`] writes [`Staged::on`] (the `seamless-doors` row on and no co-op
+//! session, [`coop_session`]) and [`Staged::transition`] (the `seamless-door-transition`
+//! row [design, #8227]); and while the game is played with no loading screen up and no
 //! crossing under way, it notes the current place as drawn in this run ([`Staged::seen`],
 //! row on or off). With it on:
 //! - a crossing's door whose far side is not the staged place is staged at once (E on a door
@@ -345,6 +346,9 @@ pub fn stage(
     let on = settings.on && !coop;
     if staged.on != on {
         staged.on = on;
+    }
+    if staged.transition != settings.transition {
+        staged.transition = settings.transition;
     }
     let pair = staged.place.as_ref().map(|s| (s.link.door, s.link.partner));
     match pair {

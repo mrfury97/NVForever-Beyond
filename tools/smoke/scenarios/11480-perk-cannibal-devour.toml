@@ -1,16 +1,27 @@
 [[scenario]]
 name = "perk-cannibal-devour"
-source = "outstanding.md §1 row 14 (docs/spec-notes/perk-activation.md): with Cannibal, sneaking, activating a corpse opens the perks' choice list; Devour runs the perk's script: GetCannibal 1 while the act runs, HasBeenEaten 1 once it is over"
-note = "Easy Pete is brought in front of the player and killed by the test aid; the player sneaks; the activation's choice list is answered with its first button (Devour) by the menu aid after 1 s"
+source = "outstanding.md §1 row 14 (docs/spec-notes/perk-activation.md): with Cannibal, sneaking, activating a corpse opens the perks' choice list; Devour runs the perk's script: GetCannibal 1 while the act runs, HasBeenEaten 1 from its start; #9523: chosen in first person, the act shows the player in third person, holds them and gives first person back at its end"
+note = "Easy Pete is brought in front of the player and killed by the test aid; the player sneaks; the activation's choice list is answered with its first button (Devour) by the menu aid after 1 s; the view key and E are pressed during the act (20.5 s, 21 s)"
 areas = ["scripts", "perks", "activation"]
-paths = ["crates/fnv-game/src/activate_choices.rs", "crates/fnv-game/src/data.rs", "crates/fnv-game/src/crime.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/script_hud.rs", "engine/nvf-play/src/activate.rs"]
-env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "14:player.addperk 00094EBC;14.3:close;19:player.getcannibal;19.3:EasyPeteRef.hasbeeneaten;19.6:close;28:EasyPeteRef.hasbeeneaten;28.3:close", NVF_PLAY_TEST_SCRIPT = "14:moveto:EasyPeteRef:player:0:120:0,15:kill:EasyPeteRef,17:activate:EasyPeteRef", NVF_PLAY_TEST_CONTROL = "15.5:sneak" }
+paths = ["crates/fnv-game/src/activate_choices.rs", "crates/fnv-game/src/data.rs", "crates/fnv-game/src/crime.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/script_hud.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/control.rs", "engine/nvforever/src/idles.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "14:player.addperk 00094EBC;14.3:close;19:player.getcannibal;19.3:EasyPeteRef.hasbeeneaten;19.6:close;28:EasyPeteRef.hasbeeneaten;28.3:close", NVF_PLAY_TEST_SCRIPT = "14:moveto:EasyPeteRef:player:0:120:0,15:kill:EasyPeteRef,17:activate:EasyPeteRef", NVF_PLAY_TEST_CONTROL = "15.5:sneak", NVF_PLAY_TEST_KEYS = "20.5:f,21:e" }
 args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
 run_seconds = 31
 expect = [
   { re = 'activate: .* offers the perks. choices \["Devour"\] and its default action', label = "the choice list opens on the corpse" },
   { text = "activate: the player chose Devour (Cannibal)", label = "Devour is chosen" },
   { re = 'GetCannibal.*>> 1\.00', label = "the player is in the cannibalism act" },
-  { re = 'HasBeenEaten.*>> 0\.00', label = "not eaten while the act lasts (capture ac4)" },
-  { re = 'HasBeenEaten.*>> 1\.00', label = "eaten once the 7.7 s act is over" },
+  { re = 'HasBeenEaten.*>> 1\.00', count = 2, label = "eaten during the act already (capture p52l_cannibal_ai_on_9523: 1 from 0.2 s after the choice; it was 0 here, from ac4, called away from the corpse) and after it" },
+  { text = "idle: the player's Cannibal act holds controls until it ends, in third person (was First)", count = 1, label = "from first person the view goes to third (#9523)" },
+  { re = 'idle: the player plays .*Cannibal.* on the third-person rig', label = "the act plays on the body" },
+  { text = "controls: view turned down, the player is devouring a corpse", label = "the view key does nothing during the act (capture p52m_cannibal_view_key_9523)" },
+  { text = "activate: ignored, the player is devouring a corpse (movement)", label = "nor does E" },
+  { text = "idle: the player's view is First person again after the Cannibal act", count = 1, label = "first person comes back" },
 ]
+order = [[
+  { text = "activate: the player chose Devour (Cannibal)", label = "Devour is chosen" },
+  { text = "idle: the player's Cannibal act holds controls until it ends, in third person (was First)", label = "the act holds the player" },
+  { text = "controls: view turned down, the player is devouring a corpse", label = "the view key during it" },
+  { text = "idle: the player's Cannibal act lets go of controls", label = "it lets go" },
+  { text = "idle: the player's view is First person again after the Cannibal act", label = "the view is back" },
+]]

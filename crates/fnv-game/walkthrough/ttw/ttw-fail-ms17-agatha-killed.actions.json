@@ -1,0 +1,37 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "TTW MS17 Agatha's Song (Agatha killed pivots quest to sell violin)",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "quest", "quest": "MS17", "running": true, "stage": 10, "done": [10]}
+  ],
+  "actions": [
+    {"op": "add_item", "to": "player", "item": "MS17SoilStrad", "count": 1},
+    {"op": "move_player", "to": "AgathaRef"},
+    {"op": "kill", "actor": "AgathaRef", "killer": "player"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "get_ref", "of": "AgathaRef", "fields": ["dead"], "label": "agatha dead"},
+    {"op": "get_quest", "quest": "MS17", "fields": ["stage", "running", "objective.50.completed", "objective.60.displayed"], "label": "ms17 sell-violin objective displayed"}
+  ]
+}

@@ -6413,7 +6413,7 @@ SHOWOFF5_PROBES = (
 )
 
 # lutana1 (writes, session only, each change put back; #1009, PR #1776): Lutana batch 1
-# (docs/spec-notes/ext-lutana.md, crates/fnv-game/src/nvse_lutana.rs), the 92 functions on
+# (docs/spec-notes/ext-lutana.md, crates/fnv-extender/src/nvse_lutana.rs), the 92 functions on
 # main, run through the installed JIP LN. FalloutNV.esm forms [observed: fnvtool esm
 # inventory and decode; world refs]:
 # - CHAL: NVChallengeKillOne (Kill from a Form List, threshold 250, flags 2, interval 50,
@@ -9344,6 +9344,13 @@ import unlisted_rest_probes as _urp  # noqa: E402
 
 SETS.update(_urp.SETS)
 WRITING_SETS |= _urp.WRITING
+
+# MCM inside the pause menu and kNVSE on the player (#8796), not yet run in the original:
+# tools/capture/menu_anim_probes.py.
+import menu_anim_probes as _map  # noqa: E402
+
+SETS.update(_map.SETS)
+WRITING_SETS |= _map.WRITING
 
 def script(body):
     if body.startswith(("ref ", "float ")):

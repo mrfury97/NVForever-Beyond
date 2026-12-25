@@ -105,17 +105,17 @@ fn prepare_view_upscaling_pipelines(
             continue;
         };
 
-        let key = BlitPipelineKey {
+        // NVForever HDR output: only a window blit can use the HDR transfer function.
+        let hdr = nvf_hdr_paper_white() > 0
+            && target_format == TextureFormat::Rgba16Float
+            && camera.is_some_and(|c| matches!(c.target, Some(bevy_camera::NormalizedRenderTarget::Window(_))));
+        let key = nvf_upscaling_key(
             target_format,
             blend_state,
-            samples: 1,
-            source_space: ResolvedCompositingSpace::space(resolved_space),
-            // NVForever HDR output: only the blit to a window with an HDR surface.
-            hdr: nvf_hdr_paper_white() > 0
-                && target_format == TextureFormat::Rgba16Float
-                && camera.is_some_and(|c| matches!(c.target, Some(bevy_camera::NormalizedRenderTarget::Window(_)))),
-            hdr_gamma22: NVF_HDR_GAMMA22.load(core::sync::atomic::Ordering::Relaxed),
-        };
+            resolved_space,
+            hdr,
+            NVF_HDR_GAMMA22.load(core::sync::atomic::Ordering::Relaxed),
+        );
 
         if maybe_pipeline.is_none_or(|ViewUpscalingPipeline(_, cached_key)| *cached_key != key) {
             let pipeline = pipelines.specialize(&pipeline_cache, &blit_pipeline, key);
@@ -128,5 +128,25 @@ fn prepare_view_upscaling_pipelines(
                 .entity(entity)
                 .insert(ViewUpscalingPipeline(pipeline, key));
         }
+    }
+}
+
+/// NVForever HDR output: the same key is used to check startup coverage in blit_warm.
+/// Gamma only specializes the HDR shader. A distinct non-HDR key would block the
+/// first mirror frame on a redundant pipeline behind the scene's compiles (#9046).
+pub fn nvf_upscaling_key(
+    target_format: TextureFormat,
+    blend_state: Option<BlendState>,
+    resolved_space: Option<&ResolvedCompositingSpace>,
+    hdr: bool,
+    gamma22: bool,
+) -> BlitPipelineKey {
+    BlitPipelineKey {
+        target_format,
+        blend_state,
+        samples: 1,
+        source_space: ResolvedCompositingSpace::space(resolved_space),
+        hdr,
+        hdr_gamma22: hdr && gamma22,
     }
 }

@@ -20,7 +20,7 @@
 //! poll holds its read side. Pipeline creation holds the same read side in vendored
 //! `bevy_render::render_resource::pipeline_cache::create_pipeline_task`.
 //!
-//! [`stop`]: `main` ends the thread and waits for it once `App::run` has returned, before
+//! [`stop`]: `main` ends the thread and waits for it (at most [`STOP_LIMIT`], #8480) once `App::run` has returned, before
 //! `dlss::shutdown` and before `main` returns (#1825). Left running, it went on polling
 //! while the process exited, and on Linux `exit` runs the libraries' destructors with every
 //! other thread still going: NVIDIA's driver tore its state down under a poll in
@@ -116,12 +116,17 @@ fn start_exit_race(device: wgpu::Device) {
     }
 }
 
-/// End the polling thread and wait for it (the module comment, [`stop`]). Does nothing when it
-/// never started or has already been stopped.
+/// The longest [`stop`] waits for the thread [our choice: a poll that does not wait takes
+/// well under a millisecond; #8480 asks for a limit on every wait at exit].
+pub const STOP_LIMIT: Duration = Duration::from_secs(2);
+
+/// End the polling thread and wait for it (the module comment, [`stop`]), at most
+/// [`STOP_LIMIT`]: a poll stuck in the driver is left to the process end, with a warning
+/// (exit_wait.rs, #8480). Does nothing when it never started or has already been stopped.
 pub fn stop() {
     let poller = POLLER.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let Some(p) = poller {
-        p.stop();
+        p.stop(STOP_LIMIT);
     }
 }
 
@@ -153,13 +158,12 @@ impl Poller {
         Ok(Self { stop, thread })
     }
 
-    /// Ask the thread to end and wait until it has: a poll under way finishes first, then
-    /// `poll` (and the device it holds) is dropped on that thread.
-    fn stop(self) {
+    /// Ask the thread to end and wait until it has, at most `limit`: a poll under way
+    /// finishes first, then `poll` (and the device it holds) is dropped on that thread.
+    /// `false` when the limit ran out (logged; the thread is left running).
+    fn stop(self, limit: Duration) -> bool {
         self.stop.store(true, Ordering::Release);
-        if self.thread.join().is_err() {
-            warn!("gpu poll: the thread panicked");
-        }
+        crate::exit_wait::join_within(self.thread, limit, "the gpu poll thread")
     }
 }
 
@@ -194,7 +198,7 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(10), "the poller never polled");
             std::thread::yield_now();
         }
-        poller.stop();
+        assert!(poller.stop(super::STOP_LIMIT));
         assert_eq!(dropped.load(Ordering::SeqCst), 1, "the closure (and so the device) is dropped by the time stop returns");
         let after = polls.load(Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(20));
@@ -211,6 +215,31 @@ mod tests {
     #[test]
     fn a_failed_poll_ends_the_thread_and_stop_still_returns() {
         let poller = Poller::spawn(|| Err("device lost".into())).unwrap();
-        poller.stop();
+        assert!(poller.stop(super::STOP_LIMIT));
+    }
+
+    /// #8480: a poll stuck in the driver no longer holds the exit.
+    #[test]
+    fn a_stuck_poll_holds_stop_no_longer_than_its_limit() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Mutex::new(held);
+        let polled = Arc::new(AtomicUsize::new(0));
+        let p = Arc::clone(&polled);
+        let poller = Poller::spawn(move || {
+            p.fetch_add(1, Ordering::SeqCst);
+            // Stuck until released, as a driver call that never returns.
+            let _ = held.lock().unwrap().recv();
+            Ok(())
+        })
+        .unwrap();
+        let start = Instant::now();
+        while polled.load(Ordering::SeqCst) == 0 {
+            assert!(start.elapsed() < Duration::from_secs(10), "the poller never polled");
+            std::thread::yield_now();
+        }
+        let began = Instant::now();
+        assert!(!poller.stop(Duration::from_millis(30)));
+        assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+        drop(release);
     }
 }

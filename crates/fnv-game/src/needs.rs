@@ -43,7 +43,7 @@
 //!   Hardcore a sleep restores Health and every crippled limb in full"; #1177].
 //! - Only the player has needs here [design].
 
-use crate::aid::{DEHYDRATION, HUNGER, RAD_LEVEL, SLEEP_DEPRIVATION};
+use crate::aid::{AidExpiryMode, DEHYDRATION, HUNGER, RAD_LEVEL, SLEEP_DEPRIVATION};
 use crate::combat::setting;
 use crate::functions::actor as fa;
 use crate::game::Game;
@@ -70,7 +70,7 @@ pub const NEEDS: [(u16, &str, f64); 3] = [
 /// The TimeScale used when the world has none (game seconds per real second).
 const DEFAULT_TIME_SCALE: f64 = 30.0;
 
-/// What passing hours did ([`Game::pass_hours`]).
+/// What passing hours did ([`Game::pass_hours`], [`Game::pass_wait_hours`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Passed {
     /// The seconds of play the hours stood for.
@@ -176,10 +176,26 @@ impl Game<'_> {
     /// As [`Game::pass_hours`]; `heal` false keeps a sleep from healing (the Sleep
     /// Healing Min Duration tweak before its hours are slept, docs/design/tweaks.md).
     pub fn pass_hours_healing(&mut self, hours: f64, sleeping: bool, heal: bool) -> Passed {
+        self.pass_hours_inner(hours, sleeping, heal, None)
+    }
+
+    /// Advance one menu Wait step (the menu calls once per hour). Unlike generic
+    /// clock advancement, a proven Health/END pair due in this step can expire jointly.
+    pub fn pass_wait_hours(&mut self, hours: f64) -> Passed {
+        self.pass_hours_inner(hours, false, false, Some(AidExpiryMode::Wait))
+    }
+
+    fn pass_hours_inner(
+        &mut self,
+        hours: f64,
+        sleeping: bool,
+        heal: bool,
+        aid_expiry: Option<AidExpiryMode>,
+    ) -> Passed {
         let seconds = hours.max(0.0) * 3600.0 / self.time_scale();
         let p = FormId::PLAYER_REF;
         let started: Vec<u32> = self.effects.iter().filter(|e| e.target == p).map(|e| e.id).collect();
-        self.advance_effects(seconds);
+        self.advance_effects_with_aid_expiry(seconds, aid_expiry);
         // Explosions' radiation zones fade over the hours waited too (radiation.md §2.1).
         self.age_radiation_zones(seconds);
         let effects_ended = started.iter().filter(|id| !self.effects.iter().any(|e| e.id == **id)).count();
@@ -246,7 +262,7 @@ impl Game<'_> {
         }
     }
 
-    pub(crate) fn update_need_stage(&mut self, code: u16) {
+    pub fn update_need_stage(&mut self, code: u16) {
         let data = self.data;
         let p = FormId::PLAYER_REF;
         let Some(stages) = data.need_stages.get(&code) else { return };

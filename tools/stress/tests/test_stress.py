@@ -110,6 +110,14 @@ class CellsTest(unittest.TestCase):
         self.assertEqual(s["script"]["top"][0]["what"], "FalloutNV.esm|SCPT 0x00012345: step budget of # statements exceeded")
         self.assertTrue(any("Missing files" in ln for ln in cells.report(cells.summarize(rows, [], 1))))
 
+    def test_a_repeated_script_errors_line_is_the_same_problem(self):
+        # nvf-play script_error_log.rs: a repeated error's line says how many went unsaid.
+        e = "Mod.esm|SCPT 0x010025C2: malformed expression: 2 values left on the stack"
+        p = cells.read_problems(["stress cell: 1/1 start interior 00010C0E GSGeneralStore",
+                                 f"WARN nvf_play::script: script error in {e}",
+                                 f"WARN nvf_play::script: script error in {e} (and 8 more since)"])
+        self.assertEqual(p[1]["script"], [e, e])
+
     def test_markers_come_from_the_map_marker_references(self):
         wl = {"worldspaces": [{"formid": "0x000DA726", "edid": "WastelandNV"}]}
         refs = {"0x000DA726": {"refs": [{"formid": "0x00090A7B", "base": "0x00000010"}, {"formid": "0x00090A7C", "base": "0x00000011"},

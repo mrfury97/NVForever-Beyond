@@ -549,12 +549,17 @@ fn produce_game_with_cache(
         if intent.stale || intent.blocked || intent.failed {
             continue;
         }
-        let names = rig_names(key.reference, key.view, &rigs);
         if intent.parent.is_none() {
             intent.parent = match intent.change.captured {
-                SceneTarget::Node(identity) => bound_entity(root, identity, &nodes, &names),
+                SceneTarget::Node(identity) => {
+                    let rig_root = crate::nif_mirror::is_rig_root(key.reference, key.view, &rigs, root);
+                    bound_entity(root, identity, rig_root, &nodes, &parents)
+                }
                 _ if key.target.is_empty() => Some(root),
-                _ => find(root, &key.target, &nodes, &names),
+                _ => {
+                    let names = rig_names(key.reference, key.view, &rigs);
+                    find(root, &key.target, &nodes, &names)
+                }
             };
             if matches!(intent.change.captured, SceneTarget::Node(_)) && intent.parent.is_none() {
                 intent.blocked = true;
@@ -643,7 +648,7 @@ fn produce_game_with_cache(
                 commands.entity(entity).insert(crate::player_body::PlayerThirdLayer);
             }
         }
-        let is_overlay = fnv_game::nvse_jg_nif::is_camera_overlay_ref(fnv_sim::FormId(key.reference));
+        let is_overlay = fnv_extender::nvse_jg_nif::is_camera_overlay_ref(fnv_sim::FormId(key.reference));
         if is_overlay {
             for (object, &entity) in model.objects.iter().zip(&entities) {
                 if object.shape.is_some() {

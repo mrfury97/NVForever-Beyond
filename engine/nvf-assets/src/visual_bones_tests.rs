@@ -1,8 +1,8 @@
 use crate::{
     GameData, NifMaterial,
     actor::{
-        LiveSkeleton, PartUse, PreparedSkeleton, SpawnedActor, prepare_part_into, spawn_actor,
-        spawn_parts,
+        LiveBone, LiveSkeleton, PartUse, PreparedSkeleton, SpawnedActor, attach_held_nodes,
+        prepare_part_into, spawn_actor, spawn_parts,
     },
     anim_play::{self, AnimState, Clip, Playing},
     bone_overrides::{BoneOverridePlugin, BoneOverrideSystems, BoneOverrides},
@@ -404,6 +404,8 @@ fn cape_from(bytes: Vec<u8>, missing: &[&str]) -> (FixtureAssets, PartUse) {
         materials: Vec::new(),
         meshes: Vec::new(),
         hidden_shapes: Vec::new(),
+        hidden_indices: Vec::new(),
+        allow_partial_skin: false,
         by_ancestor: false,
         no_shadow: false,
     };
@@ -545,6 +547,94 @@ fn cape_binds_in_skin_order_and_its_bones_follow_the_outfit_lifetime() {
     world.despawn(actor.root);
     world.flush();
     assert!(world.get_entity(replacement).is_err());
+}
+
+/// #8910: a held model's nodes (the weapon's `##Slide`) join the skeleton after its own
+/// bones, through an unnamed holder under the bone that holds it; they read, pose and
+/// take overrides as any bone does, and leave with the holder.
+#[test]
+fn held_model_nodes_join_the_skeleton_and_leave_with_their_holder() {
+    let mut app = App::new();
+    app.add_plugins((TransformPlugin, BoneOverridePlugin));
+    let skel = skeleton();
+    let actor = draw(app.world_mut(), &skel, &[]);
+    let hand = actor.nodes[2];
+    let holder_place = Transform::from_xyz(0., 1., 0.).with_rotation(Quat::from_rotation_z(0.5));
+    let slide_place = Transform::from_xyz(5., 0., 0.);
+    let world = app.world_mut();
+    let holder = world.spawn((holder_place, ChildOf(hand))).id();
+    let slide = world.spawn((slide_place, ChildOf(holder), Name::new("##Slide"))).id();
+    let shadow = world.spawn((Transform::IDENTITY, ChildOf(slide))).id();
+    let bone = |name: Option<&str>, entity, bind| LiveBone {
+        name: name.map(str::to_owned),
+        entity,
+        parent: None,
+        bind,
+    };
+    attach_held_nodes(
+        &mut world.commands(),
+        actor.root,
+        holder,
+        vec![
+            (hand, bone(None, holder, holder_place)),
+            (holder, bone(Some("##Slide"), slide, slide_place)),
+            // A name the skeleton already has: the skeleton's own bone wins.
+            (slide, bone(Some("Bip01 Spine2"), shadow, Transform::IDENTITY)),
+        ],
+    );
+    world.flush();
+    let skeleton = world.get::<LiveSkeleton>(actor.root).unwrap();
+    assert_eq!(
+        skeleton.bone_names().collect::<Vec<_>>(),
+        ["Skeleton", "Bip01 Spine2", "Still Bone", "##Slide", "Bip01 Spine2"],
+        "the unnamed holder is not listed"
+    );
+    let index = skeleton.bone("##Slide").unwrap();
+    assert_eq!(index, 4);
+    assert_eq!(skeleton.parent(index), Some(3));
+    assert_eq!(skeleton.get(3).unwrap().entity, holder);
+    assert_eq!(skeleton.parent(3), Some(2));
+    assert_eq!(skeleton.bone("Bip01 Spine2"), Some(1));
+    assert_eq!(skeleton.generation(), 6);
+
+    world
+        .resource_mut::<BoneOverrides>()
+        .track_actor(actor.root);
+    app.update();
+    let world = app.world();
+    let overrides = world.resource::<BoneOverrides>();
+    assert_eq!(overrides.local_transform(actor.root, index), Some(slide_place));
+    let pose = overrides.world_transform(actor.root, index).unwrap();
+    let global = world.get::<GlobalTransform>(slide).unwrap().compute_transform();
+    assert!(pose.translation.abs_diff_eq(global.translation, 1e-4), "{pose:?} {global:?}");
+    assert!(pose.rotation.abs_diff_eq(global.rotation, 1e-4));
+
+    let overlay = Transform::from_xyz(7., 0., 0.);
+    app.world_mut()
+        .resource_mut::<BoneOverrides>()
+        .set_local_override("visual", 0, actor.root, index, overlay);
+    app.update();
+    let world = app.world();
+    assert_eq!(world.get::<Transform>(slide), Some(&overlay));
+    assert_eq!(
+        world.resource::<BoneOverrides>().local_transform(actor.root, index),
+        Some(slide_place),
+        "the recorded base is the model's own place"
+    );
+
+    // A weapon swap despawns the holder: its nodes and their override go.
+    app.world_mut().entity_mut(holder).despawn();
+    app.update();
+    let world = app.world();
+    let skeleton = world.get::<LiveSkeleton>(actor.root).unwrap();
+    assert_eq!(skeleton.bone("##Slide"), None);
+    assert!(skeleton.get(index).is_none(), "its index is retired");
+    assert_eq!(skeleton.bones().count(), 3);
+    assert_eq!(skeleton.generation(), 6);
+    assert_eq!(
+        world.resource::<BoneOverrides>().local_transform(actor.root, index),
+        None
+    );
 }
 
 fn translation_clip() -> Clip {

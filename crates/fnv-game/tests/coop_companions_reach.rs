@@ -54,7 +54,7 @@ fn fixture() -> Fixture {
 /// A host with Boone in his room and the guest's stand-in left in the other cell.
 fn host(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.new_game();
     g.world.get(FormId(BOONE_REF)).unwrap().cell = Some(FormId(ROOM));
     let stand = g.world.place(FormId::PLAYER_BASE, Some(FormId(OUTSIDE)), [50_000.0, 0.0, 0.0], [0.0; 3], 1).unwrap();
@@ -126,7 +126,7 @@ fn a_companion_nothing_has_moved_is_where_the_plugin_placed_it() {
     // its reach is judged by its placement (the pair run's "is at None: out of reach").
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.new_game();
     assert!(g.world.peek(FormId(BOONE_REF)).is_none(), "nothing has changed Boone's reference");
     g.coop_party.set_spots(BTreeMap::from([(GUEST, (FormId(ROOM), [100.0, 0.0, 0.0]))]));

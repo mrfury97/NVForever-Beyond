@@ -533,7 +533,9 @@ PAGELESS += [
     _x("CopyAnimPriorities", _KN, "int", [_KF(), _S("fromPath")], ref="reference"),
     _x("SetAnimCycleType", _KN, "int", [_KF(), _I("cycleType"), _I("flag", True)], ref="reference"),
     _x("SetAnimDestFrame", _KN, "int", [_KF(), _F("frame"), _I("flag", True)], ref="reference"),
-    _x("SetAnimAdditiveInterpsWeightMult", _KN, "int", [_I("a"), _I("b"), _I("c"), _F("mult"), _I("flag", True)], ref="reference"),
+    # Every parameter a number that may have a fraction: the compile-shape run tells the count,
+    # not int from float, and a mod passes 0.1 (#9504, ext-unlisted-rest.md §7).
+    _x("SetAnimAdditiveInterpsWeightMult", _KN, "int", [_F("a"), _F("b"), _F("c"), _F("mult"), _F("flag", True)], ref="reference"),
     _x("QueueNextAnim", _KN, "int", [_KF(), _I("flag", True)], ref="reference"),
     _x("RegisterCustomAnimGroup", _KN, "int", [_I("group"), _S("name")]),
     _x("EraseCurrentAnimAction", _KN, "int", ref="reference"),

@@ -75,8 +75,8 @@ pub fn choose_asset<'a>(assets: &'a [Asset], tag: &str, target: &str) -> Option<
     assets.iter().find(|a| a.name == name).map(|a| (a, kind))
 }
 
-/// Where this repository's releases keep their files on GitHub.
-pub const REPO_DOWNLOADS: &str = "https://github.com/LootJunkieAzza/NVForever/releases/download/";
+/// Where this repository's releases keep their files on GitHub, before and after its move.
+pub use crate::news::REPO_DOWNLOADS;
 
 /// Whether the launcher's test aids work: in tests and debug builds only, never in a release's
 /// launcher (a local release list, a version taken for an older one, plain `http` to this
@@ -91,8 +91,8 @@ pub fn test_aids() -> bool {
 /// to this machine only with the test aids.
 pub fn fetchable(url: &str, tag: &str, name: &str) -> bool {
     // A nightly's files come from the nightly repository, and only a nightly's (§2, §7).
-    let base = if tag.starts_with(news::NIGHTLY_TAG) { NIGHTLY_DOWNLOADS } else { REPO_DOWNLOADS };
-    let ours = url.strip_prefix(base).and_then(|r| r.strip_prefix(tag)).and_then(|r| r.strip_prefix('/')).is_some_and(|file| file == name);
+    let bases: &[&str] = if tag.starts_with(news::NIGHTLY_TAG) { &[NIGHTLY_DOWNLOADS] } else { &REPO_DOWNLOADS };
+    let ours = bases.iter().any(|base| url.strip_prefix(base).and_then(|r| r.strip_prefix(tag)).and_then(|r| r.strip_prefix('/')).is_some_and(|file| file == name));
     ours || (test_aids() && (url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")))
 }
 
@@ -758,7 +758,7 @@ pub fn prepare(latest: &Latest, cache: &Path, game: Option<&GameInstall>, send: 
     let sums_asset = checksums_asset(&latest.assets).ok_or_else(|| format!("v{} publishes no {CHECKSUMS}, so its download cannot be checked", latest.version))?;
     for (url, name) in [(&asset.browser_download_url, &asset.name), (&sums_asset.browser_download_url, &sums_asset.name)] {
         if !fetchable(url, &latest.tag, name) {
-            return Err(format!("the release names a download address outside {REPO_DOWNLOADS}{}/: {url}", latest.tag));
+            return Err(format!("the release names a download address outside the project's release {}: {url}", latest.tag));
         }
     }
     let sums = news::get_text(&news::agent(), &sums_asset.browser_download_url)?;
@@ -899,14 +899,21 @@ mod tests {
         assert!(choose_asset(&assets, "v0.7.0", "x86_64-pc-windows-msvc").is_none());
         assert!(choose_asset(&assets, "v0.8.0", "aarch64-apple-darwin").is_none());
         assert_eq!(checksums_asset(&assets).unwrap().name, CHECKSUMS);
-        let ours = format!("{REPO_DOWNLOADS}v0.8.0/NVForever-v0.8.0-x86_64-pc-windows-msvc.zip");
-        assert!(fetchable(&ours, "v0.8.0", "NVForever-v0.8.0-x86_64-pc-windows-msvc.zip"));
-        assert!(!fetchable(&ours, "v0.8.0", "SHA256SUMS.txt"), "the address must name the asset itself");
+        // Under the present owner and under the organisation it moves to (#9647).
+        for owner in ["LootJunkieAzza", "Forever-Engine"] {
+            let ours = format!("https://github.com/{owner}/NVForever/releases/download/v0.8.0/NVForever-v0.8.0-x86_64-pc-windows-msvc.zip");
+            assert!(fetchable(&ours, "v0.8.0", "NVForever-v0.8.0-x86_64-pc-windows-msvc.zip"), "{owner}");
+            assert!(!fetchable(&ours, "v0.8.0", "SHA256SUMS.txt"), "the address must name the asset itself");
+        }
+        let [base, moved] = REPO_DOWNLOADS;
         assert!(fetchable("http://127.0.0.1:8765/y.zip", "v0.8.0", "y.zip"), "the tests' local server");
         for bad in [
-            format!("{REPO_DOWNLOADS}v0.7.0/x.zip"),
-            format!("{REPO_DOWNLOADS}v0.8.0/../v0.7.0/x.zip"),
-            format!("{REPO_DOWNLOADS}v0.8.0/"),
+            format!("{base}v0.7.0/x.zip"),
+            format!("{base}v0.8.0/../v0.7.0/x.zip"),
+            format!("{base}v0.8.0/"),
+            format!("{moved}v0.7.0/x.zip"),
+            "https://github.com/Forever-Engine/else/releases/download/v0.8.0/x.zip".to_string(),
+            "https://github.com/Forever-Engine-x/NVForever/releases/download/v0.8.0/x.zip".to_string(),
             "https://github.com/someone/else/releases/download/v0.8.0/x.zip".to_string(),
             "http://github.com/y.zip".into(),
             "file:///C:/y.zip".into(),
@@ -1486,7 +1493,9 @@ mod tests {
         let ours = format!("{NIGHTLY_DOWNLOADS}nightly-20261212.1/{name}");
         assert!(fetchable(&ours, "nightly-20261212.1", name));
         // A nightly tag from the main repository, a stable tag from the nightly one: refused.
-        assert!(!fetchable(&format!("{REPO_DOWNLOADS}nightly-20261212.1/{name}"), "nightly-20261212.1", name));
+        for main in REPO_DOWNLOADS {
+            assert!(!fetchable(&format!("{main}nightly-20261212.1/{name}"), "nightly-20261212.1", name));
+        }
         assert!(!fetchable(&format!("{NIGHTLY_DOWNLOADS}v0.9.3/x.zip"), "v0.9.3", "x.zip"));
         assert!(!fetchable(&ours, "nightly-20261213.1", name), "another nightly's file");
     }

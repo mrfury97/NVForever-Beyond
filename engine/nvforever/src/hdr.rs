@@ -59,7 +59,8 @@ pub fn on() -> bool {
     bevy::render::view::window::NVF_HDR_SURFACE.load(Relaxed) || std::env::var("NVF_HDR").is_ok_and(|v| v.trim() == "1")
 }
 
-/// The tests that set or read `on` (one flag for the process) run one after another.
+/// The tests that set or read `on` or the calibration (peak, paper white: values for the
+/// whole process) run one after another.
 #[cfg(test)]
 pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -75,7 +76,7 @@ fn set_wanted(on: bool) {
 
 /// The window system the game window belongs to, as its handle says (#6667).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WindowSystem {
+pub(crate) enum WindowSystem {
     Windows,
     Wayland,
     /// An X11 window: an X11 desktop, or XWayland on a Wayland one.
@@ -84,7 +85,7 @@ enum WindowSystem {
 }
 
 impl WindowSystem {
-    fn of(handle: &bevy::window::RawHandleWrapper) -> Self {
+    pub(crate) fn of(handle: &bevy::window::RawHandleWrapper) -> Self {
         use wgpu::rwh::RawWindowHandle as H;
         match handle.get_window_handle() {
             H::Win32(_) | H::WinRt(_) => Self::Windows,
@@ -251,9 +252,24 @@ fn display_peak(_device: Option<&str>) -> Option<(f32, f32)> {
 /// Auto peak follows the screen the window is on: read again from Windows whenever the
 /// window's monitor changes. winit names a monitor by the device name DXGI reports
 /// ("\\.\DISPLAY1") [hypothesis: both come from GetMonitorInfo's szDevice].
-fn follow_monitor(windows: Query<&bevy::window::OnMonitor, With<bevy::window::PrimaryWindow>>, monitors: Query<&bevy::window::Monitor>, mut last: Local<Option<String>>) {
+///
+/// On another monitor the surface's formats are read again too (#9326): the window goes back to
+/// SDR on a screen with no HDR, and to HDR on one that has it, also when the move leaves its
+/// size as it is.
+fn follow_monitor(
+    windows: Query<&bevy::window::OnMonitor, With<bevy::window::PrimaryWindow>>,
+    monitors: Query<&bevy::window::Monitor>,
+    mut last: Local<Option<String>>,
+    mut last_monitor: Local<Option<Entity>>,
+) {
     if !on() {
         return;
+    }
+    if let Ok(monitor) = windows.single() {
+        // Not for the first one: the surface was made on it.
+        if last_monitor.replace(monitor.0).is_some_and(|before| before != monitor.0) {
+            bevy::render::view::window::NVF_SURFACE_RECHECK.store(true, Relaxed);
+        }
     }
     let Some(name) = windows.single().ok().and_then(|m| monitors.get(m.0).ok()).and_then(|m| m.name.clone()) else { return };
     if last.as_deref() == Some(name.as_str()) {
@@ -270,6 +286,35 @@ fn follow_monitor(windows: Query<&bevy::window::OnMonitor, With<bevy::window::Pr
         }
     }
     *last = Some(name);
+}
+
+/// The test aid `NVF_PLAY_TEST_SDR_SURFACE` as times: `<seconds>:1` from then on the window's
+/// surface counts as offering no fp16, as if the window had moved to a screen with no HDR;
+/// `<seconds>:0` it counts as it is again (`12:1,20:0`). A plain `1` holds for the whole run
+/// (vendored bevy_render `view/window/mod.rs`) and gives no times here.
+fn sdr_surface_times(text: &str) -> Vec<(f32, bool)> {
+    let item = |item: &str| {
+        let (at, what) = item.split_once(':')?;
+        let at = at.trim().parse::<f32>().ok().filter(|s| s.is_finite())?;
+        match what.trim() {
+            "1" => Some((at, true)),
+            "0" => Some((at, false)),
+            _ => None,
+        }
+    };
+    let mut times: Vec<_> = text.split(',').filter_map(item).collect();
+    times.sort_by(|a, b| a.0.total_cmp(&b.0));
+    times
+}
+
+/// [`sdr_surface_times`], counted from the start of the game: each time that has come, once.
+fn sdr_surface_aid(time: Res<Time<Real>>, mut times: Local<Option<std::collections::VecDeque<(f32, bool)>>>) {
+    let times = times.get_or_insert_with(|| std::env::var("NVF_PLAY_TEST_SDR_SURFACE").map(|v| sdr_surface_times(&v).into()).unwrap_or_default());
+    while let Some((_, sdr)) = times.pop_front_if(|(at, _)| *at <= time.elapsed_secs()) {
+        info!("test aid: the window's surface {} from now on", if sdr { "offers no fp16" } else { "offers what its screen does" });
+        bevy::render::view::window::NVF_TEST_SDR_SURFACE.store(sdr, Relaxed);
+        bevy::render::view::window::NVF_SURFACE_RECHECK.store(true, Relaxed);
+    }
 }
 
 /// Logs the output once the window's surface is made (or 300 frames on, without one).
@@ -351,7 +396,7 @@ impl Plugin for HdrPlugin {
         if std::env::var("NVF_HDR").is_ok_and(|v| v.trim() == "1") {
             bevy::render::view::window::NVF_HDR_SURFACE.store(true, Relaxed);
         }
-        app.add_systems(Update, (mark_started, follow_monitor, announce, log_window_system));
+        app.add_systems(Update, (mark_started, follow_monitor, announce, log_window_system, sdr_surface_aid));
         crate::hdr_calibrate::add(app);
         bevy::asset::embedded_asset!(app, "hdr_expand.wesl");
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
@@ -498,6 +543,116 @@ mod tests {
         assert_eq!(nvf_color_space(TextureFormat::Rgba8UnormSrgb), wgpu::SurfaceColorSpace::Auto);
     }
 
+    /// What a window's surface offers on a screen with HDR on, and on one without (the lists of
+    /// the log in #9326).
+    const SDR_SCREEN: [TextureFormat; 5] =
+        [TextureFormat::Bgra8Unorm, TextureFormat::Bgra8UnormSrgb, TextureFormat::Rgba8Unorm, TextureFormat::Rgba8UnormSrgb, TextureFormat::Rgb10a2Unorm];
+    fn hdr_screen() -> (Vec<TextureFormat>, wgpu::SurfaceColorSpaces) {
+        let formats = SDR_SCREEN.into_iter().chain([TextureFormat::Rgba16Float]).collect();
+        (formats, wgpu::SurfaceColorSpaces::SRGB | wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR)
+    }
+    fn sdr_screen() -> (Vec<TextureFormat>, wgpu::SurfaceColorSpaces) {
+        (SDR_SCREEN.to_vec(), wgpu::SurfaceColorSpaces::empty())
+    }
+
+    /// A surface's configuration as `create_surfaces` makes and remakes it, without a surface.
+    struct Window {
+        configuration: wgpu::SurfaceConfiguration,
+        sdr: Option<TextureFormat>,
+    }
+    impl Window {
+        fn new() -> Self {
+            let configuration = wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: TextureFormat::Bgra8Unorm,
+                width: 2560,
+                height: 1440,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Auto,
+                view_formats: vec![],
+                color_space: wgpu::SurfaceColorSpace::Auto,
+            };
+            Self { configuration, sdr: None }
+        }
+        /// Configured again on `screen` with the HDR row at `asked`; the format it has then,
+        /// which the screen must offer.
+        fn configure(&mut self, asked: bool, screen: (Vec<TextureFormat>, wgpu::SurfaceColorSpaces)) -> TextureFormat {
+            use bevy::render::view::window::{nvf_set_format, nvf_surface_formats};
+            let formats = nvf_surface_formats(asked, &screen.0, screen.1, self.sdr).expect("the screen offers formats");
+            self.sdr = Some(formats.sdr);
+            nvf_set_format(&mut self.configuration, formats.format);
+            assert!(screen.0.contains(&self.configuration.format), "{:?} is not offered: Surface::configure fails", self.configuration.format);
+            self.configuration.format
+        }
+    }
+
+    /// #9326: with HDR output on, the window moves from an HDR screen to one without HDR and
+    /// back. The surface takes a format each screen offers, with its colour space and view.
+    #[test]
+    fn a_move_to_an_sdr_screen_goes_sdr_and_back_to_hdr() {
+        let mut w = Window::new();
+        assert_eq!(w.configure(true, hdr_screen()), TextureFormat::Rgba16Float);
+        assert_eq!((w.configuration.color_space, w.configuration.view_formats.len()), (wgpu::SurfaceColorSpace::ExtendedSrgbLinear, 1));
+        // The SDR screen is smaller: a size change with the format.
+        (w.configuration.width, w.configuration.height) = (1920, 1080);
+        assert_eq!(w.configure(true, sdr_screen()), TextureFormat::Bgra8UnormSrgb, "the SDR format of a start on it");
+        assert_eq!((w.configuration.color_space, w.configuration.view_formats.len()), (wgpu::SurfaceColorSpace::Auto, 0));
+        assert_eq!((w.configuration.width, w.configuration.height), (1920, 1080), "the size is the caller's");
+        assert_eq!(w.configure(true, hdr_screen()), TextureFormat::Rgba16Float);
+        assert_eq!(w.configuration.color_space, wgpu::SurfaceColorSpace::ExtendedSrgbLinear);
+    }
+
+    /// A resize on one screen keeps the format, HDR or SDR.
+    #[test]
+    fn a_resize_keeps_the_surface_format() {
+        for (asked, format) in [(true, TextureFormat::Rgba16Float), (false, TextureFormat::Bgra8UnormSrgb)] {
+            let mut w = Window::new();
+            for (width, height) in [(2560, 1440), (1280, 720), (3840, 2160)] {
+                (w.configuration.width, w.configuration.height) = (width, height);
+                assert_eq!(w.configure(asked, hdr_screen()), format);
+            }
+        }
+    }
+
+    /// The HDR row switches the format where the screen offers HDR and nothing where it does
+    /// not; turned on after a move from an SDR screen it finds the HDR one's fp16.
+    #[test]
+    fn the_hdr_row_follows_the_screen_the_window_is_on() {
+        let mut w = Window::new();
+        for (asked, format) in [(false, TextureFormat::Bgra8UnormSrgb), (true, TextureFormat::Rgba16Float), (false, TextureFormat::Bgra8UnormSrgb)] {
+            assert_eq!(w.configure(asked, hdr_screen()), format);
+        }
+        for asked in [true, false] {
+            assert_eq!(w.configure(asked, sdr_screen()), TextureFormat::Bgra8UnormSrgb);
+        }
+        assert_eq!(w.configure(true, hdr_screen()), TextureFormat::Rgba16Float);
+    }
+
+    /// The SDR format in use stays while the screen offers it; else the start's rule, an sRGB
+    /// format before the first offered. fp16 without scRGB is no HDR; no formats, no choice.
+    #[test]
+    fn the_sdr_format_is_one_the_screen_offers() {
+        use bevy::render::view::window::nvf_surface_formats as formats;
+        use wgpu::SurfaceColorSpaces as Set;
+        use TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgba16Float, Rgba8UnormSrgb};
+        let sdr = |offered: &[TextureFormat], now| formats(false, offered, Set::empty(), now).map(|f| f.sdr);
+        assert_eq!(sdr(&SDR_SCREEN, Some(Rgba8UnormSrgb)), Some(Rgba8UnormSrgb));
+        assert_eq!(sdr(&[Bgra8Unorm, Bgra8UnormSrgb], Some(Rgba8UnormSrgb)), Some(Bgra8UnormSrgb));
+        assert_eq!(sdr(&[Bgra8Unorm], Some(Rgba8UnormSrgb)), Some(Bgra8Unorm));
+        assert_eq!(sdr(&[], Some(Rgba8UnormSrgb)), None);
+        let no_scrgb = formats(true, &hdr_screen().0, Set::SRGB, None).unwrap();
+        assert_eq!((no_scrgb.format, no_scrgb.fp16), (Bgra8UnormSrgb, false));
+        assert_ne!(no_scrgb.format, Rgba16Float);
+    }
+
+    #[test]
+    fn the_sdr_surface_aid_takes_times() {
+        assert_eq!(sdr_surface_times("20:0, 12.5:1"), [(12.5, true), (20.0, false)]);
+        assert!(sdr_surface_times("1").is_empty(), "the whole run: no times");
+        assert!(sdr_surface_times("x:1,5:2,,inf:1").is_empty());
+    }
+
     /// CPU mirror of hdr_expand.wesl's highlight expansion and light-source shoulder (no hue
     /// restore), in units of the picture's white: `peak` over paper white, `amount` the
     /// expansion (0 to 1), `gain` the source gain.
@@ -590,6 +745,7 @@ mod tests {
 
     #[test]
     fn peak_auto_then_the_calibration() {
+        let _lock = test_lock();
         set_peak_nits(0);
         AUTO_PEAK.store(0, Relaxed);
         assert_eq!(peak_nits(), FALLBACK_PEAK);
@@ -600,14 +756,17 @@ mod tests {
         set_peak_nits(9000);
         assert_eq!(peak_nits(), PEAK_MAX);
         set_peak_nits(0);
+        AUTO_PEAK.store(0, Relaxed);
     }
 
     #[test]
     fn brightness_moves_paper_white_and_the_hud_together() {
+        let _lock = test_lock();
         set_paper_nits(250);
         assert_eq!((paper_nits(), bevy::core_pipeline::upscaling::NVF_HDR_HUD_NITS.load(Relaxed)), (250, 250));
         set_paper_nits(9000);
         assert_eq!(paper_nits(), PAPER_MAX);
+        set_paper_nits(200);
     }
 
     #[test]

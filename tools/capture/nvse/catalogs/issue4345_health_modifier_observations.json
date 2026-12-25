@@ -1,0 +1,685 @@
+{
+  "schema": "nvf.nvse.probe.catalog/1",
+  "catalog_id": "issue4345_health_modifier_observations",
+  "description": "#4345: manual phases only (aid-items.md section 3). The loop cannot reload or time these cases. GetAVInfo is a console command, not a UDF: follow the two final probes' console instructions and capture the screen.",
+  "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
+  "xnvse_version": "6.4.9",
+  "official_masters": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "CaravanPack.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm"
+  ],
+  "extender_versions": {
+    "JIP LN NVSE": "57.30 (5730)",
+    "ShowOffNVSE Plugin": "184"
+  },
+  "batches": [
+    {
+      "id": "issue4345_health_modifier_observations",
+      "title": "Temporary Health modifier removal: NPC controls and player observations",
+      "extender": "JIP LN NVSE / ShowOffNVSE",
+      "required_plugins": [
+        "jip_nvse.dll",
+        "ShowOffNVSE.dll"
+      ],
+      "probes": [
+        {
+          "id": "i4345_baseline",
+          "bucket": "aid_dispel",
+          "extender": "JIP LN NVSE / ShowOffNVSE",
+          "required_plugins": ["jip_nvse.dll", "ShowOffNVSE.dll"],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": null,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/aid-items.md",
+          "spec_line": 196,
+          "functions_tested": [
+            "GetAV",
+            "SetAV",
+            "DamageAV",
+            "GetActorValueDamage",
+            "GetDead",
+            "EquipItem",
+            "Dispel"
+          ],
+          "claim": "Compare NPC health effect removal under controlled supplemental effects",
+          "expected": "Report measured values; the published observation was manually staged and is not an automatic match expectation.",
+          "script_lines": [
+            "ref rBase = GetFormFromMod \"FalloutNV.esm\" \"2E29D\"",
+            "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+            "ref rNpc = Player.PlaceAtMe rBase 1 120 0",
+            "Player.AuxVarSetRef \"*i4345npc\" rNpc",
+            "rNpc.SetAV Health 100",
+            "rNpc.AddItem rBuf 1 1",
+            "rNpc.EquipItem rBuf 0 1"
+          ],
+          "wait_ticks_after": 3,
+          "extra_steps": [
+            {
+              "suffix": "dispel",
+              "wait_ticks": 3,
+              "script_lines": [
+                "ref rNpc = Player.AuxVarGetRef \"*i4345npc\"",
+                "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+                "ref rWd = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+                "ref rAbility = GetFormFromMod \"FalloutNV.esm\" \"31D7D\"",
+                "float fStart = rNpc.GetAV Health",
+                "float fPerm = rNpc.GetPermAV Health",
+                "float fD0 = rNpc.GetActorValueDamage Health",
+                "int iWd0 = rNpc.IsSpellTarget rWd",
+                "int iAbility0 = rNpc.IsSpellTarget rAbility",
+                "int iBuff0 = rNpc.IsSpellTarget rBuf",
+                "float fPer = rNpc.GetAV Perception",
+                "float fDamage = fStart - 20",
+                "if fDamage > 0",
+                "  rNpc.DamageAV Health fDamage",
+                "endif",
+                "float fLow = rNpc.GetAV Health",
+                "float fDLow = rNpc.GetActorValueDamage Health",
+                "int iDeadLow = rNpc.GetDead",
+                "rNpc.Dispel rBuf",
+                "float fFirst = rNpc.GetAV Health",
+                "float fDFirst = rNpc.GetActorValueDamage Health",
+                "rNpc.Dispel rWd",
+                "float fNext = rNpc.GetAV Health",
+                "float fDNext = rNpc.GetActorValueDamage Health",
+                "PrintToConsole \"PROBE|i4345_baseline|start=%.1f|perm=%.1f|low=%.1f|buff=%.1f|wd=%.1f\" fStart fPerm fLow fFirst fNext",
+                "PrintToConsole \"PROBE|i4345_baseline_state|damage=%.1f/%.1f/%.1f/%.1f|dead=%g|active=%g/%g/%g|per=%.1f\" fD0 fDLow fDFirst fDNext iDeadLow iBuff0 iWd0 iAbility0 fPer"
+              ]
+            },
+            {
+              "suffix": "settled",
+              "wait_ticks": 0,
+              "script_lines": [
+                "ref rNpc = Player.AuxVarGetRef \"*i4345npc\"",
+                "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+                "ref rWd = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+                "ref rAbility = GetFormFromMod \"FalloutNV.esm\" \"31D7D\"",
+                "PrintToConsole \"PROBE|i4345_baseline_settled|hp=%.1f|perm=%.1f|damage=%.1f|dead=%g|active=%g/%g/%g|per=%.1f\" (rNpc.GetAV Health) (rNpc.GetPermAV Health) (rNpc.GetActorValueDamage Health) (rNpc.GetDead) (rNpc.IsSpellTarget rBuf) (rNpc.IsSpellTarget rWd) (rNpc.IsSpellTarget rAbility) (rNpc.GetAV Perception)"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "i4345_withdrawal",
+          "bucket": "aid_dispel",
+          "extender": "JIP LN NVSE / ShowOffNVSE",
+          "required_plugins": ["jip_nvse.dll", "ShowOffNVSE.dll"],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": null,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/aid-items.md",
+          "spec_line": 196,
+          "functions_tested": [
+            "GetAV",
+            "SetAV",
+            "DamageAV",
+            "GetActorValueDamage",
+            "GetDead",
+            "EquipItem",
+            "Dispel"
+          ],
+          "claim": "Compare NPC health effect removal under controlled supplemental effects",
+          "expected": "Report measured values; the published observation was manually staged and is not an automatic match expectation.",
+          "script_lines": [
+            "ref rBase = GetFormFromMod \"FalloutNV.esm\" \"2E29D\"",
+            "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+            "ref rNpc = Player.PlaceAtMe rBase 1 120 0",
+            "Player.AuxVarSetRef \"*i4345npc\" rNpc",
+            "rNpc.SetAV Health 100",
+            "rNpc.AddItem rBuf 1 1",
+            "rNpc.EquipItem rBuf 0 1",
+            "ref rWd = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+            "rNpc.AddSpell rWd"
+          ],
+          "wait_ticks_after": 3,
+          "extra_steps": [
+            {
+              "suffix": "dispel",
+              "wait_ticks": 3,
+              "script_lines": [
+                "ref rNpc = Player.AuxVarGetRef \"*i4345npc\"",
+                "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+                "ref rWd = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+                "ref rAbility = GetFormFromMod \"FalloutNV.esm\" \"31D7D\"",
+                "float fStart = rNpc.GetAV Health",
+                "float fPerm = rNpc.GetPermAV Health",
+                "float fD0 = rNpc.GetActorValueDamage Health",
+                "int iWd0 = rNpc.IsSpellTarget rWd",
+                "int iAbility0 = rNpc.IsSpellTarget rAbility",
+                "int iBuff0 = rNpc.IsSpellTarget rBuf",
+                "float fPer = rNpc.GetAV Perception",
+                "float fDamage = fStart - 20",
+                "if fDamage > 0",
+                "  rNpc.DamageAV Health fDamage",
+                "endif",
+                "float fLow = rNpc.GetAV Health",
+                "float fDLow = rNpc.GetActorValueDamage Health",
+                "int iDeadLow = rNpc.GetDead",
+                "rNpc.Dispel rBuf",
+                "float fFirst = rNpc.GetAV Health",
+                "float fDFirst = rNpc.GetActorValueDamage Health",
+                "rNpc.Dispel rWd",
+                "float fNext = rNpc.GetAV Health",
+                "float fDNext = rNpc.GetActorValueDamage Health",
+                "PrintToConsole \"PROBE|i4345_withdrawal|start=%.1f|perm=%.1f|low=%.1f|buff=%.1f|wd=%.1f\" fStart fPerm fLow fFirst fNext",
+                "PrintToConsole \"PROBE|i4345_withdrawal_state|damage=%.1f/%.1f/%.1f/%.1f|dead=%g|active=%g/%g/%g|per=%.1f\" fD0 fDLow fDFirst fDNext iDeadLow iBuff0 iWd0 iAbility0 fPer"
+              ]
+            },
+            {
+              "suffix": "settled",
+              "wait_ticks": 0,
+              "script_lines": [
+                "ref rNpc = Player.AuxVarGetRef \"*i4345npc\"",
+                "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+                "ref rWd = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+                "ref rAbility = GetFormFromMod \"FalloutNV.esm\" \"31D7D\"",
+                "PrintToConsole \"PROBE|i4345_withdrawal_settled|hp=%.1f|perm=%.1f|damage=%.1f|dead=%g|active=%g/%g/%g|per=%.1f\" (rNpc.GetAV Health) (rNpc.GetPermAV Health) (rNpc.GetActorValueDamage Health) (rNpc.GetDead) (rNpc.IsSpellTarget rBuf) (rNpc.IsSpellTarget rWd) (rNpc.IsSpellTarget rAbility) (rNpc.GetAV Perception)"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "i4345_ability",
+          "bucket": "aid_dispel",
+          "extender": "JIP LN NVSE / ShowOffNVSE",
+          "required_plugins": ["jip_nvse.dll", "ShowOffNVSE.dll"],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": null,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/aid-items.md",
+          "spec_line": 196,
+          "functions_tested": [
+            "GetAV",
+            "SetAV",
+            "DamageAV",
+            "GetActorValueDamage",
+            "GetDead",
+            "EquipItem",
+            "Dispel"
+          ],
+          "claim": "Compare NPC health effect removal under controlled supplemental effects",
+          "expected": "Report measured values; the published observation was manually staged and is not an automatic match expectation.",
+          "script_lines": [
+            "ref rBase = GetFormFromMod \"FalloutNV.esm\" \"2E29D\"",
+            "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+            "ref rNpc = Player.PlaceAtMe rBase 1 120 0",
+            "Player.AuxVarSetRef \"*i4345npc\" rNpc",
+            "rNpc.SetAV Health 100",
+            "rNpc.AddItem rBuf 1 1",
+            "rNpc.EquipItem rBuf 0 1",
+            "ref rWd = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+            "rNpc.AddSpell rWd",
+            "ref rAbility = GetFormFromMod \"FalloutNV.esm\" \"31D7D\"",
+            "rNpc.AddSpell rAbility"
+          ],
+          "wait_ticks_after": 3,
+          "extra_steps": [
+            {
+              "suffix": "dispel",
+              "wait_ticks": 3,
+              "script_lines": [
+                "ref rNpc = Player.AuxVarGetRef \"*i4345npc\"",
+                "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+                "ref rWd = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+                "ref rAbility = GetFormFromMod \"FalloutNV.esm\" \"31D7D\"",
+                "float fStart = rNpc.GetAV Health",
+                "float fPerm = rNpc.GetPermAV Health",
+                "float fD0 = rNpc.GetActorValueDamage Health",
+                "int iWd0 = rNpc.IsSpellTarget rWd",
+                "int iAbility0 = rNpc.IsSpellTarget rAbility",
+                "int iBuff0 = rNpc.IsSpellTarget rBuf",
+                "float fPer = rNpc.GetAV Perception",
+                "float fDamage = fStart - 20",
+                "if fDamage > 0",
+                "  rNpc.DamageAV Health fDamage",
+                "endif",
+                "float fLow = rNpc.GetAV Health",
+                "float fDLow = rNpc.GetActorValueDamage Health",
+                "int iDeadLow = rNpc.GetDead",
+                "rNpc.Dispel rBuf",
+                "float fFirst = rNpc.GetAV Health",
+                "float fDFirst = rNpc.GetActorValueDamage Health",
+                "rNpc.Dispel rWd",
+                "float fNext = rNpc.GetAV Health",
+                "float fDNext = rNpc.GetActorValueDamage Health",
+                "PrintToConsole \"PROBE|i4345_ability|start=%.1f|perm=%.1f|low=%.1f|buff=%.1f|wd=%.1f\" fStart fPerm fLow fFirst fNext",
+                "PrintToConsole \"PROBE|i4345_ability_state|damage=%.1f/%.1f/%.1f/%.1f|dead=%g|active=%g/%g/%g|per=%.1f\" fD0 fDLow fDFirst fDNext iDeadLow iBuff0 iWd0 iAbility0 fPer"
+              ]
+            },
+            {
+              "suffix": "settled",
+              "wait_ticks": 0,
+              "script_lines": [
+                "ref rNpc = Player.AuxVarGetRef \"*i4345npc\"",
+                "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+                "ref rWd = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+                "ref rAbility = GetFormFromMod \"FalloutNV.esm\" \"31D7D\"",
+                "PrintToConsole \"PROBE|i4345_ability_settled|hp=%.1f|perm=%.1f|damage=%.1f|dead=%g|active=%g/%g/%g|per=%.1f\" (rNpc.GetAV Health) (rNpc.GetPermAV Health) (rNpc.GetActorValueDamage Health) (rNpc.GetDead) (rNpc.IsSpellTarget rBuf) (rNpc.IsSpellTarget rWd) (rNpc.IsSpellTarget rAbility) (rNpc.GetAV Perception)"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "i4345_hat",
+          "bucket": "aid_dispel",
+          "extender": "JIP LN NVSE / ShowOffNVSE",
+          "required_plugins": ["jip_nvse.dll", "ShowOffNVSE.dll"],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": null,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/aid-items.md",
+          "spec_line": 196,
+          "helper_scripts": {
+            "nvf4345_exact_transition.gek": [
+              "ref rActor = Player.AuxVarGetRef \"*i4345npc\"",
+              "ref rBuff = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+              "ref rWithdrawal = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+              "float fBefore = rActor.GetAV Health",
+              "float fAmount = fBefore - 20",
+              "Player.AuxVarSetFlt \"*i4345exactstart\" fBefore",
+              "rActor.DamageAV Health fAmount",
+              "Player.AuxVarSetFlt \"*i4345exactlow\" (rActor.GetAV Health)",
+              "rActor.Dispel rBuff",
+              "rActor.Dispel rWithdrawal"
+            ],
+            "nvf4345_exact_settled.gek": [
+              "ref rActor = Player.AuxVarGetRef \"*i4345npc\"",
+              "ref rWithdrawal = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+              "ref rAbility = GetFormFromMod \"FalloutNV.esm\" \"31D7D\"",
+              "float fBefore = Player.AuxVarGetFlt \"*i4345exactstart\"",
+              "float fLow = Player.AuxVarGetFlt \"*i4345exactlow\"",
+              "float fAfter = rActor.GetAV Health",
+              "int iDead = rActor.GetDead",
+              "int iWd = rActor.IsSpellTarget rWithdrawal",
+              "int iAbility = rActor.IsSpellTarget rAbility",
+              "float fPer = rActor.GetAV Perception",
+              "PrintToConsole \"NVF4345EXACT hp=%.1f/%.1f/%.1f dead=%g wd=%g ability=%g per=%.1f\" fBefore fLow fAfter iDead iWd iAbility fPer"
+            ]
+          },
+          "functions_tested": [
+            "GetAV",
+            "SetAV",
+            "DamageAV",
+            "GetActorValueDamage",
+            "GetDead",
+            "EquipItem",
+            "Dispel"
+          ],
+          "claim": "Compare NPC health effect removal under controlled supplemental effects",
+          "expected": "Report measured values; the published observation was manually staged and is not an automatic match expectation.",
+          "script_lines": [
+            "ref rBase = GetFormFromMod \"FalloutNV.esm\" \"2E29D\"",
+            "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+            "ref rNpc = Player.PlaceAtMe rBase 1 120 0",
+            "Player.AuxVarSetRef \"*i4345npc\" rNpc",
+            "rNpc.SetAV Health 100",
+            "rNpc.AddItem rBuf 1 1",
+            "rNpc.EquipItem rBuf 0 1",
+            "ref rWd = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+            "rNpc.AddSpell rWd",
+            "ref rAbility = GetFormFromMod \"FalloutNV.esm\" \"31D7D\"",
+            "rNpc.AddSpell rAbility",
+            "ref rHat = GetFormFromMod \"FalloutNV.esm\" \"10EA7F\"",
+            "rNpc.AddItem rHat 1 1",
+            "rNpc.EquipItem rHat 0 1"
+          ],
+          "wait_ticks_after": 3,
+          "extra_steps": [
+            {
+              "suffix": "dispel",
+              "wait_ticks": 3,
+              "script_lines": [
+                "ref rNpc = Player.AuxVarGetRef \"*i4345npc\"",
+                "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+                "ref rWd = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+                "ref rAbility = GetFormFromMod \"FalloutNV.esm\" \"31D7D\"",
+                "float fStart = rNpc.GetAV Health",
+                "float fPerm = rNpc.GetPermAV Health",
+                "float fD0 = rNpc.GetActorValueDamage Health",
+                "int iWd0 = rNpc.IsSpellTarget rWd",
+                "int iAbility0 = rNpc.IsSpellTarget rAbility",
+                "int iBuff0 = rNpc.IsSpellTarget rBuf",
+                "float fPer = rNpc.GetAV Perception",
+                "float fDamage = fStart - 20",
+                "if fDamage > 0",
+                "  rNpc.DamageAV Health fDamage",
+                "endif",
+                "float fLow = rNpc.GetAV Health",
+                "float fDLow = rNpc.GetActorValueDamage Health",
+                "int iDeadLow = rNpc.GetDead",
+                "rNpc.Dispel rBuf",
+                "float fFirst = rNpc.GetAV Health",
+                "float fDFirst = rNpc.GetActorValueDamage Health",
+                "rNpc.Dispel rWd",
+                "float fNext = rNpc.GetAV Health",
+                "float fDNext = rNpc.GetActorValueDamage Health",
+                "PrintToConsole \"PROBE|i4345_hat|start=%.1f|perm=%.1f|low=%.1f|buff=%.1f|wd=%.1f\" fStart fPerm fLow fFirst fNext",
+                "PrintToConsole \"PROBE|i4345_hat_state|damage=%.1f/%.1f/%.1f/%.1f|dead=%g|active=%g/%g/%g|per=%.1f\" fD0 fDLow fDFirst fDNext iDeadLow iBuff0 iWd0 iAbility0 fPer"
+              ]
+            },
+            {
+              "suffix": "settled",
+              "wait_ticks": 0,
+              "script_lines": [
+                "ref rNpc = Player.AuxVarGetRef \"*i4345npc\"",
+                "ref rBuf = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+                "ref rWd = GetFormFromMod \"FalloutNV.esm\" \"33066\"",
+                "ref rAbility = GetFormFromMod \"FalloutNV.esm\" \"31D7D\"",
+                "PrintToConsole \"PROBE|i4345_hat_settled|hp=%.1f|perm=%.1f|damage=%.1f|dead=%g|active=%g/%g/%g|per=%.1f\" (rNpc.GetAV Health) (rNpc.GetPermAV Health) (rNpc.GetActorValueDamage Health) (rNpc.GetDead) (rNpc.IsSpellTarget rBuf) (rNpc.IsSpellTarget rWd) (rNpc.IsSpellTarget rAbility) (rNpc.GetAV Perception)"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "issue4345_player_buff_dispel",
+          "bucket": "aid_dispel",
+          "extender": "JIP LN NVSE / ShowOffNVSE",
+          "required_plugins": ["jip_nvse.dll", "ShowOffNVSE.dll"],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": null,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/aid-items.md",
+          "spec_line": 245,
+          "functions_tested": [
+            "GetAV",
+            "SetAV",
+            "DamageAV",
+            "GetActorValueDamage",
+            "GetDead",
+            "EquipItem",
+            "Dispel"
+          ],
+          "claim": "Measure Health before and after temporary modifier removal",
+          "expected": "Report measured values; the published observation was manually staged and is not an automatic match expectation.",
+          "script_lines": [
+            "ref rActor = Player",
+            "ref rItem = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+            "rActor.ResetHealth",
+            "rActor.SetAV Health 100",
+            "Player.AuxVarSetFlt \"*p4345_pre\" (rActor.GetAV Health)",
+            "rActor.AddItem rItem 1 1",
+            "rActor.EquipItem rItem 0 1"
+          ],
+          "wait_ticks_after": 3,
+          "extra_steps": [
+            {
+              "suffix": "damage",
+              "wait_ticks": 3,
+              "script_lines": [
+                "ref rActor = Player",
+                "float fHp = rActor.GetAV Health",
+                "float fDmg = fHp - 20",
+                "Player.AuxVarSetFlt \"*p4345_buff\" fHp",
+                "Player.AuxVarSetFlt \"*p4345_perm\" (rActor.GetPermAV Health)",
+                "if fDmg > 0",
+                "  rActor.DamageAV Health fDmg",
+                "endif",
+                "Player.AuxVarSetFlt \"*p4345_low\" (rActor.GetAV Health)",
+                "Player.AuxVarSetFlt \"*p4345_dlow\" (rActor.GetActorValueDamage Health)",
+                "Player.AuxVarSetFlt \"*p4345_lalive\" (rActor.GetDead)"
+              ]
+            },
+            {
+              "suffix": "result",
+              "wait_ticks": 0,
+              "script_lines": [
+                "ref rActor = Player",
+                "ref rItem = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+                "rActor.Dispel rItem",
+                "float fPre = Player.AuxVarGetFlt \"*p4345_pre\"",
+                "float fBuff = Player.AuxVarGetFlt \"*p4345_buff\"",
+                "float fPerm = Player.AuxVarGetFlt \"*p4345_perm\"",
+                "float fLow = Player.AuxVarGetFlt \"*p4345_low\"",
+                "float fDLow = Player.AuxVarGetFlt \"*p4345_dlow\"",
+                "int iDeadLow = Player.AuxVarGetFlt \"*p4345_lalive\"",
+                "float fAfter = rActor.GetAV Health",
+                "float fDAfter = rActor.GetActorValueDamage Health",
+                "int iDead = rActor.GetDead",
+                "int iActive = rActor.IsSpellTarget rItem",
+                "PrintToConsole \"PROBE|issue4345_player_buff_dispel|hp=%.1f/%.1f/%.1f/%.1f|perm=%.1f|damage=%.1f/%.1f|dead=%g/%g|active=%g\" fPre fBuff fLow fAfter fPerm fDLow fDAfter iDeadLow iDead iActive"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "issue4345_player_buff_expire",
+          "bucket": "aid_expiry",
+          "extender": "JIP LN NVSE / ShowOffNVSE",
+          "required_plugins": ["jip_nvse.dll", "ShowOffNVSE.dll"],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": null,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/aid-items.md",
+          "spec_line": 245,
+          "functions_tested": [
+            "GetAV",
+            "SetAV",
+            "DamageAV",
+            "GetActorValueDamage",
+            "GetDead",
+            "EquipItem",
+            "IsSpellTarget"
+          ],
+          "claim": "Read Health after natural expiry; manually wait in game mode after damage before calling result.",
+          "expected": "Report measured values; the published observation was manually staged and is not an automatic match expectation.",
+          "script_lines": [
+            "ref rActor = Player",
+            "ref rItem = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+            "rActor.ResetHealth",
+            "rActor.SetAV Health 100",
+            "Player.AuxVarSetFlt \"*p4345_pre\" (rActor.GetAV Health)",
+            "rActor.AddItem rItem 1 1",
+            "rActor.EquipItem rItem 0 1"
+          ],
+          "wait_ticks_after": 3,
+          "extra_steps": [
+            {
+              "suffix": "damage",
+              "wait_ticks": 3,
+              "script_lines": [
+                "ref rActor = Player",
+                "float fHp = rActor.GetAV Health",
+                "float fDmg = fHp - 20",
+                "Player.AuxVarSetFlt \"*p4345_buff\" fHp",
+                "Player.AuxVarSetFlt \"*p4345_perm\" (rActor.GetPermAV Health)",
+                "if fDmg > 0",
+                "  rActor.DamageAV Health fDmg",
+                "endif",
+                "Player.AuxVarSetFlt \"*p4345_low\" (rActor.GetAV Health)",
+                "Player.AuxVarSetFlt \"*p4345_dlow\" (rActor.GetActorValueDamage Health)",
+                "Player.AuxVarSetFlt \"*p4345_lalive\" (rActor.GetDead)"
+              ]
+            },
+            {
+              "suffix": "result",
+              "wait_ticks": 0,
+              "script_lines": [
+                "ref rActor = Player",
+                "ref rItem = GetFormFromMod \"FalloutNV.esm\" \"15163\"",
+                "float fPre = Player.AuxVarGetFlt \"*p4345_pre\"",
+                "float fBuff = Player.AuxVarGetFlt \"*p4345_buff\"",
+                "float fPerm = Player.AuxVarGetFlt \"*p4345_perm\"",
+                "float fLow = Player.AuxVarGetFlt \"*p4345_low\"",
+                "float fDLow = Player.AuxVarGetFlt \"*p4345_dlow\"",
+                "int iDeadLow = Player.AuxVarGetFlt \"*p4345_lalive\"",
+                "float fAfter = rActor.GetAV Health",
+                "float fDAfter = rActor.GetActorValueDamage Health",
+                "int iDead = rActor.GetDead",
+                "int iActive = rActor.IsSpellTarget rItem",
+                "PrintToConsole \"PROBE|issue4345_player_buff_expire|hp=%.1f/%.1f/%.1f/%.1f|perm=%.1f|damage=%.1f/%.1f|dead=%g/%g|active=%g\" fPre fBuff fLow fAfter fPerm fDLow fDAfter iDeadLow iDead iActive"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "issue4345_player_sausage_dispel",
+          "bucket": "aid_dispel",
+          "extender": "JIP LN NVSE / ShowOffNVSE",
+          "required_plugins": ["jip_nvse.dll", "ShowOffNVSE.dll"],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": null,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/aid-items.md",
+          "spec_line": 245,
+          "functions_tested": [
+            "GetAV",
+            "SetAV",
+            "DamageAV",
+            "GetActorValueDamage",
+            "GetDead",
+            "EquipItem",
+            "Dispel"
+          ],
+          "claim": "Measure Health before and after temporary modifier removal",
+          "expected": "Report measured values; the published observation was manually staged and is not an automatic match expectation.",
+          "script_lines": [
+            "ref rActor = Player",
+            "ref rItem = GetFormFromMod \"OldWorldBlues.esm\" \"133B3\"",
+            "rActor.ResetHealth",
+            "rActor.SetAV Health 100",
+            "Player.AuxVarSetFlt \"*p4345_pre\" (rActor.GetAV Health)",
+            "rActor.AddItem rItem 1 1",
+            "rActor.EquipItem rItem 0 1"
+          ],
+          "wait_ticks_after": 3,
+          "extra_steps": [
+            {
+              "suffix": "damage",
+              "wait_ticks": 3,
+              "script_lines": [
+                "ref rActor = Player",
+                "float fHp = rActor.GetAV Health",
+                "float fDmg = fHp - 10",
+                "Player.AuxVarSetFlt \"*p4345_buff\" fHp",
+                "Player.AuxVarSetFlt \"*p4345_perm\" (rActor.GetPermAV Health)",
+                "if fDmg > 0",
+                "  rActor.DamageAV Health fDmg",
+                "endif",
+                "Player.AuxVarSetFlt \"*p4345_low\" (rActor.GetAV Health)",
+                "Player.AuxVarSetFlt \"*p4345_dlow\" (rActor.GetActorValueDamage Health)",
+                "Player.AuxVarSetFlt \"*p4345_lalive\" (rActor.GetDead)"
+              ]
+            },
+            {
+              "suffix": "result",
+              "wait_ticks": 0,
+              "script_lines": [
+                "ref rActor = Player",
+                "ref rItem = GetFormFromMod \"OldWorldBlues.esm\" \"133B3\"",
+                "rActor.Dispel rItem",
+                "float fPre = Player.AuxVarGetFlt \"*p4345_pre\"",
+                "float fBuff = Player.AuxVarGetFlt \"*p4345_buff\"",
+                "float fPerm = Player.AuxVarGetFlt \"*p4345_perm\"",
+                "float fLow = Player.AuxVarGetFlt \"*p4345_low\"",
+                "float fDLow = Player.AuxVarGetFlt \"*p4345_dlow\"",
+                "int iDeadLow = Player.AuxVarGetFlt \"*p4345_lalive\"",
+                "float fAfter = rActor.GetAV Health",
+                "float fDAfter = rActor.GetActorValueDamage Health",
+                "int iDead = rActor.GetDead",
+                "int iActive = rActor.IsSpellTarget rItem",
+                "PrintToConsole \"PROBE|issue4345_player_sausage_dispel|hp=%.1f/%.1f/%.1f/%.1f|perm=%.1f|damage=%.1f/%.1f|dead=%g/%g|active=%g\" fPre fBuff fLow fAfter fPerm fDLow fDAfter iDeadLow iDead iActive"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "i4345_avinfo",
+          "bucket": "aid_dispel",
+          "extender": "JIP LN NVSE / ShowOffNVSE",
+          "required_plugins": ["jip_nvse.dll", "ShowOffNVSE.dll"],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": null,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/aid-items.md",
+          "spec_line": 270,
+          "functions_tested": ["GetAVInfo", "SetAV", "EquipItem", "HasMagicEffect", "DamageAV", "Dispel", "GetDead"],
+          "claim": "A/B1/B2/C1/C2: compare the signed Health components and Endurance on NPC dispel, including a Health-only control after restoration ends.",
+          "expected": "Record actual console output at all five phases. The optional UDF summary is not the source of the manual observations or an automatic parity check.",
+          "helper_scripts": {
+            "av4345.gek": [
+              "ref rBase = GetFormFromMod \"FalloutNV.esm\" \"2E29D\"",
+              "ref rNpc = Player.PlaceAtMe rBase 1 120 0",
+              "PrintToConsole \"AV4345 ref=%i\" rNpc"
+            ],
+            "av4345b.gek": [
+              "ref rBase = GetFormFromMod \"FalloutNV.esm\" \"104C7F\"",
+              "ref rNpc = Player.PlaceAtMe rBase 1 120 0",
+              "PrintToConsole \"AV4345 ref=%i\" rNpc"
+            ]
+          },
+          "script_lines": [
+            "; Manual console protocol. Reload per case, coc GSDocMitchellHouse, clear notifications.",
+            "; Call (CompileScript \"av4345.gek\") or av4345b.gek for B2. PRID the printed ref after each pause.",
+            "; A and C2 only: SetAV Health 100. Verify the override line, not just current HP.",
+            "; Read GetAVInfo Health and GetAVInfo Endurance before use, active, low, immediately after Dispel, settled.",
+            "; AddItem <item> 1 1 then EquipItem <item> 0 1. A/B: 15163, allow about 5 s of play.",
+            "; C: 070133B3 (OldWorldBlues at 07); wait until HasMagicEffect 14E = 0 and HasMagicEffect 31D78 = 1.",
+            "; DamageAV Health <active HP minus 20> (A/B1/B2/C1/C2: 140/65/105/30.06/105.10). Verify 20.00.",
+            "; Dispel <item>, read both AVs without resuming. A/B: Dispel 33066. Play about 5 s, read both and GetDead.",
+            "ref rNpc = GetSelf",
+            "PrintToConsole \"PROBE|i4345_avinfo|ref=%i|hp=%.2f|end=%.2f|dead=%g\" rNpc (rNpc.GetAV Health) (rNpc.GetAV Endurance) (rNpc.GetDead)"
+          ]
+        },
+        {
+          "id": "i4345_pair25",
+          "bucket": "aid_dispel",
+          "extender": "JIP LN NVSE / ShowOffNVSE",
+          "required_plugins": ["jip_nvse.dll", "ShowOffNVSE.dll"],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": null,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/aid-items.md",
+          "spec_line": 295,
+          "functions_tested": ["GetAVInfo", "SetAV", "ShowInventory", "GetActiveEffects", "IsSpellTarget", "EquipItem", "DamageAV", "Dispel", "GetDead"],
+          "claim": "Hold the saved reference, gear, active sources, damage and play intervals fixed; change only the presence of a verified same-value override.",
+          "expected": "Reject mismatched controls or a missing SetAV override line in the second arm. Transcribe the console samples, not the optional UDF summary.",
+          "helper_scripts": {
+            "avfx.gek": [
+              "ref rNpc = GetSelf",
+              "PrintToConsole \"AV4345 effects ref=%i\" rNpc",
+              "array_var aEffects = rNpc.GetActiveEffects 7",
+              "Ar_Dump aEffects"
+            ]
+          },
+          "script_lines": [
+            "; Manual console protocol. Place once as in B1. Equip 1CBDB and settle. Use one disposable checkpoint at natural 25.00.",
+            "; Reload that checkpoint twice. Each time PRID the same ref; TAI (processing off), Dispel 8C551, play 5 s.",
+            "; Re-select after each wait. Check ShowInventory and Call (CompileScript \"avfx.gek\") for matching sources.",
+            "; Second arm only: SetAV Health 25. Check GetAVInfo Health for the explicit override vs no line in arm one.",
+            "; At each phase read GetAVInfo Health and GetAVInfo Endurance. Start, AddItem 15163 1 1, EquipItem 15163 0 1, play 5 s.",
+            "; Read active, DamageAV Health 65, read low. Dispel 15163, read immediately without unpausing.",
+            "; Dispel 33066, play 5 s, read settled. Check avfx, IsSpellTarget 15163 and 33066, GetDead at start, active, immediate and settled.",
+            "ref rNpc = GetSelf",
+            "PrintToConsole \"PROBE|i4345_pair25|ref=%i|hp=%.2f|end=%.2f|dead=%g\" rNpc (rNpc.GetAV Health) (rNpc.GetAV Endurance) (rNpc.GetDead)"
+          ]
+        }
+      ]
+    }
+  ]
+}

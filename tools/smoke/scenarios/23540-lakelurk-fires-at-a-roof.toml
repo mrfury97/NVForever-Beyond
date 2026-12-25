@@ -1,0 +1,15 @@
+[[scenario]]
+name = "lakelurk-fires-at-a-roof"
+source = "issue #9851 (docs/design/combat-ai.md §19, Melee Only): the original's lakelurk, the player on a box car it could not get onto, took up its own attack first and its ranged one again after some seconds, then kept firing [observed: capture p53c_lurk_centaur_9836, 2026-12-24]"
+note = "The set-up of the original's capture: the god-mode player on a box car (DLCPittBoxCar01, 0xFF000000, about 336 high) placed on flat ground, a lakelurk (0xFF000001) on the ground 600 units off in plain view. The car is several times longer than wide and takes the player's heading: at 0 it stands across the line of fire, as in the capture; at 90 its long side lies towards the lakelurk, hides the player and holds the lakelurk about 510 units off. The area is cleared first (killall): a radscorpion there drew the lakelurk"
+areas = ["combat", "ai", "creatures"]
+paths = ["engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/body_weapons.rs", "crates/fnv-combat/src/body_weapon.rs", "crates/fnv-ai/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close", NVF_PLAY_TEST_SCRIPT = "2:call:player:PlaceAtMe:DLCPittBoxCar01:1,2.5:moveto:player:0x0013DA13:851:228:460,4:call:player:PlaceAtMe:NVCrLakelurk:1,4.1:moveto:0xFF000001:0x0013DA13:1451:228:40,5.5:combat:0xFF000001:player" }
+args = ["--cell", "Goodsprings", "--pos=37000,-117160,6096", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 40
+order = [[
+  { re = '0xFF000001: cannot reach the player, \d+ units away: ', label = "its chase finds the player out of its reach" },
+  { re = 'body weapons: FF000001 switches from its own attack to LakelurkSonic2HL', label = "it takes up its ranged attack again" },
+  { re = 'npc combat: .*0xFF000001 opens fire on the player from \d+ units', label = "and fires" },
+]]
+forbid = [{ re = 'npc combat: .*fights the player with its fists', label = "a creature with an attack of its own has no fists" }]

@@ -14,7 +14,7 @@ End)"#, Default::default()).unwrap();
     let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
     let mut console = Console::default();
     for open in [false, true, true, false, false] {
-        set_console_open(&mut console, open, Some(&mut script), Some(&mut sim));
+        set_console_open(&mut console, open, false, Some(&mut script), Some(&mut sim), None);
     }
     assert_eq!(script.rt.as_mut().unwrap().game.console_out, ["opened", "closed"]);
 }
@@ -130,4 +130,20 @@ End)"#, Default::default()).unwrap();
     app.update();
     assert_eq!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.console_out, ["bat 70", "setav 70", "cls 91"]);
     assert!(app.world().resource::<Console>().lines.is_empty());
+}
+
+/// #7915: the console's open and close events reach the world as the frame's scripts do.
+#[test]
+fn itr_console_handlers_reach_the_world_as_under_run_scripts() {
+    use crate::script::world_reach_tests::{as_run_scripts, scripts, walled, REACHED};
+    let (mut phys, place) = walled();
+    for (event, open) in [("ITR:OnConsoleOpen", true), ("ITR:OnConsoleClose", false)] {
+        let (mut reference, mut ref_sim) = scripts(&[event]);
+        let expected = as_run_scripts(&mut reference, &mut ref_sim, &mut phys, place, event);
+        assert_eq!(expected, [REACHED]);
+        let (mut script, mut sim) = scripts(&[event]);
+        let mut console = Console { open: !open, ..Default::default() };
+        set_console_open(&mut console, open, false, Some(&mut script), Some(&mut sim), crate::script::WorldReach::new(Some(&mut phys), Some(place)));
+        assert_eq!(std::mem::take(&mut script.rt.as_mut().unwrap().game.console_out), expected, "{event}");
+    }
 }

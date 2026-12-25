@@ -785,6 +785,39 @@ interface pad-input {
     stick-samples: func(stick: pad-stick) -> list<stick-sample>;
 }
 
+// Gated by `visual.bones` (api = "0.3").
+// A mod's gameplay and visual instances share no memory (code-mods.md §6.1); this
+// hands the visual tick what the gameplay tier decided this frame (a pose's inputs,
+// say), as bytes the mod encodes itself.
+interface visual-share {
+    use nvforever:api/types@0.1.0.{error};
+
+    // Gameplay tier only: replace the bytes the visual tier reads (at most 4096 bytes;
+    // empty is allowed). Refused on the visual tier and in hooks.
+    publish: func(data: list<u8>) -> result<_, error>;
+    // Either tier: the bytes the gameplay tier last published, none before the first.
+    latest: func() -> result<option<list<u8>>, error>;
+}
+
+// Gated by `physics.write` (api = "0.3").
+// The player's heading, held by a mod that moves the player itself (a board, a rail):
+// the look input turns the player otherwise.
+interface player-facing {
+    use nvforever:api/types@0.1.0.{error};
+
+    // For the next frame the player faces `yaw-rad` (compass radians: 0 north,
+    // pi/2 east), applied after the look input and before physics; the camera behind
+    // the player follows. Call it every frame to hold the heading; when the calls stop,
+    // the look input turns the player again. Non-finite values are refused.
+    hold-facing: func(yaw-rad: f32) -> result<_, error>;
+    // Let go at once (this frame's held heading is dropped).
+    release-facing: func() -> result<_, error>;
+    // Put the player's weapon away (the game's own holster, as the Holster Weapon key
+    // does); nothing when it is already away. Consume "Attack" and "ReadyItem" to keep
+    // it away while the mod needs the hands.
+    put-weapon-away: func() -> result<_, error>;
+}
+
 // Host link surface. Optional exports are resolved separately.
 world code-mod-host-v03 {
     include nvforever:api/code-mod-host-v02@0.2.0;
@@ -796,6 +829,8 @@ world code-mod-host-v03 {
     import ui-menus;
     import world-sim;
     import pad-input;
+    import player-facing;
+    import visual-share;
     import events-v03;
 }
 
@@ -809,6 +844,8 @@ world code-mod-v03 {
     import ui-menus;
     import world-sim;
     import pad-input;
+    import player-facing;
+    import visual-share;
     import events-v03;
     use nvforever:api/types@0.1.0.{error};
     use events-v03.{event-v03};

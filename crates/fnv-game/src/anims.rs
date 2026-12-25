@@ -342,7 +342,7 @@ pub const SEQUENCE: u16 = u16::MAX;
 /// groups do not load one [not built]. A door, drawn by the engine's door system, does not
 /// play it either (its Open and Close sequences play only as it opens and closes) [not
 /// built].
-pub(crate) fn call_ext(g: &mut Game, name: &str, subject: Option<FormId>, args: &[fnv_script::vm::XVal]) -> Option<Result<fnv_script::vm::XVal, String>> {
+pub fn call_ext(g: &mut Game, name: &str, subject: Option<FormId>, args: &[fnv_script::vm::XVal]) -> Option<Result<fnv_script::vm::XVal, String>> {
     if name != "playanimsequence" {
         return None;
     }

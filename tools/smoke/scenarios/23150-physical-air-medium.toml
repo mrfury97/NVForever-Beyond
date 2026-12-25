@@ -1,0 +1,19 @@
+[[scenario]]
+name = "physical-air-medium"
+source = "[design, #6469 slice 1a] docs/design/graphics-enhanced.md (Physical lighting's fog, the air's description), engine/nvforever/src/physical_aerial/medium.rs, physical_aerial.rs `update_physical_aerial`, physical_aerial_lut.wesl, cloud_archetype_march.wesl and medium_trace.wesl: started under Physical lighting with --graphics-only physical-pbr,volumetric-clouds,no-eye-adaptation at Goodsprings at 17:30 under a pinned weather with cloud textures (NVBlackMountainWeather), the air's one description is written (its line names the land's and the clouds' haze colours, the Mie terms, km per unit and the mist), the archetype march is chosen to draw the clouds, and the aerial table's, the trace's and the march's pipelines build without a shader, pipeline or rendering error. The picture (unchanged by this slice) is checked in stills by hand"
+note = "Written 2026-12-16 for the plumbing slice: the description holds the values each reader took before; a later slice makes the land's and the clouds' values one"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/physical_aerial*", "engine/nvforever/src/physical_aerial/medium.rs", "engine/nvforever/src/cloud_archetype_march.wesl", "engine/nvforever/src/cloud_archetypes.rs", "engine/nvforever/src/medium_trace.wesl"]
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "17.5", "--weather", "NVBlackMountainWeather", "--graphics-only", "physical-pbr,volumetric-clouds,no-eye-adaptation"]
+run_seconds = 30
+expect = [
+  { re = 'air medium: haze land \(-?\d+\.\d+, -?\d+\.\d+, -?\d+\.\d+\) clouds \(-?\d+\.\d+, -?\d+\.\d+, -?\d+\.\d+\), Mie \d+\.\d+/\d+\.\d+ per km g \d+\.\d+, km per unit ', label = "the air's description line is logged, naming both haze colours and the Mie terms" },
+  { text = "volumetric clouds: drawn by the archetype march", label = "the archetype march is chosen to draw the clouds" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error: the aerial uniform's size or the march's ArchAir" },
+  { re = 'pipeline \d+ failed after \d+ ms: medium_', label = "a pipeline of the medium failed (the trace with the march)" },
+  { text = "failed to process shader", label = "a shader that does not build (the aerial table, the trace or the march)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "panicked", label = "a panic" },
+]

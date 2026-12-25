@@ -1,6 +1,9 @@
 //! Actor values from records and formulas, and their pools, on a synthetic plugin (no
 //! game data). docs/spec-notes/actor-values.md.
 
+#[path = "actor_values/natural8400.rs"]
+mod natural8400;
+
 use crate::common;
 
 use common::*;
@@ -150,7 +153,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g
 }
@@ -486,6 +489,39 @@ fn the_character_revision_is_kept_from_an_add_on_copy_of_its_script() {
     assert_eq!(g.open_menu_code(), Some(fnv_game::game::menus::TAG_SKILLS));
     let sheet = fnv_game::chargen::SpecialSheet::for_menu(&mut g);
     assert_eq!((sheet.values[6], sheet.total, sheet.remaining()), (9, sum.max(40), sum.max(40) - sum));
+}
+
+/// #6526: the player's S.P.E.C.I.A.L. Points tweak sets the total when the script asked
+/// for the vanilla default (ShowLoveTesterMenuParams 40, SetSPECIALPoints 40,
+/// ShowSPECIALBookMenuParams 40 all pass SPECIAL_POINTS); a script that asked for another
+/// total stands, and AddSPECIALPoints still adds to the current attributes.
+#[test]
+fn the_special_points_tweak_sets_the_total_when_a_script_asks_for_the_default() {
+    let f = fixture();
+    let mut g = game(&f);
+    // The tweak at 70: the Vigor Tester (ShowLoveTesterMenuParams 40) opens on 70.
+    g.tweaks.special_points = 70;
+    call(&mut g, 0x1245, PLAYER, &[n(40.0)]);
+    assert_eq!(fnv_game::chargen::SpecialSheet::for_menu(&mut g).total, 70);
+    g.close_menu();
+    // SetSPECIALPoints 40 (the attributes page) takes the tweak too.
+    call(&mut g, 0x1218, PLAYER, &[n(40.0)]);
+    assert_eq!(fnv_game::chargen::SpecialSheet::for_menu(&mut g).total, 70);
+    g.close_menu();
+    // A script that asked for another total stands: SetSPECIALPoints 30.
+    call(&mut g, 0x1218, PLAYER, &[n(30.0)]);
+    assert_eq!(fnv_game::chargen::SpecialSheet::for_menu(&mut g).total, 30);
+    g.close_menu();
+    // AddSPECIALPoints 1 still grants 1 point regardless of the tweak.
+    let sum: i32 = fnv_game::chargen::SpecialSheet::of_player(&mut g).values.iter().sum();
+    call(&mut g, 0x1219, PLAYER, &[n(1.0)]);
+    let s = fnv_game::chargen::SpecialSheet::for_menu(&mut g);
+    assert_eq!(s.total, sum + 1);
+    assert_eq!(s.remaining(), 1);
+    // The default tweak (40) changes nothing: SetSPECIALPoints 40 gives 40.
+    let mut g2 = game(&f);
+    call(&mut g2, 0x1218, PLAYER, &[n(40.0)]);
+    assert_eq!(fnv_game::chargen::SpecialSheet::for_menu(&mut g2).total, 40);
 }
 
 /// SetSPECIALPoints from any script and Fallout 3's S.P.E.C.I.A.L. book

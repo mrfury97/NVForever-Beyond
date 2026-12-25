@@ -96,8 +96,8 @@ pub struct ScriptInterface {
 
 /// A plugin's handler for a game event (plugin version 9): xNVSE calls it with a null
 /// reference and a pointer to an array of the event's two arguments (first, second), each
-/// a form pointer or null [documented: xNVSE 6.4.9 EventManager.cpp, the native branch of
-/// the handler call].
+/// a form pointer or null [hypothesis: the argument layout is not in the public header;
+/// the event probes rely on it, docs/spec-notes/xnvse-capture.md §1].
 pub type NativeEventHandler = unsafe extern "C" fn(this: *mut c_void, params: *mut c_void);
 
 /// The event manager interface (id 8), first members only [documented: xNVSE 6.4.9

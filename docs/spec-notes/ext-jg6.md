@@ -3,7 +3,7 @@
 Actor values by code, actors' states and temporary effects, perks, karma, cells (visited,
 expired, lighting templates), the moon, radios and talking activators, references'
 activation prompts and primitives, effect shaders, mines, and the per-reference calls, in
-`crates/fnv-game/src/nvse_jg6.rs`. Sources: the GECK wiki export [documented: the page
+`crates/fnv-extender/src/nvse_jg6.rs`. Sources: the GECK wiki export [documented: the page
 named]; the record layouts from `schemas/fnv` (xEdit wbDefinitionsFNV.pas); the base
 game's records read with `fnvtool esm inventory` and `decode` [observed]. Probe set `jg6`
 (`tools/capture/jip_probes.py`) ran in the original on 2026-11-08 (save nvfairport,

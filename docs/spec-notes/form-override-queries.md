@@ -9,7 +9,7 @@
 - [documented: GECK wiki, [GetFormOverrideIndex](https://geckwiki.com/index.php?title=GetFormOverrideIndex)]
   `GetFormOverrideIndex form` (JohnnyGuitar NVSE) returns the load-order mod
   index of the winning (last) plugin that overrides `form`.
-- [observed: `plugins1` capture, `crates/fnv-game/src/nvse_plugins.rs`]
+- [observed: `plugins1` capture, `crates/fnv-extender/src/nvse_plugins.rs`]
   For a non-overridden form defined in plugin index `0` (`Stimpak`), both
   `GetFormOverrideIndex` and `IsFormOverridden` return `0`.
 

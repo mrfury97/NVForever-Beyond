@@ -2,6 +2,7 @@
 //! ammunition, ammo effects, projectiles, explosions, impact data, weathers and climates,
 //! armour.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -169,7 +170,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 /// The value a query's last line sets.

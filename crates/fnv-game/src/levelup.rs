@@ -130,6 +130,14 @@ pub struct SkillSheet {
     /// this menu may take back under the player's Reallocate Skill Points tweak; all 0
     /// without it [design: docs/design/tweaks.md].
     pub earlier: Vec<i32>,
+    /// Each skill's permanent value (base and permanent modifiers, without what worn
+    /// items, chems and other effects add for now). The "+" and the points a row keeps go
+    /// by it: a skill at 90 with a +10 item shows 100 and still takes 10 points, the
+    /// points over 100 on the row "kept aside" [documented: the row's `_OverflowValue`,
+    /// levelup.md §2; hypothesis: the original lets the points reach 100 of the permanent
+    /// value, #8353, observer check 8353-levelup-boosted-skill]. The same as
+    /// [`SkillSheet::start`] for a skill nothing raises for now.
+    pub permanent: Vec<i32>,
 }
 
 impl SkillSheet {
@@ -137,7 +145,8 @@ impl SkillSheet {
         let spent = vec![0; skills.len()];
         let caps = vec![SKILL_MAX; skills.len()];
         let earlier = vec![0; skills.len()];
-        SkillSheet { skills, start, spent, per_point, points, caps, earlier }
+        let permanent = start.clone();
+        SkillSheet { skills, start, spent, per_point, points, caps, earlier, permanent }
     }
 
     /// Row `i`'s most ([`SkillSheet::caps`]).
@@ -151,7 +160,9 @@ impl SkillSheet {
         let tag_mult = setting(g, "iSkillPointsTagSkillMult", 1.0).max(1.0) as i32;
         let start = skills.iter().map(|&s| actor::actor_value(g, FormId::PLAYER_REF, s).unwrap_or(0.0).round() as i32).collect();
         let per_point = skills.iter().map(|s| if g.player.tag_skills.contains(s) { tag_mult } else { 1 }).collect();
+        let permanent: Vec<i32> = skills.iter().map(|&s| actor::permanent_value(g, FormId::PLAYER_REF, s).unwrap_or(0.0).round() as i32).collect();
         let mut sheet = SkillSheet::new(skills, start, per_point, points_for(g, level));
+        sheet.permanent = permanent;
         // The player's tweak: each skill's most is its base and its governing attribute's
         // share and Luck's, at most the cap, tagged skills spared when asked [design: docs/design/tweaks.md].
         let t = g.tweaks.clone();
@@ -185,10 +196,17 @@ impl SkillSheet {
         raised.min(self.cap(i).max(self.start[i]))
     }
 
-    /// Whether row `i`'s "+" is shown: points are left and the skill is under the most
-    /// [documented: LUM_Template_RightArrow's `visible`].
+    /// Row `i`'s permanent value with the points spent on it, which the "+" and the gains
+    /// go by ([`SkillSheet::permanent`]).
+    fn raised_permanent(&self, i: usize) -> i32 {
+        self.permanent.get(i).copied().unwrap_or(self.start[i]) + self.spent[i] * self.per_point[i]
+    }
+
+    /// Whether row `i`'s "+" is shown: points are left and the skill's permanent value
+    /// with them is under the most [documented: LUM_Template_RightArrow's `visible`;
+    /// hypothesis: the permanent value, not the boosted one, #8353].
     pub fn can_raise(&self, i: usize) -> bool {
-        i < self.skills.len() && self.remaining() > 0 && self.value(i) < self.cap(i)
+        i < self.skills.len() && self.remaining() > 0 && self.raised_permanent(i) < self.cap(i)
     }
 
     /// Whether row `i`'s "−" is shown: points were spent on it in this menu (a skill
@@ -228,12 +246,19 @@ impl SkillSheet {
     /// LUM_ContinueButton's `target`, the points assigned equal to the most], or no skill
     /// left to raise [design: else a player with every skill at 100 could not leave].
     pub fn complete(&self) -> bool {
-        self.remaining() <= 0 || !(0..self.skills.len()).any(|i| self.value(i) < self.cap(i))
+        self.remaining() <= 0 || !(0..self.skills.len()).any(|i| self.raised_permanent(i) < self.cap(i))
     }
 
-    /// What each skill gains, as (skill, amount), leaving out those that gain nothing.
+    /// What each skill gains, as (skill, amount), leaving out those that gain nothing: the
+    /// points spent, as far as they take its permanent value to the most.
     pub fn gains(&self) -> Vec<(u16, i32)> {
-        (0..self.skills.len()).map(|i| (self.skills[i], self.value(i) - self.start[i])).filter(|&(_, d)| d != 0).collect()
+        (0..self.skills.len())
+            .map(|i| {
+                let permanent = self.permanent.get(i).copied().unwrap_or(self.start[i]);
+                (self.skills[i], (self.spent[i] * self.per_point[i]).min((self.cap(i) - permanent).max(0)))
+            })
+            .filter(|&(_, d)| d != 0)
+            .collect()
     }
 
     /// The points go into the skills (`PlayerState::skill_points`).
@@ -302,9 +327,8 @@ impl PerkSheet {
     pub fn of_player(g: &mut Game, level: i32) -> PerkSheet {
         let offered: Vec<FormId> = g
             .data
-            .perks
-            .keys()
-            .copied()
+            .perk_ids()
+            .into_iter()
             .filter(|id| {
                 (g.coop_session || !crate::coop_perks::is_coop_perk(*id))
                     && g.perk_def(*id).is_some_and(|p| {
@@ -484,6 +508,32 @@ mod tests {
         s.reset();
         assert_eq!((s.value(1), s.remaining()), (17, 12));
         assert_eq!(title(3), "WELCOME TO LEVEL 3");
+    }
+
+    /// #8353: a skill at 90 that a worn item raises by 10 shows 100 and still takes its
+    /// 10 points; the points go into its permanent value, as far as 100.
+    #[test]
+    fn a_boosted_skill_takes_points_up_to_100_of_its_permanent_value() {
+        let mut s = SkillSheet::new(vec![32, 40], vec![100, 50], vec![1, 1], 15);
+        s.permanent = vec![90, 50];
+        assert_eq!(s.value(0), 100, "the row shows the boosted value");
+        assert!(s.can_raise(0) && !s.complete());
+        for _ in 0..10 {
+            assert!(s.raise(0));
+        }
+        // Shown no higher than 100; the "+" goes at 100 of the permanent value.
+        assert_eq!((s.value(0), s.remaining()), (100, 5));
+        assert!(!s.can_raise(0) && !s.raise(0));
+        assert!(s.can_lower(0));
+        assert_eq!(s.gains(), vec![(32, 10)]);
+        // The other row goes on as before.
+        assert!(s.raise(1));
+        assert_eq!(s.gains(), vec![(32, 10), (40, 1)]);
+        // With every row at 100 of its permanent value, Done lights with points left.
+        let mut full = SkillSheet::new(vec![32], vec![100], vec![1], 3);
+        full.permanent = vec![100];
+        assert!(!full.can_raise(0) && full.complete());
+        assert!(full.gains().is_empty());
     }
 
     #[test]

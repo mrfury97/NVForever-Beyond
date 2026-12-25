@@ -34,6 +34,15 @@ const LGTM_A: u32 = 0xE0D;
 const LGTM_B: u32 = 0xE0E;
 const CELL_INT_LIGHT: u32 = 0xE0F;
 const CELL_INT_NO_XCLL: u32 = 0xE10;
+const WTHR_C: u32 = 0xE11;
+const WTHR_D: u32 = 0xE12;
+const WTHR_E: u32 = 0xE13;
+const GLOB_YEAR: u32 = 0xE14;
+const GLOB_MONTH: u32 = 0xE15;
+const GLOB_DAY: u32 = 0xE16;
+const GLOB_HOUR: u32 = 0xE17;
+const GLOB_DAYS_PASSED: u32 = 0xE18;
+const GLOB_TIME_SCALE: u32 = 0xE19;
 
 fn imgs_dnam(saturation: f32, brightness: f32, tint: [f32; 3], tint_amount: f32) -> Vec<u8> {
     let mut vals = [0.0f32; 38];
@@ -96,6 +105,14 @@ fn xcll_bytes(ambient: [u8; 3], fog: [u8; 3], fog_near: f32, fog_far: f32, clip:
 }
 
 fn fixture(world_id: u32, interior: Option<u32>) -> (WorldData, PlayData, &'static FormStore, &'static RefTable) {
+    fixture_with(world_id, interior, false)
+}
+
+/// [`fixture`], with `clock` also the game's clock globals (GameYear .. TimeScale, so the play
+/// loop's `sky_follows_game` follows a calendar) and three more weathers: OwnedWeatherC (cloudy
+/// and rainy, a strong wind, its rain from 51 / 255 to 200 / 255), OwnedWeatherD (pleasant, a
+/// light wind) and OwnedWeatherE (snow), each of Trans Delta 255 (a quarter game hour).
+fn fixture_with(world_id: u32, interior: Option<u32>, clock: bool) -> (WorldData, PlayData, &'static FormStore, &'static RefTable) {
     let imgs = [
         record(
             b"IMGS",
@@ -138,7 +155,7 @@ fn fixture(world_id: u32, interior: Option<u32>) -> (WorldData, PlayData, &'stat
             ],
         )
     };
-    let wthrs = [
+    let mut wthrs = [
         record(
             b"WTHR",
             0,
@@ -165,6 +182,38 @@ fn fixture(world_id: u32, interior: Option<u32>) -> (WorldData, PlayData, &'stat
         ),
     ]
     .concat();
+    let globs = if clock {
+        // DATA: wind, 2 unused, Trans Delta, sun glare, sun damage, precipitation begin / end,
+        // lightning begin / end, lightning frequency, classification flags, lightning colour.
+        let data = |wind: u8, flags: u8| vec![wind, 0, 0, 255, 54, 0, 51, 200, 60, 200, 0, flags, 0, 0, 0];
+        let weather = |id: u32, edid: &str, nam0: [u8; 3], wind: u8, flags: u8| {
+            record(
+                b"WTHR",
+                0,
+                id,
+                &[
+                    sub(b"EDID", z(edid)),
+                    sub(b"NAM0", wthr_nam0(nam0)),
+                    sub(b"PNAM", wthr_pnam([20, 30, 40])),
+                    sub(b"FNAM", wthr_fnam([1500.0, 40_000.0, 600.0, 20_000.0, 1.0, 1.0])),
+                    sub(b"DATA", data(wind, flags)),
+                ],
+            )
+        };
+        wthrs.extend([weather(WTHR_C, "OwnedWeatherC", [60, 60, 70], 200, 2 | 4), weather(WTHR_D, "OwnedWeatherD", [120, 140, 200], 40, 1), weather(WTHR_E, "OwnedWeatherE", [200, 200, 210], 90, 8)].concat());
+        let glob = |id: u32, edid: &str, value: f32| record(b"GLOB", 0, id, &[sub(b"EDID", z(edid)), sub(b"FNAM", vec![b'f']), sub(b"FLTV", value.to_le_bytes().to_vec())]);
+        [
+            glob(GLOB_YEAR, "GameYear", 2281.0),
+            glob(GLOB_MONTH, "GameMonth", 9.0),
+            glob(GLOB_DAY, "GameDay", 18.0),
+            glob(GLOB_HOUR, "GameHour", 12.0),
+            glob(GLOB_DAYS_PASSED, "GameDaysPassed", 25.5),
+            glob(GLOB_TIME_SCALE, "TimeScale", 30.0),
+        ]
+        .concat()
+    } else {
+        Vec::new()
+    };
     let lgtms = [
         record(
             b"LGTM",
@@ -254,7 +303,7 @@ fn fixture(world_id: u32, interior: Option<u32>) -> (WorldData, PlayData, &'stat
         ),
     ]
     .concat();
-    let bytes = [
+    let mut bytes = [
         tes4(),
         top(b"IMGS", &imgs),
         top(b"IMAD", &imad_a),
@@ -264,6 +313,9 @@ fn fixture(world_id: u32, interior: Option<u32>) -> (WorldData, PlayData, &'stat
         top(b"WRLD", &wrlds),
     ]
     .concat();
+    if clock {
+        bytes.extend(top(b"GLOB", &globs));
+    }
 
     let plugins = Box::leak(
         vec![fnv_esm::Plugin::parse(&bytes, "AuthoredCartographerLive.esm".into()).unwrap()]
@@ -668,8 +720,7 @@ fn live_exterior_worldspace_imagespace_and_weather_fog_respect_console_override_
     {
         let mut sky = a.world_mut().resource_mut::<SkyState>();
         sky.hour = 12.0;
-        sky.prev = Some(wthr_b);
-        sky.fade = 0.5;
+        sky.set_fade_both(Some(wthr_b), 0.5);
     }
     source(
         &mut a,
@@ -698,8 +749,7 @@ fn live_exterior_worldspace_imagespace_and_weather_fog_respect_console_override_
     {
         let mut sky = a.world_mut().resource_mut::<SkyState>();
         sky.fog_override = None;
-        sky.prev = None;
-        sky.fade = 1.0;
+        sky.set_fade_both(None, 1.0);
     }
     let (fresh_script, fresh_sim) = runtime(play, forms, refs);
     a.insert_resource(fresh_script);
@@ -971,8 +1021,7 @@ fn live_weather_rgb_colors_adapters_and_transition_override_reach_sky_and_grade(
     // SetWeatherTransitionTimeOverride (10s) accelerates weather fade and blends overridden colors across prev/weather.
     {
         let mut sky = a.world_mut().resource_mut::<SkyState>();
-        sky.prev = Some(wthr_b);
-        sky.fade = 0.0;
+        sky.set_fade_both(Some(wthr_b), 0.0);
     }
     source(
         &mut a,
@@ -991,8 +1040,7 @@ fn live_weather_rgb_colors_adapters_and_transition_override_reach_sky_and_grade(
     // Fresh Game instance clears all weather visual overrides and restores authored colors/transition.
     {
         let mut sky = a.world_mut().resource_mut::<SkyState>();
-        sky.prev = None;
-        sky.fade = 1.0;
+        sky.set_fade_both(None, 1.0);
     }
     let (fresh_script, fresh_sim) = runtime(play, forms, refs);
     a.insert_resource(fresh_script);
@@ -1100,4 +1148,339 @@ fn on_cell_enter_script_updates_cell_lighting_fog_and_imagespace_live() {
     assert_eq!(synth.ambient, [65, 0, 0]);
     assert_eq!(fog_range(&a.world().get::<DistanceFog>(cam).unwrap().falloff), (180.0, 3600.0));
     assert_eq!(far(&a), 14000.0);
+}
+
+/// The play loop's own sky chain (main.rs `add_play_sky_chain`) on the fixture's world, its
+/// game and a sky showing OwnedWeatherA at noon, with the Volumetric clouds row on and the
+/// archetype march ready (so a fade is stretched), the clock held (`--still-sky`).
+fn play_sky_chain_app() -> App {
+    use crate::cloud_archetypes::CloudArchetypeReady;
+    use crate::graphics::{Graphics, Preset};
+    use crate::volumetric_clouds::CloudVolumeShown;
+    use clap::Parser;
+    let (world, play, forms, refs) = fixture(WRLD_EXT, None);
+    let (script, sim) = runtime(play, forms, refs);
+    let mut sky = authored_session_sky();
+    sky.weather = fnv_world::sky::weather(world.lo, world.schema, WTHR_A).unwrap();
+    sky.hour = 12.0;
+    let mut args = crate::Args::parse_from(["nvforever"]);
+    args.still_sky = true;
+    let mut a = App::new();
+    a.insert_resource(world)
+        .insert_resource(PlayWorld(play))
+        .insert_resource(script)
+        .insert_resource(sim)
+        .insert_resource(sky)
+        .insert_resource(args)
+        .insert_resource(Graphics { volumetric_clouds: true, ..Graphics::preset(Preset::Vanilla) })
+        .insert_resource(CloudVolumeShown(true))
+        .insert_resource(CloudArchetypeReady(true));
+    crate::add_play_sky_chain(&mut a);
+    a.update();
+    assert!(a.world().resource::<SkyState>().stretch_ready, "the row on and the march ready: a fade would be stretched");
+    a
+}
+
+/// #5492: a script's SetWeatherTransitionTimeOverride and its SetWeather in one script pass,
+/// through the play loop's chain: the override is in the sky before the weather is taken, so the
+/// drawn fade, stretched by the row, keeps main's rules for a fade of a script's length (taken as
+/// asked, `look_lengthened` false): its drawn rain's moment is not latched at the fade's start
+/// though the weather's precipitation begins at a share of 0. Then, in a stretched drawn fade of
+/// the weather's own length, an override and a ForceWeather to the weather fading in in one pass:
+/// both fades go on, as main's rule for that ForceWeather (read a frame late, the override let it
+/// end the drawn fade).
+#[test]
+fn a_scripts_override_and_weather_in_one_pass_keep_mains_rules_in_the_play_chain() {
+    let mut a = play_sky_chain_app();
+    source(&mut a, "SetWeatherTransitionTimeOverride 10\nSetWeather OwnedWeatherB 1");
+    a.update();
+    {
+        let sky = a.world().resource::<SkyState>();
+        assert_eq!((sky.weather.form_id, sky.prev.as_ref().map(|p| p.form_id)), (WTHR_B, Some(WTHR_A)), "SetWeather fades");
+        assert_eq!(sky.weather_visual_overrides.transition_seconds, Some(10.0), "the override of the same pass is in");
+        assert_eq!(sky.weather.precipitation_fade.0, 0, "a begin share of 0");
+        assert!(sky.look.stretched && !sky.look_lengthened(), "stretched by the row, the script's length taken as asked");
+        assert!(!sky.look.precipitation_begun(), "not latched at the fade's start: main's rule (at its end)");
+    }
+
+    let mut a = play_sky_chain_app();
+    source(&mut a, "SetWeather OwnedWeatherB 1");
+    a.update();
+    assert!(a.world().resource::<SkyState>().look_lengthened(), "no override: the weather's own length, lengthened");
+    source(&mut a, "SetWeatherTransitionTimeOverride 10\nForceWeather OwnedWeatherB 1");
+    a.update();
+    let sky = a.world().resource::<SkyState>();
+    assert_eq!(sky.weather_visual_overrides.transition_seconds, Some(10.0));
+    assert!(sky.prev.is_some() && sky.look.prev.is_some() && !sky.look_lengthened(), "ForceWeather to the weather fading in, with a script's length: both fades go on");
+}
+
+/// The play loop's sky chain (main.rs `add_play_sky_chain`) and the Code Mods' weather fold
+/// (`codemod_weather::sync_and_fold`, which publishes the weather snapshot) on the fixture with
+/// the game's clock, a sky showing OwnedWeatherA at noon and the clock running (not
+/// `--still-sky`); `rows` the Volumetric clouds row on, the volume drawn and the archetype march
+/// ready (Physical lighting), else the row off (#5492).
+fn lockstep_play_app(rows: bool) -> App {
+    use crate::cloud_archetypes::CloudArchetypeReady;
+    use crate::graphics::{Graphics, Preset};
+    use crate::volumetric_clouds::CloudVolumeShown;
+    use clap::Parser;
+    let (world, play, forms, refs) = fixture_with(WRLD_EXT, None, true);
+    let (script, sim) = runtime(play, forms, refs);
+    let mut sky = authored_session_sky();
+    sky.weather = fnv_world::sky::weather(world.lo, world.schema, WTHR_A).unwrap();
+    sky.hour = 12.0;
+    let args = crate::Args::parse_from(["nvforever"]);
+    let mut a = App::new();
+    a.insert_resource(world)
+        .insert_resource(PlayWorld(play))
+        .insert_resource(script)
+        .insert_resource(sim)
+        .insert_resource(sky)
+        .insert_resource(args)
+        .insert_resource(Time::<()>::default())
+        .insert_resource(Graphics { volumetric_clouds: rows, ..Graphics::preset(Preset::Vanilla) })
+        .insert_resource(CloudVolumeShown(rows))
+        .insert_resource(CloudArchetypeReady(rows))
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<crate::codemod_weather::CodemodWeather>()
+        .insert_resource(nvf_play::codemod_p2a::Phase2aBridge::default())
+        .add_systems(Update, crate::codemod_weather::sync_and_fold);
+    crate::add_play_sky_chain(&mut a);
+    // The same clock in every app, whatever its script bootstrap took.
+    {
+        let mut sim = a.world_mut().resource_mut::<SimState>();
+        for (edid, value) in [("GameHour", 12.0), ("GameDaysPassed", 25.5), ("TimeScale", 30.0)] {
+            let (id, _) = sim.world.forms.global_by_edid(edid).unwrap();
+            sim.world.set_global(id, value).unwrap();
+        }
+    }
+    a.update();
+    assert_eq!(a.world().resource::<SkyState>().stretch_ready, rows);
+    a
+}
+
+/// What the scripts and Code Mods see of the weather in `a` now: the game's weather state (which
+/// GetCurrentWeatherPercent, IsRaining, IsSnowing, IsPleasant, IsCloudy, GetIsCurrentWeather and
+/// GetOutgoingWeather read), the game's fade, GetCurrentSkyColor's bytes (the stealth light's
+/// too), the Code Mods' snapshot (transition, outgoing, fog, wind) and their visual API's wind,
+/// the tumbleweeds' and the grass fires' wind and the save hook's JSON.
+fn script_view(a: &App) -> String {
+    use nvf_play::codemod_p2a::fnv_codemod::phase2a::Phase2aHost;
+    let sky = a.world().resource::<SkyState>();
+    let game = &a.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+    format!(
+        "{:?} | {:?} {:?} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?}",
+        game.weather,
+        sky.prev.as_ref().map(|p| p.form_id),
+        sky.fade.to_bits(),
+        sky.all_color_bytes(),
+        a.world().resource::<nvf_play::codemod_p2a::Phase2aBridge>().weather_state(),
+        crate::wind_dust::game_wind_velocity(sky),
+        crate::tumble::wind_velocity(sky),
+        // The grass fires' wind (grass_fire_fx.rs, which steers the spread).
+        crate::tree::game_wind_vector(sky),
+        (crate::sky::SAVE_HOOK.save)(a.world()),
+    )
+}
+
+/// The scripts' own answers in `a`, through the script functions.
+fn script_answers(a: &mut App) -> Vec<XVal> {
+    [
+        "SetFunctionValue GetCurrentWeatherPercent",
+        "SetFunctionValue IsRaining",
+        "SetFunctionValue IsSnowing",
+        "SetFunctionValue IsPleasant",
+        "SetFunctionValue IsCloudy",
+        "SetFunctionValue (GetIsCurrentWeather OwnedWeatherC)",
+        "SetFunctionValue GetOutgoingWeather",
+    ]
+    .into_iter()
+    .map(|q| source(a, q))
+    .collect()
+}
+
+/// A Code Mods weather layer that patches the zenith colour, the fog and the wind half way
+/// (`Override` at weight 0.5), so the fold blends with its base (`VanillaWeatherBase`, the game's
+/// fade) and the snapshot gives the folded fog and wind back.
+fn install_half_layer(a: &mut App) {
+    use nvf_play::codemod_p2a::fnv_codemod::modifiers::{BlendMode, InstanceGeneration, LayerName, OwnerScope, SessionEpoch, TierKind};
+    use nvf_play::codemod_p2a::fnv_codemod::phase2a::{LayerMeta, Phase2aAction, Phase2aCommand, Phase2aHost, Rgb, WeatherLayerPatch};
+    let owner = OwnerScope::new(SessionEpoch::FIRST, "half-mod", InstanceGeneration(1), TierKind::Gameplay);
+    let spec = LayerMeta { name: LayerName::new("half").unwrap(), priority: 1, weight: 0.5, mode: BlendMode::Override };
+    let patch = WeatherLayerPatch {
+        sky_zenith: Some(Rgb::new(1.0, 0.2, 0.1)),
+        fog_start: Some(100.0),
+        fog_end: Some(5000.0),
+        fog_color: Some(Rgb::new(0.1, 0.9, 0.2)),
+        wind_vector: Some([300.0, 50.0, 0.0]),
+        ..Default::default()
+    };
+    a.world().resource::<nvf_play::codemod_p2a::Phase2aBridge>().apply_action(Phase2aAction::Command(Phase2aCommand::SetWeatherLayer {
+        owner,
+        load_ordinal: 0,
+        spec,
+        patch: Box::new(patch),
+    }));
+}
+
+/// One frame of `secs` real seconds on the game's clock (at its TimeScale) and on `Time`.
+fn play_frame(a: &mut App, secs: f32) {
+    a.world_mut().resource_mut::<SimState>().world.advance_real_seconds(f64::from(secs)).unwrap();
+    a.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(secs));
+    a.update();
+}
+
+/// #5492, the maintainer's condition (15 Dec 2026): a graphics setting does not change what
+/// scripts and Code Mods see. Two play loops, the Volumetric clouds row and the archetype march on
+/// in one and off in the other, a Code Mods layer patching the zenith, the fog and the wind half
+/// way in both, fed the same scripts and clock: SetWeather, a turn, a third weather, ForceWeather
+/// to a third weather and to the weather fading in, a transition time, TimeScale changes with a
+/// hitch, the row switched off in a stretched fade (`Time` running, the drawn fade easing) and on
+/// again, waits and saves. Every frame the scripts' and the Code Mods'
+/// view is the same in both, the game's snapshot at each save too; the drawn fade is still under
+/// way 60 s into the record's 30 s fade with the rows on, and with them off it is the game's to
+/// the bit.
+#[test]
+fn a_graphics_setting_changes_nothing_scripts_or_code_mods_see() {
+    const DT: f32 = 0.1;
+    let mut on = lockstep_play_app(true);
+    let mut off = lockstep_play_app(false);
+    install_half_layer(&mut on);
+    install_half_layer(&mut off);
+    let mut frames = 0u32;
+    // What the comparisons saw, so the test cannot pass on constants: a fractional
+    // GetCurrentWeatherPercent, IsRaining 0 and 1, an outgoing weather, the folded fog.
+    let (mut fractional, mut dry, mut rain, mut outgoing, mut folded) = (false, false, false, false, false);
+    let mut run = |on: &mut App, off: &mut App, secs: f32, what: &str| {
+        let mut t = 0.0;
+        while t < secs - 1e-4 {
+            play_frame(on, DT);
+            play_frame(off, DT);
+            t += DT;
+            frames += 1;
+            assert_eq!(script_view(on), script_view(off), "{what}, {t:.1} s in");
+            let off_sky = off.world().resource::<SkyState>();
+            assert!(off_sky.look.prev == off_sky.prev && off_sky.look.fade.to_bits() == off_sky.fade.to_bits(), "{what}, {t:.1} s in: rows off, the drawn fade is the game's");
+            {
+                use nvf_play::codemod_p2a::fnv_codemod::phase2a::Phase2aHost;
+                let w = &off.world().resource::<ScriptState>().rt.as_ref().unwrap().game.weather;
+                outgoing |= w.outgoing.is_some();
+                let snapshot = off.world().resource::<nvf_play::codemod_p2a::Phase2aBridge>().weather_state();
+                folded |= snapshot.effective_fog_end < 30_000.0;
+            }
+            if frames.is_multiple_of(10) {
+                let answers = script_answers(on);
+                assert_eq!(answers, script_answers(off), "{what}, {t:.1} s in: the script functions");
+                fractional |= matches!(answers[0], XVal::Num(p) if p > 0.0 && p < 1.0);
+                dry |= answers[1] == XVal::Num(0.0);
+                rain |= answers[1] == XVal::Num(1.0);
+            }
+        }
+    };
+    let both = |on: &mut App, off: &mut App, body: &str| {
+        assert_eq!(source(on, body), source(off, body), "{body}");
+    };
+    let save = |on: &App, off: &App, what: &str| {
+        let snap = |a: &App| a.world().resource::<ScriptState>().rt.as_ref().unwrap().game.snapshot();
+        assert!(snap(on) == snap(off), "{what}: the game's snapshot");
+    };
+    run(&mut on, &mut off, 1.0, "settled");
+    assert!(on.world().resource::<SkyState>().codemod_override.is_some(), "the layer is folded");
+    // SetWeather to the rain: the record's fade is 30 s; the drawn one, stretched, 120 s.
+    both(&mut on, &mut off, "SetWeather OwnedWeatherC 1");
+    run(&mut on, &mut off, 60.0, "SetWeather");
+    {
+        let sky = on.world().resource::<SkyState>();
+        assert!(sky.prev.is_none() && sky.look.prev.is_some(), "60 s into a 30 s fade: the game's over, the drawn one under way ({})", sky.look.fade);
+    }
+    save(&on, &off, "a save in the drawn fade");
+    run(&mut on, &mut off, 15.0, "the drawn fade goes on");
+    // A turn: to the pleasant weather, back to the rain a third of the way.
+    both(&mut on, &mut off, "SetWeather OwnedWeatherD 1");
+    run(&mut on, &mut off, 10.0, "to the pleasant weather");
+    both(&mut on, &mut off, "SetWeather OwnedWeatherC 1");
+    run(&mut on, &mut off, 10.0, "turned round");
+    // A third weather in the fade.
+    both(&mut on, &mut off, "SetWeather OwnedWeatherE 1");
+    run(&mut on, &mut off, 40.0, "a third weather");
+    // A script's transition time, then none.
+    both(&mut on, &mut off, "SetWeatherTransitionTimeOverride 10\nSetWeather OwnedWeatherA 1");
+    run(&mut on, &mut off, 12.0, "a transition time");
+    both(&mut on, &mut off, "SetWeatherTransitionTimeOverride 0");
+    // ForceWeather to a third weather in a fade, then to the weather fading in.
+    both(&mut on, &mut off, "SetWeather OwnedWeatherC 1");
+    run(&mut on, &mut off, 5.0, "before ForceWeather");
+    both(&mut on, &mut off, "ForceWeather OwnedWeatherD 1");
+    run(&mut on, &mut off, 2.0, "ForceWeather to a third weather");
+    both(&mut on, &mut off, "SetWeather OwnedWeatherE 1");
+    run(&mut on, &mut off, 5.0, "before ForceWeather to it");
+    both(&mut on, &mut off, "ForceWeather OwnedWeatherE 1");
+    run(&mut on, &mut off, 5.0, "ForceWeather to the weather fading in");
+    // TimeScale changes in a fade, a hitch of 3 s at 120 (0.1 game hours in one frame).
+    both(&mut on, &mut off, "set TimeScale to 5\nSetWeather OwnedWeatherC 1");
+    run(&mut on, &mut off, 10.0, "TimeScale 5");
+    both(&mut on, &mut off, "set TimeScale to 120");
+    run(&mut on, &mut off, 2.0, "TimeScale 120");
+    play_frame(&mut on, 3.0);
+    play_frame(&mut off, 3.0);
+    assert_eq!(script_view(&on), script_view(&off), "a hitch");
+    run(&mut on, &mut off, 2.0, "after the hitch");
+    both(&mut on, &mut off, "set TimeScale to 30");
+    // Waits: half an hour settled, and half an hour in a fade.
+    for a in [&mut on, &mut off] {
+        a.world_mut().resource_mut::<SimState>().world.advance_hours(0.5).unwrap();
+    }
+    run(&mut on, &mut off, 5.0, "a wait");
+    save(&on, &off, "a save after a wait");
+    // The row switched off in a stretched fade, `Time` running: the drawn fade eases to the game's
+    // over a second; on again later.
+    both(&mut on, &mut off, "SetWeather OwnedWeatherD 1");
+    run(&mut on, &mut off, 8.0, "a stretched fade before the row is switched");
+    assert!(on.world().resource::<SkyState>().look.stretched, "stretched");
+    on.world_mut().resource_mut::<crate::graphics::Graphics>().volumetric_clouds = false;
+    run(&mut on, &mut off, 0.5, "the row off, easing");
+    assert!(on.world().resource::<SkyState>().look.catch_up.is_some(), "easing half a second in");
+    run(&mut on, &mut off, 2.0, "the row off, caught up");
+    {
+        let s = on.world().resource::<SkyState>();
+        assert!(s.look.catch_up.is_none() && s.look.prev == s.prev && s.look.fade.to_bits() == s.fade.to_bits(), "caught up: the game's fade");
+    }
+    on.world_mut().resource_mut::<crate::graphics::Graphics>().volumetric_clouds = true;
+    run(&mut on, &mut off, 25.0, "the row on again");
+    both(&mut on, &mut off, "SetWeather OwnedWeatherA 1");
+    run(&mut on, &mut off, 3.0, "before a wait in a fade");
+    for a in [&mut on, &mut off] {
+        a.world_mut().resource_mut::<SimState>().world.advance_hours(0.5).unwrap();
+    }
+    run(&mut on, &mut off, 5.0, "a wait in a fade");
+    save(&on, &off, "the last save");
+    assert!(frames > 1500, "{frames} frames compared");
+    assert!(fractional && dry && rain && outgoing && folded, "seen: fractional {fractional}, IsRaining 0 {dry} and 1 {rain}, an outgoing weather {outgoing}, the folded fog {folded}");
+}
+
+/// #5492, the play chain's order against main's with the rows off: a script pass that sets or
+/// clears a transition time times the game's fade (and the drawn one, the same to the bit) from
+/// the next frame, as main's chain (the clock before `sync_weather_visuals`) did. Frames of 1.2 s,
+/// each one half-minute step of 0.01 game hours: the record's quarter hour gives 0.04 a step, a
+/// 10 s transition time 0.12.
+#[test]
+fn a_transition_time_times_the_clock_from_the_next_frame_as_main() {
+    let mut a = lockstep_play_app(false);
+    let fades = |a: &App| {
+        let s = a.world().resource::<SkyState>();
+        assert!(s.look.prev == s.prev && s.look.fade.to_bits() == s.fade.to_bits(), "rows off: the drawn fade is the game's");
+        s.fade
+    };
+    source(&mut a, "SetWeatherTransitionTimeOverride 10\nSetWeather OwnedWeatherB 1");
+    play_frame(&mut a, 1.2);
+    assert!((fades(&a) - 0.04).abs() < 2e-3, "the pass's own frame: the record's length, {}", fades(&a));
+    play_frame(&mut a, 1.2);
+    assert!((fades(&a) - 0.16).abs() < 2e-3, "the next: 10 s, {}", fades(&a));
+    source(&mut a, "SetWeatherTransitionTimeOverride 0");
+    play_frame(&mut a, 1.2);
+    assert!((fades(&a) - 0.28).abs() < 2e-3, "the clearing pass's own frame: still 10 s, {}", fades(&a));
+    play_frame(&mut a, 1.2);
+    assert!((fades(&a) - 0.32).abs() < 2e-3, "the next: the record's again, {}", fades(&a));
 }

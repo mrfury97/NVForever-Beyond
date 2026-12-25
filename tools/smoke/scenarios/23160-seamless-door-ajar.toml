@@ -1,0 +1,31 @@
+[[scenario]]
+name = "seamless-door-ajar"
+source = "#8227 (docs/design/seamless-doors.md §5, Door transition, Fade, door opens a little; #5771; the owner, 2026-12-20: the fade covers the loading only, and a ready door's is quick, not a set time): with the Seamless doors row on and Door transition set to Fade, door opens a little from the start, the door used swings as one piece about 4 degrees outward, about the frame edge away from its handle, over 0.45 s with the screen still clear; the black starts at 0.35 s and is full 0.10 s after the far side is ready at the latest (a door staged ahead: full at 0.45 s, as the door is open its little way), the swap goes out no earlier than that, and the black clears over the time the place entered took to be drawn, 0.10 s to 0.25 s; no loading screen and no travel behind black"
+note = "seamless-door-instant's pair (the Prospector Saloon in Goodsprings: outside door 0x0010636F, base NVProspectorSaloonDoor 0x0016B5E9, model meshes/architecture/goodsprings/nv_prospectorsaloon_door.nif; inside door 0x0010618E, base NVCraftsmanHomeDoor 0x000FB730, model meshes/dungeons/nv_craftsmanhomesinterior/nvcraftsmanrmdooranimated.nif), in a home of its own so the choice the start takes is not kept in the shared home's INI. Every load door with bounds swings the same way, whatever its model (with or without Open/Close sequences): each crossing turns the door used a little outward as one piece, and it is closed again from the swap on. The player starts 120 units in front of the outside door, facing it, with the row and the choice on from the start (NVF_PLAY_TEST_START_SETTINGS, the comma in the choice quoted); the aids count from when the game is fully loaded (NVF_PLAY_TEST_WAIT_READY: the town drawn, the saloon loaded ahead) and stand still through each crossing (NVF_PLAY_TEST_WAIT_CROSSING). E at 1 s in (the saloon never drawn in the run: a held crossing, its far side staged and ready at E; its door opens a little, the black up over the quick 0.10 s from 0.35 s, matched here as 'the black up over 100 ms' and swap >= 450 ms, since a regex cannot compare the number); in front of the inside door at 3 s, E at 4 s back out (Goodsprings drawn before: a Cut by mode, faded and ajar the same way, its door opening once). One opens-a-little line per crossing."
+areas = ["activation", "loading", "doors"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/test_aid.rs", "engine/nvforever/src/doors.rs", "engine/nvforever/src/world.rs"]
+env = { NVFOREVER_HOME = "seamless-door-ajar-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = 'seamless-doors,seamless-door-transition="Fade, door opens a little"', NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_WAIT_CROSSING = "1", NVF_PLAY_TEST_ACTIVATE = "1,4", NVF_PLAY_TEST_FACE = "3:0010618E" }
+args = ["--play", "--pos=-67766,3498,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 8
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the aids start once the game is fully loaded, the saloon loaded ahead (ajar)" },
+  { text = "settings: seamless-doors on", label = "the Seamless doors row is on from the start (ajar)" },
+  { text = "settings: seamless-door-transition Fade, door opens a little", label = "Door transition is taken as Fade, door opens a little from the start, as on the page (ajar)" },
+  { re = 'seamless: door 0x0010636F opens a little', count = 1, label = "the saloon door used stands ajar, once (ajar)" },
+  { re = 'seamless: crossed 0x0010636F into .* \(Held, ', label = "in first: the saloon never drawn, a held crossing (ajar)" },
+  { re = 'seamless: 0x0010636F into .*: faded \(not drawn before this run: its pipelines to make\), black \d+ ms: (?:45\d|4[6-9]\d|[5-9]\d\d|\d{4,}) ms to the swap, then \d+ ms for .*, the black up over 100 ms', label = "the swap no earlier than 0.45 s: the door opens its little way, then the black is up over the quick 100 ms, at full black (ajar)" },
+  { re = 'seamless: door 0x0010618E opens a little', count = 1, label = "the inside door used back out stands ajar, once (ajar)" },
+  { re = 'seamless: crossed 0x0010618E into .* \(Cut, ', label = "back out: a Cut by mode, Goodsprings drawn before (ajar)" },
+  { re = 'seamless: 0x0010618E into .*: faded \(staged, ready and drawn before\), black \d+ ms: (?:45\d|4[6-9]\d|[5-9]\d\d|\d{4,}) ms to the swap, then \d+ ms (?:with nothing to wait for|for .*), the black up over 100 ms', label = "the ready crossing fades with its door ajar: swapped no earlier than 450 ms, at full black, its black up over the quick 100 ms (ajar)" },
+]
+order = [[
+  { re = 'seamless: door 0x0010636F opens a little', label = "the outside door opens a little" },
+  { re = 'seamless: 0x0010636F into .*: faded', label = "then in behind black" },
+  { re = 'seamless: door 0x0010618E opens a little', label = "then the inside door opens a little" },
+  { re = 'seamless: 0x0010618E into .*: faded \(staged, ready and drawn before\)', label = "then out again, a faded cut" },
+]]
+forbid = [
+  { re = 'loading screen up: ', after = 'test aid: ready after', label = "a loading screen after the start's (ajar)" },
+  { re = 'travels behind black', label = "a travel behind black (ajar)" },
+  { re = 'seamless: 0x[0-9A-Fa-f]+ into .*: cut', label = "a crossing arrived as an unfaded cut (ajar)" },
+]

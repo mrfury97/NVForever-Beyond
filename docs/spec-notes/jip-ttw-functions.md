@@ -1,7 +1,7 @@
 # Spec note: the extender functions Tale of Two Wastelands calls
 
 The functions of the TTW audit's §2 ([ttw-fo3-script-audit-2026-11-02.md](../handoff/ttw-fo3-script-audit-2026-11-02.md))
-that nothing in NVForever ran before issue #1408. Code: `crates/fnv-game/src/nvse_ttw.rs`,
+that nothing in NVForever ran before issue #1408. Code: `crates/fnv-extender/src/nvse_ttw.rs`,
 the event firing points named in [jip-events.md](jip-events.md) §5, ScriptWait in
 `fnv_script::vm` (`Vm::resume`) and `Game::run_blocks`.
 

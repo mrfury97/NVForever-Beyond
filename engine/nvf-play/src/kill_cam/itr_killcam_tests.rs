@@ -16,7 +16,7 @@ End)"#, Default::default()).unwrap();
     let (forms, refs) = (rt.game.world.forms, rt.game.world.placed);
     let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
     let mut step = |before, cam: &KillCam| {
-        tell_itr_killcam(rt, &mut sim, before, itr_playing_target(cam));
+        tell_itr_killcam(rt, &mut sim, None, before, itr_playing_target(cam));
         std::mem::take(&mut rt.game.console_out)
     };
     assert!(step(None, &KillCam::default()).is_empty());
@@ -36,4 +36,18 @@ End)"#, Default::default()).unwrap();
     cam.show = None;
     assert_eq!(step(before, &cam), ["end"]);
     assert!(step(None, &cam).is_empty());
+}
+
+/// #7915: the kill camera's events reach the world as the frame's scripts do.
+#[test]
+fn itr_killcam_handlers_reach_the_world_as_under_run_scripts() {
+    use crate::script::world_reach_tests::{as_run_scripts, scripts, walled, REACHED};
+    let (mut reference, mut ref_sim) = scripts(&["ITR:OnKillCamStart"]);
+    let (mut phys, place) = walled();
+    let expected = as_run_scripts(&mut reference, &mut ref_sim, &mut phys, place, "ITR:OnKillCamStart");
+    assert_eq!(expected, [REACHED]);
+    let (mut script, mut sim) = scripts(&["ITR:OnKillCamStart"]);
+    let rt = script.rt.as_mut().unwrap();
+    tell_itr_killcam(rt, &mut sim, crate::script::WorldReach::new(Some(&mut phys), Some(place)), None, Some(FormId::PLAYER_REF));
+    assert_eq!(std::mem::take(&mut rt.game.console_out), expected);
 }

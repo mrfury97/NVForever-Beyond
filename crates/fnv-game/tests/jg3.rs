@@ -179,7 +179,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 /// The value a query's last line sets.
@@ -372,7 +372,7 @@ fn casino_level_source_noop_on_untouched_and_writes_quarter_earnings_on_tracked_
 
     let saved = g.checked_snapshot().unwrap();
     let world = World::restore(&f.forms, &f.refs, &saved.sim).unwrap();
-    let mut back = Game::restore(&f.data, world, g.cfg, &saved).unwrap();
+    let mut back = fnv_extender::restore(&f.data, world, g.cfg, &saved).unwrap();
     assert_eq!(n(&mut back, "GetCasinoWinningsLevel TestCasino"), 4.0);
     assert_eq!(n(&mut back, "GetCasinoWinnings TestCasino"), 1000.0);
     assert_eq!(opening(&back, FormId(CSNO), 10, 1000), Err(Closed::Banned));
@@ -493,7 +493,7 @@ fn no_casino_bans_restore_keeps_raw_standing_and_reapplies_only_the_existing_opt
     let saved: fnv_game::game::GameSnapshot = serde_json::from_slice(&serde_json::to_vec(&g.checked_snapshot().unwrap()).unwrap()).unwrap();
     assert_eq!(saved.player.casino_levels[&FormId(CSNO)], 4);
     let world = World::restore(&f.forms, &f.refs, &saved.sim).unwrap();
-    let mut back = Game::restore(&f.data, world, g.cfg, &saved).unwrap();
+    let mut back = fnv_extender::restore(&f.data, world, g.cfg, &saved).unwrap();
     // Settings already copy this option into Game; no new saved preference is inferred.
     back.tweaks.no_casino_bans = true;
     assert_eq!(n(&mut back, "GetCasinoWinningStage TestCasino"), 3.0);

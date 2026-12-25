@@ -9,7 +9,7 @@ args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hou
 run_seconds = 30
 expect = [
   { re = 'tiles: MapMenu|MapMenu drawn by hand', count = 0, label = "switch off: nothing of the tile page runs without its switch" },
-  { re = 'pipboy hints: data quests: Show Location \[X\]$', min = 1, label = "switch off: the Quests hint as before" },
+  { re = 'pipboy hints: data quests: Show Location X\)$', min = 1, label = "switch off: the Quests hint as before" },
   { re = 'pipboy data: active quest ', min = 1, label = "switch off: the click on the quest makes it active, as before" },
   { text = "pipboy: DATA World Map", min = 1, label = "switch off: the Show Location hint's click shows the World Map, as before" },
 ]

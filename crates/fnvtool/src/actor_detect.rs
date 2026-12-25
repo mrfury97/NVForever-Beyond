@@ -6,7 +6,7 @@
 
 use fnv_esm::{LoadOrder, Schema};
 use fnv_game::detection::{Band, Settings, Situation};
-use fnv_game::game::{Game, GameConfig};
+use fnv_game::game::GameConfig;
 use fnv_game::GameData;
 use fnv_sim::{FormStore, RefTable, SimConfig, World};
 use serde_json::{json, Value};
@@ -27,7 +27,7 @@ pub struct Options {
 
 pub fn run(lo: &LoadOrder, schema: &Schema, data: &GameData, refs: &RefTable, o: &Options) -> anyhow::Result<Value> {
     let forms = FormStore::build(lo, schema);
-    let mut g = Game::new(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
     let detector = crate::actor_factions::resolve(&g, refs, &o.detector)?;
     let target = crate::actor_factions::resolve(&g, refs, &o.target)?;
     let settings = Settings::read(&g);

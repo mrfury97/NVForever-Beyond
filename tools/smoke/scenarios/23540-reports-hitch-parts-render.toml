@@ -1,0 +1,16 @@
+[[scenario]]
+name = "reports-hitch-parts-render"
+source = "#3043, docs/design/player-reports.md section 4.4: a hitch event says where the frame went (engine/nvforever/src/frame_parts.rs)"
+note = "the render thread sleeps 0.6 s before it records the frame, 35 s after its first frame, and the main thread waits for it. With the aid the window need not have the focus"
+areas = ["reports"]
+paths = ["engine/nvforever/src/frame_parts.rs", "engine/nvforever/src/reports/mod.rs", "engine/vendor/bevy_render/src/nvf_waits.rs"]
+# Port 9 on this machine refuses connections: never the project's server.
+env = { NVFOREVER_HOME = "reports-hitch-parts-render-home", NVF_REPORTS = "1", NVF_REPORTS_ENDPOINT = "http://127.0.0.1:9", NVF_PLAY_TEST_STALL = "35:0.6:render" }
+args = ["--cell", "Goodsprings"]
+run_seconds = 45
+expect = [
+  { re = 'reports: anomaly hitch at ', label = "the long frame is a hitch" },
+  { re = 'reports: the long frame.s parts: \{.*"main_ms":\{[^}]*"render_wait":[4-7]\d\d\D.*"render_ms":\{[^}]*"prepare":[4-7]\d\d\D', label = "the main thread waits for the render thread, which is before its recording" },
+  "run log: the game exited normally",
+]
+forbid = [{ text = "reports: sent", label = "a test run sent a report" }]

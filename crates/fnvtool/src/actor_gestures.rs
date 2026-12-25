@@ -10,7 +10,7 @@
 
 use fnv_esm::{LoadOrder, Schema};
 use fnv_game::dialogue::{Conversation, Line};
-use fnv_game::game::{Game, GameConfig};
+use fnv_game::game::GameConfig;
 use fnv_game::GameData;
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
 use serde_json::{json, Value};
@@ -23,7 +23,7 @@ pub fn run(lo: &LoadOrder, schema: &Schema, data: &GameData, refs: &RefTable, ac
     let forms = FormStore::build(lo, schema);
     let mut rows = Vec::new();
     for name in actors {
-        let mut g = Game::new(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
+        let mut g = fnv_extender::new_game(data, World::new(&forms, refs, SimConfig::default()), GameConfig::default());
         let actor = crate::actor_factions::resolve(&g, refs, name)?;
         // The conversation as the dialogue screen holds it while the actor says `line`
         // (no line: a line of no topic, whose mood is Neutral).

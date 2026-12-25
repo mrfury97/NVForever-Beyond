@@ -356,15 +356,20 @@ and `--graphics enhanced` over every row a look sets (`--benchmark-presets` is n
 | --- | --- |
 | Quality preset | It reads the rows it covers and sets none at the start; its Steam Deck first start writes the INI |
 | Adaptive quality | A benchmark measures fixed settings, which the governor would lower while it measures |
-| Texture streaming | A benchmark measures fixed settings, and streaming changes the textures loaded while it measures (the test aid `NVF_TEXTURE_STREAMING` still turns it on where a benchmark runs the play mode) |
-| Head tracking, feet follow the ground, NPC diagonal movement, sky follows the game clock | Animation and the clock, not the picture; a benchmark's clock stands still |
-| Head tracking, feet follow the ground with `--benchmark-actors` | They cost processor time there, and keep the command line's state (`--no-head-tracking`, `--no-foot-ik`) |
+| Texture streaming | A benchmark measures fixed settings, and streaming changes the textures loaded while it measures; it stays off there though the row is on by default (the test aid `NVF_TEXTURE_STREAMING` still turns it on where a benchmark runs the play mode) |
+| Field of view, viewmodel field of view | The field of view is the command line's (`--fov`); a benchmark draws no weapon in the hands |
 | Monitor, resolution, full screen, split layout, HDR output | The window is the benchmark's own (`--size`) |
 | Display sync, frame rate limit | Every benchmark presents its frames uncapped |
 | Physics rate | The play mode's physics, which a benchmark does not run |
 | Frame generation, generated frames | Every benchmark draws without generated frames |
 | The Interface and Colours rows | What a benchmark does not draw |
 | The performance overlay's rows | A benchmark draws its own overlay, whatever they say ([Overlay](#overlay)) |
+
+Rows of other tabs are not read, with one exception: Debug's Deferred present
+(`BENCHMARK_ELSEWHERE`), which changes how frames reach the window. So head tracking and feet
+follow the ground keep the command line's state (`--no-head-tracking`, `--no-foot-ik`), which
+matters with `--benchmark-actors`, where they cost processor time; the sky does not follow the
+clock, which stands still in a benchmark.
 
 The list is `settings.rs` `BENCHMARK_ABSENT`; a test keeps every Graphics and Display row
 either read or on it with its reason.
@@ -387,7 +392,7 @@ when it starts, and then lets it go (`nvf_play::settings::setup_rows_only`): not
 those processes can write it, and the page's other files (the launcher's
 `settings-menu.json`, the key bindings) are not touched. The driver process is as before:
 without `--data` it can store a chosen game folder in the INI, as any start can. The
-field of view is not a Graphics or Display row and keeps the command line's. The CPU
+field of view keeps the command line's (it is left out, above). The CPU
 placement is decided before the rows, in both modes: in the player's own home it keeps the
 command line's (the driver's measuring aid makes the process unattended); with
 `NVFOREVER_HOME` set it reads `cpu-cache-placement` from that home's INI, as any
@@ -1083,6 +1088,28 @@ one's reference and base), equal when two runs staged the same fighters;
 measuring ended. The upload does not send `battle`, `suite_version` or `scene_files` yet:
 whether the results server takes fields `nvf-benchmark/1` does not name is still to be
 confirmed, and the stock suite carries a battle, so every upload would include it.
+
+[design, #5089] `build` at the root says what built the engine that ran, so results of
+official builds stay apart from local, modified or unoptimised ones:
+
+| Field | Meaning |
+| --- | --- |
+| `provenance` | `official release`, `official nightly`, `fork build` or `local build` (`nvf_build::provenance()`) |
+| `official` | The project's own release or nightly workflow made it: `NVF_OFFICIAL_BUILD` and `NVF_BUILD_ORIGIN`, which `.github/workflows/build.yml` sets at build time. Self-reported by build-time variables, a label and never proof: no signature is checked |
+| `origin` | `NVF_BUILD_ORIGIN` (the workflow's repository), or `source` for a local build |
+| `commit` | The commit stamped into the executable at build time (`build.rs` `commit_file`, #7894); `null` when the build recorded none |
+| `profile`, `opt_level` | Cargo's `PROFILE` (`release` or `debug`, the profile the build's own inherits from) and `OPT_LEVEL` for the engine crate [documented: The Cargo Book, "Environment variables Cargo sets for build scripts"]: `release`/`3` for `--release`, `release`/`1` for `cargo quick` |
+| `debug_assertions` | Built with debug assertions |
+| `uncommitted_files` | Only with a source checkout that is still at the build's commit (`engine_revision` set): how many files under `engine/`, `crates/` and the root Cargo files `git status --porcelain` lists when the run starts. Whether the executable was built with them is not known |
+
+`benchmark.md` (which the launcher's results view shows) names the build in a line under
+its title, ending `an official unmodified build` only for an official build with
+`release`, opt-level 3, no debug assertions and no uncommitted files known, and `not an
+official unmodified build: keep these numbers apart from official results` otherwise. It
+also lists the plugins the scenes ran with (`conditions.plugins`, in load order, by file
+name; one list when every scene had the same). Neither changes `compare`, and the upload
+keeps its own `build` (`version`, `revision`, `official`) until the results server is known
+to take more.
 
 [design] Load time starts at child entry (in a shared process, at the travel into the
 scene) and ends when the streamer settles and generated terrain has no pending work. The camera stays at the first key for at least

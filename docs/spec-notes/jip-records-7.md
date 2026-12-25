@@ -1,7 +1,7 @@
 # JIP LN NVSE, batch 7 (2026-11-01, #1006)
 
 Ammunition, ammo effects, projectiles, explosions, impact data, weathers and climates, and
-armour, in `crates/fnv-game/src/nvse_jip7.rs`. Sources: the GECK wiki export, each
+armour, in `crates/fnv-extender/src/nvse_jip7.rs`. Sources: the GECK wiki export, each
 function's page [documented: the page named]; the fields: xEdit's record definitions as
 the schema keeps them (`schemas/fnv`). Not probed in the original (the extender goldens
 are kept on the other machine); choices the pages leave open are tagged [hypothesis].
@@ -27,7 +27,7 @@ consulted].
 
 Session `AMMO` and `AMEF` overrides are exposed canonically through `Game::ammo_traits`,
 `Game::ammo_flag`, `Game::ammo_effect_traits`, `Game::ammo_effect_defs`, and
-`Game::apply_ammo_effects_value` (`crates/fnv-game/src/nvse_jip7.rs`), and `TempCloneForm`
+`Game::apply_ammo_effects_value` (`crates/fnv-extender/src/nvse_jip7.rs`), and `TempCloneForm`
 snapshots all effective `AMMO` / `AMEF` fields (`Game::snapshot_ammo_traits`) so pre-clone
 edits carry over while post-clone edits on the original or parent clone remain isolated
 [design]. `fnv-combat` provides `AmmoEffect::from_numeric` and `CombatForms::chain_with_ammo`

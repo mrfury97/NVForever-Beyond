@@ -346,6 +346,14 @@ impl Follower {
         Some((h, *leg.points.get(self.next)?))
     }
 
+    /// How much of the path is left from `feet` (horizontally), all its legs.
+    pub fn left(&self, feet: [f32; 3]) -> f32 {
+        let along = |p: &[[f32; 3]]| p.windows(2).map(|w| hdist(w[0], w[1])).sum::<f32>();
+        let Some(leg) = self.path.legs.get(self.leg) else { return 0.0 };
+        let here = leg.points.get(self.next).map_or(0.0, |q| hdist(feet, *q) + along(&leg.points[self.next..]));
+        here + self.path.legs[self.leg + 1..].iter().map(|l| along(&l.points)).sum::<f32>()
+    }
+
     /// The take-off point of the ledge link [`Follower::hop`] names: the path point
     /// before its landing (`LedgeHop::point`).
     pub fn take_off(&self) -> Option<[f32; 3]> {
@@ -429,6 +437,13 @@ pub enum Advice {
     /// Replanning did not help either.
     GiveUp,
 }
+
+/// How near (horizontally) what a walker goes for is before it climbs up to it, game units
+/// [design: the reach a fetch counts as there, `fnv_ai::rearm::ARRIVE_WITHIN`].
+pub const CLIMB_FOR_WITHIN: f32 = 160.0;
+/// A thing this far above the way is out of reach from it, game units [design: a person's
+/// height].
+pub const OUT_OF_REACH: f32 = 128.0;
 
 /// Getting an actor moved by physics past obstacles the navmesh does not know about
 /// (low rocks the navmesh covers but the character controller cannot climb, clutter,
@@ -557,6 +572,24 @@ impl Unstuck {
         self.advise(self.moved_left, want, dt)
     }
 
+    /// A step of `dt` seconds in the air, to `feet`, on a jump that keeps its way: the
+    /// second before counts on and a detour's time runs out, but nothing new is advised.
+    /// Down again, [`Unstuck::advise_moved`] judges the whole of it [design, issue #9899: a
+    /// detour that began in the air took a climber off the side of what it had jumped].
+    pub fn aloft(&mut self, feet: [f32; 3], want: [f32; 2], dt: f32) {
+        if self.standing() {
+            return;
+        }
+        if let Some((at, way)) = self.last {
+            self.moved_left -= (feet[0] - at[0]) * way[0] + (feet[1] - at[1]) * way[1];
+        }
+        self.last = Some(([feet[0], feet[1]], want));
+        self.history.push_back((self.moved_left, dt, self.speed));
+        if let Some((i, left)) = self.detour {
+            self.detour = (left > dt).then_some((i, left - dt));
+        }
+    }
+
     /// Record the path's remaining length after a step of `dt` seconds and say which way
     /// to head next, given the path's direction `want`. Moving without getting closer
     /// along the path (sliding round an obstacle, a detour that does not help) is not
@@ -662,6 +695,17 @@ pub struct Walker {
     pub spot_turn_start: f32,
     /// Turning on the spot before walking on.
     pub turning: bool,
+    /// Its walk is a sidestep: it keeps its heading and steps along its way, neither
+    /// turning on the spot first nor turning as it goes (a fighter's dodge, facing its
+    /// target; whoever sets it draws the legs stepping sideways or back). Cleared by
+    /// every [`Walker::go_to`]: set it after the one it is for. [design]
+    #[serde(skip)]
+    pub sidestep: bool,
+    /// What it goes for at the end of its walk (an item to pick up), where it lies, not
+    /// the navmesh point the path ends at: its height decides whether it climbs up there
+    /// ([`Walker::climbs_for`]). Cleared by every [`Walker::go_to`], as `sidestep`. [design]
+    #[serde(skip)]
+    pub reach_for: Option<[f32; 3]>,
     /// Moved in the last update (a walker that did not is standing).
     pub moving: bool,
     pub follower: Option<Follower>,
@@ -796,6 +840,8 @@ impl Walker {
             spot_turn_rate: SPOT_TURN_RATE,
             spot_turn_start: SPOT_TURN_START,
             turning: false,
+            sidestep: false,
+            reach_for: None,
             moving: false,
             follower: None,
             travelled: 0.0,
@@ -813,6 +859,14 @@ impl Walker {
     /// The speed it moves at: [`Self::speed`] times [`Self::pace`].
     pub fn moving_speed(&self) -> f32 {
         self.speed * self.pace
+    }
+
+    /// The height it climbs to at `feet` for what it goes for ([`Self::reach_for`]): that
+    /// thing's, when it lies within [`CLIMB_FOR_WITHIN`] and more than [`OUT_OF_REACH`]
+    /// above `way`, the height its path walks at. `None` for a thing it can take from its
+    /// path: nobody climbs a desk for what lies on it [design, issue #9899].
+    pub fn climbs_for(&self, feet: [f32; 3], way: f32) -> Option<f32> {
+        self.reach_for.filter(|r| hdist(feet, *r) <= CLIMB_FOR_WITHIN && r[2] - way > OUT_OF_REACH).map(|r| r[2])
     }
 
     /// Turn on the spot towards `heading` for `dt` seconds, at the standing turn speed.
@@ -847,6 +901,8 @@ impl Walker {
     pub fn go_to(&mut self, nav: &NavGraph, to: Place, params: &PathParams) -> Result<&Path, PathError> {
         let path = nav.find_path(Place { space: self.space, pos: self.feet }, to, params)?;
         let walking = self.follower.is_some();
+        self.sidestep = false;
+        self.reach_for = None;
         self.follower = Some(Follower::new(path));
         let same = self.trip.as_ref().filter(|t| walking && t.to.space == to.space && (0..3).map(|i| (t.to.pos[i] - to.pos[i]).powi(2)).sum::<f32>() <= SAME_TRIP * SAME_TRIP);
         let (replans, waived) = same.map_or((0, false), |t| (t.replans, t.waived));
@@ -996,14 +1052,17 @@ impl Walker {
                     // first (the turn clips play, actors.md §8.9), then set off.
                     let want = heading_of(dir);
                     let standing = !self.moving && !moved;
-                    if dir != [0.0, 0.0] && (self.turning || (standing && heading_delta(self.heading, want).abs() > self.spot_turn_start)) {
+                    // (A sidestep keeps its heading and sets off at once, [`Self::sidestep`].)
+                    if !self.sidestep && dir != [0.0, 0.0] && (self.turning || (standing && heading_delta(self.heading, want).abs() > self.spot_turn_start)) {
                         self.turning = !self.face(want, dt);
                         return WalkEvent::Turned;
                     }
-                    self.heading = turn_towards(self.heading, want, self.turn_rate * dt);
+                    if !self.sidestep {
+                        self.heading = turn_towards(self.heading, want, self.turn_rate * dt);
+                    }
                     // It slows while its heading catches up (on the navmesh it keeps
                     // to the path itself; the character controller walks the arc).
-                    let slow = turn_slowdown(heading_delta(self.heading, want).abs());
+                    let slow = if self.sidestep { 1.0 } else { turn_slowdown(heading_delta(self.heading, want).abs()) };
                     // Towards the end of a way whose goal radius a caller widened, it stops
                     // at that radius, not past it: a long step (a wait's time passing)
                     // would otherwise end inside it, on the spot of the actor it was

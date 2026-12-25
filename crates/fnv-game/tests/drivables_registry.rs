@@ -323,7 +323,7 @@ fn game_loads_opt_in_packs_and_reports_all_vehicle_use_failures() {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &json, &refs);
     let open_game = || {
-        Game::new(
+        fnv_extender::new_game(
             &data,
             World::new(&forms, &refs, SimConfig::default()),
             GameConfig::default(),

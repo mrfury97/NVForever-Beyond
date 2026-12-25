@@ -110,7 +110,7 @@ fn fits(g: &mut Game, r: FormId) -> bool {
         && g.services(r) == 0
         && !g.actor_race(r).is_some_and(|race| g.data.child_races.contains(&race))
         && !g.awareness.get(r).is_some_and(|a| a.state.in_combat())
-        && !g.would_attack(r, FormId::PLAYER_REF)
+        && !g.would_attack_player_in_view(r)
 }
 
 /// Whether a cell is in the city ([`CITY_WORDS`]).

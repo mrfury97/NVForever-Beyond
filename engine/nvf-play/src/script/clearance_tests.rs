@@ -135,6 +135,59 @@ fn query(s: &mut ScriptState, body: &str) -> f64 {
     }
 }
 #[test]
+fn non_actor_rays_and_terrain_casts_leave_hitvol_refresh_pending_for_actor_casts() {
+    use fnv_game::ray::{cast_hit, CastKind};
+    use fnv_phys::world::{Filter, Owner};
+    use fnv_phys::{layers, HitVolume};
+
+    let (mut phys, data) = (PhysState::default(), play());
+    let actor = 0xE84;
+    let volume = HitVolume { feet: [513.0, 600.0, 0.0], radius: 10.0, height: 60.0, dead: false };
+    phys.world.add_terrain((0, 0), &vec![0.0; fnv_world::land::SIDE * fnv_world::land::SIDE]);
+    phys.world.set_actor_volume(actor, volume);
+    phys.world.update_queries();
+    let before = phys.world.refresh_stats();
+    phys.world.set_actor_volume(actor, HitVolume { feet: [513.0, 515.0, 0.0], ..volume });
+    let origin = [513.0, 515.0, 100.0];
+    let direction = [0.0, 0.0, -1.0];
+    let end = [513.0, 515.0, -100.0];
+
+    for filter in [
+        Filter { no_actors: true, ..Default::default() },
+        Filter { exclude_layers: layers::actor_volumes(), ..Default::default() },
+    ] {
+        let hit = phys.ray(origin, direction, 200.0, filter.clone()).unwrap();
+        assert!(matches!(hit.owner, Owner::Terrain { x: 0, y: 0 }));
+        assert_eq!(phys.ray_all(origin, direction, 200.0, filter), [hit]);
+    }
+    with_ray_caster(&mut phys, &data, 0, || {
+        for kind in [CastKind::CameraClearance, CastKind::Terrain, CastKind::LandTexture] {
+            let hit = cast_hit(origin, end, kind).unwrap();
+            assert!((hit.point[2]).abs() < 1e-3, "{kind:?} must hit the terrain");
+        }
+    });
+    assert_eq!(phys.world.refresh_stats().refreshes, before.refreshes);
+
+    // Excluding only dead actors still allows a live actor to trigger a refresh.
+    let filter = Filter { exclude_layers: layers::LayerSet::from_layers(&[layers::DEAD_BIP]), ..Default::default() };
+    let hits = phys.ray_all(origin, direction, 200.0, filter);
+    assert!(matches!(hits[0].owner, Owner::Actor { form_id, .. } if form_id == actor));
+    assert_eq!(phys.world.refresh_stats().refreshes, before.refreshes + 1);
+
+    // A second pending move must still be visible to script casts that can hit actors.
+    let at = [577.0, 515.0, 0.0];
+    phys.world.set_actor_volume(actor, HitVolume { feet: at, ..volume });
+    let origin = [at[0], at[1], origin[2]];
+    let end = [at[0], at[1], end[2]];
+    with_ray_caster(&mut phys, &data, 0, || {
+        for kind in [CastKind::Scene, CastKind::World] {
+            assert_eq!(cast_hit(origin, end, kind).unwrap().form, Some(actor));
+        }
+    });
+    assert_eq!(phys.world.refresh_stats().refreshes, before.refreshes + 2);
+}
+
+#[test]
 fn ordinary_source_queries_measure_asymmetric_static_walls_and_preserve_other_ray_filters() {
     let (mut phys, mut script, data) = (PhysState::default(), state(), play());
     wall(

@@ -1,0 +1,11 @@
+[[scenario]]
+name = "emitter-mesh-hidden"
+source = "#8787 (player report, Honest Hearts): by a Zion cliff the falling rocks effect (effects\\ambient\\fxfallingrocks02.nif) showed a plain white triangle: its NiPSysMeshEmitter's mesh eFallingDebris02:0, untextured and without the hidden flag, was drawn"
+note = "The Searchlight East Gold Mine (SLGoldMine01INT) places the same model (FXFallingRocks02 0x001556B0, 0x001556B2). Its emitter mesh is now left undrawn and the rocks and dust still emit; on main the model line does not appear and the mesh is drawn"
+areas = ["particles", "models"]
+paths = ["engine/nvf-assets/src/model.rs", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/particles.rs"]
+args = ["--cell", "SLGoldMine01INT", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = '(?i)model: meshes\\effects\\ambient\\fxfallingrocks02\.nif: 1 particle emitter mesh\(es\) without the hidden flag not drawn', label = "the falling rocks' emitter mesh is not drawn" },
+]

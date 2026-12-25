@@ -44,7 +44,7 @@ fn uniform(compiled: &Compiled) -> (Vec<(String, u32)>, u32) {
 #[test]
 fn nif_surfaces_and_the_landscape_read_the_volume_with_the_def() {
     // The RTGI hook is in `pbr_functions` with the RT shadows' (which composes to nothing without
-    // its def: rt_shadows_hook.rs), as lights.rs makes it.
+    // its def `NVF_RT_SHADOWS`), as lights.rs turns them on.
     let mut compiler = Compiler::with_rt_shadows_hook();
     for (shader, extra) in [
         (NIF, &["NVF_RTGI_VOLUME"][..]),

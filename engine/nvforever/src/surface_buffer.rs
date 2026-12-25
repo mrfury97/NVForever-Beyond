@@ -5,8 +5,11 @@
 //! are listed once, in vendored bevy_core_pipeline's `NVF_SURFACE_BUFFER_TARGETS`; their encoding
 //! is nvf_assets `surface_buffer.wesl`'s: the normal, roughness and a mark, and the weight the
 //! forward shading gave the view's reflection cube, written by the NIF main pass where it read the
-//! cube (an authored material, nvf_assets nif_material.wesl); every other shader writes zero ("no
-//! data").
+//! cube (an authored material, nvf_assets nif_material.wesl). Since #8634 slice a every opaque
+//! material of the main opaque pass (the NIF material, the landscape, grass, trees, the code mods'
+//! material and Bevy's own) writes its lit normal and roughness, mark 0, and the bounce light's
+//! kind in target 1's alpha (`Kind`, the tests' mirror); unlit, first-person, blended and transmissive draws, and
+//! the sky, write zero ("no data"). When the buffer is on is unchanged by that slice.
 //!
 //! The readers: the screen-space reflections ([`reflect`], the row Screen-space reflections
 //! (experimental), off in every preset), and the developer view ([`view`], its developer aid). The
@@ -205,6 +208,39 @@ impl SurfaceBufferConsumers {
     }
 }
 
+/// The screen-space bounce light's kind derived from target 1's 8-bit material flags
+/// (#8634, nvf_assets surface_buffer.wesl `KIND_*`, `nvf_surface_bounce`) [design].
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// No data: the sky (cleared), unlit/emissive, first-person, blended or transmissive shapes.
+    NoData = 0,
+    /// Grass, leaf cards and tree billboards (`FLAG_FOLIAGE`).
+    Foliage = 1,
+    /// Kept for a later writer.
+    #[allow(dead_code)]
+    Kept = 2,
+    /// Every other opaque or alpha-tested lit surface (`FLAG_VALID`).
+    Solid = 3,
+}
+
+#[cfg(test)]
+impl Kind {
+    pub(crate) fn of_flags(flags: u8) -> Kind {
+        const FLAG_VALID: u8 = 1;
+        const FLAG_FOLIAGE: u8 = 16;
+        const FLAG_EMISSIVE: u8 = 32;
+        const FLAG_FIRST_PERSON: u8 = 64;
+        if (flags & FLAG_VALID) == 0 || (flags & (FLAG_FIRST_PERSON | FLAG_EMISSIVE)) != 0 {
+            Kind::NoData
+        } else if (flags & FLAG_FOLIAGE) != 0 {
+            Kind::Foliage
+        } else {
+            Kind::Solid
+        }
+    }
+}
+
 /// Live VRAM footprint of the surface buffer's allocated render targets (updated in [`prepare`];
 /// 0 when no view currently holds textures). Note: Vulkan render-target pool memory is already
 /// counted automatically in `memory_budget::VramDomainBudget` via `pools.render_targets`.
@@ -215,7 +251,6 @@ pub(crate) struct SurfaceBufferVram {
     pub height: u32,
     pub samples: u32,
 }
-
 /// Whether the buffer is asked for at the start: the reflections running (the row on with a
 /// cube), the aid's force, or the developer view's.
 #[cfg(test)]
@@ -387,9 +422,14 @@ pub(crate) fn held_change(holds: bool, released: bool, camera: bool) -> Option<H
 /// other textures, and the ones no longer asked for are dropped by the cache. A view without an
 /// extracted camera this frame (the camera off, or its window minimised: Bevy keeps its
 /// `ViewTarget`) asks for none and drops its own, so the cache frees them; the component stays,
-/// so the opaque pipelines keep their key bit and nothing is specialised again on its return.
+/// so the opaque pipelines keep their key bit and nothing is specialised again on its return. So
+/// does a view still extracted that has no `ViewTarget` this frame (vendored bevy_render
+/// `prepare_view_targets` takes it away while the window's swap-chain texture is not acquired:
+/// Alt-Tab, a fullscreen switch), as reflect.rs `prepare` does: let go without a line (the lines
+/// speak of the camera, which is still on) and made again without one when it is back (#8336;
+/// until then the query left such a view out and its textures stayed held).
 fn prepare(
-    mut views: Query<(&ViewTarget, &mut NvfSurfaceBuffer, Has<ExtractedCamera>)>,
+    mut views: Query<(Option<&ViewTarget>, &mut NvfSurfaceBuffer, Has<ExtractedCamera>)>,
     mut textures: ResMut<TextureCache>,
     mut vram: ResMut<SurfaceBufferVram>,
     device: Res<RenderDevice>,
@@ -402,10 +442,10 @@ fn prepare(
             info!("{}", change.line("surface buffer"));
             *released = change == Held::Released;
         }
-        if !camera {
+        let Some(target) = target.filter(|_| camera) else {
             buffer.textures.clear();
             continue;
-        }
+        };
         let samples = target.sampled_main_texture().map_or(1, |t| t.sample_count());
         let size = target.main_texture().size();
         buffer.textures = NVF_SURFACE_BUFFER_TARGETS
@@ -499,6 +539,18 @@ mod tests {
         assert_eq!(held_change(true, false, false), Some(Held::Released));
         assert_eq!(held_change(false, true, false), None, "already released");
         assert_eq!(held_change(false, true, true), Some(Held::Back));
+    }
+
+    /// A view still extracted without its `ViewTarget` this frame (the swap-chain texture not
+    /// acquired) is still visited, so its textures are let go (#8336): the query takes the target
+    /// as optional, and a view without one clears its textures as a camera-off does.
+    #[test]
+    fn a_view_without_its_target_lets_its_textures_go() {
+        let source = include_str!("surface_buffer.rs").replace("\r\n", "\n");
+        let start = source.find("fn prepare(").expect("prepare");
+        let body = &source[start..start + source[start..].find("\n}\n").expect("prepare's end")];
+        assert!(body.contains("Query<(Option<&ViewTarget>, &mut NvfSurfaceBuffer, Has<ExtractedCamera>)>"), "{body}");
+        assert!(body.contains("let Some(target) = target.filter(|_| camera) else {\n            buffer.textures.clear();\n            continue;\n        };"), "{body}");
         assert_eq!(Held::Released.line("surface buffer"), "surface buffer: the world camera is off: its textures released");
         assert_eq!(Held::Back.line("surface buffer"), "surface buffer: the world camera is back: its textures made again");
     }
@@ -591,6 +643,23 @@ mod tests {
         assert_eq!(NVF_SURFACE_BUFFER_TARGETS[0].format, TextureFormat::Rgb10a2Unorm);
         assert_eq!(NVF_SURFACE_BUFFER_TARGETS[1].format, TextureFormat::Rgba8Unorm);
         assert_eq!(NVF_SURFACE_BUFFER_TARGETS[2].format, TextureFormat::Rgba8Unorm);
+    }
+
+    /// The bounce light's kind (#8634): derived from target 1's 8-bit material flags.
+    #[test]
+    fn the_bounce_kind_matches_the_shader() {
+        let shader = include_str!("../../nvf-assets/src/surface_buffer.wesl").replace("\r\n", "\n");
+        for (name, kind) in [("KIND_NONE", Kind::NoData), ("KIND_FOLIAGE", Kind::Foliage), ("KIND_SOLID", Kind::Solid)] {
+            assert!(shader.contains(&format!("const {name}: u32 = {}u;", kind as u8)), "{name}");
+        }
+        assert!(shader.contains("fn nvf_surface_1_with_flags(w: vec3<f32>, flags: u32) -> vec4<f32>"));
+        assert!(shader.contains("fn nvf_surface_bounce(t1: vec4<f32>) -> u32"));
+        assert_eq!(Kind::of_flags(0), Kind::NoData);
+        assert_eq!(Kind::of_flags(1), Kind::Solid);
+        assert_eq!(Kind::of_flags(1 | 16), Kind::Foliage);
+        assert_eq!(Kind::of_flags(1 | 32), Kind::NoData);
+        assert_eq!(Kind::of_flags(1 | 64), Kind::NoData);
+        assert_eq!(Kind::of_flags(1 | 128), Kind::Solid);
     }
 
     fn fragment(key: MeshPipelineKey) -> (Vec<ShaderDefVal>, Vec<Option<ColorTargetState>>) {

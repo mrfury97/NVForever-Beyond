@@ -48,7 +48,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// grid square containing its position in its cell's worldspace (the rule render
 /// streaming assigns persistent references by). `None` when its cell is unknown.
 pub fn render_cell(index: &WorldIndex, s: &RefState) -> Option<RenderCell> {
-    let c = index.cells.get(&s.cell?.0)?;
+    use fnv_codemod::phase3b::{CODEMOD_INTERIOR_CELL_FORM_BASE, CODEMOD_INTERIOR_CELL_FORM_END};
+
+    let id = s.cell?.0;
+    let Some(c) = index.cells.get(&id) else {
+        // [design] Runtime interiors have no plugin record. The loaded render
+        // and physics cells still decide whether this reference is resident.
+        return (CODEMOD_INTERIOR_CELL_FORM_BASE..CODEMOD_INTERIOR_CELL_FORM_END)
+            .contains(&id)
+            .then_some(RenderCell::Interior(id));
+    };
     Some(match c.world {
         None => RenderCell::Interior(c.form_id),
         Some(world) => {
@@ -182,10 +191,18 @@ pub fn model_path(d: &crate::PlayData, base: FormId, mods: u8) -> Option<String>
     b.world_model_path().filter(|m| !m.ends_with(".spt"))
 }
 
+/// The descriptor a created reference of `base` is drawn with: the reference's own, the
+/// model it was placed with (a placed clone's SetModelPath changes only later placements,
+/// #9132), else the alias's current one.
+fn scene_descriptor(world: &fnv_sim::World<'_>, base: FormId, reference: Option<FormId>) -> Option<fnv_sim::world::TemporarySceneBase> {
+    reference.and_then(|r| world.temporary_scene_placement(r)).or_else(|| world.temporary_scene_base(base).cloned())
+}
+
 /// The same resolved model for created drawing and collision. Session aliases keep
-/// their identity, with immutable metadata from their known authored original.
-pub fn created_model_path(d: &crate::PlayData, world: &fnv_sim::World<'_>, base: FormId, mods: u8) -> Option<String> {
-    match world.temporary_scene_base(base) {
+/// their identity, with immutable metadata from their known authored original; the
+/// model is the one `reference` (when given) was placed with.
+pub fn created_model_path(d: &crate::PlayData, world: &fnv_sim::World<'_>, base: FormId, reference: Option<FormId>, mods: u8) -> Option<String> {
+    match scene_descriptor(world, base, reference) {
         Some(descriptor) => {
             let path = match &descriptor.model_override {
                 Some(path) if path.trim().is_empty() => None,
@@ -200,14 +217,14 @@ pub fn created_model_path(d: &crate::PlayData, world: &fnv_sim::World<'_>, base:
     }
 }
 
-fn created_draws_model(d: &crate::PlayData, world: &fnv_sim::World<'_>, base: FormId, mods: u8) -> bool {
-    let Some(descriptor) = world.temporary_scene_base(base) else { return draws_model(d, base, mods) };
+fn created_draws_model(d: &crate::PlayData, world: &fnv_sim::World<'_>, base: FormId, reference: Option<FormId>, mods: u8) -> bool {
+    let Some(descriptor) = scene_descriptor(world, base, reference) else { return draws_model(d, base, mods) };
     // A selected replacement NIF may differ from an authored SpeedTree model.
     // Type comes from the original; drawable model kind comes from the same
     // selected path physics consumes, rather than the original's stale path.
     fnv_world::placed::base_object(d.lo, d.schema, descriptor.original.0)
         .is_some_and(|b| fnv_sim::world::TemporarySceneBase::supports_kind(b.sig))
-        && created_model_path(d, world, base, mods).is_some_and(|path| !crate::script_draw::is_marker(&path))
+        && created_model_path(d, world, base, reference, mods).is_some_and(|path| !crate::script_draw::is_marker(&path))
 }
 
 /// Whether a created reference draws the model [`model_path`] gives: the rule placed
@@ -429,7 +446,7 @@ fn sync_drawn(
         let t = Transform::from_matrix(Mat4::from(Affine3A::from_translation(-origin) * w.affine()));
         // A created light with no model (a script's `PlaceAtMe` of a LIGH): a root that
         // only holds its light ([`DroppedLight`]).
-        if light && created_model_path(&d, &sim.world, base, mods).is_none() {
+        if light && created_model_path(&d, &sim.world, base, Some(FormId(id)), mods).is_none() {
             let root = commands.spawn((Name::new(format!("Dropped {id:08X}")), DroppedRoot(id), DroppedLight { reference: id, base: base.0 }, t, Visibility::default(), ChildOf(cell_e))).id();
             info!("dropped reference 0x{id:08X} drawn: light {base}, no model, in {:?} at ({:.1}, {:.1}, {:.1})", w.cell, w.pos[0], w.pos[1], w.pos[2]);
             drawn.0.insert(id, DrawnRef { root, cell_entity: cell_e, at: w });
@@ -439,12 +456,16 @@ fn sync_drawn(
         if not_drawn.contains(&(base, mods)) {
             continue;
         }
-        if !created_draws_model(&d, &sim.world, base, mods) {
+        if !created_draws_model(&d, &sim.world, base, Some(FormId(id)), mods) {
             info!("dropped reference 0x{id:08X}: base {base} draws nothing (a marker, or a type with no model in the world)");
-            not_drawn.insert((base, mods));
+            // A temporary clone's model can change between its placements (#9132): not
+            // known from the records alone, so not remembered by base.
+            if sim.world.temporary_scene_base(base).is_none() {
+                not_drawn.insert((base, mods));
+            }
             continue;
         }
-        let Some(path) = created_model_path(&d, &sim.world, base, mods) else {
+        let Some(path) = created_model_path(&d, &sim.world, base, Some(FormId(id)), mods) else {
             warn_once!("dropped reference 0x{id:08X}: base {base} has no model to draw");
             pending_spawn = true;
             continue;
@@ -472,6 +493,15 @@ fn sync_drawn(
             Some(rig) if rig.door.is_some() || rig.idle.as_ref().map_or(!rig.groups.is_empty(), |c| !c.only_free_motion()) => {
                 let (r, drawn_shapes, by_name) = rig.spawn_nodes(&mut commands, root, Transform::IDENTITY, &path, 0.0);
                 commands.entity(r).insert(RefVisual(id));
+                // Named sequences: the groups scripts ask for play on it as on a reference a
+                // script enabled (`crate::script_draw::ScriptDrawnRig`) [#8293: Mothership
+                // Zeta's abduction places `DLC05FXBeamMeUp` with PlaceAtMe and plays its
+                // `Forward` and `Backward`, which move its 78 rock shapes; the created
+                // reference was drawn but had no rig the groups play on, so they waited,
+                // "not drawn", and the rocks never rose].
+                if !rig.groups.is_empty() {
+                    commands.entity(r).insert(crate::script_draw::ScriptDrawnRig { reference: id, path: path.clone(), nodes: by_name.clone() });
+                }
                 for e in &drawn_shapes {
                     commands.entity(*e).insert(RefVisual(id));
                 }

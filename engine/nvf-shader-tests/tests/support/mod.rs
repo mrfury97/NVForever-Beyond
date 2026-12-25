@@ -12,23 +12,8 @@ use std::{collections::HashMap, fs, path::Path, sync::Arc};
 #[path = "../../../nvforever/src/lights/display_shader.rs"]
 pub mod production_display_shader;
 
-#[path = "../../../nvforever/src/ssao_lighting/hook.rs"]
-pub mod production_ambient_occlusion_hook;
-
-#[path = "../../../nvforever/src/bend_shadows/hook.rs"]
-pub mod production_bend_shadows_hook;
-
-#[path = "../../../nvforever/src/sss/hook.rs"]
-pub mod production_sss_hook;
-
-#[path = "../../../nvforever/src/lights/reflection_gate.rs"]
-pub mod production_reflection_gate;
-
-#[path = "../../../nvforever/src/rtgi_volume/hook.rs"]
-pub mod production_rtgi_hook;
-
-#[path = "../../../nvforever/src/rt_shadows/hook.rs"]
-pub mod production_rt_shadows_hook;
+#[path = "../../../nvforever/src/lights/hook_resolve.rs"]
+pub mod production_hook_resolve;
 #[path = "../../../nvforever/src/physical_aerial_hook.rs"]
 pub mod production_physical_aerial_hook;
 
@@ -43,39 +28,47 @@ pub struct Compiler {
     cache: ShaderCache<Compiled, naga::valid::Capabilities>,
     shaders: HashMap<String, AssetId<Shader>>,
     assets: Assets<Shader>,
-    /// `pbr_functions` also takes the ambient occlusion's hook (nvforever ssao_lighting.rs),
-    /// as lights.rs makes it in the game after the display-value patch.
-    ambient_occlusion_hook: bool,
-    /// `pbr_functions` also takes the reflection gate (nvforever lights/reflection_gate.rs)
-    /// after the ambient occlusion's hook, as lights.rs makes it in the game; with the
-    /// physical patches, the reflection pairing in its place.
+    /// With the physical PBR patches: the reflection pairing (`NVF_LIGHTS_PAIRING`). The
+    /// display-value sum has its reflection gate in every run.
     reflection_gate: bool,
-    /// `pbr_functions` also takes the RT lamp shadows' hook (nvforever rt_shadows/hook.rs) after
-    /// the ambient occlusion's and before the gate, as lights.rs makes it in a run with their
-    /// aid's hard arm.
+    /// The RT lamp shadows' hook (`NVF_LIGHTS_RT_SHADOWS`), as in a run with their aid's hard
+    /// arm (display-value lighting only).
     rt_shadows_hook: bool,
-    /// `pbr_lighting` and `pbr_functions` take the physical PBR patches (the Physical lighting row).
+    /// `pbr_lighting` takes the physical PBR patches and `pbr_functions` the physical light
+    /// loop (`NVF_LIGHTS_PHYSICAL`; the Physical lighting row), else the display-value sum
+    /// (`NVF_LIGHTS_DISPLAY`).
     physical_pbr: bool,
-    /// Install subsurface scattering before the physical bounce hook, as in lights.rs.
+    /// Subsurface scattering's hook (`NVF_LIGHTS_SSS`).
     sss: bool,
-    /// `pbr_functions` also takes the Bend screen-space shadows hook (nvforever bend_shadows.rs).
-    bend_shadows: bool,
+    /// Sources registered in place of a production file's (by its registered name), for a test
+    /// that proves a composition never reads that file.
+    overrides: HashMap<String, String>,
 }
 
+// The builders below are named for the hooks lights.rs once patched in one by one. The hooks
+// are in the vendored `pbr_functions.wesl` now (#6219), each acting under its own defs: every
+// display-value run has the ambient occlusion's hook and the reflection gate, so those
+// builders differ only in also registering nvf_assets' shaders (`all_assets`).
 impl Compiler {
-    /// `remove_invariance` restores the unannotated producer in memory. This runs
-    /// through WESL and Naga too; it is not a source-text assertion.
+    /// The display-value run. `remove_invariance` restores the unannotated producer in
+    /// memory. This runs through WESL and Naga too; it is not a source-text assertion.
     pub fn new(remove_invariance: &[&str]) -> Self {
         Self::build(remove_invariance, false, false, false, false, false)
     }
 
-    /// The production sources with the ambient occlusion's hook in `pbr_functions` as well,
-    /// and nvf_assets' shaders (the NIF material) registered.
+    /// The display-value run with nvf_assets' shaders (the NIF material) registered.
     pub fn with_ambient_occlusion_hook() -> Self {
         Self::build(&[], true, false, false, false, false)
     }
 
-    /// As [`Self::with_ambient_occlusion_hook`], with the reflection gate after the hook.
+    /// As [`Self::with_ambient_occlusion_hook`] (Display lighting), with `source` registered in
+    /// place of the production file `name` (e.g. `nvforever/physical_aerial.wesl`).
+    pub fn with_ambient_occlusion_hook_and_source(name: &str, source: &str) -> Self {
+        Self::build_with_overrides(&[], true, false, false, false, false, &[(name, source)])
+    }
+
+    /// As [`Self::with_ambient_occlusion_hook`] (the reflection gate is in every display-value
+    /// run).
     pub fn with_reflection_gate() -> Self {
         Self::build(&[], true, true, false, false, false)
     }
@@ -147,68 +140,80 @@ impl Compiler {
         )
     }
 
+    /// Any run lights.rs can make (#6219): Physical lighting or the display-value sum, with or
+    /// without subsurface scattering, the RT lamp shadows' hard arm (display-value only) and the
+    /// reflection pairing (physical only).
+    pub fn for_run(physical_pbr: bool, sss: bool, rt_shadows_hook: bool, pairing: bool) -> Self {
+        Self::build_with(&[], true, pairing, physical_pbr, rt_shadows_hook, sss)
+    }
+
     fn build(
         remove_invariance: &[&str],
-        ambient_occlusion_hook: bool,
+        all_assets: bool,
         reflection_gate: bool,
         physical_pbr: bool,
         sss: bool,
-        bend_shadows: bool,
+        _bend_shadows: bool,
     ) -> Self {
-        Self::build_with_caps(
-            remove_invariance,
-            ambient_occlusion_hook,
-            reflection_gate,
-            physical_pbr,
-            sss,
-            bend_shadows,
-            naga::valid::Capabilities::default(),
-        )
+        Self::build_with(remove_invariance, all_assets, reflection_gate, physical_pbr, false, sss)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn build_with_caps(
         remove_invariance: &[&str],
-        ambient_occlusion_hook: bool,
+        all_assets: bool,
         reflection_gate: bool,
         physical_pbr: bool,
         sss: bool,
-        bend_shadows: bool,
+        _bend_shadows: bool,
         caps: naga::valid::Capabilities,
     ) -> Self {
-        Self::build_full(remove_invariance, ambient_occlusion_hook, reflection_gate, physical_pbr, false, sss, bend_shadows, caps)
+        Self::build_full(remove_invariance, all_assets, reflection_gate, physical_pbr, false, sss, caps, &[])
     }
 
     fn build_with(
         remove_invariance: &[&str],
-        ambient_occlusion_hook: bool,
+        all_assets: bool,
         reflection_gate: bool,
         physical_pbr: bool,
         rt_shadows_hook: bool,
         sss: bool,
     ) -> Self {
+        Self::build_with_overrides(remove_invariance, all_assets, reflection_gate, physical_pbr, rt_shadows_hook, sss, &[])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_with_overrides(
+        remove_invariance: &[&str],
+        all_assets: bool,
+        reflection_gate: bool,
+        physical_pbr: bool,
+        rt_shadows_hook: bool,
+        sss: bool,
+        overrides: &[(&str, &str)],
+    ) -> Self {
         Self::build_full(
             remove_invariance,
-            ambient_occlusion_hook,
+            all_assets,
             reflection_gate,
             physical_pbr,
             rt_shadows_hook,
             sss,
-            false,
             naga::valid::Capabilities::default(),
+            overrides,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn build_full(
         remove_invariance: &[&str],
-        ambient_occlusion_hook: bool,
+        all_assets: bool,
         reflection_gate: bool,
         physical_pbr: bool,
         rt_shadows_hook: bool,
         sss: bool,
-        bend_shadows: bool,
         caps: naga::valid::Capabilities,
+        overrides: &[(&str, &str)],
     ) -> Self {
         let mut compiler = Self {
             cache: ShaderCache::new(caps, |&caps, source, _| {
@@ -219,11 +224,16 @@ impl Compiler {
                     .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));
                 // A shader that enables ray queries (nvforever's RT effects) is validated as on
                 // a device that has them as well: the caller's capabilities with RAY_QUERY added.
-                let capabilities = if wgsl.contains("enable wgpu_ray_query") {
+                // Bindless devices also support non-uniform texture and sampler indexing.
+                let mut capabilities = if wgsl.contains("enable wgpu_ray_query") {
                     caps | naga::valid::Capabilities::RAY_QUERY
                 } else {
                     caps
                 };
+                if wgsl.contains("binding_array<") || wgsl.contains("enable wgpu_binding_array") {
+                    capabilities |= naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY
+                        | naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING;
+                }
                 let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
                     .validate(&module)
                     .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));
@@ -231,12 +241,11 @@ impl Compiler {
             }),
             shaders: HashMap::new(),
             assets: Assets::default(),
-            ambient_occlusion_hook,
             reflection_gate,
             rt_shadows_hook,
             physical_pbr,
             sss,
-            bend_shadows,
+            overrides: overrides.iter().map(|(name, source)| ((*name).to_owned(), (*source).to_owned())).collect(),
         };
         let engine = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut packages = vec![
@@ -244,7 +253,7 @@ impl Compiler {
             ("bevy_render", "vendor/bevy_render/src"),
             ("nvforever", "nvforever/src"),
         ];
-        if ambient_occlusion_hook || physical_pbr {
+        if all_assets || physical_pbr {
             packages.push(("nvf_assets", "nvf-assets/src"));
         }
         let all_assets = packages.iter().any(|(package, _)| *package == "nvf_assets");
@@ -257,6 +266,9 @@ impl Compiler {
         if !all_assets {
             let path = engine.join("nvf-assets/src/tone_input.wesl");
             compiler.register("nvf_assets/tone_input.wesl", fs::read_to_string(path).expect("tone_input.wesl"));
+        }
+        for name in compiler.overrides.keys() {
+            assert!(compiler.shaders.contains_key(name), "{name}: no such production file to replace");
         }
         compiler
     }
@@ -288,6 +300,9 @@ impl Compiler {
                     .replace('\\', "/");
                 let name = format!("{package}/{relative}");
                 let mut source = fs::read_to_string(&path).expect("production WESL source");
+                if let Some(replaced) = self.overrides.get(&name) {
+                    source = replaced.clone();
+                }
                 // LightsPlugin patches pbr_lighting for either look (lights.rs `patch_attenuation`):
                 // the display sum's pbr_functions calls into it (`nvf_flashlight_near`, #5647).
                 if name == "bevy_pbr/render/pbr_lighting.wesl" {
@@ -295,52 +310,22 @@ impl Compiler {
                         .expect("production lighting patch anchors match the selected shader");
                 }
                 if name == "bevy_pbr/render/pbr_functions.wesl" {
+                    // The run's hooks are in the vendored file (#6219); lights.rs turns them on
+                    // with defs on this shader, which the cache gives every shader importing it.
+                    // The physical aerial LUT's hook is still a text patch (physical_aerial_hook.rs).
                     if self.physical_pbr {
-                        source = production_display_shader::physical_patched(
+                        source = production_physical_aerial_hook::aerial_lut_patched_standalone(
                             &production_display_shader::unix_lines(&source),
                         )
-                        .expect("production physical PBR patch anchors match the selected shader");
-                        if self.ambient_occlusion_hook {
-                            source = production_ambient_occlusion_hook::physical_hook_patched(&source)
-                                .expect("the physical ambient occlusion hook's anchors match the selected shader");
-                        }
-                        source = production_physical_aerial_hook::aerial_lut_patched_standalone(&source)
-                            .expect("the physical aerial LUT hook's anchors match the selected shader");
-                    } else {
-                        // LightsPlugin prepares this actual module before grass uses it.
-                        source = production_display_shader::display_patched(
-                            &production_display_shader::unix_lines(&source),
-                        )
-                        .expect("production display-lighting patch anchors match the selected shader");
-                        if self.ambient_occlusion_hook {
-                            source = production_ambient_occlusion_hook::hook_patched(&source)
-                                .expect("the ambient occlusion hook's anchors match the selected shader");
-                        }
+                        .expect("the physical aerial LUT hook's anchors match the selected shader");
                     }
-                    if self.bend_shadows {
-                        source = production_bend_shadows_hook::hook_patched(&source, self.physical_pbr)
-                            .expect("the Bend screen-space shadows hook's anchors match the selected shader");
+                    if remove.contains(&name.as_str()) {
+                        source = source.replace("@invariant ", "");
                     }
-                    if self.sss {
-                        source = production_sss_hook::hook_patched(&source, self.physical_pbr)
-                            .expect("the subsurface scattering hook's anchors match the selected shader");
-                    }
-                    if self.physical_pbr {
-                        source = production_rtgi_hook::physical_hook_patched(&source)
-                            .expect("the physical RTGI volume hook's anchors match the selected shader");
-                    } else if self.rt_shadows_hook {
-                        source = production_rtgi_hook::hook_patched(&source)
-                            .expect("the RTGI volume hook precedes RT shadows in the game");
-                        source = production_rt_shadows_hook::hook_patched(&source)
-                            .expect("the RT lamp shadows hook's anchors match the selected shader");
-                    }
-                    if self.reflection_gate && self.physical_pbr {
-                        source = production_reflection_gate::physical_pair_patched(&source)
-                            .expect("the reflection pairing's anchor matches the selected shader");
-                    } else if self.reflection_gate {
-                        source = production_reflection_gate::gate_patched(&source)
-                            .expect("the reflection gate's anchors match the selected shader");
-                    }
+                    let mut shader = Shader::from_wesl(source, format!("embedded://{name}"));
+                    shader.shader_defs.extend(self.pbr_functions_defs().into_iter().map(|d| ShaderDefVal::Bool(d.into(), true)));
+                    self.register_shader(&name, shader);
+                    continue;
                 }
                 if remove.contains(&name.as_str()) {
                     source = source.replace("@invariant ", "");
@@ -350,19 +335,45 @@ impl Compiler {
         }
     }
 
+    /// The defs nvforever lights.rs `pbr_functions_defs` sets on `pbr_functions` for this run.
+    pub fn pbr_functions_defs(&self) -> Vec<&'static str> {
+        let mut defs = vec![if self.physical_pbr { "NVF_LIGHTS_PHYSICAL" } else { "NVF_LIGHTS_DISPLAY" }];
+        if self.sss {
+            defs.push("NVF_LIGHTS_SSS");
+        }
+        if self.rt_shadows_hook && !self.physical_pbr {
+            defs.push("NVF_LIGHTS_RT_SHADOWS");
+        }
+        if self.reflection_gate && self.physical_pbr {
+            defs.push("NVF_LIGHTS_PAIRING");
+        }
+        defs
+    }
+
     pub fn register(&mut self, name: &str, source: String) {
-        let shader = Shader::from_wesl(source, format!("embedded://{name}"));
+        self.register_shader(name, Shader::from_wesl(source, format!("embedded://{name}")));
+    }
+
+    fn register_shader(&mut self, name: &str, shader: Shader) {
         let id = self.assets.add(shader.clone()).id();
         self.cache.set_shader(id, shader);
         self.shaders.insert(name.to_owned(), id);
     }
 
     pub fn compile(&mut self, name: &str, extra: &[&'static str]) -> Arc<Compiled> {
-        self.compile_with_vals(name, extra, &[])
+        self.compile_with_vals_and_uvs(name, extra, &[], true)
+    }
+
+    pub fn compile_with_uvs(&mut self, name: &str, extra: &[&'static str], uvs: bool) -> Arc<Compiled> {
+        self.compile_with_vals_and_uvs(name, extra, &[], uvs)
     }
 
     #[allow(dead_code)]
     pub fn compile_with_vals(&mut self, name: &str, extra: &[&'static str], vals: &[ShaderDefVal]) -> Arc<Compiled> {
+        self.compile_with_vals_and_uvs(name, extra, vals, true)
+    }
+
+    fn compile_with_vals_and_uvs(&mut self, name: &str, extra: &[&'static str], vals: &[ShaderDefVal], uvs: bool) -> Arc<Compiled> {
         // Representative storage-buffer mesh view; constants are the renderer's
         // specialization inputs, not substitute shader declarations.
         let prepass =
@@ -379,6 +390,7 @@ impl Compiler {
             "AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_6",
         ]
         .into_iter()
+        .filter(|name| uvs || !name.starts_with("VERTEX_UVS"))
         .map(Into::into)
         .collect();
         if prepass && !extra.contains(&"PREPASS_PIPELINE") {

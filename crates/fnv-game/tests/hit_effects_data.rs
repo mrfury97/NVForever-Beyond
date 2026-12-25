@@ -29,7 +29,7 @@ fn placed_creatures_carry_their_poison() {
     let forms = FormStore::build(&lo, &schema);
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     g.new_game();
     let poison = |g: &Game, r: u32| g.unarmed_effect(FormId(r)).map(|(e, anim)| (data.name(e), anim.map(str::to_string)));
     // VERT3NovacCazador01REF and 02 (leveled young cazadors), VERGSRadscorpion5REF.

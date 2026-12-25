@@ -281,9 +281,9 @@ impl Range {
     pub fn of(rgba: &[u8]) -> Range {
         let mut r = Range { lo: [255; 3], hi: [0; 3], alpha_lo: 255, alpha_hi: 0 };
         for p in rgba.as_chunks::<4>().0 {
-            for c in 0..3 {
-                r.lo[c] = r.lo[c].min(p[c]);
-                r.hi[c] = r.hi[c].max(p[c]);
+            for (c, &v) in p[..3].iter().enumerate() {
+                r.lo[c] = r.lo[c].min(v);
+                r.hi[c] = r.hi[c].max(v);
             }
             r.alpha_lo = r.alpha_lo.min(p[3]);
             r.alpha_hi = r.alpha_hi.max(p[3]);

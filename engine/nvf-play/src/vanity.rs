@@ -266,7 +266,7 @@ fn idle(
         && !c.auto_move
         && !c.orbit.free
         && (vanity.on.is_some() || !c.orbit.held);
-    let delay = sim.and_then(|s| s.forms.setting_f32("fVanityModeAutoDelay")).unwrap_or(DEFAULT_DELAY);
+    let delay = sim.and_then(|s| s.world.setting_f32("fVanityModeAutoDelay")).unwrap_or(DEFAULT_DELAY);
     let was_first = vanity.on;
     match vanity.step(time.delta_secs(), input, allowed, delay) {
         Some(true) => {

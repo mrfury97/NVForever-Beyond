@@ -1,0 +1,19 @@
+[[scenario]]
+name = "cloud-ground-carved"
+source = "[design, the user's decision 2026-12-15] docs/design/cloud-ground-carve.md (engine/nvforever/src/cloud_ground_carve.rs, cloud_shadows.rs `override_archetype_cloud_shadows`): started under Physical lighting with --graphics-only physical-pbr,volumetric-clouds,cloud-shadows at Goodsprings at noon under a pinned NVWastelandClear (cloud amount 0.29: fair cumulus, the cells' weight about 1), the archetype march draws the clouds and their ground map is first the envelope, composed at once, then the carved one near the camera, composed on the compute pool; each first composition logs its time, and the exit summary counts both kinds"
+note = "Written 2026-12-15; the first carved line and the summary changed in round 2 (workers, depth scale, rate). The carved map composes every 2 s, so a 30 s run counts several; only one of each kind is required"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/cloud_ground_carve.rs", "engine/nvforever/src/cloud_shadows.rs", "engine/nvforever/src/cloud_archetypes.rs"]
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVWastelandClear", "--graphics-only", "physical-pbr,volumetric-clouds,cloud-shadows"]
+run_seconds = 30
+order = [[
+  { text = "volumetric clouds: drawn by the archetype march", label = "the archetype march draws the clouds" },
+  { re = 'cloud shadows: first ground map composed in \d+\.\d ms \(the envelope, 512x512\)', label = "the envelope first, composed at once, its time logged" },
+  { re = 'cloud shadows: first carved ground map composed in \d+\.\d ms on [1-4] workers \(1024x1024, region 512x512, (8|9|1[0-6]) samples a column, depth scale 1\.00, ', label = "then the carved map, its time and workers logged, at the march's own depth" },
+  { text = "cloud shadows: the ground map carved by the clouds' shape noise near the camera", label = "the carved map published" },
+  { re = 'cloud shadows: ground map summary: envelope [1-9]\d* composed, mean \d+\.\d ms, worst \d+\.\d ms; carved [1-9]\d* composed \(\d+\.\d a minute over \d+ s\)', label = "the exit summary counts both kinds, the carved maps' rate a minute" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+  { text = "panicked", label = "a panic (a composition on the compute pool among them)" },
+]

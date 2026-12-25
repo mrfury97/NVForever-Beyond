@@ -1,0 +1,20 @@
+[[scenario]]
+name = "vats-realtime-ap-out"
+source = "issue #5257: real-time V.A.T.S. drains AP slowly and ends below one round's AP with no softlock (docs/design/vats-mode.md §22) [design]"
+note = "no god mode (the AP must run out); the dogs are killed at 3 s so nothing fights. A .357 (26 AP a round) in real time from 8 s: the AP do not come back and drain at 2 a second, so the style ends by itself ('out of action points'); once it is off the AP come back as they do out of V.A.T.S., so V at 58 s turns it on again; a pull at 60 s fires as always. Run on a second machine 2026-12-13 with the times 60 s later"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode/realtime.rs", "engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:kill:0x000F573F,3:kill:0x0013E5BB", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload", NVF_PLAY_TEST_KEYS = "8:v,58:v,60:mouse-left:0.2", NVF_PLAY_TEST_VATS_STYLE = "realtime" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 64
+order = [[
+  { re = 'vats realtime: on \(WeapNV357Revolver, 26\.0 AP a round', label = "real time on" },
+  { re = 'vats realtime: off \(out of action points\)', label = "the drain ends it below one round's AP" },
+  { re = 'vats realtime: on \(WeapNV357Revolver, 26\.0 AP a round', label = "the AP came back: V turns it on again" },
+]]
+expect = [
+  { re = 'combat: 1 shots \(', count = 1, label = "the pull at 60 s fires as always" },
+]
+forbid = [
+  { text = "panicked", label = "no crash" },
+]

@@ -118,7 +118,7 @@ fn with_games(test: impl FnOnce(&mut Game<'_>, &mut Game<'_>)) {
     let data = GameData::build(&load, &schema, table, &json, &refs);
 
     let fresh = || {
-        Game::new(
+        fnv_extender::new_game(
             &data,
             World::new(&forms, &refs, Default::default()),
             GameConfig {
@@ -386,7 +386,7 @@ fn loading_before_spawn_releases_stale_ids_and_allows_new_spawns() {
         assert!(FormId(leader).is_dynamic());
 
         let world = World::restore(fresh.world.forms, fresh.world.placed, &snapshot.sim).unwrap();
-        *fresh = Game::restore(fresh.data, world, fresh.cfg, &snapshot).unwrap();
+        *fresh = fnv_extender::restore(fresh.data, world, fresh.cfg, &snapshot).unwrap();
         register_vehicle(fresh);
         fresh.put_session(old.take_session());
         assert!(fresh.world.peek(FormId(driver)).is_none());

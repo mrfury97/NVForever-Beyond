@@ -38,6 +38,7 @@
 //!   the buttons, the condition cards' titles), a record's name and description, and the
 //!   figures' words, the model's.
 
+use fnv_extender::traits::*;
 use super::draw::{FontKit, Piece};
 use super::input::{frame_keys, log_report, Devices};
 use super::item_menu::{on, set};

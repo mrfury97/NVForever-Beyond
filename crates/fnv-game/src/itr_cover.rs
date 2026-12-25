@@ -14,7 +14,7 @@ use crate::game::Game;
 /// `CoverMeshes` can be built lazily on the first `GetActorCoverInfo` call
 /// without decompressing any `NAVM` records or walking plugin groups at startup.
 #[derive(Default)]
-pub(crate) struct CoverMeshSource {
+pub struct CoverMeshSource {
     master_maps: Vec<Vec<u8>>,
     raw: Vec<RawCoverMesh>,
 }
@@ -65,7 +65,7 @@ impl crate::GameData {
 }
 
 /// Retain the winning records by cell, decoding the geometry only on its first query.
-pub(crate) struct CoverMeshes(BTreeMap<FormId, Vec<Mesh>>);
+pub struct CoverMeshes(BTreeMap<FormId, Vec<Mesh>>);
 
 struct Mesh {
     form: FormId,
@@ -74,7 +74,7 @@ struct Mesh {
 }
 
 impl CoverMeshes {
-    pub(crate) fn build(source: &CoverMeshSource, sigs: &HashMap<FormId, [u8; 4]>) -> Self {
+    pub fn build(source: &CoverMeshSource, sigs: &HashMap<FormId, [u8; 4]>) -> Self {
         let mut cells: BTreeMap<FormId, Vec<Mesh>> = BTreeMap::new();
         for raw in &source.raw {
             let mut cell = None;
@@ -106,7 +106,7 @@ impl CoverMeshes {
         Self(cells)
     }
 
-    pub(crate) fn locate(&self, g: &Game, actor: FormId) -> Option<(FormId, usize)> {
+    pub fn locate(&self, g: &Game, actor: FormId) -> Option<(FormId, usize)> {
         let cell = g.cell_of(actor)?;
         if !g.loaded_cells.contains(&cell) {
             return None;

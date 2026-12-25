@@ -9,6 +9,7 @@ This is the last check before the owner signs off the NVSE work (#1758): every e
 - **Goldens:** the private ones in `C:\fnv-private\goldens`, captured in the original game:
   - xNVSE 6.4.9, JIP LN 57.30, JohnnyGuitar 528, ShowOff, kNVSE 37, SUP, MCM, 1111;
   - the owner's save `nvfairport`, at the airport, loaded read-only and never saved.
+- **The original's values are not in this document:** the tables below give ours and the cause; the original's rows are in the private goldens (owner decision 2026-12-22, #9668: capture output is not committed).
 - **Sets with no golden:** probed in the original first, under the capture and smoke locks, with `tools/capture` and nvf_capture only (§3).
 - **Triage:** each row that doesn't match was classed by reading the probe in `tools/capture/jip_probes.py`, the set's spec note, probe-sets.md, nvse-next-batch.md §7, and the fnvtool code. The classes:
   - **defect:** a wrong value computed from data fnvtool has;
@@ -68,53 +69,53 @@ Defects (29 rows) and unsure rows (11), each with its issue. Original = the gold
 
 ### defect
 
-| Set | Probe | Original | Ours | Guess at the cause | Issue |
-|---|---|---|---|---|---|
-| gaps5 | perk.smallframe.type.0 | "5" | "1" | perk entry order: the game's Small Frame entry 0 is an ability (type 5), ours the entry point 6; nvse_lu3.rs nth_entry_of / nth_entry (the game orders entries differently from record order, e.g. sorted by rank/priority or type) | #2038 |
-| gaps5 | perk.smallframe.function.0 | "-1" | "6" | perk entry order: the game's Small Frame entry 0 is an ability (type 5), ours the entry point 6; nvse_lu3.rs nth_entry_of / nth_entry (the game orders entries differently from record order, e.g. sorted by rank/priority or type) | #2038 |
-| gaps7 | terrain.far | "-2048" | "-21" | GetTerrainHeight's no-hit fallback is -20.48; the game reads -2048 (a factor of 100); nvse_gaps.rs getterrainheight | #2038 |
-| gaps7 | tempeffects.player | "-1" | "0" | GetTempEffects returns an empty array (size 0) where the game returns no array (ar_Size -1, as jip_probes.py's gaps7 comment notes); nvse_jip3.rs gettempeffects | #2038 |
-| jip.n7 | karma.set | null | {"id": "karma.set", "value": "37.5"} | compiler too lenient: a fractional literal for SetBaseKarma does not compile in the original (probe-sets.md rules), ours accepts it | #2037 |
-| jip.projectile | proj.reg | {"id": "proj.reg", "value": "1"} | null | no candidate row for the 4- and 3-line impact-handler lambdas while proj.reg.first (no GetSelf.) runs: likely our compiler/VM refuses a call result as calling reference (GetSelf.GetProjectileRef*, (GetSelf.X).GetBaseObject) inside a lambda | #2036 |
-| jip.projectile | proj.reg2 | {"id": "proj.reg2", "value": "1"} | null | same as proj.reg: GetSelf.GetProjectileRefDamage / (GetSelf.GetProjectileRefWeapon) == rGun lambda produces no row | #2036 |
-| jip5 | jip5.txst.dirt.flag.0 | "1" | "0" | GetTextureSetFlag 0 (No Specular Map) reads DNAM bit 0; the original gives 1 for LandscapeDirtNV whose DNAM is 0: rule unknown, open in jip-records-5.md (guess: derived from the texture set's missing map paths) - nvse_jip5.rs | #2039 |
-| jip6 | jip6.dest.settrait.1.2.300 | "1 0 3 1" | "1 0 1 1" | model damage stage kept as a raw byte; the original maps out-of-range values (300 reads 3) by an unknown rule (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
-| jip6 | jip6.dest.settrait.1.1.3.5 | null | {"id": "jip6.dest.settrait.1.1.3.5", "value": "2 0 3 2"} | compiler too lenient: a fractional literal for this argument does not compile in the original (jip-records-6.md), ours runs it | #2037 |
-| jip6b | jip6b.dest.stage.10 | "1 0 1 1" | "1 0 10 1" | model damage stage kept as a raw byte; the original refuses 10 and maps 255/256/300/-1 to 3/4/3/3, rule unknown (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
-| jip6b | jip6b.dest.stage.255 | "1 0 3 1" | "1 0 255 1" | model damage stage kept as a raw byte; the original refuses 10 and maps 255/256/300/-1 to 3/4/3/3, rule unknown (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
-| jip6b | jip6b.dest.stage.256 | "1 0 4 1" | "1 0 1 1" | model damage stage kept as a raw byte; the original refuses 10 and maps 255/256/300/-1 to 3/4/3/3, rule unknown (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
-| jip6b | jip6b.dest.stage.300 | "1 0 3 1" | "1 0 1 1" | model damage stage kept as a raw byte; the original refuses 10 and maps 255/256/300/-1 to 3/4/3/3, rule unknown (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
-| jip6b | jip6b.dest.stage.m1 | "1 0 3 1" | "1 0 1 1" | model damage stage kept as a raw byte; the original refuses 10 and maps 255/256/300/-1 to 3/4/3/3, rule unknown (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
-| jip7 | jip7.ipct.trait.17 | "2.55321e+08" | "0" | impact data without DODT (BaseBallBatMetalImpact): the original reads colour 255320535, a run-time default like the widths/heights ours already defaults; ours 0 - nvse_jip7.rs trait 17/14 (jip-records-7.md, open) | #2039 |
-| jip7 | jip7.ipct.settrait.14.300300300 | "2.55321e+08 0 2.55321e+08 2.55321e+08" | "0 0 0 0" | impact data without DODT (BaseBallBatMetalImpact): the original reads colour 255320535, a run-time default like the widths/heights ours already defaults; ours 0 - nvse_jip7.rs trait 17/14 (jip-records-7.md, open) | #2039 |
-| jip7 | jip7.ipct.settrait.14.10020030 | "2.55321e+08 0 1.002e+07 1.002e+07" | "0 0 1.002e+07 0" | impact data without DODT (BaseBallBatMetalImpact): the original reads colour 255320535, a run-time default like the widths/heights ours already defaults; ours 0 - nvse_jip7.rs trait 17/14 (jip-records-7.md, open) | #2039 |
-| jip7b | jip7b.ipct.colour.ipct | "255320535" | "0" | impact data without DODT: default colour 255320535 not given (as jip7) - nvse_jip7.rs | #2039 |
-| jip7b | jip7b.ipct.setcolour.16777215 | "63063063 0 16009218 63063063" | "63063063 0 16777215 63063063" | colour setter: a channel past 255 carries into the next byte (16\|777\|215: G 777 -> 9, B 215+3 = 218 = 16009218); ours keeps the number - nvse_jip7.rs SetImpactDataTraitNumeric 14 (jip-records-7.md, open) | #2039 |
-| jg6 | jg6.callpermobile.high | "20 16" | "16 20" | CallPerMobileObject level 0 calls only actors (ext-jg6.md: original also calls 4 non-actors, not built) and ours calls 16 while our own GetActorsByProcessingLevel 0 lists 20 (nvse_jg6 / nvse_gaps); count part may be save | #2038 |
-| jg8 | jg8.shuffle | null | {"id": "jg8.shuffle", "value": "5 15"} | compiler too lenient: still refused after the rewrite (golden is the rerun); likely Ar_Shuffle given an inline (Ar_List ...) or element arithmetic aOut[0]+... | #2037 |
-| lutana1 | lu1.perk.entryform.builtto.0 | "00137B00" | "00000000" | GetNthPerkEntryForm: entries 0 and 1 of Built to Last swapped; nvse_lu3::nth_entry sort (rank, priority, reverse record order) wrong for this perk | #2038 |
-| lutana1 | lu1.perk.entryform.builtto.1 | "00000000" | "00137B00" | as builtto.0 (nvse_lu3.rs nth_entry) | #2038 |
-| nvse.misc | pkg.nth0.location | null | {"id": "pkg.nth0.location", "value": "0015ED61"} | compiler too lenient: GetFormIDString (GetPackageLocation rG) refused by the original (untyped return under GetFormIDString, as RemovePackageAt / GetCurrentFurnitureRef); not documented for this one | #2037 |
-| showoff3 | so3.points.skill | "13 13 12 12 13 13" | "12 12 12 12 12 12" | levelup::skill_points (crates/fnv-game/src/levelup.rs) adds the even-level +1 only for even Intelligence; observed 13 at even levels, 12 at odd fits INT 5 (also implied by medicine 17 with Luck 10): odd INT half point should alternate | #2035 |
-| showoff3 | so3.ease.badcode | null | {"id": "so3.ease.badcode", "value": "-1 -1 -1"} | compiler too lenient: a fractional literal for an int parameter compiles here, the original refuses it (also jg3/jg4/sup1/sup2/lutana1/so3 rows); here ApplyEasingAlt 0.5 1.5 0 (undocumented) | #2037 |
-| showoff3 | so3.jumping | null | {"id": "so3.jumping", "value": "0 0"} | compiler too lenient: rP.IsJumping refused by the original (page marks it broken; maybe not registered or no calling ref); undocumented | #2037 |
-| sup4 | sup4.near | "1 20 25 1" | "1 25 25 1" | GetNearCells 2 gives 25 here, 20 in the original; which 5 cells depth 2 leaves out is open (ext-sup4.md §4, scan_cells) | #2039 |
+| Set | Probe | Ours | Guess at the cause | Issue |
+|---|---|---|---|---|
+| gaps5 | perk.smallframe.type.0 | "1" | perk entry order: the game's Small Frame entry 0 is an ability (type 5), ours the entry point 6; nvse_lu3.rs nth_entry_of / nth_entry (the game orders entries differently from record order, e.g. sorted by rank/priority or type) | #2038 |
+| gaps5 | perk.smallframe.function.0 | "6" | perk entry order: the game's Small Frame entry 0 is an ability (type 5), ours the entry point 6; nvse_lu3.rs nth_entry_of / nth_entry (the game orders entries differently from record order, e.g. sorted by rank/priority or type) | #2038 |
+| gaps7 | terrain.far | "-21" | GetTerrainHeight's no-hit fallback is -20.48; the game reads -2048 (a factor of 100); nvse_gaps.rs getterrainheight | #2038 |
+| gaps7 | tempeffects.player | "0" | GetTempEffects returns an empty array (size 0) where the game returns no array (ar_Size -1, as jip_probes.py's gaps7 comment notes); nvse_jip3.rs gettempeffects | #2038 |
+| jip.n7 | karma.set | {"id": "karma.set", "value": "37.5"} | compiler too lenient: a fractional literal for SetBaseKarma does not compile in the original (probe-sets.md rules), ours accepts it | #2037 |
+| jip.projectile | proj.reg | null | no candidate row for the 4- and 3-line impact-handler lambdas while proj.reg.first (no GetSelf.) runs: likely our compiler/VM refuses a call result as calling reference (GetSelf.GetProjectileRef*, (GetSelf.X).GetBaseObject) inside a lambda | #2036 |
+| jip.projectile | proj.reg2 | null | same as proj.reg: GetSelf.GetProjectileRefDamage / (GetSelf.GetProjectileRefWeapon) == rGun lambda produces no row | #2036 |
+| jip5 | jip5.txst.dirt.flag.0 | "0" | GetTextureSetFlag 0 (No Specular Map) reads DNAM bit 0; the original gives 1 for LandscapeDirtNV whose DNAM is 0: rule unknown, open in jip-records-5.md (guess: derived from the texture set's missing map paths) - nvse_jip5.rs | #2039 |
+| jip6 | jip6.dest.settrait.1.2.300 | "1 0 1 1" | model damage stage kept as a raw byte; the original maps out-of-range values (300 reads 3) by an unknown rule (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
+| jip6 | jip6.dest.settrait.1.1.3.5 | {"id": "jip6.dest.settrait.1.1.3.5", "value": "2 0 3 2"} | compiler too lenient: a fractional literal for this argument does not compile in the original (jip-records-6.md), ours runs it | #2037 |
+| jip6b | jip6b.dest.stage.10 | "1 0 10 1" | model damage stage kept as a raw byte; the original refuses 10 and maps 255/256/300/-1 to 3/4/3/3, rule unknown (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
+| jip6b | jip6b.dest.stage.255 | "1 0 255 1" | model damage stage kept as a raw byte; the original refuses 10 and maps 255/256/300/-1 to 3/4/3/3, rule unknown (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
+| jip6b | jip6b.dest.stage.256 | "1 0 1 1" | model damage stage kept as a raw byte; the original refuses 10 and maps 255/256/300/-1 to 3/4/3/3, rule unknown (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
+| jip6b | jip6b.dest.stage.300 | "1 0 1 1" | model damage stage kept as a raw byte; the original refuses 10 and maps 255/256/300/-1 to 3/4/3/3, rule unknown (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
+| jip6b | jip6b.dest.stage.m1 | "1 0 1 1" | model damage stage kept as a raw byte; the original refuses 10 and maps 255/256/300/-1 to 3/4/3/3, rule unknown (jip-records-6.md, open) - nvse_jip6.rs | #2039 |
+| jip7 | jip7.ipct.trait.17 | "0" | impact data without DODT (BaseBallBatMetalImpact): the original reads colour 255320535, a run-time default like the widths/heights ours already defaults; ours 0 - nvse_jip7.rs trait 17/14 (jip-records-7.md, open) | #2039 |
+| jip7 | jip7.ipct.settrait.14.300300300 | "0 0 0 0" | impact data without DODT (BaseBallBatMetalImpact): the original reads colour 255320535, a run-time default like the widths/heights ours already defaults; ours 0 - nvse_jip7.rs trait 17/14 (jip-records-7.md, open) | #2039 |
+| jip7 | jip7.ipct.settrait.14.10020030 | "0 0 1.002e+07 0" | impact data without DODT (BaseBallBatMetalImpact): the original reads colour 255320535, a run-time default like the widths/heights ours already defaults; ours 0 - nvse_jip7.rs trait 17/14 (jip-records-7.md, open) | #2039 |
+| jip7b | jip7b.ipct.colour.ipct | "0" | impact data without DODT: default colour 255320535 not given (as jip7) - nvse_jip7.rs | #2039 |
+| jip7b | jip7b.ipct.setcolour.16777215 | "63063063 0 16777215 63063063" | colour setter: a channel past 255 carries into the next byte (16\|777\|215: G 777 -> 9, B 215+3 = 218 = 16009218); ours keeps the number - nvse_jip7.rs SetImpactDataTraitNumeric 14 (jip-records-7.md, open) | #2039 |
+| jg6 | jg6.callpermobile.high | "16 20" | CallPerMobileObject level 0 calls only actors (ext-jg6.md: original also calls 4 non-actors, not built) and ours calls 16 while our own GetActorsByProcessingLevel 0 lists 20 (nvse_jg6 / nvse_gaps); count part may be save | #2038 |
+| jg8 | jg8.shuffle | {"id": "jg8.shuffle", "value": "5 15"} | compiler too lenient: still refused after the rewrite (golden is the rerun); likely Ar_Shuffle given an inline (Ar_List ...) or element arithmetic aOut[0]+... | #2037 |
+| lutana1 | lu1.perk.entryform.builtto.0 | "00000000" | GetNthPerkEntryForm: entries 0 and 1 of Built to Last swapped; nvse_lu3::nth_entry sort (rank, priority, reverse record order) wrong for this perk | #2038 |
+| lutana1 | lu1.perk.entryform.builtto.1 | "00137B00" | as builtto.0 (nvse_lu3.rs nth_entry) | #2038 |
+| nvse.misc | pkg.nth0.location | {"id": "pkg.nth0.location", "value": "0015ED61"} | compiler too lenient: GetFormIDString (GetPackageLocation rG) refused by the original (untyped return under GetFormIDString, as RemovePackageAt / GetCurrentFurnitureRef); not documented for this one | #2037 |
+| showoff3 | so3.points.skill | "12 12 12 12 12 12" | levelup::skill_points (crates/fnv-game/src/levelup.rs) adds the even-level +1 only for even Intelligence; observed 13 at even levels, 12 at odd fits INT 5 (also implied by medicine 17 with Luck 10): odd INT half point should alternate | #2035 |
+| showoff3 | so3.ease.badcode | {"id": "so3.ease.badcode", "value": "-1 -1 -1"} | compiler too lenient: a fractional literal for an int parameter compiles here, the original refuses it (also jg3/jg4/sup1/sup2/lutana1/so3 rows); here ApplyEasingAlt 0.5 1.5 0 (undocumented) | #2037 |
+| showoff3 | so3.jumping | {"id": "so3.jumping", "value": "0 0"} | compiler too lenient: rP.IsJumping refused by the original (page marks it broken; maybe not registered or no calling ref); undocumented | #2037 |
+| sup4 | sup4.near | "1 25 25 1" | GetNearCells 2 gives 25 here, 20 in the original; which 5 cells depth 2 leaves out is open (ext-sup4.md §4, scan_cells) | #2039 |
 
 ### unsure
 
-| Set | Probe | Original | Ours | Guess at the cause | Issue |
-|---|---|---|---|---|---|
-| format1 | txst.dirt.dnam | "1 0 0 0" | "0 0 0 0" | GetTextureSetFlag 0 reads 1 in the game though LandscapeDirtNV's DNAM is 0 (fnvtool esm decode); jip-records-5.md s3 marks the rule open | #2039 |
-| plugins3 | refname.near.count | "522" | "605" | GetRefs 0 2: ours 605 vs 522; either the save's disabled or moved references (not carried over, s7) or our walk counting references the game skips; needs a per-reference diff |  |
-| jip.fifth | additemalt.pistol.equipped | "0" | "1" | ours equips at once (nvse_jip.rs additemalt cites an earlier observation that equip 1 equips); the original reads 0 the same frame: same-frame timing or save state unknown; needs a next-frame read |  |
-| jg2 | jg2.refzone.player | "1 000E9081 0000001E 0000001E" | "1 000E9081 00000000 00000000" | player's zone 0000001E in the original, no master has it; ext-jg2.md: open, engine default zone or the save's |  |
-| nvse.flags | ref.hidden.16941d | "none" | "73 0" | original: ref not valid (its cell not loaded at the save's place); ours valid '73 0' - load-state vs our records-always-valid; can't tell without the headless place |  |
-| nvse.flags | ref.hidden.1690f1 | "none" | "73 0" | as ref.hidden.16941d |  |
-| nvse.fourth | ir.removemeir.doc | null | {"id": "ir.removemeir.doc", "value": "1"} | original gave no row yet the next counts show the removal ran; maybe a runtime error at return with a target - not documented |  |
-| sup4 | sup4.randomkey | "1 0 0" | "1 1 0" | open (ext-sup4.md §4): which key the map gives |  |
-| sup4 | sup4.nextframe.read | "0" | "1" | open (ext-sup4.md §4): whether the lambda runs at the 2nd frame |  |
-| sup4 | sup4.caught | "0 0 0" | "0 1 1" | open (ext-sup4.md §4): SetCaughtPCPickpocketting did not read back in the original |  |
-| sup5 | sup5.xl.erase | "1 1 0 1 3" | "1 1 0 0 3" | row count after erase: no rule found (ext-sup5.md §1) |  |
+| Set | Probe | Ours | Guess at the cause | Issue |
+|---|---|---|---|---|
+| format1 | txst.dirt.dnam | "0 0 0 0" | GetTextureSetFlag 0 reads 1 in the game though LandscapeDirtNV's DNAM is 0 (fnvtool esm decode); jip-records-5.md s3 marks the rule open | #2039 |
+| plugins3 | refname.near.count | "605" | GetRefs 0 2: ours 605 vs 522; either the save's disabled or moved references (not carried over, s7) or our walk counting references the game skips; needs a per-reference diff |  |
+| jip.fifth | additemalt.pistol.equipped | "1" | ours equips at once (nvse_jip.rs additemalt cites an earlier observation that equip 1 equips); the original reads 0 the same frame: same-frame timing or save state unknown; needs a next-frame read |  |
+| jg2 | jg2.refzone.player | "1 000E9081 00000000 00000000" | player's zone 0000001E in the original, no master has it; ext-jg2.md: open, engine default zone or the save's |  |
+| nvse.flags | ref.hidden.16941d | "73 0" | original: ref not valid (its cell not loaded at the save's place); ours valid '73 0' - load-state vs our records-always-valid; can't tell without the headless place |  |
+| nvse.flags | ref.hidden.1690f1 | "73 0" | as ref.hidden.16941d |  |
+| nvse.fourth | ir.removemeir.doc | {"id": "ir.removemeir.doc", "value": "1"} | original gave no row yet the next counts show the removal ran; maybe a runtime error at return with a target - not documented |  |
+| sup4 | sup4.randomkey | "1 1 0" | open (ext-sup4.md §4): which key the map gives |  |
+| sup4 | sup4.nextframe.read | "1" | open (ext-sup4.md §4): whether the lambda runs at the 2nd frame |  |
+| sup4 | sup4.caught | "0 1 1" | open (ext-sup4.md §4): SetCaughtPCPickpocketting did not read back in the original |  |
+| sup5 | sup5.xl.erase | "1 1 0 0 3" | row count after erase: no rule found (ext-sup5.md §1) |  |
 
 ## 3. Sets with no golden: owner step
 

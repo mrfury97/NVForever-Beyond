@@ -1,0 +1,14 @@
+[[scenario]]
+name = "far-kill-falls"
+source = "#9144 (player report R-GUZKVBD6, 0.10.0): actors killed far off stayed standing, dead, until the player came near; physics loads outdoors only in the player's square and one ring (engine/nvf-play/src/phys/cells.rs RADIUS), so their ragdolls could not start (engine/nvforever/src/ragdoll.rs start)"
+note = "the player stands at Goodsprings' south end, square (-12, 15); GoodspringsSettler01Ref (0x00104F03, a ragdoll of 18 bodies: docs/spec-notes/ragdoll.md §4) is moved 8,400 units north at 6 s, into square (-12, 17), two squares off and drawn (radius 2) but without physics, and the hit aid kills it at 8 s. It is laid down at once, by deaths.rs (its death pose, or on its back) or by ragdoll.rs while it waits; at 16 s the player is moved to it, physics loads there, and its ragdoll takes over and comes to rest. Its z after the move is the player's, not the ground's: the ragdoll may fall or be lifted out of the terrain before it rests"
+areas = ["ragdoll", "deaths", "physics"]
+paths = ["engine/nvforever/src/ragdoll.rs", "engine/nvforever/src/deaths.rs", "engine/nvf-play/src/phys/cells.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "6:00104F03.moveto player 0 8400 0;6.3:close;16:player.moveto 00104F03;16.3:close", NVF_PLAY_TEST_HIT = "8:GoodspringsSettler01Ref:1000" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 35
+order = [[
+  { re = 'combat: .* 0x00104F03 killed', label = "the hit aid kills the settler two squares off" },
+  { re = '(death: 00104F03 killed where physics is not loaded: (its death pose|laid on its back) until its ragdoll can start|ragdoll: actor 00104F03: no physics under it at .* yet; shown dead without its ragdoll until it loads: (its death pose, from its first frame|laid on its back))$', label = "it is laid down at once, not left standing" },
+  { re = 'ragdoll: actor 00104F03 (held at rest|at rest)', label = "once the player is there its ragdoll takes over and comes to rest" },
+]]

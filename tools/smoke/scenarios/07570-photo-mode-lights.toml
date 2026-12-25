@@ -16,6 +16,8 @@ expect = [
   { re = 'photo lights: light 1 drawn \(Spot', label = "the first light is drawn as a spot" },
   { re = 'test aid NVF_PLAY_TEST_PHOTO: light 1 now at .* direction [+-]\d+ tilt [+-]\d+', label = "the camera's inputs move and aim the light" },
   { text = "test aid NVF_PLAY_TEST_PHOTO: the camera stands still while a light is edited", label = "the camera does not move while a light is edited" },
+  { re = 'photo lights: markers shown: 1 cones, 0 spheres', label = "the spot's marker is a cone (#7450)" },
+  { re = 'photo lights: markers shown: 1 cones, 1 spheres', label = "the point light's marker is a sphere (#7450)" },
   { re = 'photo mode: light editing ends; the camera is back at', min = 2, label = "leaving editing gives the camera back" },
   "test aid NVF_PLAY_TEST_PHOTO: light Type pressed: Point",
   { re = 'photo lights: light 2 drawn \(Point', label = "the second light is a point light" },

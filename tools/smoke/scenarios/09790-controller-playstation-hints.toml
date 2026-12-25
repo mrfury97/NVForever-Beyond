@@ -10,8 +10,8 @@ run_seconds = 32
 expect = [
   { text = "controller: button style PlayStation", label = "the settings page's Button style picks the PlayStation names" },
   { text = "hints: PlayStation labels", label = "the hints take them" },
-  { re = 'caravan: hints: Auto Match \[Triangle\], Raise \[R2\], Accept \[Cross\], Exit \[Circle\]; help: \S.* \[Circle\]', label = "the bet screen under its help box, Circle closing the box" },
-  { re = 'caravan: hints: Randomize Caravan Deck \[Triangle\], Add \[Cross\], Remove \[Square\], Play Caravan \[R2\]', label = "the deck builder's buttons" },
-  { re = 'caravan: hints: Select Card \[Cross\], Discard Card \[Square\], Discard Track \[Triangle\], Cancel \[Circle\]', label = "the game's buttons" },
-  { re = 'caravan: hints: [^;]* \[(?:[WQFRSAXYB]|RT)\]', max = 0, label = "no keyboard key or Xbox name left in a caravan hint" },
+  { re = 'caravan: hints: Auto Match Triangle\), Raise R2\), Accept Cross\), Exit Circle\); help: \S.* \[Circle\]', label = "the bet screen under its help box, Circle closing the box" },
+  { re = 'caravan: hints: Randomize Caravan Deck Triangle\), Add Cross\), Remove Square\), Play Caravan R2\)', label = "the deck builder's buttons" },
+  { re = 'caravan: hints: Select Card Cross\), Discard Card Square\), Discard Track Triangle\), Cancel Circle\)', label = "the game's buttons" },
+  { re = 'caravan: hints: [^;]* (?:[WQFRSAXYB]|RT)\)', max = 0, label = "no keyboard key or Xbox name left in a caravan hint" },
 ]

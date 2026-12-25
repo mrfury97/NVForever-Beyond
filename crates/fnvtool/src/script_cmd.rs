@@ -232,7 +232,7 @@ pub fn run(cmd: ScriptCmd) -> anyhow::Result<Value> {
         ScriptCmd::Run { a, actions, no_voice_lengths, ini, config, coverage } => {
             // Mods' files: the Data folder (and its archives) read-only, `--config` before
             // it; nothing is written to disk.
-            let vfs = std::sync::Arc::new(fnv_vfs::Vfs::open_for_plugins(&a.lo.data_dir, &a.lo.plugins).ok());
+            let vfs = std::sync::Arc::new(fnv_vfs::Vfs::open_for_plugins(&a.lo.data_dir, &a.lo.resolved().unwrap_or_default()).ok());
             let v2 = vfs.clone();
             let archives: Vec<String> = vfs.as_ref().as_ref().map(|v| v.archives().map(str::to_string).collect()).unwrap_or_default();
             let lookup: fnv_game::mod_files::Lookup = std::sync::Arc::new(move |p: &str| match vfs.as_ref() {
@@ -817,7 +817,7 @@ fn shares(rows: &[(u64, Value)], key: &str) -> Value {
 const EXTENDER_OPCODE_BASE: u16 = 0x1400;
 
 /// The extender opcodes among `ops` that have no game opcode registered but whose names
-/// reach a named handler, as the game runs them (`fnv_game::nvse::reaches_handler`,
+/// reach a named handler, as the game runs them (`fnv_extender::nvse::reaches_handler`,
 /// #1408): built, though the game's registry does not list them. Probed over an empty
 /// load order.
 fn extender_handled(schema: &Schema, table: &FunctionTable, fjson: &Value, ops: impl IntoIterator<Item = u16>) -> std::collections::HashSet<u16> {
@@ -830,8 +830,8 @@ fn extender_handled(schema: &Schema, table: &FunctionTable, fjson: &Value, ops: 
     let refs = fnv_sim::RefTable::build(&lo, schema);
     let forms = fnv_sim::FormStore::build(&lo, schema);
     let data = fnv_game::GameData::build(&lo, schema, table.clone(), fjson, &refs);
-    let mut g = fnv_game::game::Game::new(&data, fnv_sim::World::new(&forms, &refs, fnv_sim::SimConfig::default()), fnv_game::game::GameConfig::default());
-    ops.into_iter().filter(|op| fnv_game::nvse::reaches_handler(&mut g, table, *op)).collect()
+    let mut g = fnv_extender::new_game(&data, fnv_sim::World::new(&forms, &refs, fnv_sim::SimConfig::default()), fnv_game::game::GameConfig::default());
+    ops.into_iter().filter(|op| fnv_extender::nvse::reaches_handler(&mut g, table, *op)).collect()
 }
 
 /// The opcodes the catalogue counts a use of (script calls or condition uses).
@@ -1231,7 +1231,7 @@ fn each_chain<T: Send>(
     for file in files {
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let input = read_actions(file)?;
-        let wanted = if input.plugins.is_empty() { a.lo.plugins[..1].to_vec() } else { input.plugins.clone() };
+        let wanted = if input.plugins.is_empty() { a.lo.resolved()?.first().cloned().into_iter().collect() } else { input.plugins.clone() };
         match groups.iter_mut().find(|(p, _)| *p == wanted) {
             Some((_, v)) => v.push((name, input)),
             None => groups.push((wanted, vec![(name, input)])),
@@ -1392,7 +1392,7 @@ pub fn voice_lengths_hook(a: &ScriptArgs, lo: &LoadOrder<'_>, wanted: bool) -> O
     if !wanted || std::env::var(VOICE_LENGTHS_ENV).is_ok_and(|v| v == "0") {
         return None;
     }
-    match crate::voice_cmd::open_vfs(&a.lo.data_dir, &a.lo.plugins) {
+    match crate::voice_cmd::open_vfs(&a.lo.data_dir, &a.lo.resolved().unwrap_or_default()) {
         Ok(vfs) => Some(std::sync::Arc::new(fnv_voice::VoiceBank::build(lo, std::sync::Arc::new(vfs)))),
         Err(e) => {
             tracing::warn!("voice files not read, dialogue lines keep their fitted length: {e:#}");

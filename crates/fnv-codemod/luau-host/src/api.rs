@@ -180,7 +180,7 @@ pub fn install(lua: &Lua) -> Result<()> {
             ))
         })?,
     )?;
-    if nvforever_codemod::codemod::api_version() == "0.2" {
+    if crate::is_v02_or_newer() {
         script_tbl.set(
             "call",
             lua.create_function(

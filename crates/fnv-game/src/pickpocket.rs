@@ -390,8 +390,7 @@ impl Game<'_> {
     /// Make as many of `victim`'s units of `item` live (`Extra::live`) as live plants of
     /// it are on `victim`, as far as it carries them: each plant reserves one unit, which
     /// the victim cannot equip, use, drop or give away, until its blast takes it
-    /// [design, #1640; hypothesis: "the victim can't use it or drop it", Fallout Wiki,
-    /// Fallout 3 Pickpocket]. A plant whose unit is not carried still goes off. Only a
+    /// [design, #1640; hypothesis: that the victim cannot use it, observer check 98]. A plant whose unit is not carried still goes off. Only a
     /// materialised holder is touched. Returns how many are live.
     fn reserve_live(&mut self, victim: FormId, item: FormId) -> i32 {
         let want = self.pickpocket.planted.iter().filter(|p| p.victim == victim && p.item == item).count() as i32;
@@ -460,11 +459,11 @@ impl Game<'_> {
     /// The planted explosives whose time is up: each victim loses the explosive, one more
     /// Pants Exploded, and the engine sets off the explosions. A victim its explosion
     /// hurts ([`Game::explosive_harms`]) dies, killed by the player with the weapon the
-    /// player holds (the kill counts for that weapon's challenges [documented: Fallout
-    /// Wiki, New Vegas Pickpocket]). The kill is judged with those who detected the
+    /// player holds (the kill counts for that weapon's challenges [hypothesis: observer
+    /// check 9672-planted-explosive-kill]). The kill is judged with those who detected the
     /// player while the explosive was live as witnesses, besides those who see the player
     /// now: a player hidden from the plant to the blast is seen by nobody, so no one turns
-    /// hostile and no infamy is gained [documented: same page; hypothesis: taking the
+    /// hostile and no infamy is gained [hypothesis: the same check; so is taking the
     /// witnesses at each tick]. What the victim's own OnDeath does (Caesar's, Lucius's and
     /// Crocker's set quest stages that make enemies or give infamy) happens whoever saw
     /// [observed: FalloutNV.esm]. A victim that died or left before is let off

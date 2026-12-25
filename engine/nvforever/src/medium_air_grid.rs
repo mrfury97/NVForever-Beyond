@@ -57,7 +57,7 @@ use crate::sun_visibility::{CloudSourceInUse, CloudVolumeFrame, SunVisibilityUni
 use crate::volumetric_clouds_lightvol::LightVolumeWindow;
 use bevy::camera::MainPassResolutionOverride;
 use bevy::core_pipeline::{Core3d, Core3dSystems};
-use bevy::pbr::{DistanceFog, FogFalloff, GpuLights, LightMeta, ShadowSamplers, ViewLightsUniformOffset, ViewShadowBindings};
+use bevy::pbr::{DistanceFog, GpuLights, LightMeta, ShadowSamplers, ViewLightsUniformOffset, ViewShadowBindings};
 use bevy::prelude::*;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_asset::RenderAssets;
@@ -262,18 +262,10 @@ pub struct AirCamera {
 /// The camera's effective fog as the world shaders get it (fog.rs `falloff`): the game's curve
 /// (`Atmospheric`: extinction near, far, power; inscattering x the display-value blend), Bevy's
 /// linear fallback (power 1, linear blend), anything else a fog of strength 0 (not usable).
-/// Strength from the colour's alpha, the colour's linear rgb [verified: fog.rs, sky.rs].
+/// Strength from the colour's alpha, the colour's linear rgb [verified: fog.rs, sky.rs]. No fog:
+/// none, black. The decode is fog.rs `FogCurve::from_distance_fog` (#6469, slice D1).
 pub fn camera_air_fog(fog: Option<&DistanceFog>) -> (AirFog, Vec3, bool) {
-    let none = AirFog { near: 0.0, far: 0.0, power: 1.0, strength: 0.0 };
-    let Some(fog) = fog else { return (none, Vec3::ZERO, false) };
-    let colour = fog.color.to_linear();
-    let rgb = Vec3::new(colour.red, colour.green, colour.blue);
-    let strength = colour.alpha;
-    match fog.falloff {
-        FogFalloff::Atmospheric { extinction, inscattering } => (AirFog { near: extinction.x, far: extinction.y, power: extinction.z, strength }, rgb, inscattering.x > 0.5),
-        FogFalloff::Linear { start, end } => (AirFog { near: start, far: end, power: 1.0, strength }, rgb, false),
-        _ => (none, rgb, false),
-    }
+    fog.map_or((AirFog::NONE, Vec3::ZERO, false), AirFog::from_distance_fog)
 }
 
 /// The uniform both passes read, medium_air_grid.wesl's and medium_air_compose.wesl's
@@ -614,6 +606,10 @@ impl Plugin for MediumAirPlugin {
         bevy::asset::embedded_asset!(app, "medium_air_compose.wesl");
         bevy::asset::embedded_asset!(app, "medium_air_filter.wesl");
         bevy::asset::embedded_asset!(app, "medium_air_local.wesl");
+        // The ground dust's module, which the local pass imports (#7083).
+        if !app.is_plugin_added::<crate::ground_dust::GroundDustPlugin>() {
+            app.add_plugins(crate::ground_dust::GroundDustPlugin);
+        }
         let gate = add_main_world(app);
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
@@ -1930,6 +1926,7 @@ pub(crate) fn air_filter_pass(view: ViewQuery<&AirViewGpu>, mut state: ResMut<Ai
 pub(crate) mod tests {
     use super::*;
     use crate::medium_air::AirOccluders;
+    use bevy::pbr::FogFalloff;
 
     const GRID: &str = include_str!("medium_air_grid.wesl");
     const COMPOSE: &str = include_str!("medium_air_compose.wesl");
@@ -2001,19 +1998,36 @@ pub(crate) mod tests {
         out
     }
 
+    /// The import of the lookups the air shares with the surfaces (#6219), as
+    /// medium_air_grid.wesl writes it: the near map's faded T, where the surfaces read the
+    /// near and the far map's parts (sun_visibility.rs tests `LOOKUP_IMPORT`).
+    const AIR_LOOKUP_IMPORT: &str = "import nvforever::sun_visibility_lookup::{nvf_cloud_image_transmittance, nvf_cloud_volume_transmittance, nvf_terrain_map_visibility};";
+
     /// The grid shader of one variant as plain WGSL text: [`AIR_VOLUME_DEF`]'s and the walk's
-    /// conditions resolved and, in the light volume's variant, the shared reader's text in its
+    /// conditions resolved, the lookups shared with the surfaces (sun_visibility_lookup.wesl)
+    /// and, in the light volume's variant, the shared reader, each module's text in its
     /// import's place.
     fn grid_variant(volume: bool, walk: GridWalk) -> String {
         const IMPORT: &str = "import nvforever::light_volume_reader::{LightVolumeWindow, lvr_optical_depth};";
+        const LOOKUP_IMPORT: &str = AIR_LOOKUP_IMPORT;
         let source = GRID.replace("\r\n", "\n");
         let has = |def: &str| walk.defs().contains(&def);
         let known = [(AIR_VOLUME_DEF, volume), ("AIR_CHUNKED", has("AIR_CHUNKED")), ("AIR_LONG_CHUNKS", has("AIR_LONG_CHUNKS"))];
         let resolved = crate::sun_visibility::tests::resolve_known(&source, &known);
         assert!(!resolved.contains("@if("), "volume {volume}, {walk:?}: every condition resolved");
         assert_eq!(resolved.lines().filter(|l| *l == IMPORT).count(), usize::from(volume), "volume {volume}: the reader's import");
+        assert_eq!(resolved.lines().filter(|l| *l == LOOKUP_IMPORT).count(), 1, "the lookups' import");
         let reader = include_str!("light_volume_reader.wesl").replace("\r\n", "\n");
-        let linked = resolved.lines().map(|l| if l == IMPORT { reader.clone() } else { l.to_string() }).collect::<Vec<_>>().join("\n");
+        let lookup = include_str!("sun_visibility_lookup.wesl").replace("\r\n", "\n");
+        let linked = resolved
+            .lines()
+            .map(|l| match l {
+                IMPORT => reader.clone(),
+                LOOKUP_IMPORT => lookup.clone(),
+                _ => l.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         plain_wgsl(&linked, &[], &bevy_stand_ins())
     }
 
@@ -2088,7 +2102,8 @@ pub(crate) mod tests {
         for text in [&flat, &volume] {
             assert_eq!(text.matches("fn air_clouds(").count(), 1);
             assert_eq!(text.matches("fn air_cloud_weather(").count(), 1);
-            assert_eq!(text.matches("textureSampleLevel(cloud_map").count(), 1, "the image is read in one place");
+            assert_eq!(text.matches("nvf_cloud_image_transmittance(cloud_map, cloud_sampler,").count(), 1, "the image is read in one place");
+            assert!(!text.contains("textureSampleLevel(cloud_map"), "only through the shared lookup");
         }
         assert!(block(&flat, "fn air_clouds(").ends_with("{\n    return air_cloud_weather(P, L);\n}"), "flat: K is the image's");
         for binding in [
@@ -2137,7 +2152,7 @@ pub(crate) mod tests {
         // The mean takes the same volume K (the read and the two lines after it are `air_clouds`'),
         // on the far level's node spacing, and never the image.
         let part = block_after(&grid, "@if(AIR_LIGHT_VOLUME)\nfn air_volume_part(P: vec3<f32>, L: vec3<f32>) -> vec3<f32>");
-        for start in ["let r = ", "let k = ", "let faded = ", "if up <= "] {
+        for start in ["let r = ", "let faded = ", "if up <= "] {
             let line = |text: &str| text.lines().find(|l| l.trim().starts_with(start)).map(|l| l.trim().to_string()).expect(start);
             assert_eq!(line(part), line(air), "{start}");
         }
@@ -2694,7 +2709,7 @@ pub(crate) mod tests {
         assert_eq!((u.terrain_uv, u.terrain, u.terrain_light), (block.uv, block.terrain, block.light));
     }
 
-    /// CPU mirror of medium_air_grid.wesl `air_terrain_lit`.
+    /// CPU mirror of sun_visibility_lookup.wesl `nvf_terrain_lit` (which `air_terrain` reads with).
     fn terrain_lit_mirror(s: Vec4, y: f32, extra: f32, texel: f32) -> f32 {
         if s.x <= crate::terrain_shadows::NO_SHADOW_F16_CUTOFF {
             return 1.0;
@@ -2704,7 +2719,8 @@ pub(crate) mod tests {
         t * t * (3.0 - 2.0 * t)
     }
 
-    /// CPU mirror of medium_air_grid.wesl `air_terrain`, line for line.
+    /// CPU mirror of medium_air_grid.wesl `air_terrain` (sun_visibility_lookup.wesl
+    /// `nvf_terrain_map_visibility` behind its gate), line for line.
     fn terrain_mirror(u: &AirGpuUniform, load: impl Fn(IVec2) -> Vec4, p: Vec3, l: Vec3) -> f32 {
         if u.terrain.x < 0.5 {
             return 1.0;
@@ -2733,8 +2749,9 @@ pub(crate) mod tests {
         1.0 + (lit - 1.0) * edge
     }
 
-    /// The air reads the terrain map as the surfaces do: the shader's constants are
-    /// sun_visibility's, and the mirror of the air's receiver equals sun_visibility.rs
+    /// The air reads the terrain map as the surfaces do: through the surfaces' own lookup
+    /// (sun_visibility_lookup.wesl, #6219) with the air's bindings, so with their constants; and
+    /// the mirror of the air's receiver equals sun_visibility.rs
     /// `terrain_visibility` (the surface receiver's own mirror) on a map produced as the
     /// surface tests produce theirs (terrain_shadows.rs `march_params`, `produce_output`): a
     /// ridge 3,000 units high across a flat map, the sun 10 degrees up in the south.
@@ -2742,17 +2759,16 @@ pub(crate) mod tests {
     fn the_air_reads_the_terrain_map_as_the_surfaces_do() {
         use crate::sun_visibility as sv;
         let grid = GRID.replace("\r\n", "\n");
-        for (name, value) in [
-            ("PENUMBRA", sv::TERRAIN_PENUMBRA),
-            ("SOFT_MIN", sv::TERRAIN_SOFT_MIN),
-            ("SOFT_TEXELS", sv::TERRAIN_SOFT_TEXELS),
-            ("TAN_MAX", sv::TERRAIN_TAN_MAX),
-            ("BIAS_RELIEF", sv::TERRAIN_BIAS_RELIEF),
-            ("BIAS_MIN", sv::TERRAIN_BIAS_MIN),
-            ("EDGE_TEXELS", sv::TERRAIN_EDGE_TEXELS),
-        ] {
-            assert!(grid.contains(&format!("const AIR_TERRAIN_{name}: f32 = {value:?};")), "AIR_TERRAIN_{name} = {value:?}");
-        }
+        assert!(!grid.contains("AIR_TERRAIN_") && !grid.contains("textureLoad(terrain_map"), "no copy of the receiver");
+        assert!(block(&grid, "fn air_terrain(").contains("return nvf_terrain_map_visibility(terrain_map, air.terrain_uv, air.terrain.z, air.terrain.w, air.terrain_light.w, P, L);"));
+        let surfaces = include_str!("sun_visibility.wesl").replace("\r\n", "\n");
+        // The surfaces read the near map's part with the same fields (and meet the far map
+        // under it, docs/design/far-shadows.md, where one is published; the air reads rows
+        // 0..side only), and the air's T is that part faded by its edge weight.
+        assert!(surfaces.contains("let near_t = nvf_terrain_map_near(nvf_terrain_texture, nvf_sun.terrain_uv, nvf_sun.terrain.z, nvf_sun.terrain.w, nvf_sun.terrain_base.x, P, tan_e);"), "the surfaces' call, the same fields");
+        assert!(surfaces.contains("if (nvf_sun.mode.x & 64u) == 0u {\n        return mix(1.0, near_t.x, near_t.y);\n    }"), "without the far map, the near map's faded T");
+        let lookup = include_str!("sun_visibility_lookup.wesl").replace("\r\n", "\n");
+        assert!(block(&lookup, "fn nvf_terrain_map_visibility(").contains("let near_t = nvf_terrain_map_near(map, uv, texel, side, base_y, P, nvf_terrain_tan(L));\n    return mix(1.0, near_t.x, near_t.y);"), "the air's T: the same faded near part");
         const TEXEL: f32 = 256.0;
         let side = 32usize;
         let heights: Vec<f32> = (0..side * side).map(|i| if i / side == 12 { 3_000.0 } else { 0.0 }).collect();
@@ -2853,33 +2869,14 @@ pub(crate) mod tests {
         let low = Vec3::new((1.0 - mid * mid).sqrt(), mid, 0.0);
         let k = clouds_mirror(&u, |_| 0.0, Vec3::ZERO, low);
         assert!((k - (1.0 - 0.5 * crate::cloud_shadows::STRENGTH)).abs() < 1e-5, "{k}");
-        // The shader's lines are the surfaces' (sun_visibility.wesl), bar the names.
+        // The shader reads the image through the surfaces' own lookup (sun_visibility_lookup.wesl,
+        // #6219), the same uniform fields as theirs (sun_visibility.wesl `nvf_cloud_weather`).
         let grid = GRID.replace("\r\n", "\n");
         let body = block(&grid, "fn air_cloud_weather(");
-        for line in [
-            "if up <= air.cloud.z || P.y >= height {",
-            "let hit = P.xz + L.xz * ((height - P.y) / up);",
-            "let uv = hit * air.cloud_uv.xy + air.cloud_uv.zw;",
-            "let transmittance = textureSampleLevel(cloud_map, cloud_sampler, uv, 0.0).r;",
-            "let k = saturate(1.0 - air.cloud.y * (1.0 - transmittance));",
-            "return mix(1.0, k, smoothstep(air.cloud.z, air.cloud.w, up));",
-        ] {
-            assert!(body.contains(line), "{line}");
-        }
+        assert!(body.contains("if air.cloud_mode.x < 0.5 {"));
+        assert!(body.contains("return nvf_cloud_image_transmittance(cloud_map, cloud_sampler, air.cloud_uv, air.cloud, P, L);"));
         let surfaces = include_str!("sun_visibility.wesl").replace("\r\n", "\n");
-        // The weather layers' receiver (since #3032 stage 2i M2 `nvf_cloud_weather`, behind the
-        // dispatcher `nvf_cloud_transmittance` that may read the light volume instead, as the air's
-        // `air_clouds` does: `the_air_reads_the_light_volume_as_the_surfaces_do`).
-        let theirs = block(&surfaces, "fn nvf_cloud_weather(P: vec3<f32>, L: vec3<f32>) -> f32 {");
-        for line in [
-            "if up <= nvf_sun.cloud.z || P.y >= height {",
-            "let hit = P.xz + L.xz * ((height - P.y) / up);",
-            "let uv = hit * nvf_sun.cloud_uv.xy + nvf_sun.cloud_uv.zw;",
-            "let k = saturate(1.0 - nvf_sun.cloud.y * (1.0 - transmittance));",
-            "return mix(1.0, k, smoothstep(nvf_sun.cloud.z, nvf_sun.cloud.w, up));",
-        ] {
-            assert!(theirs.contains(line), "the surfaces' receiver changed: {line}");
-        }
+        assert!(surfaces.contains("return nvf_cloud_image_transmittance(nvf_cloud_texture, nvf_sun_visibility_sampler, nvf_sun.cloud_uv, nvf_sun.cloud, P, L);"));
         // The occluders' codes: all multiplies K in, 4 is the clouds alone.
         assert!(grid.contains("if code == 0u || code == 4u {") && grid.contains("return k * min(c, t);"));
     }

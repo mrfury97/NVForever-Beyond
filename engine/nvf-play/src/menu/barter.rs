@@ -8,8 +8,10 @@
 //!   more [documented: GECK wiki "Barter System Formula", owner export; the four settings'
 //!   values in FalloutNV.esm are the page's defaults, 1.55, -0.45, 0.45, 0.45].
 //! - `ShowBarterMenu <discount>` lowers what the merchant sells at and raises what it
-//!   buys at by that percentage [documented: GECK wiki ShowBarterMenu]; it applies after
-//!   the limits above [hypothesis: the order is not documented].
+//!   buys at by that percentage [documented: GECK wiki ShowBarterMenu]. It comes before
+//!   the limits above, so no discount sells below an item's value or buys above it; a
+//!   surcharge (a negative one) goes past the normal price [observed: capture job
+//!   `p53f_discount_prices_7355`, 2026-12-24, #7355].
 //! - A weapon's or armour's value falls with its condition: `fItemConditionValueBase + (1
 //!   − base) × fItemConditionValueMult × (condition percent / 10) ^
 //!   fItemConditionValueExp` [documented: GECK wiki "Item Condition And Value"; the
@@ -59,12 +61,12 @@ impl Prices {
 
     /// What the player pays per unit of value, at this Barter skill and discount.
     pub fn buying(&self, skill: f32, discount: i32) -> f32 {
-        (self.buy_base + skill * self.buy_mult / 100.0).max(1.0) * (1.0 - discount as f32 / 100.0)
+        ((self.buy_base + skill * self.buy_mult / 100.0) * (1.0 - discount as f32 / 100.0)).max(1.0)
     }
 
     /// What the player is paid per unit of value.
     pub fn selling(&self, skill: f32, discount: i32) -> f32 {
-        (self.sell_base + skill * self.sell_mult / 100.0).min(1.0) * (1.0 + discount as f32 / 100.0)
+        ((self.sell_base + skill * self.sell_mult / 100.0) * (1.0 + discount as f32 / 100.0)).min(1.0)
     }
 
     /// An item's value at a condition (0 to 1; `None`: an item without condition).
@@ -151,16 +153,34 @@ mod tests {
     }
 
     #[test]
-    fn limits_and_discount() {
+    fn limits_at_the_items_value() {
         let p = Prices::default();
         // A low skill: buying dear, selling cheap; never past the item's value.
         assert!((p.buying(15.0, 0) - 1.4825).abs() < 1e-5);
         assert!((p.selling(15.0, 0) - 0.5175).abs() < 1e-5);
         let generous = Prices { buy_mult: -2.0, sell_mult: 2.0, ..p };
         assert_eq!((generous.buying(100.0, 0), generous.selling(100.0, 0)), (1.0, 1.0));
-        // ShowBarterMenu 50: half the merchant's prices, half again for what it buys.
-        assert!((p.buying(100.0, 50) - 0.55).abs() < 1e-5);
-        assert!((p.selling(100.0, 50) - 1.35).abs() < 1e-5);
+    }
+
+    /// #7355: the discount comes first, then the limits [observed: capture job
+    /// `p53f_discount_prices_7355`].
+    #[test]
+    fn a_discount_stops_at_the_items_value() {
+        let p = Prices::default();
+        let bought = |skill: f32, discount: i32| price_text(1000.0 * p.buying(skill, discount));
+        let sold = |skill: f32, discount: i32| price_text(1000.0 * p.selling(skill, discount));
+        // A good trader: half off would go past the value, both ways.
+        assert_eq!((bought(80.0, 0), sold(80.0, 0)), ("1190".into(), "810".into()));
+        assert_eq!((bought(80.0, 50), sold(80.0, 50)), ("1000".into(), "1000".into()));
+        // A poor one: a small discount stays short of it and counts in full.
+        assert_eq!((bought(20.0, 20), sold(20.0, 20)), ("1168".into(), "648".into()));
+        // A surcharge has no limit on its side.
+        assert_eq!((bought(80.0, -50), sold(80.0, -50)), ("1785".into(), "405".into()));
+        // A multiplier past the value without the discount: the surcharge starts from it,
+        // not from the limit.
+        let generous = Prices { buy_mult: -1.05, sell_mult: 0.8, ..p };
+        assert!((generous.buying(100.0, -100) - 1.0).abs() < 1e-5);
+        assert!((generous.selling(100.0, -50) - 0.625).abs() < 1e-5);
     }
 
     #[test]

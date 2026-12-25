@@ -1318,3 +1318,41 @@ fn file_opener_runs_on_writer_without_waiting_on_producer() {
     assert!(finish(capture).trailer.unwrap().complete());
     assert_eq!(memory.lines().len(), 3);
 }
+
+/// #8480: a process end that skips the teardown (the panic hook's and the lost device's
+/// `_exit`) still closes the capture with a trailer, the `Capture` itself left undropped.
+#[test]
+fn an_end_handle_writes_the_trailer_without_the_capture_being_dropped() {
+    let (mut capture, memory) = capture(false);
+    assert!(capture.frame_at(1, 0, 0, Phase::Startup, Default::default()));
+    assert!(capture.frame_at(2, 1, 0, Phase::Gameplay, Default::default()));
+    let end = capture.end_handle();
+    assert!(end.finish_within(Duration::from_secs(2)));
+    // Closed to producers: a frame after the end is not taken.
+    assert!(!capture.frame_at(3, 2, 0, Phase::Gameplay, Default::default()));
+    let lines = memory.lines();
+    let last = lines.last().unwrap();
+    assert_eq!(last["type"], "trailer");
+    assert_eq!(last["stop_reason"], "normal_exit");
+    assert_eq!(last["frames_written"], 2);
+    // A second end, and then the normal teardown, find it done.
+    assert!(end.finish_within(Duration::ZERO));
+    drop(capture);
+    assert_eq!(memory.lines().iter().filter(|line| line["type"] == "trailer").count(), 1);
+}
+
+/// #8480: the end waits a bounded time for a writer that is stuck, then gives up.
+#[test]
+fn an_end_handle_gives_up_on_a_stuck_writer_within_its_limit() {
+    let (mut gate, sink) = Gate::at(HoldAt::Trailer);
+    let capture = test_support::start(sink, header(false), MAX_FRAMES, MAX_BYTES, 1, 1).unwrap();
+    let end = capture.end_handle();
+    let began = Instant::now();
+    let ended = end.finish_within(Duration::from_millis(50));
+    assert!(began.elapsed() < Duration::from_secs(2), "bounded: {:?}", began.elapsed());
+    // Held at its trailer, the writer cannot have ended.
+    gate.wait();
+    assert!(!ended);
+    gate.open();
+    drop(capture);
+}

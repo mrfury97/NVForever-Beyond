@@ -1,5 +1,5 @@
 use fnv_esm::{LoadOrder, Schema};
-use fnv_game::game::{Game, GameConfig, RunCtx};
+use fnv_game::game::{GameConfig, RunCtx};
 use fnv_game::{mod_files, GameData};
 use fnv_script::{vm::XVal, FunctionTable};
 use fnv_sim::{FormId, FormStore, RefTable, World};
@@ -27,7 +27,7 @@ fn spawn_temp_particle_checks_the_caller_path_and_numbers() {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &json, &refs);
     let world = || World::new(&forms, &refs, Default::default());
-    let mut game = Game::new(&data, world(), GameConfig::default());
+    let mut game = fnv_extender::new_game(&data, world(), GameConfig::default());
     let query = |expression: &str| format!("ref caller\nBegin Function {{}}\nSetFunctionValue ({expression})\nEnd");
     let command = r#"SpawnTempParticle "nvf-temp-test.nif" 1 2 3 0 0 1 2 3"#;
     let err = "SpawnTempParticle: missing or null calling reference";
@@ -44,11 +44,11 @@ fn spawn_temp_particle_checks_the_caller_path_and_numbers() {
     }
     let bad_args = [XVal::Str("nvf-temp-test.nif".into()), XVal::Num(f64::INFINITY), XVal::Num(2.0),
         XVal::Num(3.0), XVal::Num(0.0), XVal::Num(0.0), XVal::Num(1.0), XVal::Num(2.0), XVal::Num(3.0)];
-    assert_eq!(fnv_game::nvse::call(&mut game, &ctx, "spawntempparticle", None, &bad_args), Some(Ok(XVal::Num(0.0))));
+    assert_eq!(fnv_extender::nvse::call(&mut game, &ctx, "spawntempparticle", None, &bad_args), Some(Ok(XVal::Num(0.0))));
     assert!(game.take_temp_particle_requests().is_empty());
     assert_eq!(game.run_query(&query(&format!("player.{command} 0.5")), Default::default()).unwrap(), XVal::Num(1.0));
 
-    let mut next = Game::new(&data, world(), GameConfig::default());
+    let mut next = fnv_extender::new_game(&data, world(), GameConfig::default());
     next.put_session(game.take_session());
     assert!(game.take_temp_particle_requests().is_empty());
     let queued = next.take_temp_particle_requests();

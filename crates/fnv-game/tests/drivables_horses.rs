@@ -92,7 +92,7 @@ fn with_games(test: impl FnOnce(&mut Game<'_>, &mut Game<'_>)) {
     let refs = RefTable::build(&load, &schema);
     let data = GameData::build(&load, &schema, table, &json, &refs);
     let fresh = || {
-        Game::new(
+        fnv_extender::new_game(
             &data,
             World::new(&forms, &refs, Default::default()),
             GameConfig {

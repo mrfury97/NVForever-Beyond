@@ -75,7 +75,7 @@
       "75": "SleepDeprevation"
     },
     "anim_group": {
-      "0": "Idle", "2": "SpecialIdle", "3": "Forward", "4": "Backward", "5": "Left", "6": "Right",
+      "0": "Idle", "1": "DynamicIdle", "2": "SpecialIdle", "3": "Forward", "4": "Backward", "5": "Left", "6": "Right",
       "7": "FastForward", "8": "FastBackward", "9": "FastLeft", "10": "FastRight", "15": "TurnLeft",
       "17": "Aim", "18": "AimUp", "19": "AimDown", "20": "AimIS", "21": "AimISUp", "22": "AimISDown",
       "24": "Equip", "25": "Unequip", "44": "Attack4", "47": "Attack4IS", "50": "Attack5",

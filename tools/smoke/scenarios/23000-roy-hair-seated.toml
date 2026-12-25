@@ -1,0 +1,18 @@
+[[scenario]]
+name = "roy-hair-seated"
+source = "issue #2714: Roy's hair (VFSRoyREF 0x0011365D, base VFSLocalVictim03) was reported off his head. [documented: #2714 record audit] He is CaucasianOldAged (headold.nif) with HairAfricanAmericanBase (hairbase.nif), a hair outside his race's old-only list. [observed: 2026-12-12 on main 3ccc21dfd, docs/spec-notes/actors.md section 4.4] Head and hair follow Bip01 Head alike while he sits; hairbase.nif morphed for his face stands up to 1 unit off headold.nif and 16 % of it lies under the scalp, where it fits headhuman.nif within 0.3 units"
+note = "[design, #2714] VMS19 stage 30 (objective 60) sends Roy to VFSLocalVictim03ChairREF 0x0011365B; the player stands 45 units in front of him, then talks to him (the dialogue camera frames his head), then talks to Arcade Gannon (0x0010D8EB, headhuman.nif with hairwavy.nif, seated on 0x001207C3 in the same fort) as the seated control. Frames roy_hair_front.png, roy_hair_talk.png and arcade_hair_talk.png in target/smoke: Roy's buzz cut stands proud of his scalp with scalp showing through at the back edge until observer check 210 says what the original draws; Arcade's hair sits on his head. The expectations hold the staging, the frames are for the eye"
+areas = ["actors", "render", "furniture"]
+paths = ["engine/nvforever/src/actors.rs", "engine/nvforever/src/facegen.rs", "engine/nvf-assets/src/actor.rs", "crates/fnv-actor/src/resolve.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "6:setstage VMS19 30;6.3:close", NVF_PLAY_TEST_SCRIPT = "22:moveto:player:0x0011365D:45:0:0,34:moveto:player:0x0010D8EB:0:60:0", NVF_PLAY_TEST_LOOK = "22.5:270:-35,34.5:180:-30", NVF_PLAY_TEST_TALK = "26:VFSRoyREF=leave;36:0x0010D8EB=leave", NVF_PLAY_TEST_TALK_DELAY = "4", NVF_PLAY_TEST_SHOTS = "25:roy_hair_front.png,31:roy_hair_talk.png,41:arcade_hair_talk.png" }
+args = ["--play", "--world", "FreesideFortWorld", "--pos=6800,1600,1000", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 44
+expect = [
+  { text = "script: VMS19 objective 60 displayed true", label = "the quest is at objective 60" },
+  { text = "furniture: 0011365D is on 0011365B", label = "Roy sits on his chair" },
+  { text = "furniture: 0010D8EB is on 001207C3", label = "Arcade Gannon sits on his chair" },
+  { text = "dialogue: conversation with VFSRoyREF started", label = "the dialogue camera frames Roy" },
+  { re = 'dialogue: conversation with \S+ started', count = 2, label = "and then Arcade Gannon" },
+  { re = 'test aid: screenshot .*roy_hair_talk\.png', label = "Roy's frame is saved" },
+  { re = 'test aid: screenshot .*arcade_hair_talk\.png', label = "Arcade's frame is saved" },
+]

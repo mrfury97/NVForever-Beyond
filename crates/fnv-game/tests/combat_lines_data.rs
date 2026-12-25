@@ -38,7 +38,7 @@ fn load(dir: &Path) -> Loaded {
 
 fn game(l: &Loaded) -> Game<'_> {
     let world = World::new(&l.forms, &l.refs, SimConfig::default());
-    let mut g = Game::new(&l.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&l.data, world, GameConfig::default());
     g.new_game();
     g
 }

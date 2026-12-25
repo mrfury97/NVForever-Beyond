@@ -4,7 +4,7 @@ The climate, the wind, the moons and lightning, the image space modifiers on, th
 kept and found by grid, the light at a point, fast travel and the load order, the game
 settings as a map, purged references and internal markers, the barter menu's trade, the
 item menus' filters and lists, the recipe menu and AddRecipeCondition, the quantity and
-text input menus, and GetWheelDisabled, in `crates/fnv-game/src/nvse_jip12.rs`. Sources:
+text input menus, and GetWheelDisabled, in `crates/fnv-extender/src/nvse_jip12.rs`. Sources:
 the GECK wiki export, each function's page [documented: the page named]. The probe set
 `jip12` (`tools/capture/jip_probes.py`, lab `L5.ext.jip12`) asks the original what the
 [hypothesis] values below leave open.
@@ -76,7 +76,7 @@ The engine tells the game what only it knows, and takes back what the scripts as
 |---|---|
 | GetBarterGoldAlt | the merchant's caps shown in the trade [documented]; 0 with no trade [observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30 with the 10 official base masters, clean-room script probe jip_40_barter_and_filter_defaults (GetBarterGoldAlt/GetBarterPriceMult/GetMenuItemFilter): 0,0.000,0.000,1,-1,-1; no DLL or source consulted] |
 | GetBarterItems `sold` | inventory references to the items put up, bought (0) or sold (1), one per item; none with none [documented: "Returns 0 if there are no items"] |
-| GetBarterPriceMult `sold`, SetBarterPriceMult `sold mult` | the multiplier on an item's value, buying (at least 1) or selling (at most 1) [documented]; set for the open trade only (reopening BarterMenu resets to the base rules) and 0 with no trade [observed: `jip_40_barter_and_filter_defaults`; Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-24, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, `w4d_20_barter_price_mult_live` (`tools/capture/nvse/catalogs/wave4d_extenders.json`, #3679): `open1(mm=1053,b=1.482->1.250,s=0.517->0.750,fB=0)|closed(b=0.000,s=0.000,fB=-1)|reopen(mm=1053,b=1.482,s=0.517)`; no DLL or source consulted]. The rows are priced again with it |
+| GetBarterPriceMult `sold`, SetBarterPriceMult `sold mult` | the multiplier on an item's value, buying (at least 1) or selling (at most 1) [documented], without the discount of ShowBarterMenu [observed: capture job `p53f_discount_prices_7355`, 2026-12-24: the prices followed the discount, the multiplier did not; #9879]; a multiplier a script sets replaces the whole one, discount included, and is what is read back [hypothesis: observer check 9879-barter-multiplier-with-a-discount]; set for the open trade only (reopening BarterMenu resets to the base rules) and 0 with no trade [observed: `jip_40_barter_and_filter_defaults`; Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-24, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, `w4d_20_barter_price_mult_live` (`tools/capture/nvse/catalogs/wave4d_extenders.json`, #3679): `open1(mm=1053,b=1.482->1.250,s=0.517->0.750,fB=0)|closed(b=0.000,s=0.000,fB=-1)|reopen(mm=1053,b=1.482,s=0.517)`; no DLL or source consulted]. The rows are priced again with it |
 
 ## 4. The item and recipe menus
 

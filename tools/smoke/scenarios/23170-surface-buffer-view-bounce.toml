@@ -1,0 +1,29 @@
+[[scenario]]
+name = "surface-buffer-view-bounce"
+source = "[design, #8634 slice a] docs/design/graphics-enhanced.md §3.28: every opaque material writes the surface buffer (the general writer: normal, roughness and the bounce light's kind in target 1's alpha; nvf-assets nif_material.wesl and surface_buffer.wesl, nvforever terrain.wesl, grass.wesl, tree.wesl, codemod_pbr.wesl, vendored bevy_pbr pbr.wesl); the developer view's bounce channel draws the kind over the screen on a 4x view and the count says the share of pixels with bounce data, Goodsprings at noon, the reflections row off"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids. Written 2026-12-17 for #8634 slice a. [observed: 2026-12-17, RTX 5070 Ti, 1280x720 at 4x] the bounce data's share was 85.0% (foliage 7.5%) in every stats line of the first run; the floor of 55 % is about two thirds of it, rounded down to a multiple of 5."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/surface_buffer.rs", "engine/nvforever/src/surface_buffer/", "engine/nvforever/src/surface_buffer_resolve.wesl", "engine/nvforever/src/surface_buffer_view.wesl", "engine/nvforever/src/surface_buffer_count.wesl", "engine/nvf-assets/src/surface_buffer.wesl", "engine/nvf-assets/src/nif_material.wesl", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/grass.wesl", "engine/nvforever/src/tree.wesl", "engine/nvforever/src/codemod_pbr.wesl", "engine/vendor/bevy_pbr/src/render/pbr.wesl", "engine/vendor/bevy_core_pipeline/src/core_3d/main_opaque_pass_3d_node.rs", "engine/vendor/bevy_pbr/src/material.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/vendor/bevy_pbr/src/render/forward_io.wesl"]
+env = { NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW = "bounce", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SHOTS = "12:surface_buffer_view_bounce.png" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--msaa", "4", "--no-voice", "--no-messages"]
+run_seconds = 20
+timeout = 180
+manual = "surface_buffer_view_bounce.png in the run's folder: white (solid) over the landscape, the buildings and the tree trunks, green (foliage) over grass and leaves, dark purple over the sky and the first-person shapes; the HUD over it"
+expect = [
+  { text = "surface buffer view: bounce (developer aid NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW); stats every 3 s", count = 1, label = "the view says which channel" },
+  { re = 'surface buffer: on \(MSAA 4x with resolve; targets Rgb10a2Unorm, Rgba8Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+;', count = 1, label = "the view puts the buffer on, multisampled" },
+  { re = 'surface buffer stats: [0-9.]+% of [1-9]\d* pixels with data; .*; with bounce data: (?P<n>[0-9.]+)% \(foliage [0-9.]+%\)', range = [55, 100], label = "every opaque material writes a kind: the bounce data's share at or above the floor" },
+]
+forbid = [
+  { text = "surface buffer: off", label = "the view keeps the buffer on with multisampling" },
+  { text = "surface buffer: a view's opaque pass drew nothing", label = "the buffer's textures fit the 4x view under the developer view" },
+  { text = "surface buffer stats: a readback of", label = "the count's readback has its bytes" },
+  { text = "Caught rendering error", label = "a rendering (validation) error in a writer, the resolve, count or view" },
+  { text = "GPU validation error", label = "a validation error in a writer, the resolve, count or view" },
+  { text = "Shader validation error", label = "a writer's or the view's shader that does not compile" },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error', label = "no shader or validation error" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "DeviceLost", label = "the GPU device was lost" },
+  { text = "panicked", label = "no panic" },
+]

@@ -6,7 +6,7 @@ the keyboard (or a script printing each frame); the console.
 Spec: #7902 (register rule `is-in-chargen`, [contested-rules.md](../contested-rules.md));
 [jip-is-in-chargen.md](../../spec-notes/jip-is-in-chargen.md).
 
-What NVForever does (`Game::is_in_chargen`, `crates/fnv-game/src/nvse_jip2.rs`): 1 while
+What NVForever does (`Game::is_in_chargen`, `crates/fnv-extender/src/nvse_jip2.rs`): 1 while
 the TagSkills (1048), LoveTester (1074) or Traits (1084) menu is open, 0 otherwise, whatever
 `SetInCharGen` says [observed: w4c_a02_set_in_chargen_menus, w4c_a02_chargen_all_menus,
 w4c_a02b_set_in_chargen_xp, w4d_01_tagskills_chargen]. Every one of those probes opened the

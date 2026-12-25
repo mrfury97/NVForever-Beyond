@@ -54,7 +54,7 @@ fn named_animation_sound_visibility_is_isolated_from_other_sound_commands() {
     let forms = FormStore::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, FunctionTable::load(functions).unwrap(), &json, &refs);
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut g = Game::new(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..GameConfig::default() });
 
     g.frame = 10;
     g.gaps.sounds.engine_played_anim_key(SOUND, PLAYER, g.frame, 0.5);

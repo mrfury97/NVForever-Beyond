@@ -354,6 +354,7 @@ impl Plugin for ImageSpacePlugin {
         render_app
             .add_systems(RenderStartup, init_blur)
             .add_systems(Render, prepare_blur.in_set(RenderSystems::Prepare))
+            .add_systems(Render, preserve_blur_main_depth.in_set(RenderSystems::PrepareResources))
             .add_systems(Core3d, blur_pass.in_set(Core3dSystems::PostProcess).after(tonemapping).after(bevy::anti_alias::fxaa::fxaa).after(bevy::anti_alias::smaa::smaa).before(fullscreen_material_system::<ImageSpaceGrade>));
     }
 }
@@ -508,9 +509,8 @@ fn engine_dof(s: &DofSettings, vats_grade: f32, vats_focus: Option<f32>, aim_ble
     let vats = vats_focus
         .filter(|_| vats_grade > 0.0 && s.vats_strength > 0.0)
         .map(|f| (Dof { strength: s.vats_strength * vats_grade, distance: 0.0, range: s.vats_range, use_target: true, flags: DOF_BACK }, f.max(0.0), "VATS"));
-    let sights = (aim_blend > 0.0 && s.sights_strength > 0.0).then(|| {
-        (Dof { strength: s.sights_strength * aim_blend, distance: s.sights_distance, range: s.sights_range, use_target: false, flags: 0 }, -1.0, "iron sights")
-    });
+    let sights = (aim_blend > 0.0 && s.sights_strength > 0.0)
+        .then_some((Dof { strength: s.sights_strength * aim_blend, distance: s.sights_distance, range: s.sights_range, use_target: false, flags: 0 }, -1.0, "iron sights"));
     let talk = talk.filter(|(blend, _)| *blend > 0.0).map(|(blend, f)| {
         (Dof { strength: TALK_DOF_STRENGTH * blend, distance: TALK_DOF_DISTANCE, range: TALK_DOF_RANGE, use_target: true, flags: DOF_BACK }, f.max(0.0), "dialogue")
     });
@@ -1139,9 +1139,55 @@ fn reads_main_depth(usage: bevy::render::render_resource::TextureUsages, samples
     usage.contains(bevy::render::render_resource::TextureUsages::TEXTURE_BINDING) && (samples > 1) == multisampled
 }
 
+/// Which blur passes (`motion_blur`, `bokeh*`, `blur_across`/`blur_down`) run for `grade`.
+fn blur_passes_wanted(grade: &ImageSpaceGrade) -> (bool, bool, bool) {
+    (grade.motion.x > 0.0, grade.bokeh.x > 0.0, grade.blur > 0.0 || grade.dof.x != 0.0)
+}
+
+/// Returns whether [`blur_pass`] needs `ViewDepthStencilTexture` stored after
+/// `main_transparent_pass_3d` for this view's current [`ImageSpaceGrade`].
+pub(crate) fn blur_needs_main_depth(grade: &ImageSpaceGrade) -> bool {
+    let (smear, bokeh, blur) = blur_passes_wanted(grade);
+    smear || bokeh || blur
+}
+
+/// Marks `PreserveMainPassAttachments::depth` before `Core3dSystems::MainPass` so
+/// `main_transparent_pass_3d` keeps `ViewDepthStencilTexture` stored on frames where
+/// [`blur_pass`] samples main depth (motion blur, bokeh, depth of field, or
+/// Pip-Boy/menu blur), preserving `#6598` blended hair/beard depth on TBDR views.
+fn preserve_blur_main_depth(
+    mut commands: Commands,
+    mut views: Query<(
+        Entity,
+        &ImageSpaceGrade,
+        Option<&mut bevy::core_pipeline::core_3d::PreserveMainPassAttachments>,
+    )>,
+) {
+    for (entity, grade, preserve) in &mut views {
+        if !blur_needs_main_depth(grade) {
+            continue;
+        }
+        if let Some(mut preserve) = preserve {
+            preserve.depth = true;
+        } else {
+            commands.entity(entity).insert(
+                bevy::core_pipeline::core_3d::PreserveMainPassAttachments {
+                    depth: true,
+                    msaa_color: false,
+                },
+            );
+        }
+    }
+}
+
 /// Lets the main passes' depth of a graded camera be read by the blur passes
 /// ([`reads_main_depth`]); Bevy's default depth texture is a render attachment only. Set
 /// once: the camera is changed only while the flag is missing.
+///
+/// Kept enabled on [`bevy::core_pipeline::core_3d::DiscardUnusedMainPassAttachments`]
+/// cameras as well so `#6598` blended hair/beard depth stays readable when [`blur_pass`] is
+/// active; [`preserve_blur_main_depth`] requests `StoreOp::Store` only on frames that run a
+/// blur pass, leaving idle frames discardable (#5101).
 fn readable_scene_depth(mut cams: Query<&mut Camera3d, With<ImageSpaceGrade>>) {
     let binding = bevy::render::render_resource::TextureUsages::TEXTURE_BINDING;
     for mut cam in &mut cams {
@@ -1168,7 +1214,7 @@ pub(crate) fn blur_pass(
     mut ctx: RenderContext,
 ) {
     let (target, index, grade, ids, prepass, main_depth, upscaled) = view.into_inner();
-    let (smear, bokeh, blur) = (grade.motion.x > 0.0, grade.bokeh.x > 0.0, grade.blur > 0.0 || grade.dof.x != 0.0);
+    let (smear, bokeh, blur) = blur_passes_wanted(grade);
     if !(smear || bokeh || blur) || crate::ssao::depth_multisampled(prepass) != Some(ids.1) || !crate::ssao::format_matches(target, ids.2) {
         return;
     }
@@ -1367,6 +1413,195 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(app.world().resource::<Changes>().0, 0, "set once, not touched every frame");
+    }
+
+    /// #5101 + #6598: a TBDR-discard camera (`Msaa::Off` + `ImageSpaceGrade` + `DepthPrepass` +
+    /// `DiscardUnusedMainPassAttachments`) keeps `TEXTURE_BINDING` on main depth so blur/DoF
+    /// passes still read blended hair/beard depth (#6598), while `main_pass_store_ops` selects
+    /// `StoreOp::Discard` when `PreserveMainPassAttachments::depth` is false (idle frames) and
+    /// `StoreOp::Store` when active blur/DoF or another downstream pass preserves it.
+    #[test]
+    fn tbdr_discard_camera_keeps_main_depth_readable_and_discards_when_idle() {
+        use bevy::core_pipeline::core_3d::{
+            main_pass_store_ops, DiscardUnusedMainPassAttachments, PreserveMainPassAttachments,
+        };
+        use bevy::core_pipeline::prepass::DepthPrepass;
+        use bevy::render::render_resource::{StoreOp, TextureUsages as U};
+
+        let mut app = App::new();
+        app.add_systems(Update, super::readable_scene_depth);
+        let android_cam = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Msaa::Off,
+                ImageSpaceGrade::default(),
+                DepthPrepass,
+                DiscardUnusedMainPassAttachments,
+            ))
+            .id();
+        let desktop_cam = app
+            .world_mut()
+            .spawn((Camera3d::default(), ImageSpaceGrade::default(), DepthPrepass))
+            .id();
+        app.update();
+
+        // Mirror `prepare_core_3d_depth_textures`, which adds `COPY_SRC` when `DepthPrepass` is present.
+        let android_depth_usage =
+            U::from(app.world().get::<Camera3d>(android_cam).unwrap().depth_texture_usages)
+                | U::COPY_SRC;
+        let desktop_depth_usage =
+            U::from(app.world().get::<Camera3d>(desktop_cam).unwrap().depth_texture_usages)
+                | U::COPY_SRC;
+
+        assert!(
+            android_depth_usage.contains(U::TEXTURE_BINDING)
+                && super::reads_main_depth(android_depth_usage, 1, false),
+            "DiscardUnusedMainPassAttachments camera keeps TEXTURE_BINDING so blur passes can read main depth (#6598)"
+        );
+        assert_eq!(
+            main_pass_store_ops(
+                true,
+                false,
+                android_depth_usage,
+                false,
+                false,
+                false,
+                PreserveMainPassAttachments::default(),
+            ),
+            (StoreOp::Discard, StoreOp::Store),
+            "Android Msaa::Off TBDR camera with TEXTURE_BINDING must discard main depth when preserve.depth is false"
+        );
+        assert_eq!(
+            main_pass_store_ops(
+                true,
+                false,
+                android_depth_usage,
+                false,
+                true,
+                false,
+                PreserveMainPassAttachments::default(),
+            ),
+            (StoreOp::Discard, StoreOp::Discard),
+            "Android TBDR camera with MSAA resolve target discards both depth and MSAA color when preserve flags are false"
+        );
+        assert_eq!(
+            main_pass_store_ops(
+                true,
+                false,
+                android_depth_usage,
+                false,
+                false,
+                false,
+                PreserveMainPassAttachments { depth: true, msaa_color: false },
+            ),
+            (StoreOp::Store, StoreOp::Store),
+            "PreserveMainPassAttachments::depth must force StoreOp::Store"
+        );
+        assert!(
+            desktop_depth_usage.contains(U::TEXTURE_BINDING),
+            "camera without DiscardUnusedMainPassAttachments keeps readable main depth"
+        );
+        assert_eq!(
+            main_pass_store_ops(
+                false,
+                false,
+                desktop_depth_usage,
+                false,
+                false,
+                false,
+                PreserveMainPassAttachments::default(),
+            ),
+            (StoreOp::Store, StoreOp::Store),
+            "camera without DiscardUnusedMainPassAttachments keeps StoreOp::Store"
+        );
+    }
+
+    /// #5101 + #6598: `preserve_blur_main_depth` sets `PreserveMainPassAttachments::depth = true`
+    /// whenever any depth-reading blur mode (dialogue/modifier DoF, motion blur, Pip-Boy sharp
+    /// depth, or photo-mode bokeh blur) is active so main depth stays stored (`#6598`), and
+    /// `reset_preserve_main_pass_attachments` returns `preserve.depth` to `false` so
+    /// `StoreOp::Discard` resumes on the very next idle frame without clobbering sibling flags.
+    #[test]
+    fn tbdr_discard_camera_preserves_main_depth_for_blur_modes_and_resumes_discard_when_off() {
+        use bevy::core_pipeline::core_3d::{
+            main_pass_store_ops, reset_preserve_main_pass_attachments,
+            PreserveMainPassAttachments,
+        };
+        use bevy::render::render_resource::{StoreOp, TextureFormat, TextureUsages as U};
+        use bevy::render::view::{ExtractedView, RetainedViewEntity};
+
+        let mut app = App::new();
+        app.add_systems(
+            Update,
+            (reset_preserve_main_pass_attachments, super::preserve_blur_main_depth).chain(),
+        );
+        let view = app
+            .world_mut()
+            .spawn((
+                ExtractedView {
+                    retained_view_entity: RetainedViewEntity::new(Entity::PLACEHOLDER.into(), None, 0),
+                    clip_from_view: Mat4::IDENTITY,
+                    world_from_view: default(),
+                    clip_from_world: None,
+                    target_format: TextureFormat::Rgba8UnormSrgb,
+                    viewport: UVec4::new(0, 0, 32, 32),
+                    color_grading: default(),
+                    invert_culling: false,
+                },
+                ImageSpaceGrade::default(),
+            ))
+            .id();
+
+        let android_depth_usage = U::RENDER_ATTACHMENT | U::COPY_SRC | U::TEXTURE_BINDING;
+        let store_ops = |world: &World| {
+            let preserve = *world.get::<PreserveMainPassAttachments>(view).unwrap();
+            (
+                preserve,
+                main_pass_store_ops(true, false, android_depth_usage, false, false, false, preserve),
+            )
+        };
+
+        // Idle frame: main depth is bindable yet discarded.
+        app.update();
+        let (preserve, ops) = store_ops(app.world());
+        assert!(!preserve.depth);
+        assert_eq!(ops, (StoreOp::Discard, StoreOp::Store));
+
+        let cases = [
+            ("dialogue or modifier DoF", ImageSpaceGrade { dof: Vec4::new(1.0, 32.0, 512.0, 120.0), ..ImageSpaceGrade::default() }),
+            ("motion blur smear", ImageSpaceGrade { motion: Vec4::new(0.5, 0.02, 0.08, 0.0), ..ImageSpaceGrade::default() }),
+            ("Pip-Boy sharp depth blur", ImageSpaceGrade { blur: PIPBOY_BLUR, sharp: 0.05, ..ImageSpaceGrade::default() }),
+            ("photo-mode bokeh blur", ImageSpaceGrade { bokeh: Vec4::new(0.8, 250.0, 0.04, 0.0), ..ImageSpaceGrade::default() }),
+        ];
+
+        for (label, active_grade) in cases {
+            *app.world_mut().get_mut::<ImageSpaceGrade>(view).unwrap() = active_grade;
+            app.update();
+            let (preserve, ops) = store_ops(app.world());
+            assert!(preserve.depth, "{label}: preserve.depth must be true");
+            assert!(super::reads_main_depth(android_depth_usage, 1, false), "{label}: main depth stays readable");
+            assert_eq!(ops, (StoreOp::Store, StoreOp::Store), "{label}: StoreOp::Store required for #6598");
+
+            // Turning blur off next frame resets preserve.depth and resumes StoreOp::Discard.
+            *app.world_mut().get_mut::<ImageSpaceGrade>(view).unwrap() = ImageSpaceGrade::default();
+            app.update();
+            let (preserve, ops) = store_ops(app.world());
+            assert!(!preserve.depth, "{label}: preserve.depth must reset once off");
+            assert_eq!(ops, (StoreOp::Discard, StoreOp::Store), "{label}: StoreOp::Discard must resume");
+        }
+
+        // Preserve flags already set by another downstream pass are not cleared on an idle grade frame.
+        use bevy::ecs::system::RunSystemOnce as _;
+        app.world_mut().entity_mut(view).insert(PreserveMainPassAttachments {
+            depth: true,
+            msaa_color: true,
+        });
+        app.world_mut().run_system_once(super::preserve_blur_main_depth).unwrap();
+        assert_eq!(
+            *app.world().get::<PreserveMainPassAttachments>(view).unwrap(),
+            PreserveMainPassAttachments { depth: true, msaa_color: true }
+        );
     }
 
     /// The Pip-Boy's near depth stays sharp under the menu's blur, and a scope's lens keeps its

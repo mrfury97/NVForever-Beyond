@@ -136,7 +136,7 @@ fn game(f: &Fixture) -> Game<'_> {
         p.cell = Some(FormId(CELL_A));
         p.pos = [0.0, 0.0, 0.0];
     }
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.loaded_cells.insert(FormId(CELL_A));
     g
 }
@@ -326,7 +326,7 @@ fn player_get_combat_target_audit_edge_cases() {
         p.cell = Some(FormId(CELL_A));
         p.pos = [0.0, 0.0, 0.0];
     }
-    let mut g2 = Game::restore(&f.data, world2, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
+    let mut g2 = fnv_extender::restore(&f.data, world2, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
     g2.loaded_cells.insert(FormId(CELL_A));
     assert_eq!(form(&mut g2, "PlayerREF.GetCombatTarget"), FormId(0));
 

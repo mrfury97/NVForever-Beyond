@@ -2,6 +2,7 @@
 //! overrides across climate, weather, moon phase, night, imagespace, and `WNAM`/`PNAM`
 //! child-worldspace inheritance consumers (`docs/spec-notes/jip-world-12.md`).
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -179,7 +180,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     enter(&mut g, EXT_MAIN);
     g
 }
@@ -379,7 +380,7 @@ fn child_worldspace_pnam_inheritance_and_invalid_input_controls() {
 fn get_moon_phase_indoors_uses_active_or_default_climate() {
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     // Start directly indoors without ever visiting an exterior worldspace:
     // `w4c_b3_03_jg6_actor_world_misc` observed `moon=1` indoors, while the
     // `GameDaysPassed = 5.0` / `DefaultClimate` (0x0000015F, phase length 3 ->

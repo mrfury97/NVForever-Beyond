@@ -371,11 +371,13 @@ epairmenuPlayer, Repair 17]:
   `engine/nvf-play/src/pipboy/repair.rs`, `tools/smoke/scenarios/`].
 - The hint: "Maintain R)" from 75 % (weapons) or 50 % (apparel), "Repair R)" below;
   dim when R would do nothing. "Mod X)" is drawn under it for weapons with mod slots
-  (pipboy.md §5); the mod menu itself is not built.
+  (pipboy.md §5); X opens the mod menu (`engine/nvf-play/src/pipboy/item_mod.rs`,
+  [weapon-mods](weapon-mods.md) §4–§5).
 - The figures are our damage and DT at the condition (combat-rules.md §17), as the
   vendor's menu.
-- Scripts do not see MenuMode 1035 (`fnv_game::repair::REPAIR_MENU`) while the list is
-  open [not built].
+- Scripts see MenuMode 1035 (`fnv_game::repair::REPAIR_MENU`) while the list is open
+  (`nvf_play::pipboy::menu_code`, written by `report_menu` in
+  `engine/nvf-play/src/pipboy.rs`).
 
 - **Weapon Repair Kit** [observed: FalloutNV.esm]: `NVRepairKit` is an ingestible with one
   effect, `RepairKitEffect` ("Repairs Current Weapon"), whose script `RepairKitEffectSCRIPT`

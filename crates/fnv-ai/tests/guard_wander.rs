@@ -379,7 +379,7 @@ struct Sim<'a> {
 
 fn sim<'a>(f: &'a Fixture, actors: &[u32]) -> Sim<'a> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let game = Game::new(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
+    let game = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
     let mut ai = Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() });
     for a in actors {
         ai.add(&game, FormId(*a)).unwrap();
@@ -816,7 +816,7 @@ fn a_created_actor_keeps_where_it_was_made_across_a_save_and_load() {
     let load = |body: &Json| -> Game<'_> {
         let snapshot: GameSnapshot = serde_json::from_value(body.clone()).unwrap();
         let world = World::restore(&f.forms, &f.refs, &snapshot.sim).unwrap();
-        Game::restore(&f.data, world, s.game.cfg, &snapshot).unwrap()
+        fnv_extender::restore(&f.data, world, s.game.cfg, &snapshot).unwrap()
     };
     let game = load(&saved);
     assert_eq!(editor_place_of(&game, made), Some(made_place), "where it was made, after the load");

@@ -19,6 +19,16 @@
 //!
 //! Path containment is checked on canonicalized paths, case-insensitively on Windows.
 
+/// A line to stderr that never panics. `std::eprintln!` panics when the write fails, and a
+/// game's stderr can be a pipe whose reader has gone (the launcher's, #8657); the line is
+/// then lost, not the game. Shadows `std::eprintln!` in this crate.
+macro_rules! eprintln {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($t)*);
+    }};
+}
+
 pub mod home_location;
 pub mod mo2;
 pub mod mod_order;
@@ -38,6 +48,11 @@ pub const CONFIG_FILE: &str = "NVForever.ini";
 /// is no INI yet.
 pub const LEGACY_CONFIG_FILE: &str = "nvforever.json";
 pub const HOME_ENV: &str = "NVFOREVER_HOME";
+/// Set by the launcher on the game it starts: that run's stderr is the launcher's pipe,
+/// which the launcher reads only until that run's own process ends
+/// (`crates/nvf-launcher/src/watch.rs`, `DRAIN_GRACE`). A load handoff's new run must not
+/// inherit it, or its stderr is a pipe nobody reads (#8657); the run log has its lines.
+pub const LAUNCHER_STDERR_ENV: &str = "NVF_LAUNCHER_STDERR";
 
 /// Files in the game's `Data` folder NVForever cannot run without: the base master, the
 /// archives of the game's `SArchiveList` (`fnv_vfs::DEFAULT_ARCHIVE_LIST`, [observed]
@@ -156,8 +171,9 @@ pub struct EngineHome {
     /// damage a stable save, and never mixes its cache formats with a stable build's (every
     /// nightly is the same version to Cargo). The INI, `plugins.txt`, mods and logs stay
     /// shared. Set from the build ([`nvf_build::channel`]); [`EngineHome::for_channel`]
-    /// gives the other channel's view.
-    nightly: bool,
+    /// gives the other channel's view. The profiler channel is kept apart the same way, in
+    /// `saves/Profiler` and `<cache_root>/profiler` [design: #8602].
+    channel: nvf_build::Channel,
 }
 
 /// The nightly channel's folder in `saves` (docs/design/nightly-channel.md §6).
@@ -165,9 +181,10 @@ pub const NIGHTLY_SAVES: &str = "Nightly";
 /// The nightly channel's folder in the cache.
 pub const NIGHTLY_CACHE: &str = "nightly";
 
-fn this_build_is_nightly() -> bool {
-    nvf_build::channel() == nvf_build::Channel::Nightly
-}
+/// The profiler channel's folder in `saves` [design: #8602].
+pub const PROFILER_SAVES: &str = "Profiler";
+/// The profiler channel's folder in the cache [design: #8602].
+pub const PROFILER_CACHE: &str = "profiler";
 
 /// The per-user local data directory (`directories` crate): Windows
 /// `%LOCALAPPDATA%\NVForever` (the Local AppData known folder), macOS
@@ -198,7 +215,7 @@ impl EngineHome {
             Some(l) if cfg!(windows) && choice.source == home_location::HomeSource::Default => l.join("cache"),
             _ => choice.root.join("cache"),
         };
-        Some(EngineHome { root: choice.root, cache_root, nightly: this_build_is_nightly() })
+        Some(EngineHome { root: choice.root, cache_root, channel: nvf_build::channel() })
     }
 
     /// The home of earlier builds (`%LOCALAPPDATA%\NVForever`) on Windows when the home is
@@ -210,24 +227,29 @@ impl EngineHome {
             return None;
         }
         // Earlier builds were all stable: their saves are stable saves.
-        local_data_dir().map(|d| EngineHome::new(d).for_channel(false))
+        local_data_dir().map(|d| EngineHome::new(d).for_channel(nvf_build::Channel::Stable))
     }
 
     /// A home with everything under `root` (tests, `--home`, `NVFOREVER_HOME`).
     pub fn new(root: impl Into<PathBuf>) -> EngineHome {
         let root = root.into();
-        EngineHome { cache_root: root.join("cache"), root, nightly: this_build_is_nightly() }
+        EngineHome { cache_root: root.join("cache"), root, channel: nvf_build::channel() }
     }
 
     /// This home as the given channel sees it: the stable launcher copies saves into the
     /// nightly's folder and removes the nightly's cache through it.
-    pub fn for_channel(&self, nightly: bool) -> EngineHome {
-        EngineHome { nightly, ..self.clone() }
+    pub fn for_channel(&self, channel: nvf_build::Channel) -> EngineHome {
+        EngineHome { channel, ..self.clone() }
+    }
+
+    /// The channel whose view of the home this is.
+    pub fn channel(&self) -> nvf_build::Channel {
+        self.channel
     }
 
     /// Whether this is the nightly channel's view of the home.
     pub fn is_nightly(&self) -> bool {
-        self.nightly
+        self.channel == nvf_build::Channel::Nightly
     }
 
     /// `NVForever.ini` in the home. When there is no file of exactly that name but one
@@ -237,14 +259,14 @@ impl EngineHome {
     pub fn config_file(&self) -> PathBuf {
         child_ci(&self.root, CONFIG_FILE).unwrap_or_else(|| self.root.join(CONFIG_FILE))
     }
-    /// The saves: `<home>/saves`, or `<home>/saves/Nightly` on the nightly channel. A stable
+    /// The saves: `<home>/saves`, `<home>/saves/Nightly` on the nightly channel, `<home>/saves/Profiler` on the profiler channel. A stable
     /// build never lists the nightly's (save lists read the folder's files, not its folders).
     pub fn saves(&self) -> PathBuf {
         let saves = self.root.join("saves");
-        if self.nightly {
-            saves.join(NIGHTLY_SAVES)
-        } else {
-            saves
+        match self.channel {
+            nvf_build::Channel::Stable => saves,
+            nvf_build::Channel::Nightly => saves.join(NIGHTLY_SAVES),
+            nvf_build::Channel::Profiler => saves.join(PROFILER_SAVES),
         }
     }
     pub fn logs(&self) -> PathBuf {
@@ -254,12 +276,12 @@ impl EngineHome {
     pub fn screenshots(&self) -> PathBuf {
         self.root.join("screenshots")
     }
-    /// The cache: [`EngineHome::cache_root`], or its `nightly` folder on the nightly channel.
+    /// The cache: [`EngineHome::cache_root`], or its `nightly` / `profiler` folder on those channels.
     pub fn cache(&self) -> PathBuf {
-        if self.nightly {
-            self.cache_root.join(NIGHTLY_CACHE)
-        } else {
-            self.cache_root.clone()
+        match self.channel {
+            nvf_build::Channel::Stable => self.cache_root.clone(),
+            nvf_build::Channel::Nightly => self.cache_root.join(NIGHTLY_CACHE),
+            nvf_build::Channel::Profiler => self.cache_root.join(PROFILER_CACHE),
         }
     }
     /// NVForever's own mod folder (plugins/archives/loose files layered over the
@@ -778,6 +800,42 @@ mod tests {
 
     use super::*;
 
+    /// This crate's `eprintln!` loses the line, not the program, when stderr is a pipe
+    /// whose reader has gone (#8657): a child of this test with its stderr piped writes only
+    /// after the pipe is closed. `std::eprintln!` would panic there.
+    #[test]
+    fn a_line_to_a_closed_stderr_pipe_does_not_panic() {
+        let dir = tmp("closed-stderr");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "tests::writes_after_the_pipe_closes", "--nocapture", "--test-threads=1"])
+            .env("NVF_CLOSED_STDERR_TEST", &dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stderr.take());
+        std::fs::write(dir.join("closed"), b"").unwrap();
+        let ended = child.wait().unwrap();
+        assert!(ended.success(), "the writer: {ended}");
+        assert!(dir.join("done").exists(), "the writer did not get past its lines");
+    }
+
+    #[test]
+    #[ignore = "entered only by a_line_to_a_closed_stderr_pipe_does_not_panic"]
+    fn writes_after_the_pipe_closes() {
+        let dir = PathBuf::from(std::env::var_os("NVF_CLOSED_STDERR_TEST").expect("the parent test only"));
+        let start = std::time::Instant::now();
+        while !dir.join("closed").exists() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(60), "the parent never closed the pipe");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for n in 0..100 {
+            eprintln!("a warning into a closed pipe ({n})");
+        }
+        std::fs::write(dir.join("done"), b"").unwrap();
+    }
+
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("nvf-install-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -1045,16 +1103,32 @@ c=2
     fn the_nightly_keeps_its_saves_and_cache_apart() {
         let home = EngineHome::new("/h");
         assert!(!home.is_nightly(), "tests build as stable");
-        let nightly = home.for_channel(true);
+        let nightly = home.for_channel(nvf_build::Channel::Nightly);
         assert_eq!(nightly.saves(), Path::new("/h/saves/Nightly"));
         assert_eq!(nightly.cache(), Path::new("/h/cache/nightly"));
         // Shared: the settings, mods and logs.
         assert_eq!(nightly.config_file(), home.config_file());
         assert_eq!(nightly.mods(), home.mods());
         assert_eq!(nightly.logs(), home.logs());
-        let stable = nightly.for_channel(false);
+        let stable = nightly.for_channel(nvf_build::Channel::Stable);
         assert_eq!(stable.saves(), Path::new("/h/saves"));
         assert_eq!(stable.cache(), Path::new("/h/cache"));
+    }
+
+    #[test]
+    fn the_profiler_keeps_its_saves_and_cache_apart() {
+        let home = EngineHome::new("/h");
+        let profiler = home.for_channel(nvf_build::Channel::Profiler);
+        assert_eq!(profiler.channel(), nvf_build::Channel::Profiler);
+        assert!(!profiler.is_nightly());
+        assert_eq!(profiler.saves(), Path::new("/h/saves/Profiler"));
+        assert_eq!(profiler.cache(), Path::new("/h/cache/profiler"));
+        assert_eq!(profiler.config_file(), home.config_file());
+        assert_eq!(profiler.mods(), home.mods());
+        assert_eq!(profiler.logs(), home.logs());
+        let nightly = profiler.for_channel(nvf_build::Channel::Nightly);
+        assert_eq!(nightly.saves(), Path::new("/h/saves/Nightly"));
+        assert_eq!(nightly.for_channel(nvf_build::Channel::Stable).saves(), Path::new("/h/saves"));
     }
 
     #[test]

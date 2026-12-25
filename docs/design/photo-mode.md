@@ -182,9 +182,14 @@ the engine's dynamic point and spot lights, with the game's attenuation
 - **Pin to Camera** is an option, off by default. A pinned light rides at the camera, and
   its direction is kept relative to the view. Unpinning sets it down at the camera,
   pointing where it pointed.
-- **Markers**: a ball in the light's colour and an arrow along its beam for every light,
-  and the cone's rim for the chosen spot. They are drawn through walls while the Lights tab
-  is shown or a light is edited, and never in the photo.
+- **Markers** (#7450): a spot shows a small cone in the light's colour, its tip at the light
+  and its open end along the beam, as wide as the beam; a point light shows a small sphere.
+  The chosen light's marker is half as large again, and a light that is off is grey. They
+  are drawn through walls while the Lights tab is shown or a light is edited, and never in
+  the photo. A light at the camera (just added, or pinned) shows no sphere and only the
+  cone's rim, which lies on the beam's edge from there. The markers have a render layer of
+  their own that only the main camera draws, so they show behind a seamless door too and
+  stay out of the water's and the scene cube's reflections.
 - **Shadows** use Bevy's shadow maps (a cube map per point light, one map per spot), and
   carry the sun's render layers so the player's body casts its shadow.
 - The lights exist only while photo mode is open. They are removed when it closes and are

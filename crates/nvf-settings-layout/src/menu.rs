@@ -144,12 +144,78 @@ impl Step {
         steps.iter().min_by(|a, b| (a.value - v).abs().total_cmp(&(b.value - v).abs())).map(|s| s.label.as_str())
     }
 
-    /// The value of the step whose words are `text` (typed into the slider: any case, spaces
-    /// around), else `text` as a number; `None`: neither.
+    /// The value of the step `text` names, typed into the slider (issue #6632) [design]: the
+    /// step whose words are `text` (any case, spaces around: "Off"); else the step whose words
+    /// show the number nearest the one typed ("141" on a slider showing "140 m" and "145 m"
+    /// takes the 140 m step; past the ends, the end), so the player types what the page shows
+    /// and is held to the slider's range and steps. Only when no step's words show a number
+    /// is a number typed taken as the part itself, as before. `None`: neither.
     pub fn parse(steps: &[Step], text: &str) -> Option<f32> {
         let t = text.trim();
-        steps.iter().find(|s| s.label.trim().eq_ignore_ascii_case(t)).map(|s| s.value).or_else(|| t.parse::<f32>().ok().filter(|v| v.is_finite()))
+        if let Some(s) = steps.iter().find(|s| s.label.trim().eq_ignore_ascii_case(t)) {
+            return Some(s.value);
+        }
+        let n = typed_number(t)?;
+        let shown: Vec<(f32, f32)> = steps.iter().filter_map(|s| Some((s.value, typed_number_in(&s.label)?))).collect();
+        if shown.is_empty() {
+            return Some(n);
+        }
+        shown.iter().min_by(|a, b| (a.1 - n).abs().total_cmp(&(b.1 - n).abs())).map(|s| s.0)
     }
+}
+
+/// A number the player typed into a slider (issue #6632): spaces around, a `%` or a unit
+/// after it ("75%", "90 deg"), a comma for the decimal point ("1,5") [design]. `None`:
+/// no number, or one that is not finite.
+pub fn typed_number(text: &str) -> Option<f32> {
+    let t = text.trim();
+    let n = typed_number_in(t)?;
+    // The number must start the text (after a sign): "x2" is not 2. A leading decimal point
+    // needs a digit right after it: ".5" is 0.5, ".foo5" is no number.
+    let rest = t.trim_start_matches(['+', '-']);
+    let mut chars = rest.chars();
+    let starts = match chars.next() {
+        Some(c) if c.is_ascii_digit() => true,
+        Some('.' | ',') => chars.next().is_some_and(|c| c.is_ascii_digit()),
+        _ => false,
+    };
+    starts.then_some(n)
+}
+
+/// The first number in `text` ("90°" 90, "-0.5 m" -0.5, "1,5x" 1.5, "Off" none): what a
+/// slider's words show, or what was typed.
+fn typed_number_in(text: &str) -> Option<f32> {
+    let chars: Vec<char> = text.chars().collect();
+    let start = chars.iter().position(|c| c.is_ascii_digit())?;
+    // A sign or a decimal point right before the first digit belongs to it.
+    let mut from = start;
+    if from > 0 && matches!(chars[from - 1], '.' | ',') {
+        from -= 1;
+    }
+    if from > 0 && matches!(chars[from - 1], '-' | '+') {
+        from -= 1;
+    }
+    let mut end = start;
+    let mut point = matches!(chars[from..start].last(), Some('.' | ','));
+    while end < chars.len() {
+        let c = chars[end];
+        if c.is_ascii_digit() {
+            end += 1;
+        } else if !point && matches!(c, '.' | ',') && chars.get(end + 1).is_some_and(char::is_ascii_digit) {
+            point = true;
+            end += 1;
+        } else {
+            break;
+        }
+    }
+    let number: String = chars[from..end].iter().map(|&c| if c == ',' { '.' } else { c }).collect();
+    number.parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+/// The part of a percentage slider (no words, `min` to 1) that `text` types: "75", "75%"
+/// or "75 %" is 0.75 (issue #6632) [design]; the caller fits it to the range and steps.
+pub fn typed_percent(text: &str) -> Option<f32> {
+    typed_number(text).map(|v| v / 100.0)
 }
 
 #[cfg(test)]
@@ -248,8 +314,50 @@ mod tests {
         // Typed into the slider: its words, else a number.
         assert_eq!(Step::parse(&s, " half "), Some(0.5));
         assert_eq!(Step::parse(&s, "FULL"), Some(1.0));
-        assert_eq!(Step::parse(&s, "0.25"), Some(0.25));
+        assert_eq!(Step::parse(&s, "0.25"), Some(0.25), "no step shows a number: the part itself");
         assert_eq!((Step::parse(&s, "Most"), Step::parse(&s, "NaN"), Step::parse(&[], "Half")), (None, None, None));
+    }
+
+    /// Issue #6632: a number typed into a slider goes by the numbers its steps show, held to
+    /// its range and steps.
+    #[test]
+    fn a_typed_number_takes_the_step_showing_the_nearest() {
+        // A field of view in degrees, every 5 from 60 to 120.
+        let fov: Vec<Step> = (0..=12).map(|i| Step { value: i as f32 / 12.0, label: format!("{}°", 60 + i * 5) }).collect();
+        assert_eq!(Step::parse(&fov, "90"), Some(0.5));
+        assert_eq!(Step::parse(&fov, " 91 "), Some(0.5), "onto the nearest step");
+        assert_eq!(Step::parse(&fov, "93"), Some(7.0 / 12.0));
+        assert_eq!(Step::parse(&fov, "90°"), Some(0.5), "as the page shows it");
+        assert_eq!(Step::parse(&fov, "500"), Some(1.0), "past the top: the top");
+        assert_eq!(Step::parse(&fov, "-20"), Some(0.0), "past the bottom: the bottom");
+        assert_eq!(Step::parse(&fov, "abc"), None);
+        assert_eq!(Step::parse(&fov, ""), None);
+        // A word step and numbered steps: the word by its name, a number among the numbers.
+        let lock = [Step { value: 0.0, label: "Off".into() }, Step { value: 0.5, label: "50%".into() }, Step { value: 1.0, label: "100%".into() }];
+        assert_eq!(Step::parse(&lock, "off"), Some(0.0));
+        assert_eq!(Step::parse(&lock, "80"), Some(1.0));
+        assert_eq!(Step::parse(&lock, "60%"), Some(0.5));
+        // Decimal numbers, a comma for the point.
+        let scale = [Step { value: 0.0, label: "0.5x".into() }, Step { value: 0.5, label: "1.0x".into() }, Step { value: 1.0, label: "1.5x".into() }];
+        assert_eq!(Step::parse(&scale, "1,4"), Some(1.0));
+        assert_eq!(Step::parse(&scale, ".6"), Some(0.0));
+    }
+
+    #[test]
+    fn typed_numbers() {
+        assert_eq!(typed_number("75"), Some(75.0));
+        assert_eq!(typed_number(" 75 % "), Some(75.0));
+        assert_eq!(typed_number("-0.5 m"), Some(-0.5));
+        assert_eq!(typed_number("1,5"), Some(1.5));
+        assert_eq!(typed_number(".25"), Some(0.25));
+        assert_eq!(typed_number("12.5.3"), Some(12.5), "the first number");
+        assert_eq!((typed_number("x2"), typed_number("Off"), typed_number(""), typed_number("-")), (None, None, None, None));
+        // A leading decimal point needs a digit right after it (peer review on #7793).
+        assert_eq!((typed_number(".foo5"), typed_number(",x5"), typed_number("-.a1")), (None, None, None));
+        assert_eq!((typed_number("-.5"), typed_number(",5")), (Some(-0.5), Some(0.5)));
+        assert_eq!(typed_percent("35%"), Some(0.35));
+        assert_eq!(typed_percent("hi"), None);
+        assert_eq!(typed_number_in("Level 3"), Some(3.0));
     }
 
     #[test]

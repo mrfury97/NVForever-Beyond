@@ -1,0 +1,60 @@
+{
+ "format": "fnv.script.actions/1",
+ "title": "Headless One for My Baby (VMS53), the bill of sale found before Boone asks for help: when Jeannie May can be led outside",
+ "given": [
+  {
+   "kind": "global",
+   "name": "GameHour",
+   "value": 22
+  },
+  {
+   "kind": "actor_value",
+   "of": "player",
+   "av": "Speech",
+   "value": 60
+  }
+ ],
+ "actions": [
+  {"op": "note", "text": "The order of a player report (#9780): the bill of sale before Boone has been spoken to. Jeannie May is asked outside before Boone's request (she must refuse the topic), after it by day (refused) and at night (offered)."},
+  {"op": "note", "text": "Stand-in for picking the lock of her floor safe: everything in it taken, the bill of sale among it."},
+  {"op": "move_player", "to": "placed:VLootSafeFloorJeannieMay"},
+  {"op": "remove_all_items", "from": "placed:VLootSafeFloorJeannieMay", "to": "player"},
+  {"op": "advance_seconds", "seconds": 1},
+  {"op": "trigger_enter", "trigger": "scripted:0x00151400", "actor": "player", "event": "inside"},
+  {"op": "move_player", "to": "JeannieMayCrawfordREF"},
+  {"op": "talk", "actor": "JeannieMayCrawfordREF", "label": "before boone's request: greeting"},
+  {"op": "choose", "topic": "SnipersRevengeComeOutside", "label": "before boone's request"},
+  {"op": "end_talk"},
+  {"op": "note", "text": "Stand-in for the walk to Novac and up into the dinosaur; Boone standing in his nest (his own trigger sets bInNest when he walks in)."},
+  {"op": "move_player", "to": "CraigBooneREF"},
+  {"op": "trigger_enter", "trigger": "scripted:0x000CB089", "actor": "CraigBooneREF", "event": "enter"},
+  {"op": "advance_seconds", "seconds": 1},
+  {"op": "get_ref", "ref": "CraigBooneREF", "fields": ["var.bInNest"], "label": "boone in his nest"},
+  {"op": "talk", "actor": "CraigBooneREF", "label": "boone greeting"},
+  {"op": "choose", "topic": "CraigBooneSniperNest", "label": "the sniper nest"},
+  {"op": "choose", "topic": "CraigBooneDoesntAffectMe", "label": "boone's manner"},
+  {"op": "choose", "topic": "CraigBooneWantSomethingFromMe", "label": "boone wants something"},
+  {"op": "choose", "topic": "CraigBooneWantMeToDo", "label": "boone's task"},
+  {"op": "choose", "topic": "CraigBooneTrackDownWife", "label": "boone's wife"},
+  {"op": "choose", "topic": "CraigBooneWhatIfIFindThisPerson", "label": "what if found"},
+  {"op": "choose", "topic": "CraigBooneSeeWhatICanDo", "label": "boone gives the beret"},
+  {"op": "wait_talk"},
+  {"op": "end_talk"},
+  {"op": "get_quest", "quest": "VFreeformNovac", "fields": ["var.nSnipersRevengeStage"], "label": "milestone: One for My Baby started (stage 10)"},
+  {"op": "get_quest", "quest": "VMS53", "fields": ["running", "objective.10.displayed", "objective.30.displayed"], "label": "VMS53 objectives shown"},
+  {"op": "end_talk"},
+  {"op": "set_global", "name": "GameHour", "value": 12},
+  {"op": "advance_seconds", "seconds": 1},
+  {"op": "move_player", "to": "JeannieMayCrawfordREF"},
+  {"op": "talk", "actor": "JeannieMayCrawfordREF", "label": "after it, at noon: greeting"},
+  {"op": "choose", "topic": "SnipersRevengeComeOutside", "label": "after it, at noon"},
+  {"op": "end_talk"},
+  {"op": "set_global", "name": "GameHour", "value": 22},
+  {"op": "advance_seconds", "seconds": 1},
+  {"op": "move_player", "to": "JeannieMayCrawfordREF"},
+  {"op": "talk", "actor": "JeannieMayCrawfordREF", "label": "after it, at night: greeting"},
+  {"op": "choose", "topic": "SnipersRevengeComeOutside", "label": "after it, at night"},
+  {"op": "wait_talk"},
+  {"op": "get_quest", "quest": "VFreeformNovac", "fields": ["var.nAccusedIndex"], "label": "jeannie may accused"}
+ ]
+}

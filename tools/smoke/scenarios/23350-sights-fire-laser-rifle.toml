@@ -1,0 +1,16 @@
+[[scenario]]
+name = "sights-fire-laser-rifle"
+source = "issue #9701 (a Laser Rifle given iron sights by a mod went to the hip pose on every shot: its attack, 2hrattack4.kf, has no down-the-sights form; engine/nvforever/src/player_body/sights_shot.rs, docs/spec-notes/animation.md section 9.5)"
+note = "stock files only, as weapon-attach-sighting-swap: a 10mm pistol attached to the Laser Rifle (00004336) gives it a sighting node; aimed from 6 s, shots at 8, 9.5 and 11 s, stills before the second shot and 0.05/0.15/0.3 s into it"
+areas = ["player-body", "combat"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/player_body/sights_shot.rs", "engine/nvforever/src/iron_sights.rs", "crates/fnv-actor/src/player_clips.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GIVE = "00004336:1,00004485:24", NVF_PLAY_TEST_HOTKEYS = "0.5:assign:4:00004336,1.5:tap:4", NVF_PLAY_TEST_CONSOLE = '0.2:AttachModel 00004336 1 "weapons\\1handpistol\\10mmpistol.nif";0.4:close', NVF_PLAY_TEST_CONTROL = "2.5:weapon,6:aim,8:fire,8.1:fire,9.5:fire,9.6:fire,11:fire,11.1:fire,12.5:aim", NVF_PLAY_TEST_SHOTS = "9.4:sights_fire_laser_a.png,9.55:sights_fire_laser_b.png,9.65:sights_fire_laser_c.png,9.8:sights_fire_laser_d.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12", "--size", "1280x720"]
+run_seconds = 14
+expect = [
+  { re = 'player First rig: Aim\(Stand, "2hr", Level, true\) plays .*2hraimis\.kf', label = "the rifle with a sighting node is aimed with the down-the-sights clip" },
+  { re = 'player First rig: \S*2hrattack4\.kf has no down-the-sights form: its shot is played over \S*2hraimis\.kf', count = 1, label = "the shot plays over the sights' hold" },
+  { text = "true iron sights: the sights are on the eye", label = "the rifle is down its sights for the shots" },
+  { re = 'combat: kick: shot', label = "the rifle fired" },
+  { re = "the sights went up to (\\d+\\.\\d) units aside of the held gun's line", range = [0, 1], label = "no shot takes the sights off the held gun's line (the hip clip took them 8 units off)" },
+]

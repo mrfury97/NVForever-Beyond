@@ -1,20 +1,23 @@
 # NVForever Code Mods — AI Authoring Index (llms.txt)
-# Clean-room, sandboxed WebAssembly Component Model platform (API 0.1, 0.2, 0.3, 0.3.1).
+# Clean-room, sandboxed WebAssembly Component Model platform (API 0.1, 0.2, 0.3, 0.3.1, 0.4).
 
 ## Core Documentation
 - docs/codemods/README.md: Overview, installation layout, and manifest basics.
 - docs/codemods/api-0.3.md: Code Mods API 0.3 authoring guide (all 8 pillars, live toggle, vehicle axes).
+- docs/codemods/api-0.4.md: Code Mods API 0.4 authoring guide (0.3.1 superset, zero-ESP radio/music, custom VATS, cutscenes, destructibles, procedural textures/meshes, opt-in external bridge, streaming worlds, render/VFX, rig locomotion/proxies, dialogue scenes, Luau host, motion tier index).
 - docs/codemods/script-host.md: Luau (mlua) script-host authoring.
 - docs/codemods/rust-sdk.md: Rust SDK authoring (CodeMod, CodeModV02, CodeModV03, fnvtool).
 - docs/codemods/blender-glb-workflow.md: Clean-room glTF 2.0 (.glb) asset creation workflow.
 - docs/design/code-mods.md: API 0.1/0.2 platform architecture, sandbox budgets, and config schema.
-- docs/design/code-mods-0.3.md: API 0.3 architecture for all 8 pillars and controller input (coop-net, world-builder, render-fx, mod-interop, anim-ik, ui-menus, dev-tools, world-sim, pad-input).
+- docs/design/code-mods-0.3.md: API 0.3 architecture for all 8 pillars and controller input (coop-net, world-builder, render-fx, mod-interop, anim-ik, ui-menus, dev-tools, world-sim, pad-input, player-facing, visual-share).
+- docs/design/code-mods-0.4.md: API 0.4 architecture for gameplay and world extensions (radio-audio, combat-vats, camera-cinematic, world-destruct, procedural-gfx, external-bridge, world-builder-v04, vfx-render-v04, anim-ik-v04, dialogue-v04, events-v04, API 0.4 Luau host).
 - docs/design/code-mods-0.4-animation.md: Code Mods 0.4 character motion tier (pose and movement claims, physical rigs on living actors, motion kernels, motion events).
 
 ## Canonical WIT Contracts
 - schemas/codemod/wit/world.wit: Frozen API 0.1 contract (nvforever:api@0.1.0).
 - schemas/codemod/wit-v02/world.wit: Unstable API 0.2 contract (nvforever:api@0.2.0; may change until frozen).
 - schemas/codemod/wit-v03/world.wit: Unstable API 0.3 contract (nvforever:api@0.3.0; includes 0.1 + 0.2; may change until frozen).
+- schemas/codemod/wit-v04/world.wit: Unstable API 0.4 contract (nvforever:api@0.4.0; includes 0.3.1 superset, motion tier, and 0.4 gameplay/world interfaces; may change until frozen).
 
 ## Local MCP Server (Zero-Dependency Python 3.11+ stdlib)
 - tools/codemods/mcp_server.py: stdio JSON-RPC 2.0 MCP server (`python tools/codemods/mcp_server.py`).

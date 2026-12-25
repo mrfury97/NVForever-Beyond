@@ -187,6 +187,41 @@ fn followers_and_teammates_from_the_index_match_the_full_walk() {
     assert_eq!(teammates_both_ways(&mut g), vec![FormId(0x9100)]);
 }
 
+/// The destroyed references from the index match the walk of every `RefExtra`: with a write
+/// the index has not taken yet, after it has, and with the index down.
+#[test]
+fn destroyed_refs_from_the_index_match_the_full_walk() {
+    use std::collections::HashSet;
+
+    fn both_ways(g: &mut Game, want: &[FormId]) {
+        let want: HashSet<FormId> = want.iter().copied().collect();
+        assert_eq!(g.destroyed_refs(), want, "a pending write");
+        g.extra.refresh_index();
+        assert!(g.extra.index.initialized);
+        assert_eq!(g.destroyed_refs(), want, "the refreshed index");
+        g.extra.values_mut().for_each(|_| {});
+        assert!(!g.extra.index.initialized);
+        assert_eq!(g.destroyed_refs(), want, "the full walk");
+        g.extra.refresh_index();
+    }
+
+    let (data, forms, refs) = empty_game();
+    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let [a, b, c] = [0x6001, 0x6002, 0x6003].map(FormId);
+    both_ways(&mut g, &[]);
+    g.extra.entry(a).or_default().destroyed = true;
+    g.extra.entry(b).or_default().teammate = true;
+    both_ways(&mut g, &[a]);
+    g.extra.entry(c).or_default().destroyed = true;
+    both_ways(&mut g, &[a, c]);
+    g.extra.get_mut(&a).unwrap().destroyed = false;
+    both_ways(&mut g, &[c]);
+    g.extra.remove(&c);
+    both_ways(&mut g, &[]);
+    g.extra.values_mut().for_each(|e| e.destroyed = true);
+    both_ways(&mut g, &[a, b]);
+}
+
 #[test]
 fn newly_eligible_actors_choose_at_the_next_periodic_scan_in_form_id_order() {
     use crate::{data::ActorDef, package::PackageDef, trace::EventKind};

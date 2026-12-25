@@ -409,12 +409,35 @@ struct GltfOcclusionTextureInfo {
     extensions: Option<GltfTextureExtensions>,
 }
 
+#[derive(Deserialize, Default)]
+struct GltfTextureBasisu {
+    #[serde(default)]
+    source: Option<usize>,
+}
+
+#[derive(Deserialize, Default)]
+struct GltfTextureNodeExtensions {
+    #[serde(default, rename = "KHR_texture_basisu")]
+    khr_texture_basisu: Option<GltfTextureBasisu>,
+}
+
 #[derive(Deserialize)]
 struct GltfTexture {
     #[serde(default)]
     source: Option<usize>,
     #[serde(default)]
     sampler: Option<usize>,
+    #[serde(default)]
+    extensions: Option<GltfTextureNodeExtensions>,
+}
+
+impl GltfTexture {
+    fn basisu_source(&self) -> Option<usize> {
+        self.extensions
+            .as_ref()
+            .and_then(|e| e.khr_texture_basisu.as_ref())
+            .and_then(|b| b.source)
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -2605,7 +2628,34 @@ where
         .textures
         .get(tex_idx)
         .ok_or_else(|| format!("glTF texture index {tex_idx} out of bounds"))?;
-    let Some(img_idx) = tex.source else {
+    let (img_idx, pre_decoded) = if let Some(basisu_idx) = tex.basisu_source() {
+        if let Some(cached) = raw_png_cache.get(&basisu_idx) {
+            (basisu_idx, Some(cached.clone()))
+        } else {
+            match decode_gltf_image_raw(
+                root,
+                buffers,
+                basisu_idx,
+                parent_dir,
+                &budget.limits,
+                read_sibling,
+            ) {
+                Ok(decoded) => {
+                    raw_png_cache.insert(basisu_idx, decoded.clone());
+                    (basisu_idx, Some(decoded))
+                }
+                Err(basisu_err) => {
+                    if let Some(fallback_idx) = tex.source.filter(|&s| s != basisu_idx) {
+                        (fallback_idx, None)
+                    } else {
+                        return Err(basisu_err);
+                    }
+                }
+            }
+        }
+    } else if let Some(src_idx) = tex.source {
+        (src_idx, None)
+    } else {
         return Ok(None);
     };
 
@@ -2650,7 +2700,9 @@ where
                 budget.limits.max_textures
             ));
         }
-        let raw = if let Some(cached_raw) = raw_png_cache.get(&img_idx) {
+        let raw = if let Some(decoded) = pre_decoded {
+            decoded
+        } else if let Some(cached_raw) = raw_png_cache.get(&img_idx) {
             cached_raw.clone()
         } else {
             let decoded =
@@ -2972,20 +3024,113 @@ where
         }
         slice.to_vec()
     } else if let Some(uri) = &img.uri {
-        load_uri_bytes(uri, parent_dir, &[".png"], limits.max_file_bytes, read_sibling)?
+        load_uri_bytes(
+            uri,
+            parent_dir,
+            &[".png", ".dds", ".ktx2"],
+            limits.max_file_bytes,
+            read_sibling,
+        )?
     } else {
         return Err(format!("glTF image {img_idx} has neither bufferView nor uri"));
     };
 
     if let Some(mime) = img.mime_type.as_deref() {
-        if mime != "image/png" {
+        if !matches!(mime, "image/png" | "image/ktx2" | "image/vnd-ms.dds" | "image/dds") {
             return Err(format!(
-                "unsupported glTF image mimeType {mime:?} (use PNG textures for .glb/.gltf)"
+                "unsupported glTF image mimeType {mime:?} (supported: PNG, KTX2, DDS)"
             ));
         }
     }
 
+    if bytes.starts_with(b"DDS ") {
+        let (width, height, rgba) =
+            nvf_assets::texture::decode_dds_rgba8(&bytes, limits.max_texture_dim)?;
+        return Ok(DecodedRawRgba {
+            width,
+            height,
+            rgba,
+        });
+    }
+    if bytes.starts_with(KTX2_MAGIC) {
+        return decode_bounded_ktx2_rgba(&bytes, limits.max_texture_dim);
+    }
+
     decode_bounded_png_rgba(&bytes, limits.max_texture_dim)
+}
+
+/// 12-byte KTX2 file identifier (`\xABKTX 20\xBB\r\n\x1A\n`).
+const KTX2_MAGIC: &[u8; 12] = b"\xABKTX 20\xBB\r\n\x1A\n";
+const VK_FORMAT_R8G8B8A8_UNORM: u32 = 37;
+const VK_FORMAT_R8G8B8A8_SRGB: u32 = 43;
+
+/// Validate a KTX2 header and decode uncompressed RGBA8 level-0 data cleanly within
+/// `max_texture_dim`. Rejects truncated headers, zero/oversized dimensions, or
+/// unsupported supercompressed formats without panicking.
+pub(crate) fn decode_bounded_ktx2_rgba(
+    bytes: &[u8],
+    max_texture_dim: u32,
+) -> Result<DecodedRawRgba, String> {
+    // 80-byte KTX2 header + at least one 24-byte level index entry = 104 bytes.
+    if bytes.len() < 104 || !bytes.starts_with(KTX2_MAGIC) {
+        return Err("glTF KTX2 header is truncated or invalid".into());
+    }
+    let read_u32 = |off: usize| -> u32 {
+        u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
+    };
+    let read_u64 = |off: usize| -> u64 {
+        u64::from_le_bytes([
+            bytes[off],
+            bytes[off + 1],
+            bytes[off + 2],
+            bytes[off + 3],
+            bytes[off + 4],
+            bytes[off + 5],
+            bytes[off + 6],
+            bytes[off + 7],
+        ])
+    };
+    let vk_format = read_u32(12);
+    let width = read_u32(20);
+    let height = read_u32(24);
+    let supercompression = read_u32(44);
+    if width == 0 || height == 0 || width > max_texture_dim || height > max_texture_dim {
+        return Err(format!(
+            "glTF KTX2 texture {width}x{height} exceeds {max_texture_dim}x{max_texture_dim} budget"
+        ));
+    }
+    if supercompression != 0 {
+        return Err(format!(
+            "glTF KTX2 supercompression scheme {supercompression} requires offline transcode or DDS/RGBA8 KTX2"
+        ));
+    }
+    if vk_format != VK_FORMAT_R8G8B8A8_UNORM && vk_format != VK_FORMAT_R8G8B8A8_SRGB {
+        return Err(format!(
+            "glTF KTX2 vkFormat {vk_format} is unsupported (expected R8G8B8A8_UNORM=37 or R8G8B8A8_SRGB=43)"
+        ));
+    }
+    let byte_offset = read_u64(80) as usize;
+    let byte_length = read_u64(88) as usize;
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "glTF KTX2 pixel byte size overflow".to_owned())?;
+    if byte_length < expected {
+        return Err(format!(
+            "glTF KTX2 level-0 byteLength {byte_length} < expected {expected}"
+        ));
+    }
+    let end = byte_offset
+        .checked_add(expected)
+        .ok_or_else(|| "glTF KTX2 level-0 offset overflow".to_owned())?;
+    if end > bytes.len() {
+        return Err("glTF KTX2 level-0 payload exceeds file length".into());
+    }
+    Ok(DecodedRawRgba {
+        width,
+        height,
+        rgba: bytes[byte_offset..end].to_vec(),
+    })
 }
 
 fn decode_bounded_png_rgba(bytes: &[u8], max_texture_dim: u32) -> Result<DecodedRawRgba, String> {
@@ -4689,6 +4834,38 @@ mod tests {
     }
 
     #[test]
+    fn dev_reload_evicts_only_the_reloaded_packages_assets() {
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::codemod_devtools::evict_reloaded_assets;
+        use nvf_play::codemod_p3g::Phase3gBridge;
+
+        let bridge = Phase3gBridge::default();
+        let mut cache = CodemodAssetCache::default();
+        cache_asset(&mut cache, "a", "shared.glb", 10).unwrap();
+        cache_asset(&mut cache, "a", "second.glb", 20).unwrap();
+        cache_asset(&mut cache, "ab", "shared.glb", 40).unwrap();
+        let mut world = bevy::prelude::World::new();
+        world.insert_resource(bridge.clone());
+        world.insert_resource(cache);
+        bridge.note_reload("ab");
+        world.run_system_once(evict_reloaded_assets).unwrap();
+        assert_eq!(world.resource::<CodemodAssetCache>().entries.len(), 3);
+
+        bridge.set_dev_mode(true);
+        bridge.note_reload("a");
+        bridge.note_reload("a");
+        world.run_system_once(evict_reloaded_assets).unwrap();
+        let cache = world.resource::<CodemodAssetCache>();
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.entries.keys().next().unwrap().mod_id, "ab");
+        assert_eq!(cache.evictions, 2);
+        assert_eq!(cache.total_resident_bytes, 40);
+        assert_eq!(cache.mod_resident_bytes.get("ab"), Some(&40));
+        assert!(!cache.mod_resident_bytes.contains_key("a"));
+        assert!(bridge.take_reloaded().is_empty());
+    }
+
+    #[test]
     fn codemod_asset_cache_reuses_handles_and_evicts_lru() {
         let mut cache = CodemodAssetCache::default();
         cache.limits.max_global_gpu_resident_bytes = 100;
@@ -4777,5 +4954,104 @@ mod tests {
         .err()
         .expect("NaN occlusion strength should fail");
         assert!(err.contains("non-finite"), "unexpected error: {err}");
+    }
+
+    fn build_synthetic_ktx2(vk_format: u32, width: u32, height: u32, supercompression: u32, pixels: &[u8]) -> Vec<u8> {
+        let mut out = vec![0u8; 104];
+        out[0..12].copy_from_slice(KTX2_MAGIC);
+        out[12..16].copy_from_slice(&vk_format.to_le_bytes());
+        out[16..20].copy_from_slice(&1u32.to_le_bytes()); // typeSize
+        out[20..24].copy_from_slice(&width.to_le_bytes());
+        out[24..28].copy_from_slice(&height.to_le_bytes());
+        out[40..44].copy_from_slice(&1u32.to_le_bytes()); // levelCount
+        out[44..48].copy_from_slice(&supercompression.to_le_bytes());
+        let byte_offset = 104u64;
+        let byte_len = pixels.len() as u64;
+        out[80..88].copy_from_slice(&byte_offset.to_le_bytes());
+        out[88..96].copy_from_slice(&byte_len.to_le_bytes());
+        out[96..104].copy_from_slice(&byte_len.to_le_bytes());
+        out.extend_from_slice(pixels);
+        out
+    }
+
+    #[test]
+    fn ktx2_uncompressed_rgba8_decodes_exact_pixels() {
+        let pixels = [255u8, 128, 64, 255, 10, 20, 30, 255, 0, 0, 0, 255, 255, 255, 255, 255];
+        let ktx2 = build_synthetic_ktx2(VK_FORMAT_R8G8B8A8_UNORM, 2, 2, 0, &pixels);
+        let decoded = decode_bounded_ktx2_rgba(&ktx2, 2048).expect("uncompressed RGBA8 KTX2 should decode");
+        assert_eq!(decoded.width, 2);
+        assert_eq!(decoded.height, 2);
+        assert_eq!(decoded.rgba, pixels);
+    }
+
+    #[test]
+    fn khr_texture_basisu_supercompressed_falls_back_to_ordinary_png_source() {
+        // Build a 1x1 PNG fallback image.
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, 1, 1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().unwrap();
+            writer.write_image_data(&[12, 34, 56, 255]).unwrap();
+        }
+        // Build a supercompressed BasisU KTX2 payload (supercompressionScheme = 1 -> unsupported).
+        let basisu_ktx2 = build_synthetic_ktx2(0, 1, 1, 1, &[0xDE, 0xAD, 0xBE, 0xEF]);
+
+        let mut raw_buf = Vec::new();
+        let ktx_offset = 0;
+        let ktx_len = basisu_ktx2.len();
+        raw_buf.extend_from_slice(&basisu_ktx2);
+        let png_offset = raw_buf.len();
+        let png_len = png_bytes.len();
+        raw_buf.extend_from_slice(&png_bytes);
+
+        let gltf_json = format!(
+            r#"{{
+                "asset": {{ "version": "2.0" }},
+                "buffers": [{{ "byteLength": {} }}],
+                "bufferViews": [
+                    {{ "buffer": 0, "byteOffset": {}, "byteLength": {} }},
+                    {{ "buffer": 0, "byteOffset": {}, "byteLength": {} }}
+                ],
+                "images": [
+                    {{ "bufferView": 0, "mimeType": "image/ktx2" }},
+                    {{ "bufferView": 1, "mimeType": "image/png" }}
+                ],
+                "textures": [
+                    {{
+                        "source": 1,
+                        "extensions": {{ "KHR_texture_basisu": {{ "source": 0 }} }}
+                    }}
+                ]
+            }}"#,
+            raw_buf.len(),
+            ktx_offset,
+            ktx_len,
+            png_offset,
+            png_len
+        );
+        let root: GltfRoot = serde_json::from_str(&gltf_json).unwrap();
+        let mut raw_cache = BTreeMap::new();
+        let mut decoded_images = BTreeMap::new();
+        let mut budget = BuildBudget::with_limits(CodeModAssetBudget::standard());
+        let slot = resolve_texture_slot(
+            &root,
+            &[raw_buf],
+            0,
+            None,
+            None,
+            true,
+            MipKind::NoMips,
+            "assets",
+            &|_, _| Err("no sibling".into()),
+            &mut raw_cache,
+            &mut decoded_images,
+            &mut budget,
+        )
+        .expect("KHR_texture_basisu should fall back cleanly to ordinary PNG source")
+        .expect("resolved texture slot expected");
+        assert_eq!(slot.key.image_idx, 1, "should have fallen back to PNG image index 1");
+        assert_eq!(raw_cache.get(&1).unwrap().rgba, vec![12, 34, 56, 255]);
     }
 }

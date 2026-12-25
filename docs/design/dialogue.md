@@ -111,7 +111,8 @@ question and is listed in docs/owner-review.md until a capture settles it.
   in the record, not by response number (spec-notes/dialogue.md §2, #6461). The
   begin result runs when the line starts and the end result when it finishes
   [documented: §4; observed for SayTo]. Run Immediately moves the results to when the
-  list is built [documented: §4].
+  list is built [documented: §4], save the end result of a Goodbye line between actors,
+  which waits for the line [hypothesis, spec-notes/dialogue.md §3.6, #3407].
 - **Say Once, Say Once a Day, Goodbye, Info Refusal, Always Darken.** As documented in
   quests-dialogue.md §4. Say Once is per actor [documented].
 - **Speech challenges.** The choice shows the skill and the needed level; picking it

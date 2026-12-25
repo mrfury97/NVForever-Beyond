@@ -1,4 +1,5 @@
 //! Original source-shaped keyword/filter/trade consumers on own synthetic forms.
+use fnv_extender::traits::*;
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::{
@@ -108,7 +109,7 @@ fn target(g: &mut Game, key: &str) -> FormId {
     FormId(id)
 }
 fn game(f: &Fixture) -> Game<'_> {
-    let mut g = Game::new(
+    let mut g = fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, Default::default()),
         GameConfig {
@@ -486,7 +487,7 @@ End)"#,
     let forms = FormStore::build(&lo, &schema);
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, FunctionTable::load(&path).unwrap(), &json, &refs);
-    let mut g3 = Game::new(
+    let mut g3 = fnv_extender::new_game(
         &data,
         World::new(&forms, &refs, Default::default()),
         GameConfig {
@@ -564,7 +565,7 @@ fn inventory_item_preactivation_dispatches_base_and_alt_with_veto_and_script_equ
         &json,
         &refs,
     );
-    let mut g = Game::new(
+    let mut g = fnv_extender::new_game(
         &data,
         World::new(&forms, &refs, Default::default()),
         GameConfig {
@@ -723,4 +724,27 @@ End) 1::1"#,
     assert_eq!(num(&mut g, "pov.third_only"), 1.0);
     assert_eq!(num(&mut g, "pov.first_only"), 1.0);
     no_errors(&g);
+}
+
+/// #9036: a Quick Loot take is the player's activation of the container or body without the
+/// menu, so a loot-animation mod's handlers (B42 Loot) hear it as they hear E's full menu:
+/// the extender's OnActivate with the target and the player, then ShowOff:OnPreActivate on
+/// the target, whose explicit veto stops the take.
+#[test]
+fn quick_loot_take_sends_the_activation_events_and_honours_a_veto() {
+    for cancels in [false, true] {
+        let f = fixture(false);
+        let mut g = game(&f);
+        query(&mut g, &format!("SetEventHandler \"OnActivate\" (Begin Function {{ref object, ref actor}}\nSetModLocalData \"loot.object\" object\nSetModLocalData \"loot.actor\" actor\nSetModLocalData \"loot.heard\" ((GetModLocalData \"loot.heard\") + 1)\nEnd)\nSetEventHandlerAlt \"ShowOff:OnPreActivate\" (Begin Function {{ref actor, int allowed}}\nSetModLocalData \"loot.pre_target\" ThisAlt\nSetModLocalData \"loot.pre_after\" (GetModLocalData \"loot.heard\")\n{}\nEnd)", if cancels { "SetFunctionValue 0" } else { "" }));
+        let trader = target(&mut g, "owned.trader");
+        assert_eq!(g.quick_loot_activation(trader), !cancels, "a pre-activation veto stops the take");
+        assert_eq!(target(&mut g, "loot.object"), trader);
+        assert_eq!(target(&mut g, "loot.actor"), FormId::PLAYER_REF);
+        assert_eq!(target(&mut g, "loot.pre_target"), trader);
+        assert_eq!(num(&mut g, "loot.pre_after"), 1.0, "OnActivate is heard before the pre-activation");
+        // Each take is an activation of its own.
+        g.quick_loot_activation(trader);
+        assert_eq!(num(&mut g, "loot.heard"), 2.0);
+        no_errors(&g);
+    }
 }

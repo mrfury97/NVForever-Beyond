@@ -993,6 +993,72 @@ fn the_jacobian_shift_handles_rocks_stretch_flips_and_fallback() {
     }
 }
 
+/// #8261: the Jacobian's position derivatives are taken of a camera-relative rebuild (frag
+/// coord and depth through `view_from_clip`, to world axes by the linear part of
+/// `world_from_view`, no translation), not
+/// of the absolute f32 `in.world_position`, whose steps (0.0078 units at x ~ 70,000) left
+/// close-up relief edges serrated after #8233. Captured where they were: top level, before
+/// the DEPTH_MAP_BIT branch.
+#[test]
+fn the_parallax_jacobian_takes_camera_relative_derivatives() {
+    let frag = include_str!("../../../vendor/bevy_pbr/src/render/pbr_fragment.wesl");
+    let why = "#8261: an absolute f32 world position steps 0.0078 units at x ~ 70,000, so its per-pixel differences close up can be off by tens of percent";
+    assert!(!frag.contains("dpdx(in.world_position") && !frag.contains("dpdy(in.world_position"), "{why}");
+    assert!(frag.contains("let parallax_dp_dx = dpdx(parallax_p);") && frag.contains("let parallax_dp_dy = dpdy(parallax_p);"), "{why}");
+    let rebuild = frag.split_once("fn parallax_camera_relative_position(frag_coord: vec4<f32>) -> vec3<f32> {").expect("the rebuild").1;
+    let rebuild = &rebuild[..rebuild.find("\n}").expect("the rebuild's end")];
+    for needle in ["view.main_pass_viewport", "uv_to_ndc(", "frag_coord.z", "position_ndc_to_view(", "direction_view_to_world("] {
+        assert!(rebuild.contains(needle), "{why}: the rebuild uses {needle}");
+    }
+    for needle in ["world_position", "position_ndc_to_world", "position_view_to_world", "frag_coord_to_ndc", "view.viewport"] {
+        assert!(!rebuild.contains(needle), "{why}: the rebuild takes no absolute position and reads the render size ({needle})");
+    }
+    // Every pass takes the rebuild but a forward decal, a depth-clamping pass and (#8437: the
+    // Radeon 780M's driver lost the device with the rebuild beside the ray-traced lighting's code) a shader with
+    // the ray-traced lighting compiled in.
+    let lines: Vec<&str> = frag.lines().map(str::trim).collect();
+    let gate_of = |statement: &str| {
+        let at = lines.iter().position(|l| *l == statement).unwrap_or_else(|| panic!("{statement}"));
+        lines[at - 1]
+    };
+    assert_eq!(
+        gate_of("let parallax_p = parallax_camera_relative_position(in.position);"),
+        "@if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS && !FORWARD_DECAL && !UNCLIPPED_DEPTH_ORTHO_EMULATION && !NVF_RT_SHADOWS && !NVF_RTGI_VOLUME)"
+    );
+    assert_eq!(
+        gate_of("let parallax_p = in.world_position.xyz;"),
+        "@if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS && (FORWARD_DECAL || UNCLIPPED_DEPTH_ORTHO_EMULATION || NVF_RT_SHADOWS || NVF_RTGI_VOLUME))"
+    );
+    // Uniform control flow: the captures stay before the per-material branch.
+    let capture = frag.find("let parallax_dp_dx = dpdx(parallax_p);").unwrap();
+    let branch = frag.find("if ((flags & pbr_types::STANDARD_MATERIAL_FLAGS_DEPTH_MAP_BIT) != 0u) {").expect("the depth-map branch");
+    assert!(frag.find("let parallax_p = parallax_camera_relative_position(in.position);").unwrap() < capture && capture < branch);
+}
+
+/// #8261, the reason in numbers (made-up positions): the difference of two f32 positions 0.03
+/// units apart (a close-up pixel's footprint) near world x = 70,000, where one f32 step is
+/// 1/128, is off by more than 10 % somewhere in a small sweep; the same difference near the
+/// camera (100 to 250 units, one step 1/65,536 below 256) stays within 0.1 %.
+#[test]
+fn absolute_f32_positions_cannot_hold_a_close_up_pixel_step() {
+    let spacing = 0.03f64;
+    let worst = |from: f64| {
+        (0..1000)
+            .map(|i| {
+                let a = from + f64::from(i) * 0.000_731;
+                let d = f64::from((a + spacing) as f32) - f64::from(a as f32);
+                ((d - spacing) / spacing).abs()
+            })
+            .fold(0.0f64, f64::max)
+    };
+    let absolute = worst(70_000.0);
+    assert!(absolute > 0.10, "absolute world position: worst {:.1} %", absolute * 100.0);
+    for from in [100.0, 249.0] {
+        let relative = worst(from);
+        assert!(relative < 0.001, "camera-relative position from {from}: worst {:.3} %", relative * 100.0);
+    }
+}
+
 /// #5134: a texel at full height is hit at the first tap, so the vendored march returns the
 /// unshifted coordinates before any step (and before the relief refinement's step back), as
 /// the terrain march does.

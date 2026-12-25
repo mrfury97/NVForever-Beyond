@@ -108,6 +108,15 @@ impl Trade {
         Trade { with, nonce, ..Default::default() }
     }
 
+    /// The same trade with its deals numbered on from `last`. A guest that loads keeps its
+    /// place in the lobby while its invitations count from the start again, so a trade of
+    /// its new run can have the nonce of one before the load; from a random `last` its buys
+    /// are not taken for that one's by the host, which passes each deal once [design].
+    pub fn numbered_from(mut self, last: u32) -> Trade {
+        self.last_deal = last;
+        self
+    }
+
     /// Ask for the other's stock (on opening).
     pub fn browse(&self) -> Msg {
         Msg::TradeBrowse { nonce: self.nonce }

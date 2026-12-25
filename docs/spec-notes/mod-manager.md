@@ -11,6 +11,29 @@ process reads) and [launcher-profile.md](launcher-profile.md) (a named
 profile). `--mo2` is a different, read-only path
 ([mod-organizer-profile.md](mod-organizer-profile.md)).
 
+## First visit to Mods
+
+[design] The first visit in each launcher process warns that the manager is unfinished,
+even before a game folder is picked. The sidebar, the introduction after it closes and
+`NVF_LAUNCHER_PAGE=mods` use the same entry point. Only `--mo2`, launcher screenshots
+(`NVF_LAUNCHER_SHOT`) and mobile builds are exempt. An open dialog finishes first.
+The warning then precedes new dialogs and blocks only Mods. The missing-master check
+on Play is unchanged.
+
+[design] “Continue for now” starts focused and lasts across page and profile changes
+until the process exits. It writes nothing. Escape does nothing here. “Skip…” asks
+twice, first “Skip for good” and then “Yes, skip it”. Each question focuses Cancel.
+Cancel, Escape or closing a question returns to the warning. Only a successful final
+save dismisses it. A failed save leaves the error on the second question for retry.
+
+[design] In the home `NVForever.ini`, the launcher compares its own channel's
+`[Launcher]` key (`ModsWarningSkippedStable` or `ModsWarningSkippedNightly`) with
+`version()`. Only an exact match suppresses the warning. Missing, zero, malformed or
+older values show it again. Changing channels preserves the other channel's choice.
+Official nightlies get a new `NVF_BUILD_ID` from the workflow. Without a build id,
+`version()` uses `CARGO_PKG_VERSION`, so local builds can keep the skip until the
+release version changes.
+
 ## Where a mod lives
 
 [design] Each mod is one folder under the launcher home's `mods` directory.

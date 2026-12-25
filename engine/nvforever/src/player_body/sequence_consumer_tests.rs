@@ -182,11 +182,11 @@ fn authored_rig(world: &mut World, view: View, root_x: f32) -> OwnedRig {
         holstered_weapon: None,
         furniture_logged: None, idle_weapon_logged: None,
         attached: None,
-        weapon_model: None, weapon_root: Transform::IDENTITY,
+        weapon_model: None,
         weapon_emitter: None,
         weapon_materials: None,
         weapon_parts: vec![],
-        idle_logged: false,
+        idle_logged: false, crouch_kept: false,
         sights_turned: None,
         muzzle: None,
         muzzle_entity: None,
@@ -196,6 +196,7 @@ fn authored_rig(world: &mut World, view: View, root_x: f32) -> OwnedRig {
         sighting_entity: None,
         scope_eye: None,
         use_lens: false,
+        no_first_person_is: false,
         sight_relief: None,
         sights_line: SightsLine::default(),
         drawn: vec![],
@@ -252,6 +253,7 @@ fn neutral_frame(dt: f32) -> Frame {
         upright: false,
         aiming: false,
         speed: 0.0,
+        sprint_share: 0.0,
         attack: None,
         reload: None,
         jam: None,
@@ -335,6 +337,7 @@ fn pose_frame_with_pipboy_seek(
                 sequence_dt,
                 pipboy_dt,
                 pipboy,
+                glance: false,
                 pipboy_seek,
                 check: None,
                 sway: SwayPose::NONE,
@@ -744,7 +747,7 @@ fn script_sequence_weight_and_additive_pose_reach_real_rig_transform() {
     // 1. Non-additive script sequence at x=30 with SetAnimWeight 0.25 -> 10 + 0.25 * (30 - 10) = 15.
     let overlay = authored_clip(2, true); // at t=0.5, x=30
     let make_sample = |serial: u32, weight: f32, time: f32, additive: Option<nvf_assets::anim_blend::AdditivePose>| crate::script_sequences::Sample {
-        request: fnv_game::nvse_anim::ScriptSequence {
+        request: fnv_extender::nvse_anim::ScriptSequence {
             path: OWNED_PATH.into(),
             first: true,
             serial,
@@ -896,4 +899,37 @@ fn pipboy_seek_for_different_path_is_ignored() {
     let layer = first.rig.animator.layers.iter().find(|l| l.tag == TAG_PIPBOY).expect("TAG_PIPBOY layer");
     assert!((layer.time - expected).abs() < 1e-6, "mismatched seek path must leave clip time at {expected}, got {}", layer.time);
     assert_eq!(first.rig.active_clip.as_ref().map(|(p, _)| p.as_str()), Some("owned-underlying"));
+}
+
+/// #9768: a crouched jump keeps the crouch in the arms and in the body drawn under them in
+/// first person alike. The body's jump and landing clips stood it up, and with the view
+/// still at the crouched eye it was in front of the camera. In third person the body jumps
+/// with its own clips, and so do both without the eased crouch or standing.
+#[test]
+fn a_crouched_jump_keeps_the_body_in_first_person_down_with_the_view() {
+    let (mut app, _files) = crate::outfits::tests::asset_fixture();
+    app.add_plugins(bevy::transform::TransformPlugin);
+    let mut jumps = |view, upright, crouch_jump, stance, landing: bool| {
+        let mut target = authored_rig(app.world_mut(), view, 100.0);
+        let info = |name: &str| Some(Arc::new(ClipInfo::new(name.into(), authored_clip(0, false), None)));
+        target.rig.clips.extend([
+            (ClipKey::Idle(Stance::Sneak, false, false), info("owned-sneak")),
+            (ClipKey::Equip(Stance::Sneak, UNARMED, true), None),
+            (ClipKey::Equip(Stance::Sneak, UNARMED, false), None),
+            (ClipKey::Holster(Stance::Sneak, UNARMED), None),
+            (ClipKey::Jump(stance, None, None, false), info("owned-jump")),
+            (ClipKey::Jump(stance, None, None, true), info("owned-land")),
+        ]);
+        let airborne = if landing { 0.0 } else { 1.0 };
+        let frame = Frame { stance, upright, crouch_jump, airborne, landing, ..neutral_frame(0.05) };
+        pose_frame(app.world_mut(), &mut target, &[], &frame, 0.05, None);
+        target.rig.animator.layers.iter().any(|l| l.tag == TAG_JUMP || l.tag == TAG_LAND)
+    };
+    for landing in [false, true] {
+        assert!(!jumps(View::First, false, true, Stance::Sneak, landing), "the arms keep the crouch (landing: {landing})");
+        assert!(!jumps(View::Third, true, true, Stance::Sneak, landing), "the body under them too (landing: {landing})");
+        assert!(jumps(View::Third, false, true, Stance::Sneak, landing), "in third person the body jumps (landing: {landing})");
+        assert!(jumps(View::Third, true, false, Stance::Sneak, landing), "without the eased crouch both rigs jump (landing: {landing})");
+        assert!(jumps(View::Third, true, true, Stance::Stand, landing), "standing the body jumps (landing: {landing})");
+    }
 }

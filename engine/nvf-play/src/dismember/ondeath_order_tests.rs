@@ -30,6 +30,7 @@ fn killing_head_shot(mut script: ResMut<ScriptState>, mut sim: ResMut<SimState>,
         dir: V3::default(),
         scripted: Some(Fate::Explode),
         roll: None,
+        dressing: false,
     });
 }
 

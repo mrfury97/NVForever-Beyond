@@ -40,8 +40,8 @@
 //!   volume, [`CloudSource`]), which gives their
 //!   pipelines the shader defs `NVF_SUN_VISIBILITY` (+ `NVF_CLOUD_VISIBILITY`,
 //!   `NVF_TERRAIN_VISIBILITY`) and their bind group the bindings (engine/vendor/README.md);
-//! - [`HOOK_EDITS`], patched into `apply_pbr_lighting` after lights.rs's display-value
-//!   edits, put V in the directional light loop in the place of the sun's shadow, outside
+//! - the hook in the vendored `apply_pbr_lighting` (bevy_pbr pbr_functions.wesl, under
+//!   `NVF_SUN_VISIBILITY`; engine/vendor/README.md) puts V in the directional light loop in the place of the sun's shadow, outside
 //!   the shadow-receiver condition, so `direct_light`, the display-value `nvf_direct` and
 //!   the transmitted lobe all take it, receivers or not (leaves, tree cards, water).
 //!
@@ -82,6 +82,9 @@ const SHADER: Handle<Shader> = uuid_handle!("5b0f3c52-8f0e-4d55-9d77-2a61c4b7e3a
 /// light_volume_reader.wesl, imported by sun_visibility.wesl as `nvforever::light_volume_reader`
 /// (#3032 stage 2i M2: the light volume's shared reader).
 const READER_SHADER: Handle<Shader> = uuid_handle!("8d4e6a1f-3b72-4c09-a5e8-61f2d93c7b40");
+/// sun_visibility_lookup.wesl, imported by sun_visibility.wesl and medium_air_grid.wesl as
+/// `nvforever::sun_visibility_lookup` (#6219: the terrain's and the clouds' lookups, shared).
+const LOOKUP_SHADER: Handle<Shader> = uuid_handle!("7feb7533-de35-43e3-a69f-88c0a2508464");
 
 /// What darkens the sun's direct light; producers write it, everything else reads it.
 #[derive(Resource, Clone, Default, Debug, PartialEq)]
@@ -223,7 +226,7 @@ pub struct TerrainVisibility {
     pub far_base_y: f32,
 }
 
-/// The terrain receiver's constants (sun_visibility.wesl `NVF_TERRAIN_*`, word for word;
+/// The terrain receiver's constants (sun_visibility_lookup.wesl `NVF_TERRAIN_*`, word for word;
 /// docs/design/terrain-shadows.md "T2: the receivers") [engineering choices]: the penumbra's
 /// height per unit of caster distance (about the sun's apparent diameter, 0.53°, 0.0093 rad,
 /// rounded) ...
@@ -240,7 +243,7 @@ pub const TERRAIN_BIAS_RELIEF: f32 = 2.0;
 pub const TERRAIN_BIAS_MIN: f32 = 16.0;
 /// ... and the texels over which T fades to 1 at the map's edge.
 pub const TERRAIN_EDGE_TEXELS: f32 = 4.0;
-/// The far map's texel as a multiple of the near map's (sun_visibility.wesl
+/// The far map's texel as a multiple of the near map's (sun_visibility_lookup.wesl
 /// `NVF_TERRAIN_FAR_RATIO`, sun_heightfield.rs `FAR_TEXEL_RATIO`) [design:
 /// docs/design/far-shadows.md §4].
 pub const TERRAIN_FAR_RATIO: f32 = crate::sun_heightfield::FAR_TEXEL_RATIO as f32;
@@ -250,7 +253,7 @@ fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// CPU mirror of sun_visibility.wesl `nvf_terrain_lit`: how lit a receiver at height `y`
+/// CPU mirror of sun_visibility_lookup.wesl `nvf_terrain_lit`: how lit a receiver at height `y`
 /// (bias included) is against one texel `s` (R S, G caster distance) with `extra` added to
 /// the penumbra.
 #[cfg_attr(not(test), allow(dead_code))] // the receivers' formulas, which the tests hold
@@ -262,7 +265,8 @@ pub fn terrain_lit(s: Vec4, y: f32, extra: f32, texel: f32) -> f32 {
     smooth(((y - s.x) / band + 1.0).clamp(0.0, 1.0))
 }
 
-/// CPU mirror of sun_visibility.wesl `nvf_terrain_visibility`, line for line: T at `p` (Bevy
+/// CPU mirror of sun_visibility.wesl `nvf_terrain_visibility` (its map reads,
+/// sun_visibility_lookup.wesl `nvf_terrain_map_near` and `nvf_terrain_map_far`), line for line: T at `p` (Bevy
 /// world), the light from `l` (unit, towards the light), with the packed uniform `u` and
 /// `load` giving the map's texel at (column, row) (only called with indices inside the map:
 /// rows `0..side` for the near map, `side..2·side` for the far map).
@@ -283,13 +287,14 @@ pub fn terrain_visibility(u: &SunVisibilityUniform, load: impl Fn(IVec2) -> Vec4
     all + (near.min(out) - all) * inner
 }
 
-/// CPU mirror of the light elevation's clamped tangent (`tan_e` in sun_visibility.wesl).
+/// CPU mirror of sun_visibility_lookup.wesl `nvf_terrain_tan`: the light elevation's clamped
+/// tangent, worked out once for both maps' reads (#8226).
 #[cfg_attr(not(test), allow(dead_code))]
 fn terrain_tan_e(l: Vec3) -> f32 {
     (l.y / Vec2::new(l.x, l.z).length().max(1.0e-4)).clamp(0.0, TERRAIN_TAN_MAX)
 }
 
-/// CPU mirror of sun_visibility.wesl `nvf_terrain_near`: the near map's filtered comparisons
+/// CPU mirror of sun_visibility_lookup.wesl `nvf_terrain_map_near`: the near map's filtered comparisons
 /// at `p`, unfaded (1 outside the map), and its edge weight there.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn terrain_near(u: &SunVisibilityUniform, load: &impl Fn(IVec2) -> Vec4, p: Vec3, l: Vec3) -> (f32, f32) {
@@ -320,7 +325,7 @@ fn terrain_near_with_tan(u: &SunVisibilityUniform, load: &impl Fn(IVec2) -> Vec4
     (lit, edge)
 }
 
-/// CPU mirror of sun_visibility.wesl `nvf_terrain_far`: the far map's terms at `p` (T_all from
+/// CPU mirror of sun_visibility_lookup.wesl `nvf_terrain_map_far`: the far map's terms at `p` (T_all from
 /// S_all, T_out from S_out), each faded at the far map's own edge; `inner` the near map's edge
 /// weight there (at 1, T_all repeats T_out; at 0, T_out stays 1). Its texels are read from
 /// rows `side..2·side`.
@@ -705,6 +710,7 @@ impl Plugin for SunVisibilityPlugin {
     fn build(&self, app: &mut App) {
         load_internal_asset!(app, SHADER, "sun_visibility.wesl", |s, _| Shader::from_wesl(s, "embedded://nvforever/sun_visibility.wesl"));
         load_internal_asset!(app, READER_SHADER, "light_volume_reader.wesl", |s, _| Shader::from_wesl(s, "embedded://nvforever/light_volume_reader.wesl"));
+        load_internal_asset!(app, LOOKUP_SHADER, "sun_visibility_lookup.wesl", |s, _| Shader::from_wesl(s, "embedded://nvforever/sun_visibility_lookup.wesl"));
         if !app.is_plugin_added::<crate::volumetric_clouds_lightvol::gpu::LightVolumeReaderPlugin>() {
             app.add_plugins(crate::volumetric_clouds_lightvol::gpu::LightVolumeReaderPlugin);
         }
@@ -764,9 +770,9 @@ pub(crate) fn marking_needed(
         || !marked.is_empty()
 }
 
-type ViewCandidate = (Entity, Has<SunVisibilityView>, Has<FlyCam>, Has<ReflectionCamera>, Has<LensCamera>);
+type ViewCandidate = (Entity, Has<SunVisibilityView>, Has<FlyCam>, Has<ReflectionCamera>, Has<LensCamera>, Has<crate::codemod_render_fx::CodemodRttCamera>);
 /// The world cameras and the views still marked.
-type ViewFilter = Or<(With<FlyCam>, With<ReflectionCamera>, With<LensCamera>, With<SunVisibilityView>)>;
+type ViewFilter = Or<(With<FlyCam>, With<ReflectionCamera>, With<LensCamera>, With<crate::codemod_render_fx::CodemodRttCamera>, With<SunVisibilityView>)>;
 /// The sun light and the lights still marked.
 type LightCandidate = (Entity, Has<Sun>, Has<OutdoorSunLight>);
 type LightFilter = Or<(With<Sun>, With<OutdoorSunLight>)>;
@@ -794,8 +800,8 @@ pub(crate) fn mark_targets(
             commands.entity(e).try_remove::<OutdoorSunLight>();
         }
     }
-    for (e, marked, fly, reflection, lens) in &views {
-        let want = active && (fly || reflection || lens);
+    for (e, marked, fly, reflection, lens, rtt) in &views {
+        let want = active && (fly || reflection || lens || rtt);
         if want && !marked {
             commands.entity(e).try_insert(SunVisibilityView);
         } else if !want && marked {
@@ -1446,186 +1452,29 @@ fn prepare_sun_visibility(
     }
 }
 
-/// The hook in bevy_pbr's `apply_pbr_lighting` [documented:
-/// engine/vendor/bevy_pbr/src/render/pbr_functions.wesl (bevy_pbr 0.20.1) with lights.rs
-/// `DISPLAY_EDITS` made; the tests here apply both to that file], in order, each at the first
-/// occurrence of its anchor after the last edit: (anchor, text, where the text goes).
-/// Every statement it adds is under `@if(NVF_SUN_VISIBILITY)`, and the fog block is kept
-/// word for word under `@if(DISTANCE_FOG && !NVF_SUN_VISIBILITY)`, so without the shader
-/// def the text a pipeline compiles is the display-value patch's.
-pub const HOOK_EDITS: [(&str, &str, Place); 6] = [
-    (
-        "import bevy_render::maths::{E, powsafe};\n",
-        "// NVForever sun visibility (nvforever sun_visibility.rs).
-@if(NVF_SUN_VISIBILITY) import nvforever::sun_visibility::{nvf_sun_visibility, nvf_sun_visibility_parts, nvf_sun_debug_value, nvf_sun_debug_mode};
-",
-        Place::After,
-    ),
-    (
-        "    // directional lights (direct)\n",
-        "    // NVForever sun visibility: what the debug view shows (nvforever sun_visibility.rs).
-    @if(NVF_SUN_VISIBILITY)
-    var nvf_sun_debug = 1.0;
-
-",
-        Place::Before,
-    ),
-    (
-        "        var light_contrib = lighting::directional_light(i, &lighting_input, enable_diffuse);\n",
-        "        // NVForever sun visibility (nvforever sun_visibility.rs): the outdoor sun's shadow
-        // becomes V = K * Vsolid, outside the shadow-receiver condition, so that receivers
-        // and non-receivers (leaves, tree cards, water) alike take the clouds and terrain.
-        @if(NVF_SUN_VISIBILITY)
-        if ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_NVF_OUTDOOR_SUN_BIT) != 0u {
-            let nvf_parts = nvf_sun_visibility_parts(in.world_position.xyz, (*light).direction_to_light, shadow, view_z);
-            nvf_sun_debug = nvf_sun_debug_value(nvf_parts);
-            shadow = nvf_parts.w;
-        }
-",
-        Place::Before,
-    ),
-    (
-        "        let transmitted_light_contrib =\n            lighting::directional_light(i, &transmissive_lighting_input, enable_diffuse);\n",
-        "        // NVForever sun visibility: the transmitted lobe takes it too.
-        @if(NVF_SUN_VISIBILITY)
-        if ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_NVF_OUTDOOR_SUN_BIT) != 0u {
-            transmitted_shadow = nvf_sun_visibility(diffuse_transmissive_lobe_world_position.xyz, (*light).direction_to_light, transmitted_shadow, view_z);
-        }
-",
-        Place::Before,
-    ),
-    (
-        "    return output_color;\n}\n",
-        "    // NVForever sun visibility: the debug view draws the factor alone.
-    @if(NVF_SUN_VISIBILITY)
-    if nvf_sun_debug_mode() != 0u {
-        output_color = vec4<f32>(vec3<f32>(nvf_sun_debug), output_color.a);
-    }
-
-",
-        Place::Before,
-    ),
-    (FOG_BLOCK, FOG_BLOCK_HOOKED, Place::Replace),
-];
-
-/// Where an edit's text goes against its anchor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Place {
-    Before,
-    After,
-    Replace,
-}
-
-/// `main_pass_post_lighting_processing`'s fog [documented:
-/// engine/vendor/bevy_pbr/src/render/pbr_functions.wesl, bevy_pbr 0.20.1].
-const FOG_BLOCK: &str = "    @if(DISTANCE_FOG)
-    // fog
-    if ((pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u) {
-        output_color = apply_fog(
-            view_bindings::fog,
-            output_color,
-            pbr_input.world_position.xyz,
-            view_bindings::view.world_position.xyz,
-            pbr_input.frag_coord.xy,
-        );
-    }
-";
-
-/// The same, left out while the sun visibility's debug view is drawn.
-const FOG_BLOCK_HOOKED: &str = "    @if(DISTANCE_FOG && !NVF_SUN_VISIBILITY)
-    // fog
-    if ((pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u) {
-        output_color = apply_fog(
-            view_bindings::fog,
-            output_color,
-            pbr_input.world_position.xyz,
-            view_bindings::view.world_position.xyz,
-            pbr_input.frag_coord.xy,
-        );
-    }
-    // NVForever sun visibility: no fog over the debug view (nvforever sun_visibility.rs).
-    @if(DISTANCE_FOG && NVF_SUN_VISIBILITY)
-    if ((pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u && nvf_sun_debug_mode() == 0u) {
-        output_color = apply_fog(
-            view_bindings::fog,
-            output_color,
-            pbr_input.world_position.xyz,
-            view_bindings::view.world_position.xyz,
-            pbr_input.frag_coord.xy,
-        );
-    }
-";
-
-/// `source` (lights.rs's display-value patch made) with [`HOOK_EDITS`]; `None` when an
-/// anchor is missing (Bevy changed), and the caller keeps `source`.
-pub fn hook_patched(source: &str) -> Option<String> {
-    let mut out = String::with_capacity(source.len() + 4096);
-    let mut rest = source;
-    for (anchor, text, place) in HOOK_EDITS {
-        let at = rest.find(anchor)?;
-        out.push_str(&rest[..at]);
-        match place {
-            Place::Before => {
-                out.push_str(text);
-                out.push_str(anchor);
-            }
-            Place::After => {
-                out.push_str(anchor);
-                out.push_str(text);
-            }
-            Place::Replace => out.push_str(text),
-        }
-        rest = &rest[at + anchor.len()..];
-    }
-    out.push_str(rest);
-    Some(out)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::lights::unix_lines;
 
-    fn vendored_functions() -> String {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/bevy_pbr/src/render/pbr_functions.wesl");
-        unix_lines(&std::fs::read_to_string(path).expect("vendored pbr_functions.wesl"))
-    }
-
-    /// The source with the display-value patch, then the hook.
+    /// The vendored `pbr_functions.wesl` as the display-value run has it (#6219), with the
+    /// hook resolved out (`NVF_SUN_VISIBILITY` off) and as it is.
     fn hooked() -> (String, String) {
-        let display = crate::lights::display_patched(&vendored_functions()).expect("display patch applies");
-        let hooked = hook_patched(&display).expect("hook applies");
-        (display, hooked)
+        let hooked = crate::lights::hook_text::display();
+        (resolve_known(&hooked, &[("NVF_SUN_VISIBILITY", false)]), hooked)
     }
 
     /// With nothing enabled the lighting is untouched: no marker goes anywhere, and the
-    /// hook adds only statements under `@if(NVF_SUN_VISIBILITY)` (taking them out gives the
-    /// display-value patch back word for word), so the shader text without the def is the
-    /// old one.
+    /// hook's fog block is Bevy's kept word for word under `!NVF_SUN_VISIBILITY`, its twin
+    /// under the def, so the shader text without the def is the old one.
     #[test]
     fn visibility_identity_preserves_lighting() {
-        let (display, hooked) = hooked();
-        // Each added text is comments and statements under the def.
-        for (_, text, place) in HOOK_EDITS {
-            if place == Place::Replace {
-                continue;
-            }
-            let code: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect();
-            assert!(code[0].starts_with("@if(NVF_SUN_VISIBILITY)"), "{text}");
-        }
-        // The fog block is kept under `!NVF_SUN_VISIBILITY` and its twin is under the def.
-        assert!(FOG_BLOCK_HOOKED.contains(&FOG_BLOCK.replace("@if(DISTANCE_FOG)", "@if(DISTANCE_FOG && !NVF_SUN_VISIBILITY)")));
-        assert!(FOG_BLOCK_HOOKED.contains("@if(DISTANCE_FOG && NVF_SUN_VISIBILITY)"));
-        // Taking the additions out again gives the display-value patch.
-        let mut back = hooked.clone();
-        for (anchor, text, place) in HOOK_EDITS {
-            match place {
-                Place::Before => back = back.replacen(&format!("{text}{anchor}"), anchor, 1),
-                Place::After => back = back.replacen(&format!("{anchor}{text}"), anchor, 1),
-                Place::Replace => back = back.replacen(text, anchor, 1),
-            }
-        }
-        assert_eq!(back, display);
+        let (_, hooked) = hooked();
+        assert_eq!(hooked.matches("@if(DISTANCE_FOG && !NVF_SUN_VISIBILITY)").count(), 1, "Bevy's fog block under the def's absence");
+        assert_eq!(hooked.matches("@if(DISTANCE_FOG && NVF_SUN_VISIBILITY)").count(), 1, "its twin under the def");
+        // The one plain `@if(DISTANCE_FOG)` left is Bevy's `apply_fog` function, not a block.
+        assert_eq!(hooked.matches("@if(DISTANCE_FOG)").count(), 1, "no fog block outside the two");
+        assert!(hooked.contains("@if(DISTANCE_FOG)\nfn apply_fog("), "Bevy's fog function");
 
         // No producer, no debug view: the plumbing is off and nothing is marked.
         let mut app = App::new();
@@ -1695,12 +1544,13 @@ pub(crate) mod tests {
         let world_cam = app.world_mut().spawn(FlyCam { yaw: 0.0, pitch: 0.0, speed: 0.0 }).id();
         let mirror = app.world_mut().spawn(ReflectionCamera).id();
         let lens = app.world_mut().spawn(LensCamera).id();
+        let rtt = app.world_mut().spawn(crate::codemod_render_fx::CodemodRttCamera).id();
         let menu = app.world_mut().spawn(Name::new("Lockpicking camera")).id();
         app.update();
         let w = app.world();
         assert!(w.get::<OutdoorSunLight>(sun).is_some());
         assert!(w.get::<OutdoorSunLight>(shade).is_none());
-        for cam in [world_cam, mirror, lens] {
+        for cam in [world_cam, mirror, lens, rtt] {
             assert!(w.get::<SunVisibilityView>(cam).is_some());
         }
         assert!(w.get::<SunVisibilityView>(menu).is_none());
@@ -1721,7 +1571,7 @@ pub(crate) mod tests {
         app.update();
         let w = app.world();
         assert!(w.get::<OutdoorSunLight>(sun).is_none());
-        for cam in [world_cam, mirror, lens] {
+        for cam in [world_cam, mirror, lens, rtt] {
             assert!(w.get::<SunVisibilityView>(cam).is_none());
         }
     }
@@ -1762,7 +1612,10 @@ pub(crate) mod tests {
         let (_, out) = hooked();
         let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} missing"));
         let directional = at("    // directional lights (direct)\n");
-        let receiver = directional + out[directional..].find("shadow *= in.directional_shadow_factor;\n        }\n").expect("receiver block");
+        // The receiver condition closes after its shadow factor (the contact shadow's comment,
+        // whose hook is Physical lighting's, may stand between them).
+        let factor = directional + out[directional..].find("shadow *= in.directional_shadow_factor;\n").expect("receiver block");
+        let receiver = factor + out[factor..].find("\n        }\n").expect("receiver block's end");
         let hook = at("shadow = nvf_parts.w;");
         let contrib = at("var light_contrib = lighting::directional_light(i, &lighting_input");
         let display = at("nvf_directional_display(i, in.N) * shadow");
@@ -1777,8 +1630,6 @@ pub(crate) mod tests {
         assert!(debug < at("@if(DISTANCE_FOG && NVF_SUN_VISIBILITY)"));
         assert!(at("@if(NVF_SUN_VISIBILITY) import nvforever::sun_visibility::") < at("fn nvf_apply_pbr_lighting("));
         assert_eq!(out.matches("nvf_sun_visibility_parts(").count(), 1, "called once");
-        // A missing anchor (Bevy changed) leaves the source alone.
-        assert!(hook_patched(&vendored_functions().replace("    // directional lights (direct)\n", "")).is_none());
     }
 
     #[test]
@@ -1884,19 +1735,23 @@ pub(crate) mod tests {
         }
         let wesl = include_str!("sun_visibility.wesl").replace("\r\n", "\n");
         let weather = block_after(&wesl, "fn nvf_cloud_weather(P: vec3<f32>, L: vec3<f32>) -> f32");
+        assert_eq!(weather, "{\n    return nvf_cloud_image_transmittance(nvf_cloud_texture, nvf_sun_visibility_sampler, nvf_sun.cloud_uv, nvf_sun.cloud, P, L);\n}", "the weather's K: the shared lookup with the surfaces' bindings");
+        // The shared lookup (#6219) is the old K word for word, the uniform's fields its arguments.
+        let lookup = include_str!("sun_visibility_lookup.wesl").replace("\r\n", "\n");
+        let shared = block_after(&lookup, "fn nvf_cloud_image_transmittance(image: texture_2d<f32>, image_sampler: sampler, uv: vec4<f32>, cloud: vec4<f32>, P: vec3<f32>, L: vec3<f32>) -> f32");
         let before = "{
-    let height = nvf_sun.cloud.x;
+    let height = cloud.x;
     let up = L.y;
-    if up <= nvf_sun.cloud.z || P.y >= height {
+    if up <= cloud.z || P.y >= height {
         return 1.0;
     }
     let hit = P.xz + L.xz * ((height - P.y) / up);
-    let uv = hit * nvf_sun.cloud_uv.xy + nvf_sun.cloud_uv.zw;
-    let transmittance = textureSampleLevel(nvf_cloud_texture, nvf_sun_visibility_sampler, uv, 0.0).r;
-    let k = saturate(1.0 - nvf_sun.cloud.y * (1.0 - transmittance));
-    return mix(1.0, k, smoothstep(nvf_sun.cloud.z, nvf_sun.cloud.w, up));
+    let at = hit * uv.xy + uv.zw;
+    let transmittance = textureSampleLevel(image, image_sampler, at, 0.0).r;
+    let k = saturate(1.0 - cloud.y * (1.0 - transmittance));
+    return mix(1.0, k, smoothstep(cloud.z, cloud.w, up));
 }";
-        assert_eq!(weather, before, "the weather's K is the old K word for word");
+        assert_eq!(shared, before, "the weather's K is the old K word for word");
         let k = block_after(&wesl, "@if(NVF_CLOUD_VISIBILITY && NVF_CLOUD_VOLUME)\nfn nvf_cloud_transmittance(P: vec3<f32>, L: vec3<f32>) -> f32");
         assert_eq!(code_lines(k)[1..4], ["    if (nvf_sun.mode.x & 4u) == 0u {", "        return nvf_cloud_weather(P, L);", "    }"], "the first statement");
         assert!(k.contains("(nvf_sun.mode.x & 8u) != 0u"));
@@ -2411,7 +2266,13 @@ pub(crate) mod tests {
                 end += 1;
             }
             let attribute = (!left.is_empty()).then(|| format!("@if({})", left.join(" && ")));
-            if keep {
+            if keep && attribute.is_none() && first == i && after.trim() == "{" && lines[end].trim() == "}" {
+                // A block whose condition comes out true is flattened, as WESL does: its
+                // braces go, and what it holds is resolved in its place.
+                if end > i + 1 {
+                    out.push(resolve_known(&lines[i + 1..end].join("\n"), known));
+                }
+            } else if keep {
                 if first == i {
                     out.push(match &attribute {
                         Some(a) => format!("{indent}{a} {after}"),
@@ -2479,22 +2340,18 @@ pub(crate) mod tests {
         text.lines().map(str::trim_end).filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with("//")).collect()
     }
 
-    /// The whole patched `apply_pbr_lighting` (lights.rs `DISPLAY_EDITS`, then
-    /// [`HOOK_EDITS`]) in each combination of the shader defs it is written against
+    /// The whole hooked `apply_pbr_lighting` (the vendored file in the display-value run,
+    /// #6219) in each combination of the shader defs it is written against
     /// (`NVF_SUN_VISIBILITY` on and off, with `DISTANCE_FOG` on, off or left to the
-    /// pipeline): every anchor is found, every condition this module wrote resolves,
-    /// brackets close in the file, in the function and in the directional light loop, and
-    /// what the hook uses is declared before it. Without the def the code lines are the
-    /// display-value patch's exactly. What this cannot show (that naga accepts the module
+    /// pipeline): every condition this module wrote resolves, brackets close in the file,
+    /// in the function and in the directional light loop, and what the hook uses is declared
+    /// before it. Without the def nothing of the hook is left. What this cannot show (that naga accepts the module
     /// with bevy_pbr's imports resolved, for every other def of a real pipeline) only a
     /// run does: no unit test here resolves bevy_pbr's WESL imports.
     #[test]
     fn patched_lighting_resolves_in_every_variant() {
         let (display, hooked) = hooked();
-        assert!(balanced(&display) && balanced(&hooked), "the patched sources close");
-        for (_, text, _) in HOOK_EDITS {
-            assert!(balanced(text), "each edit's text closes by itself: {text}");
-        }
+        assert!(balanced(&display) && balanced(&hooked), "the hooked sources close");
         for fog in [None, Some(false), Some(true)] {
             for on in [false, true] {
                 let mut known = vec![("NVF_SUN_VISIBILITY", on)];
@@ -2553,15 +2410,14 @@ pub(crate) mod tests {
     /// imports name what sun_visibility.wesl and bevy_pbr have, and without the def
     /// nothing of the plumbing is left (water: light 0 and a factor of 1). First-person
     /// arms (`SHADE_LIGHT`) pass their shade-light shadow override directly into
-    /// `apply_pbr_lighting` before `HOOK_EDITS`'s `NVF_SUN_VISIBILITY` hook runs, so
+    /// `apply_pbr_lighting` before the `NVF_SUN_VISIBILITY` hook in pbr_functions.wesl runs, so
     /// `nif_material.wesl` does not duplicate `nvf_sun_visibility` outside the hook.
     #[test]
     fn water_and_arms_edits_resolve() {
         let read = |p: &str| unix_lines(&std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}")));
         let water = read(concat!(env!("CARGO_MANIFEST_DIR"), "/src/water.wesl"));
         let arms = read(concat!(env!("CARGO_MANIFEST_DIR"), "/../nvf-assets/src/nif_material.wesl"));
-        let pbr = read(concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/bevy_pbr/src/render/pbr_functions.wesl"));
-        let patched = hook_patched(&crate::lights::display_patched(&pbr).expect("display patch")).expect("sun visibility hook");
+        let patched = crate::lights::hook_text::display();
         let wesl = include_str!("sun_visibility.wesl");
         assert!(wesl.contains("fn nvf_sun_visibility(P: vec3<f32>, L: vec3<f32>, cascade_shadow: f32, view_z: f32) -> f32"));
         for on in [false, true] {
@@ -2593,8 +2449,8 @@ pub(crate) mod tests {
     }
 
     /// #3032 stage 2i M2: the real receivers composed as
-    /// the pipeline composes them. bevy_pbr's `pbr_functions` takes lights.rs's display-value
-    /// patch and then [`HOOK_EDITS`] (lights.rs's order), every vendored bevy_pbr and bevy_render
+    /// the pipeline composes them. bevy_pbr's `pbr_functions` takes the display-value run's
+    /// defs (lights.rs `with_pbr_functions_defs`, #6219), every vendored bevy_pbr and bevy_render
     /// module, nvforever's and nvf_assets' are registered under their `embedded://` paths in
     /// Bevy's own shader cache, which resolves the WESL imports (the hook's import of
     /// `nvforever::sun_visibility`, its import of `nvforever::light_volume_reader`), and Naga
@@ -2639,12 +2495,12 @@ pub(crate) mod tests {
             walk(&root, &mut files);
             for path in files {
                 let name = format!("{package}/{}", path.strip_prefix(&root).expect("under the root").to_str().expect("utf-8").replace('\\', "/"));
-                let mut source = std::fs::read_to_string(&path).expect("shader source");
+                let source = std::fs::read_to_string(&path).expect("shader source");
+                let mut shader = Shader::from_wesl(source, format!("embedded://{name}"));
                 if name == "bevy_pbr/render/pbr_functions.wesl" {
-                    let display = crate::lights::display_patched(&unix_lines(&source)).expect("the display patch applies");
-                    source = hook_patched(&display).expect("the sun visibility's hook applies");
+                    // The display-value run's defs, as lights.rs sets them (#6219).
+                    shader = crate::lights::with_pbr_functions_defs(&shader, crate::lights::PbrFunctionsRun { physical: false, sss: false, rt_hard: false, pairing: false });
                 }
-                let shader = Shader::from_wesl(source, format!("embedded://{name}"));
                 let id = assets.add(shader.clone()).id();
                 cache.set_shader(id, shader);
                 ids.insert(name, id);
@@ -2712,18 +2568,34 @@ pub(crate) mod tests {
         }
     }
 
+    /// The import of the lookups the surfaces share with the light in the air (#6219), as
+    /// sun_visibility.wesl writes it (the near and the far map's reads and the light's tangent; the air imports the
+    /// near map's faded T, medium_air_grid.rs tests `AIR_LOOKUP_IMPORT`).
+    pub(crate) const LOOKUP_IMPORT: &str = "import nvforever::sun_visibility_lookup::{nvf_cloud_image_transmittance, nvf_cloud_volume_transmittance, nvf_terrain_map_far, nvf_terrain_map_near, nvf_terrain_tan};";
+
     /// sun_visibility.wesl `source` for the shader defs (cloud, terrain, cloud volume) as one
-    /// module: every condition resolved ([`resolve_known`]) and its one import, the light volume's
-    /// shared reader (#3032 stage 2i M2, only with `NVF_CLOUD_VOLUME`), linked by putting that
-    /// module's text in its place (it declares nothing the sun visibility declares).
+    /// module: every condition resolved ([`resolve_known`]) and its imports, the light volume's
+    /// shared reader (#3032 stage 2i M2, only with `NVF_CLOUD_VOLUME`) and the shared lookups
+    /// (sun_visibility_lookup.wesl, always), linked by putting each module's text in its place
+    /// (neither declares anything the sun visibility declares).
     pub(crate) fn sun_variant(source: &str, (cloud, terrain, volume): (bool, bool, bool)) -> String {
         const IMPORT: &str = "import nvforever::light_volume_reader::{LightVolumeWindow, lvr_optical_depth};";
         let reader = include_str!("light_volume_reader.wesl").replace("\r\n", "\n");
+        let lookup = include_str!("sun_visibility_lookup.wesl").replace("\r\n", "\n");
         let known = [("NVF_CLOUD_VISIBILITY", cloud), ("NVF_TERRAIN_VISIBILITY", terrain), ("NVF_CLOUD_VOLUME", volume)];
         let resolved = resolve_known(source, &known);
         assert!(!code(&resolved).contains("@if("), "{cloud} {terrain} {volume}: every condition resolved");
-        assert_eq!(resolved.lines().filter(|l| l.trim_start().starts_with("import ")).count(), usize::from(volume), "{cloud} {terrain} {volume}: the reader's import only with the volume");
-        resolved.lines().map(|l| if l.trim() == IMPORT { reader.clone() } else { l.to_string() }).collect::<Vec<_>>().join("\n")
+        assert_eq!(resolved.lines().filter(|l| l.trim_start().starts_with("import ")).count(), 1 + usize::from(volume), "{cloud} {terrain} {volume}: the reader's import only with the volume");
+        assert!(!lookup.lines().any(|l| l.trim_start().starts_with("import ") || l.contains("@if(") || l.contains("@binding(")), "the lookups import, test and bind nothing");
+        resolved
+            .lines()
+            .map(|l| match l.trim() {
+                IMPORT => reader.clone(),
+                LOOKUP_IMPORT => lookup.clone(),
+                _ => l.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// sun_visibility.wesl in each of its eight variants (cloud, terrain, cloud volume on or off;
@@ -2734,7 +2606,7 @@ pub(crate) mod tests {
     fn shader_variants_are_valid_wgsl() {
         use wgpu::naga;
         let source = include_str!("sun_visibility.wesl").replace("\r\n", "\n");
-        assert_eq!(source.lines().filter(|l| l.contains("import ") && !l.trim_start().starts_with("//")).count(), 1, "the one import");
+        assert_eq!(source.lines().filter(|l| l.contains("import ") && !l.trim_start().starts_with("//")).count(), 2, "the reader's and the lookups' imports");
         for cloud in [false, true] {
             for terrain in [false, true] {
                 for volume in [false, true] {
@@ -2745,12 +2617,16 @@ pub(crate) mod tests {
                     assert_eq!(out.matches("fn nvf_cloud_transmittance(").count(), 1, "{case}");
                     assert_eq!(out.matches("fn nvf_terrain_visibility(").count(), 1);
                     assert_eq!(out.matches("fn nvf_solid_visibility(").count(), 1);
-                    // The terrain variant reads the map with loads (four for the near map, four
-                    // for the far map under it since docs/design/far-shadows.md), the others
-                    // never touch it; the cloud side is untouched by it.
-                    assert_eq!(out.matches("textureLoad(nvf_terrain_texture").count(), if terrain { 8 } else { 0 }, "{case}");
-                    assert_eq!(out.matches("textureLoad(nvf_terrain_texture, i0 + row, 0)").count(), usize::from(terrain), "{case}: the far map's rows");
-                    assert_eq!(out.matches("textureSampleLevel(nvf_cloud_texture").count(), usize::from(cloud), "{case}");
+                    // The terrain variant reads the map through the shared lookups (with loads,
+                    // four for the near map and four for the far map under it since
+                    // docs/design/far-shadows.md), the others never touch it; the cloud side is
+                    // untouched by it.
+                    assert_eq!(out.matches("nvf_terrain_map_near(nvf_terrain_texture,").count(), usize::from(terrain), "{case}");
+                    assert_eq!(out.matches("nvf_terrain_map_far(nvf_terrain_texture,").count(), usize::from(terrain), "{case}");
+                    assert_eq!(out.matches("textureLoad(map, ").count(), 8, "{case}: the lookups' loads");
+                    assert_eq!(out.matches("textureLoad(map, i0 + row, 0)").count(), 1, "{case}: the far map's rows");
+                    assert_eq!(out.matches("nvf_cloud_image_transmittance(nvf_cloud_texture, nvf_sun_visibility_sampler,").count(), usize::from(cloud), "{case}");
+                    assert!(!out.contains("textureLoad(nvf_terrain_texture") && !out.contains("textureSampleLevel(nvf_cloud_texture"), "{case}: the surfaces read only through the lookups");
                     assert_eq!(out.matches("fn nvf_cloud_weather(").count(), usize::from(cloud), "{case}");
                     // The light volume: declared with the volume def only, read by the cloud
                     // variant through the shared reader.
@@ -2766,7 +2642,8 @@ pub(crate) mod tests {
                 }
             }
         }
-        // The receiver's constants are the CPU mirror's, word for word.
+        // The receiver's constants (in the shared lookups) are the CPU mirror's, word for word.
+        let lookup = include_str!("sun_visibility_lookup.wesl").replace("\r\n", "\n");
         for (name, value) in [
             ("PENUMBRA", TERRAIN_PENUMBRA),
             ("SOFT_MIN", TERRAIN_SOFT_MIN),
@@ -2776,17 +2653,24 @@ pub(crate) mod tests {
             ("BIAS_MIN", TERRAIN_BIAS_MIN),
             ("EDGE_TEXELS", TERRAIN_EDGE_TEXELS),
             ("FAR_RATIO", TERRAIN_FAR_RATIO),
+            // The Rgba16Float encoding (#8249), terrain_shadows.rs's.
+            ("DIST_SCALE", crate::terrain_shadows::DIST_SCALE),
+            ("NO_SHADOW_CUTOFF", crate::terrain_shadows::NO_SHADOW_F16_CUTOFF),
         ] {
             let line = format!("const NVF_TERRAIN_{name}: f32 = {value:?};");
-            assert!(source.contains(&line), "{line}");
+            assert!(lookup.contains(&line), "{line}");
+            assert!(!source.contains(&format!("const NVF_TERRAIN_{name}")), "no copy in sun_visibility.wesl: {line}");
         }
-        // Fast-path guards in sun_visibility.wesl (#8226 slice 1): skip far loads when near is
-        // already fully shadowed, skip T_out outside the near window, skip terrain loads when
+        // Fast-path guards (#8226 slice 1), in sun_visibility.wesl and the shared lookups it reads
+        // the maps through: skip far loads when near is already fully shadowed, skip T_out outside
+        // the near window (the far map's read, sun_visibility_lookup.wesl), skip terrain loads when
         // cascade_shadow is already 0 (outside the terrain debug view), and compute tan_e once.
         assert!(source.contains("if near_t.y >= 1.0 && near_t.x <= 0.0 {"));
-        assert!(source.contains("if inner > 0.0 {"));
+        assert!(block_after(&lookup, "fn nvf_terrain_map_far(").contains("if inner > 0.0 {"));
         assert!(source.contains("if cascade_shadow > 0.0 || nvf_sun.mode.y == 2u {"));
-        assert_eq!(source.matches("NVF_TERRAIN_TAN_MAX").count(), 2, "tan_e declaration + single use");
+        assert_eq!(lookup.matches("NVF_TERRAIN_TAN_MAX").count(), 2, "tan_e: the constant's declaration + its single use");
+        assert!(!source.contains("NVF_TERRAIN_TAN_MAX"));
+        assert_eq!(source.matches("nvf_terrain_tan(L)").count(), 1, "tan_e once, for both reads");
     }
 
     use crate::sun_heightfield::TEXEL;

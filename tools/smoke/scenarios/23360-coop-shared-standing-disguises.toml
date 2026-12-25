@@ -1,0 +1,15 @@
+[[scenario]]
+name = "coop-shared-standing-disguises"
+source = "[design, #9674] with the host's Shared faction standing on, the world's actors judge a guest by its own faction disguises, and the load order's disguises are read from its outfit scripts the first time one does (crates/fnv-game/src/coop_disguises.rs, coop_standing.rs `standing_lens`; docs/spec-notes/disguises.md section 6)"
+note = "Hosts a lobby outdoors in Goodsprings with the matchmaking service in the game (NVF_COOP_SIGNAL=local) and the row on (the NVF_COOP_SHARED_STANDING test aid); the windowless test guest stands beside the host, where the townspeople see it. The guest's place comes from the NVF_COOP_TEST_GUEST_AT test aid: without it the guest sends no place, ends at the worldspace's origin and nobody judges it. Run on 2026-12-24"
+areas = ["coop"]
+paths = ["crates/fnv-game/src/coop_disguises.rs", "crates/fnv-game/src/coop_standing.rs"]
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27970", NVF_COOP_SIGNAL = "local", NVF_COOP_SHARED_STANDING = "1", NVF_COOP_TEST_GUEST = "SmokeGuest", NVF_COOP_TEST_GUEST_AT = "000DA726:-68275:4800:8700:0", NVF_COOP_PUBLIC = "1", NVF_COOP_TITLE = "Standing lobby", NVF_COOP_PASSWORD = "smoke", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+order = [[
+  { text = "co-op: shared faction standing on: each player's own disguises count", label = "the host's row is on" },
+  { re = 'co-op test guest: SmokeGuest welcomed as player 2', label = "the guest joins" },
+  { re = 'co-op: [1-9]\d* faction disguises in this load order: ', label = "an actor judged the guest, which read the disguises" },
+]]
+forbid = [{ text = "panicked", label = "a panic" }]

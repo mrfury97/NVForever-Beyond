@@ -45,6 +45,7 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 | 7, the wheel's messages | 24, 12 | The blob reads as a wheel message. Its table is another player's id, not the sender's. An invitation carries the sender's own nonce (its id in the top 4 bits), at most one a second. Every other message names a duel or trade between the sender and that player that the host saw begin (it keeps at most two per inviter, the host's own included, and a new one forgets only that inviter's oldest); a thrown body's names one the sender is in. A duel's countdown is 2 to 7 s, its winner one of its two players or nobody, a thrown body's speed within 1000 units/s on each axis. A trade's items are ones a player can carry, their condition 0 to 1 and their mods in slots the item has; its counts at least 1, its prices 1 to 99,999 caps (0 declines), and a count times its price at most 2,147,483,647. A sale's groups of units add up to its count, each in the same bounds (magazine at most 4096, an owner the host knows). |
 | 10, a ping | 4, 1 | The blob reads as a ping, for everyone. Its place is a cell or worldspace of the host's load order. Its point is within 30000 units of where the guest last stood. |
 | 40, the NPC talked to | 4, 2 | Table 0, one reference: 0 (none), or a placed actor of the host's load order within 20000 units of where the guest last stood. |
+| 70, a chat message's part | 48, 24 | The blob reads as a part (`nvf_play::coop_chat::Part`). Public: table everyone. A whisper: table the other player it names, not the sender. An overheard whisper is the host's alone to make. Never relayed: the host's game puts the message together, cleans it, cuts it at the lobby's `chat-limit` and keeps each sender's budget (4 messages, one more a second), then sends each player its own copy. |
 
 ## The interaction wheel (`nvf_play::coop_social`)
 
@@ -116,6 +117,24 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 - Marks stay off the HUD's own pieces (`safe_zone`).
 - Outside a co-op session Ping does nothing (owner decision 2026-11-28, #4875).
 
+## Text chat (`nvf_play::coop_chat`, #8124)
+
+- **Chat** (default Y, rebindable under Controls) opens a line at the screen's foot, the last
+  few messages over it. Enter sends, Esc drops it; while it is open the keys are the line's.
+  Not while a co-op question (an invitation) is up: Y answers that.
+- The host's lobby row **Chat message length** (Social, 10 to 10,000 characters, 256 at
+  first) is the limit. The host cuts a longer message; a guest cannot raise it. A hard cap on
+  the wire (40,000 bytes, 45 parts) bounds what a peer can make the host hold.
+- Chat text is untrusted: controls and the invisible characters that reorder text are
+  dropped where it is typed, where the host takes it and where a game receives it, and it is
+  only ever drawn as plain text.
+- A public message shows over its sender's head for 4 s and a little more for each
+  character (at most 12 s), wrapped and at most 6 lines, ending in "..."; the name tag
+  stands above it while it shows. The sender has no stand-in on their own screen, so
+  their copy appears above the crosshair once the host returns the accepted text [design].
+- Negotiated per link as optional feature `8124` (`engine/nvf-coop/features/coop-chat.wire`):
+  unpatched peers still join and play normally; `game::CHAT` is gated per peer on agreement.
+
 ## Emotes (`nvf_play::emotes`, nvforever `emote_play.rs`)
 
 - Animations of the base game's own idles, played on the player's body for every player to
@@ -128,12 +147,32 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   nothing and the wheel never opens; a session ending closes the wheel and ends the emote
   playing. Smoke: `emote-wheel-hosted` (a hosted lobby) and `emote-wheel-single-player`.
 
+## Map heads and travel to a player
+
+- [design] Every other player shows on the World Map and the Local Map as the same plain
+  Vault Boy head, with its name. One out of touch or behind a loading screen is not drawn.
+- [design] Indoors, the head on the World Map sits at the door outdoors into that interior,
+  with "In <place>" under the name. An interior with no way outdoors has no head there.
+- [design] Travel to a player starts from the World Map only (choosing its head asks the
+  usual fast travel question); the Local Map's heads are for looking.
+- [design] The trip ends 64 units to the player's right, facing the way the player faces.
+- [design] The trip is refused when the player is down, out of touch, behind a loading
+  screen, in a fight, in a conversation, or has fast travel turned off by a script. The
+  answer is checked again when the question is answered Yes.
+- [design] A player behind a loading screen marks its state as loading, so the host takes
+  its stand-in, light and name tag out of the place it was last seen in at once, and the
+  host's checks refuse its world actions (hits, unlocks, doors) as from an absent guest.
+  Past 120 seconds of it, the host treats the player as out of touch until a state without
+  the mark arrives.
+
 ## Explosions (`nvf_coop::repl::Blast`, nvforever `coop/replication.rs`)
 
 - [design] Every player's game shows and sounds a blast the others caused: a projectile's, a
   throw's or a charge's (item kind 0x13, net `VERSION` 150), so a grenade or a missile
   that goes off in one game is seen and heard in all. Damage is not part of it: it already
-  reaches the host's world as hits.
+  reaches the host's world as hits. The impact on the ground under it (the EXPL's data set:
+  dirt, decal, sound) is not sent: each game picks it from its own ground when the blast
+  arrives, as for its own blasts.
 - [design] A guest runs none of the host world's scripts, so a script's blast (a
   `PlaceAtMe` of an explosion, which has no cause) exists only in the host's game. The
   host shares it like any other. [observed: FalloutNV.esm] The Boomers' artillery at Nellis is such a
@@ -168,9 +207,69 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   goes to N guest(s)`), not a guest's send or either game showing a blast. The pieces are
   unit-tested (the guard's rate, `check_blast`, which blasts are shared).
 
+## A guest's hit on the host's world (`nvf_coop::net::HitView`, `nvf_play::combat::remote_hits`)
+
+- [design] A guest's game decides its player's hits and sends each to the host, which applies
+  it to the one world's actor. A hit carries what it was beyond its damage (required
+  feature 7765 revision 1): a flag byte (a sneak attack), the ammunition of a shot, the
+  explosion a blast's hit is, the weapon poison the hit gave, and where it struck with the way
+  it was going. Nothing is carried that the host can read from its own records.
+- What the host does with it, as its own hit would: the weapon's object effect (or, for a blow
+  with no weapon, the attacker's unarmed attack effect), the weapon's critical effect on a
+  critical hit, a blast's object effect, the ammunition's fatigue damage (a bean bag takes
+  fatigue), the effects' areas, the push on the body part struck (a kill's ragdoll falls
+  the way the shot went) and what the scripts' hit blocks read (`GetHit3DData`,
+  `GetHitExtendedFlag 7`). The same goes the other way: the host's NPCs' hits on a guest's
+  player carry their effects.
+- The host's checks (guard rules): the ammunition must be one the weapon loads; the blast
+  form must be an explosion and the poison form an item a player can carry; a point must lie within
+  `BLAST_REACH` (30000 units) of the guest's feet, and is only used within `HIT_POINT_REACH`
+  (768 units, [design]: a large creature's reach and about a second of a fast one's run) of the
+  target, as the guest's copy of a moving actor is a little behind. A hit that fails a check
+  is dropped; a point that is too far off is dropped and the hit still lands.
+- An effect is only given by a weapon that can give it: a blast's effect only for a weapon
+  that can set that explosion off (`blast_effect`), a poison only on a weapon that takes one
+  (melee and unarmed, not a gun).
+- Not carried [design]: the hit's projectile, the base weapon damage the scripts' getter
+  reads, and an unarmed effect that needs a power attack. Those hits still land with their
+  damage and their other effects.
+- Single player is unchanged: the new fields are set on every hit (`HitInfo.ammo`, `blast`) but read only by co-op.
+- Smoke: none yet (the test guest has no window); the pieces are unit-tested (the codec, the
+  guard's checks, the host's checks, the effects, the push).
+
+## Impacts (`nvf_coop::repl::Impact`, nvforever `coop/replication.rs`)
+
+- [design] Every player's game shows and sounds the impacts the others' shots made: the spark
+  or dust on a wall, the decal, the blood on an actor and the sound (item kind 0x18, required
+  feature 7765 revision 1). Damage is not part of it: it already reaches the host's world as hits.
+- The item: the IPCT form, the position, the surface normal (a unit vector, within a tenth;
+  one that is not does not parse), the reference of the actor struck (0: a surface) and two
+  flags (no spray, no decal). The way the shot went is taken as against the normal.
+- Authority, as for explosions: the host sends the impacts its own game showed of its
+  player's and its NPCs' shots; a guest sends only those its own player's shots made, to the
+  host, which shows them and passes them on to the other guests, never back to the sender.
+  The host leaves out two kinds, which the guests already show: where a flame, beam or
+  flying missile landed (`launch_worth`; #7764 sends that flight whole as `Shot`, item kind
+  0x16, and the guest's copy lands with its own impact), and a guest's stand-in's shots (that
+  guest showed its own impact and sends it). Each impact has one source, so nothing is shown
+  twice. A game that receives one shows it with no
+  shooter, so no detection event rises, and does not send it on.
+- Who sees it: the guests in the place of the sender and within `BLAST_SIGHT` (the replication
+  reach) of the impact. Not stored: an impact that arrives while the game is not in play is
+  dropped; a guest that comes later sees no replay.
+- The host's checks (guard rules): the form not 0 and an IPCT record, the position finite and
+  within `BLAST_REACH` of the guest's feet, at most a burst of 40 and 30 a second [design: an
+  automatic weapon's shots]. Each game keeps at most 64 impacts between two sends [design].
+- Not carried: the blood a shot leaves on the wall behind an actor (it shows no model and
+  plays no sound; each game's own shot makes its own), and impacts the game makes outside the
+  four places a shot, a blow or a splash is shown.
+- The stream: every impact goes on the reliable stream, so an automatic weapon sends many a
+  second [design: first version; the 64-impact bound and the guard's rate cap keep it
+  bounded]. A full stream refuses the item and that impact is not shown elsewhere.
+
 ## Settings
 
-Gameplay > Co-op: `name-tags`, `name-tag-near`, `name-tag-far`. All three are greyed while the
+The Co-op tab: `name-tags`, `name-tag-near`, `name-tag-far`. All three are greyed while the
 Co-op switch is off. Their entries are in [settings-reference](../settings-reference.md).
 
 ## The Lobby menu (pause menu)
@@ -182,10 +281,19 @@ with three tabs; Back closes it to the pause menu. The Co-op screen has no Lobby
 `nvf_play::lobby_settings` (one place to add a setting):
 
 - **Gameplay** (the host's): friendly fire (off by default), players can kill NPCs in conversation
-  (`kill-in-conversation`), the difficulty lock, asking before players join.
+  (`kill-in-conversation`), the difficulty lock, the V.A.T.S. style lock, asking before players join.
   The difficulty lock (`difficulty-lock`: Off, the five levels, or Custom; Off by default) applies the host's level to every
   player while a session is open: every player's own Difficulty rows, the host's too (the host owns the lock instead), are greyed and the lock's level is handed to the game
   each frame, and the player's own choice returns when the lock is Off or the session ends (single player is never locked). While the lock is Custom, the host's own three Custom rows (shown while its own level is Custom) stay editable: they are the numbers it sends; a guest's stay greyed.
+  The V.A.T.S. style lock (`vats-style-lock`: Off, Classic, Mark and Fire or Real Time; Off by default) is the same for
+  the V.A.T.S. key: while a session is open, every player's V.A.T.S. key starts the locked style, the host's too, and every
+  player's own "V.A.T.S. style" row is greyed ("Set by the host."); the player's own choice is kept and
+  counts again when the lock is Off or the session ends (`nvf_play::vats_classic::in_use`) [design: the fork owner
+  2026-12-11]. The row uses the negotiated required wire feature `vats-style-lock`
+  (issue #5257, revision 1, `engine/nvf-coop/features/vats-style-lock.wire`).
+  A build without it refuses to join because it would drop the unknown lobby key and keep its own style.
+  [design] A joining guest can start V.A.T.S. once the host's style row arrives, including when
+  it says Off. The time slowdown setting follows the effective style while in the game.
 - **Progression**: a guest's own switch, Quest Sync (and its Questlines): whether the host's quest progress
   also counts in the guest's own save (`quest-sync`; a guest in a lobby with a character has it as the Quest
   Sync button, the same answer). It does nothing for the host of an open lobby and is greyed there. The rest
@@ -211,3 +319,70 @@ conversation, asking before joining) start from their old `[Settings]` line, onc
   own game follows it, and it is back to its own row when the session ends. Each added game gates on
   `nvf_play::extra_games::enabled` or `on`: with it off, its wheel entry, table props and prompts do not
   appear, and the host refuses a guest's message for it. The original's games are never gated.
+
+## Shared loot [design]
+
+The host's **Shared loot** row on the Lobby menu's Gameplay tab (`shared-loot`, a row of
+`nvf_play::lobby_settings`; off by default). It rides the host's lobby rows to the guests
+(`Effect::Lobby`), so a guest sees it greyed ("Set by the host.") and follows it until the session
+ends. Issue #7762 (superseding #6567).
+
+- **Off** (the default): each player loots their own copy of the world, as before. Nothing below
+  runs, and the host ignores a guest's shared-loot messages.
+- **On**: loot is no longer per player, for three kinds of thing, and what one player takes is gone
+  for everyone while what one player puts in is there for everyone:
+  1. **Items lying in the world** (placed items, a player's drops as before): a guest's pickup is
+     asked of the host (`Loose::Took`, as for a player's drop). The host checks it (an item of the
+     world, in the guest's space, within `TAKE_REACH`), deletes the reference, and its `deleted` flag
+     goes to every player (`world_values`, `apply`) so it is gone on every screen, also for a player
+     who arrives later or looks again (the host's area sweeps and the guests' digests send it). A
+     pickup the host refuses, or that someone else made first, is given back (`Loose::Refused`).
+     The host's own pickup reaches the guests the same way.
+  2. **Items on bodies** (NPC and creature corpses): the host's body is the one copy
+     (`nvf_coop::loot`, item kind 0x17, `nvforever`'s `coop::loot`).
+  3. **Items in containers**: the same, the host's container is the one copy.
+- **Opening a container or a body.** A guest's game opens its menu on its own copy at once and tells
+  the host (`Loot::Open`); the host checks it (a loaded container that is not locked, or an actor that
+  is dead, in the guest's space within `LOOT_REACH`) and answers with what it holds now (`Loot::Stock`),
+  and the guest's copy takes that up. If the host refuses the open (e.g. lock race, living actor, out
+  of reach), it answers with `Loot::Refused` so the guest keeps its own local copy intact and
+  read-only rather than wiping it. A body the guest's own game never gave a death item to
+  (#6222) therefore shows the host's contents when accepted: the host's copy is the truth, whatever
+  the guest's copy held. Closing an accepted open is `Loot::Close`.
+- **A take or a put** is a request the host validates (the form is an item, the count is there, the
+  guest is within reach) and applies to its one copy, answering the asker with what it applied
+  (`Loot::Result`) and every other guest looking at the same container with the change (`Loot::Delta`),
+  so an open menu follows. Guest puts are bounded by the host to `PUT_MAX` (1,000) total items per
+  `Loot::Request`; any excess of a legitimate larger stack is returned to the guest's pockets via
+  `Loot::Result` (`Fix::Player`), so nothing is silently lost. What the host's own player or a script
+  takes goes to the guests looking at it too.
+- **Two players taking the last item**: the host decides in the order the requests reach it. The
+  loser's take is applied for nothing and its own game gives the item back, so nothing is doubled or
+  lost. A take for more than is there is applied for what is there.
+- **Late joiners and reconnects.** A container's contents are never kept by a guest across a session:
+  it asks again each time it opens one, so it always sees the host's copy. A guest whose stream starts
+  again is forgotten by the host and opens again. Deleted items of the world come with the host's
+  area updates and the digest.
+- **Switching it on or off during a session**: while Shared loot is on, the host's `deleted` flag is
+  authoritative in both directions for placed world items (`deleted: true` removes items taken on the
+  host; `deleted: false` restores the world copy after a refused guest pickup and keeps digests
+  convergent). **Known limitation:** turning Shared loot on mid-session (or joining a shared-loot
+  session with a save that already took world items the host still holds) restores those items on that
+  guest's screen to match the host's world, so they can be taken again; turn Shared loot on before
+  starting a shared run if strict one-time world loot is desired. Switching it off ends everyone's
+  view of a container; each player keeps the copy they have.
+- **Limits.** Shared-loot container moves carry only the base form and count. A worn or
+  modded weapon put into a shared container loses its condition and mods in the host's
+  copy. Another player taking it gets the plain weapon at full condition. #7781 (feature
+  7761), now on main, carries `ItemData` on `Loose` for player drops and pickups.
+  Carrying `ItemData` on shared-loot container moves is a follow-up.
+  What the original's
+  scripts see of a guest's take (an item-removed script, a theft's crime) is the guest's own game's, as
+  before; the host's world applies the move as a plain add and remove, so a script on the container is
+  not run on the host for a guest's take. A guest's put is checked for item form, wire count
+  (`COUNT_MAX`), host per-request put cap (`PUT_MAX`, 1,000 total items per request, with any excess
+  returned to the guest's pockets), and rate limit (burst 20 at 10/s); because the guest's own pockets
+  remain local to its game, a forged guest could still inject up to `PUT_MAX` items per request within
+  that rate limit.
+- **Wire.** One new reliable item, kind 0x17 (`nvf_coop::loot::Loot`); the setting itself needs no
+  wire change. Negotiated games require feature 7762 revision 2 (see coop-net-core.md).

@@ -174,7 +174,7 @@ fn cfg() -> GameConfig {
 fn load<'a>(f: &'a Fixture, snap: &GameSnapshot) -> Game<'a> {
     let snap: GameSnapshot = serde_json::from_str(&serde_json::to_string(snap).unwrap()).unwrap();
     let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    Game::restore(&f.data, world, cfg(), &snap).unwrap()
+    fnv_extender::restore(&f.data, world, cfg(), &snap).unwrap()
 }
 
 fn num(g: &mut Game, expr: &str) -> f64 {
@@ -198,7 +198,7 @@ fn no_script_errors(g: &Game, from: usize) {
 fn a_stopped_quest_and_an_unloaded_reference_keep_their_variables_through_a_load() {
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, cfg());
+    let mut g = fnv_extender::new_game(&f.data, world, cfg());
     g.player_entered(Some(FormId(HOME)));
     let (stopped, thug) = (FormId(STOPPED), FormId(THUG_REF));
     g.run_source("set TestFollowers.iCount to 3\nset TestFollowers.fWeight to 2.5\nset TestFollowers.rLast to FarThugREF\nset FarThugREF.fakingdeath to 1\nset FarThugREF.fTimer to 4.25", RunCtx::default())
@@ -237,7 +237,7 @@ fn a_stopped_quest_and_an_unloaded_reference_keep_their_variables_through_a_load
 fn a_running_script_reads_them_every_frame_after_a_load() {
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, cfg());
+    let mut g = fnv_extender::new_game(&f.data, world, cfg());
     g.player_entered(Some(FormId(HOME)));
     g.run_source("set TestFollowers.iCount to 6\nset TestFollowers.fWeight to 0.5\nset FarThugREF.fakingdeath to 1\nSetQuestDelay TestReader 0.001\nStartQuest TestReader", RunCtx::default())
         .unwrap();

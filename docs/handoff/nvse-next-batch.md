@@ -206,7 +206,7 @@ above also run in the game, as eight scenarios of their own, `L5.ext.engine.*`, 
 headless ones (which stay as #1023 left them): the same goldens and comparators. Test aid
 `NVF_PLAY_TEST_QUERIES=<job.steps.json>` (engine/nvf-play/src/query_job.rs) runs the job's
 queries in `nvforever --play`, one a frame where the console's lines run, and writes the
-same fnv.ext.probes/1 as `ext queries` (`fnv_game::ext_probes`). `NVF_PLAY_TEST_START_FOS`
+same fnv.ext.probes/1 as `ext queries` (`fnv_extender::ext_probes`). `NVF_PLAY_TEST_START_FOS`
 starts the run where the owner's save stands (the airport runway, 37000, −117160, 6057,
 heading 75), and the query job then gives it the save's state as `ext queries --save` does
 (`fnv_game::ext_save`, moved from fnvtool; 1782 entries from nvfairport, none failing), all

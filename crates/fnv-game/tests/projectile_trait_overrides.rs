@@ -2,6 +2,7 @@
 //! `Game::projectile_sound`, non-flag `PROJ` setter validation, and `TempCloneForm`
 //! `PROJ` inheritance/snapshotting/isolation in `fnv-game`.
 
+use fnv_extender::traits::*;
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig, RunCtx};
@@ -122,11 +123,11 @@ fn fixture() -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
+    fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
 }
 
 fn call(g: &mut Game, name: &str, args: &[XVal]) -> XVal {
-    fnv_game::nvse::call(g, &RunCtx::default(), name, None, args).unwrap().unwrap()
+    fnv_extender::nvse::call(g, &RunCtx::default(), name, None, args).unwrap().unwrap()
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {

@@ -1,8 +1,8 @@
 //! The Bend screen-space shadows text hook in `bevy_pbr`'s `pbr_functions.wesl`.
 //!
-//! Plain text and standard library only, so `engine/nvf-shader-tests` applies the exact same
-//! edits when checking shader composition. Every added statement is guarded by
-//! `@if(NVF_BEND_SHADOWS)`, so pipelines without that def compile identically to before.
+//! Kept for reference; the production hooks now live directly in vendored
+//! `engine/vendor/bevy_pbr/src/render/pbr_functions.wesl` guarded by `@if(NVF_BEND_SHADOWS)`.
+#![allow(dead_code)]
 
 /// Where an edit's text goes against its anchor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -82,7 +82,7 @@ fn the_sixteen_have_condition_parameter_types() {
     let f = fixture();
     let types = ParamTypes::from_catalogue(&f.catalogue);
     for (op, name, want) in SIXTEEN {
-        assert_eq!(crate::nvse_debug::opcode_of(name), Some(op as u32), "{name}'s opcode");
+        assert_eq!(crate::command_opcodes::opcode_of(name), Some(op as u32), "{name}'s opcode");
         let got = types.0.get(&(op - 0x1000)).unwrap_or_else(|| panic!("{name}: no parameter types"));
         assert_eq!(got, &want.iter().map(|s| s.to_string()).collect::<Vec<_>>(), "{name}");
     }
@@ -94,7 +94,7 @@ fn the_sixteen_reach_a_named_handler_and_none_is_registered() {
     let mut g = game(&f);
     for (op, name, _) in SIXTEEN {
         assert!(crate::functions::lookup(op).is_none(), "{name} is registered: the bridge would not be asked");
-        let handled = crate::nvse_debug::opcode_names(op as u32)
+        let handled = crate::command_opcodes::opcode_names(op as u32)
             .iter()
             .any(|n| crate::nvse::call(&mut g, &RunCtx::default(), &n.to_ascii_lowercase(), Some(FormId::PLAYER_REF), &[]).is_some());
         assert!(handled, "{name}: no named handler");

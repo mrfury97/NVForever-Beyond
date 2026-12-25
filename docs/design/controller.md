@@ -338,9 +338,10 @@ modifier; each is taken once every button is up. A stick direction is taken at o
   controller stands in for them (`pad::menu_keys`), pressing a key only as its button
   goes down. On the pause menu LB and RB go from heading to heading of the settings
   page, LT and RT are F1 and Tab (the tab before and after), Y is F6 (the keys onto the
-  rail and back; there the D-pad passes over Search, which is typed and says "Keyboard
-  search", and the controller works the results a keyboard found) and X Delete [design:
-  #1953; settings-page.md §4, §6].
+  rail and back; there D-pad Up from the rail's first line puts the keys in the search's
+  box over the rows, which a keyboard or an on-screen keyboard types in, and the
+  controller works the results; D-pad Down, A or B leave the box) and X Delete [design:
+  #1953, #6625; settings-page.md §4, §6].
 - B on the pause menu goes back a step at a time: on the settings page from the rows (a
   tab's, a Tweaks group's, the Changed list's) to the rail on the tab's line, from the
   rail to the column, from the column to the game. The keyboard's Esc leaves the page at
@@ -354,7 +355,7 @@ modifier; each is taken once every button is up. A stick direction is taken at o
 
   | Menu | Buttons |
   |------|---------|
-  | Container | X Take All; LT / RT pick the player's list / the container's, "LT)" and "RT)" drawn under them; D-pad left / right the picked list's category [observed: the original, #1827; documented: `CM_Items_TitleButton`, `CM_Container_TitleButton`]; while "How many?" is up its own buttons rest: the D-pad steps the amount, LT / RT by ten [design, #1827] |
+  | Container | X Take All; LT / RT pick the player's list / the container's, "LT)" and "RT)" drawn under them (LT in the file's square at the left end of the player's half, RT at the right end of the container's, their letters in the room between the list and the footer line, clear of the line [design, #8948]); D-pad left / right the picked list's category [observed: the original, #1827; documented: `CM_Items_TitleButton`, `CM_Container_TitleButton`]; while "How many?" is up its own buttons rest: the D-pad steps the amount, LT / RT by ten [design, #1827] |
   | Barter | X Accept; LT / RT and the D-pad as the container menu's [documented: `BM_Items_TitleButton`, `BM_Container_TitleButton`; the D-pad: hypothesis, #1827] |
   | Pip-Boy (every page) | LT / RT the previous / next page (STATS, ITEMS, DATA, round again); D-pad left / right the tabs [design: owner 2026-11-02] |
   | Pip-Boy ITEMS | X Drop (`pipboy::items`, not while "How many?" is up), Y Repair, LB Mod; RB Hotkey [design, #2312] |
@@ -416,15 +417,10 @@ modifier; each is taken once every button is up. A stick direction is taken at o
   original, issue #1667], a note window (385) a second at a full push [design: as far a
   second as one LB/RB page]; LB/RB (Page Up/Down) page it (`pipboy/data.rs`
   `scroll_pane`, docs/spec-notes/pipboy.md §5.3).
-- The prompt under the crosshair names the Activate control's own key ("[E]") or, with a
-  controller, its button ("[A]") (`Bindings::prompt`). The original shows the button's
+- The prompt under the crosshair names the Activate control's own key ("E)") or, with a
+  controller, its button ("A)") (`Bindings::prompt`). The original shows the button's
   picture there (`&xbuttona;`, `general_button_a.dds`): NVForever draws its own for the
   four face buttons under the PlayStation names (§3a), and letters stand in for the rest.
-- **Hint shape** (#4495): every key hint is the key's name in square brackets, "[E]",
-  "Take All [R]", "Close [B]", the shape NVForever's own labels for `sPCMenuHint*` use
-  [design: the original's "E)" shape was read from its screen, and strings seen only on the
-  screen are not transcribed (LEGAL.md)]. The "X)" examples below and in the spec notes
-  describe the original.
 - **Menu hints follow the device** (#1662). Every hint names the key its menu answers
   ("Take All R)", "Close [E]") or, with a controller, the button that presses that key
   there (`pad::hint`, looked up in the tables above through `pad::button_for`, the

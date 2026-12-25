@@ -75,11 +75,16 @@ const FOOTER_Y: f32 = 480.0;
 /// The controller's hint under each list, the button that picks it: the files'
 /// `*_Items_TitleButton` (LT) 15 in and `*_Container_TitleButton` (RT) 364 in from the
 /// half's left, 440 under its top, 85 square, shown only with a controller (`&xbox;`)
-/// [documented: container_menu.xml, barter_menu.xml; the hint drawn as text centred in
-/// the square in place of the button's picture: design, #1827].
-const PICK_HINT_X: [f32; 2] = [15.0, 364.0];
-const PICK_HINT_Y: f32 = 440.0;
+/// [documented: container_menu.xml, barter_menu.xml; the hint drawn as text in the square
+/// in place of the button's picture: design, #1827]. Across, the text is centred in the
+/// square; down, its ink stands in the room between the list's bottom and the footer line,
+/// clear of the line, which runs through the square's middle ([`pick_hint_place`]) [design,
+/// #8948: a player saw "LT)" and "RT)" drawn on the footer lines].
+const PICK_HINT_ITEMS_X: f32 = 15.0;
+const PICK_HINT_CONTAINER_X: f32 = 364.0;
 const PICK_HINT: f32 = 85.0;
+/// The least room between the hint's ink and the footer line or the list's bottom.
+const PICK_HINT_GAP: f32 = 4.0;
 /// The bottom bracket, 820 down the screen.
 const BRACKET_Y: f32 = 740.0;
 /// Accept / Take All and Exit: right-aligned at 1034 less the box's 10, 670 down the
@@ -219,9 +224,11 @@ fn title_case(t: &str) -> String {
 }
 
 /// A row's text: the name, and the count when there is more than one [observed].
-/// ySI folders also show the count when they hold just one row [design].
-pub fn row_text(r: &Row) -> String {
-    if r.count > 1 || matches!(r.folder, Some(FolderRow::Open(Folder::Ysi(_)))) {
+/// ySI folders also show the count when they hold just one row [design]. With `suffix`
+/// false (`MenuModel::quantity_suffix`, the Command Extender's ToggleItemQuantitySuffix)
+/// the name alone [hypothesis: docs/spec-notes/ext-small.md, #9207].
+pub fn row_text(r: &Row, suffix: bool) -> String {
+    if suffix && (r.count > 1 || matches!(r.folder, Some(FolderRow::Open(Folder::Ysi(_))))) {
         format!("{} ({})", r.name, r.count)
     } else {
         r.name.clone()
@@ -254,6 +261,13 @@ pub fn half_figure(m: &MenuModel, side: Side) -> Option<String> {
         (Mode::Barter(_), _, Some(t)) => Some(format!("{}  {}", caps_word(), t.purse[side as usize])),
         (Mode::Container(_), Side::Player, _) => {
             m.encumbrance.as_ref().ok().map(|e| format!("{}  {:.0}/{:.0}", weight_word(), e.weight, e.capacity))
+        }
+        // A teammate's load against its Carry Weight, worded as the player's (#7358): its
+        // inventory's total with its own perks (`model::listing`), the figure the companion
+        // wheel's Inventory slice shows [design; what the original shows there: observer
+        // check 7358-teammate-container-weight]. Other containers show none.
+        (Mode::Container(_), Side::Container, _) => {
+            m.teammate_capacity.map(|cap| format!("{}  {:.0}/{cap:.0}", weight_word(), m.list(Side::Container).weight))
         }
         _ => None,
     }
@@ -330,8 +344,10 @@ pub fn row_height(lines: usize) -> f32 {
 /// The first row to draw: the list's own first row, or a later one when rows of two
 /// lines above the selection would push it out of the list.
 pub fn first_shown(heights: &[f32], first: usize, selected: usize) -> usize {
+    // An emptied list with a selection left over has nothing to index (#9597).
+    let Some(last) = heights.len().checked_sub(1).map(|n| selected.min(n)) else { return 0 };
     let mut first = first.min(heights.len());
-    while first < selected && heights[first..=selected.min(heights.len().saturating_sub(1))].iter().sum::<f32>() > LIST_H {
+    while first < last && heights[first..=last].iter().sum::<f32>() > LIST_H {
         first += 1;
     }
     first
@@ -342,7 +358,7 @@ fn row_lines(m: &MenuModel, side: Side, kit: &Kit) -> (Vec<Vec<Line>>, Vec<f32>)
     let rows = &m.list(side).rows;
     let icon_advance = if rows.iter().any(|r| r.ysi.is_some()) { YSI_ICON_ADVANCE } else { 0.0 };
     let wrap = (if matches!(m.mode, Mode::Barter(_)) { WRAP_BARTER } else { WRAP_CONTAINER }) - icon_advance;
-    let texts: Vec<Vec<Line>> = rows.iter().map(|r| kit.body.font.lines(&row_text(r), Some(wrap/kit.text_size))).collect();
+    let texts: Vec<Vec<Line>> = rows.iter().map(|r| kit.body.font.lines(&row_text(r, m.quantity_suffix), Some(wrap/kit.text_size))).collect();
     let heights = texts.iter().map(|t| (row_height(t.len())*kit.text_size).max(ROW_H)).collect();
     (texts, heights)
 }
@@ -706,8 +722,8 @@ fn half(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MenuModel, side: Side) {
         c.fade(p, x0 + HALF_W - THICK, TOP + FOOTER_Y - CORNER, true, bright);
     }
     if let Some(hint) = pick_hint(m.mode, side, crate::pad::labels()) {
-        let x = x0 + PICK_HINT_X[side as usize] + PICK_HINT / 2.0;
-        c.text(p, false, &hint, x, TOP + PICK_HINT_Y + PICK_HINT / 2.0 - BODY_BASE, Align::Centre, bright);
+        let (x, base) = pick_hint_place(&c.kit.body, &hint, side, c.kit.text_size);
+        c.text(p, false, &hint, x0 + x, TOP + base - BODY_BASE * c.kit.text_size, Align::Centre, bright);
     }
     list(p, c, m, side, x0);
 }
@@ -726,6 +742,34 @@ pub fn pick_hint(mode: Mode, side: Side, l: crate::pad::Labels) -> Option<String
     }
     let key = if side == Side::Player { KeyCode::ArrowLeft } else { KeyCode::ArrowRight };
     Some(crate::pad::hint_as(&[key], at, l))
+}
+
+/// Where the hint under a half stands, from the half's top left at its letters' size times
+/// `scale`: the middle of its text across and its baseline. Across, the middle of the file's
+/// square: LT's ([`PICK_HINT_ITEMS_X`]) under the player's list at the left, RT's
+/// ([`PICK_HINT_CONTAINER_X`]) under the container's at the right. Down, its ink (its
+/// letters' pictures, the bracket's tail under the line too) centred between the list's
+/// bottom and the footer line, and never nearer the line than [`PICK_HINT_GAP`] when the
+/// letters are too big for the room [design, #8948].
+pub fn pick_hint_place(face: &Face, hint: &str, side: Side, scale: f32) -> (f32, f32) {
+    let square = if side == Side::Player { PICK_HINT_ITEMS_X } else { PICK_HINT_CONTAINER_X };
+    let (over, under) = hint_ink(face, hint);
+    let (top, bottom) = (LIST_Y + LIST_H, FOOTER_Y);
+    let centred = (top + bottom) / 2.0 + (over - under) * scale / 2.0;
+    (square + PICK_HINT / 2.0, centred.min(bottom - PICK_HINT_GAP - under * scale))
+}
+
+/// How far the ink of `hint`'s letters runs over and under the baseline, in the face's units.
+/// A letter with no picture counts as the face's capitals over the line.
+fn hint_ink(face: &Face, hint: &str) -> (f32, f32) {
+    hint.bytes().fold((0.0f32, 0.0f32), |(over, under), b| {
+        let g = face.font.glyph(b);
+        if g.height > 0.0 {
+            (over.max(g.ascent), under.max(g.height - g.ascent))
+        } else {
+            (over.max(crate::quick_loot::cap(face)), under)
+        }
+    })
 }
 
 fn list(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MenuModel, side: Side, x0: f32) {
@@ -981,8 +1025,9 @@ pub fn sharp_card_words(font: &Font, title: &str, w: f32, value: &str, scale: f3
 /// [owner's playtest list 7 item 25]. The hand-built drawing and the tiles
 /// (`crate::tiles::item_card`) both read these.
 pub fn item_figures(m: &MenuModel, r: &Row, info: Option<&Info>) -> Info {
-    let prices = m.trade.as_ref().map(|t| t.prices).unwrap_or_default();
-    let value = r.worth(&prices).map(|v| v.round() as i64);
+    // A trade's weapon with One111's value vector is worth the vector at its condition
+    // (`Trade::worth`, ext-one111.md §3.1).
+    let value = m.trade.as_ref().map_or_else(|| r.worth(&Default::default()), |t| t.worth(r)).map(|v| v.round() as i64);
     let condition = r.condition.filter(|_| matches!(r.kind, Some(ItemKind::Weapon | ItemKind::Armor)));
     let mut i = info.cloned().unwrap_or_else(|| Info { condition, ..Info::default() });
     i.weight = r.weight.filter(|w| *w > 0.0).map(|w| format!("{w:.2}"));
@@ -1322,9 +1367,11 @@ mod tests {
         let card_w = TILE.x;
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
         let mut seen = (false, false);
+        // The built-in "CND" [observed: o40f_pip.017.items_row0] and the long word a load
+        // order's setting may give ("Condition"), so that both places are tried.
         for em in [20.0, 25.0, 31.0] {
             let Some(face) = sharp_body(em) else { return };
-            for scale in [0.5, 1.0, 1.25, 1.5, 2.0] {
+            for (condition, scale) in [condition, "Condition"].into_iter().flat_map(|c| [0.5, 1.0, 1.25, 1.5, 2.0].map(|s| (c, s))) {
                 let (title, _) = sharp_card_words(&face.font, condition, card_w, "", scale);
                 let m = sharp_meter(&face, &title, card_w, scale);
                 let (l, r) = crate::chargen::draw::ink_span(&face, &first_line(&face.font, &title));
@@ -1342,8 +1389,15 @@ mod tests {
                     assert!(m.width >= METER_LEAST, "{em} {scale}: {m:?}");
                 }
             }
-            let (title, _) = sharp_card_words(&face.font, condition, card_w, "", 1.0);
-            assert_eq!(title, condition, "{em}: the title whole");
+            for condition in [condition, "Condition"] {
+                let (title, _) = sharp_card_words(&face.font, condition, card_w, "", 1.0);
+                assert_eq!(title, condition, "{em}: the title whole");
+            }
+            // The built-in word is short enough to keep the meter on its line at every size.
+            for scale in [0.5, 1.0, 1.25, 1.5, 2.0] {
+                let (title, _) = sharp_card_words(&face.font, condition, card_w, "", scale);
+                assert!(!sharp_meter(&face, &title, card_w, scale).own_row, "{em} {scale}: {condition}");
+            }
         }
         assert_eq!(seen, (true, true), "both places tried");
         // The menus' body font (monofonto_large, its capitals 24 over the line [observed:
@@ -1351,6 +1405,7 @@ mod tests {
         // letters' own size "Condition" is 94.8 wide and the meter runs from 109.8 to the file's
         // end, 56.9 long, on its line; the file's 62 stood after "Condi".
         let Some(face) = sharp_body(25.0) else { return };
+        let condition = "Condition";
         let m = sharp_meter(&face, condition, card_w, 1.0);
         assert!(!m.own_row && (m.left - 109.76).abs() < 0.05 && (m.width - 56.90).abs() < 0.05, "{m:?}");
         assert!((face.font.width("Condi") + CARD_TEXT_X - 62.0).abs() < 0.1);
@@ -1475,12 +1530,69 @@ mod tests {
         use crate::pad::Labels;
         use fnv_sim::FormId;
         for mode in [Mode::Container(FormId(0x105658)), Mode::Barter(FormId(0x104C0C))] {
-            assert_eq!(pick_hint(mode, Side::Player, Labels::Xbox).as_deref(), Some("[LT]"));
-            assert_eq!(pick_hint(mode, Side::Container, Labels::Xbox).as_deref(), Some("[RT]"));
-            assert_eq!(pick_hint(mode, Side::Player, Labels::PlayStation).as_deref(), Some("[L2]"));
+            assert_eq!(pick_hint(mode, Side::Player, Labels::Xbox).as_deref(), Some("LT)"));
+            assert_eq!(pick_hint(mode, Side::Container, Labels::Xbox).as_deref(), Some("RT)"));
+            assert_eq!(pick_hint(mode, Side::Player, Labels::PlayStation).as_deref(), Some("L2)"));
             assert_eq!(pick_hint(mode, Side::Player, Labels::Keys), None);
         }
         assert_eq!(pick_hint(Mode::Inventory, Side::Player, Labels::Xbox), None);
+    }
+
+    /// #7358: a teammate's half shows its load against its Carry Weight, worded as the
+    /// player's figure; any other container's half shows none.
+    #[test]
+    fn a_teammates_half_shows_its_load_and_capacity() {
+        use fnv_sim::FormId;
+        let mut m = MenuModel::test_empty(Mode::Container(FormId(0x1732D1)));
+        m.lists[Side::Container as usize].weight = 95.25;
+        assert_eq!(half_figure(&m, Side::Container), None);
+        m.teammate_capacity = Some(200.0);
+        assert_eq!(half_figure(&m, Side::Container), Some(format!("{}  95/200", weight_word())));
+        let mut b = MenuModel::test_empty(Mode::Barter(FormId(0x1732D1)));
+        b.teammate_capacity = Some(200.0);
+        assert!(half_figure(&b, Side::Container).is_none_or(|f| !f.starts_with(weight_word())));
+    }
+
+    /// Issue #8948: with a controller "LT)" stands under the player's list at the left end of
+    /// its half and "RT)" under the container's at the right end of its half, in the files'
+    /// squares, and their ink is clear of the footer line (and its corners), below the list's
+    /// bottom, at every letter size and in the original's drawing and Sharp's alike.
+    #[test]
+    fn the_trigger_hints_stand_clear_of_the_footer_lines() {
+        // A face with the game's font's shapes: capitals 24 over the line and 26 high (their
+        // glow), ")" 26 over and 8 under.
+        let mut f = face_with_h(24.0, 26.0);
+        for b in *b"LTR2" {
+            f.font.glyphs[usize::from(b)] = f.font.glyphs[usize::from(b'H')];
+        }
+        f.font.glyphs[usize::from(b')')] = fnv_font::Glyph { uv: [0.0, 0.0, 1.0, 1.0], width: 8.0, height: 34.0, before: 0.0, after: 0.0, ascent: 26.0 };
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for (side, hint) in [(Side::Player, "LT)"), (Side::Container, "RT)"), (Side::Player, "L2)")] {
+                let (x, base) = pick_hint_place(&f, hint, side, scale);
+                let w = crate::pad::hint_width_font(&f.font, hint, &crate::pad::PadGlyphs::default()) * scale;
+                let (left, right) = (x - w / 2.0, x + w / 2.0);
+                // Across: in its own end of the half, inside the file's square, clear of the
+                // footer's corners at the half's ends.
+                let square = if side == Side::Player { PICK_HINT_ITEMS_X } else { PICK_HINT_CONTAINER_X };
+                assert!(left >= square && right <= square + PICK_HINT, "{scale} {hint}: {left}..{right}");
+                assert!(left > LINE.max(THICK) && right < HALF_W - LINE.max(THICK), "{scale} {hint}");
+                if side == Side::Player {
+                    assert!(right < HALF_W / 2.0, "LT at the left end of the player's half");
+                } else {
+                    assert!(left > HALF_W / 2.0, "RT at the right end of the container's half");
+                }
+                // Down: the ink, the ")" tail too, above the footer line, Sharp's (LINE thick)
+                // and the original's (THICK) both start at FOOTER_Y.
+                let (over, under) = hint_ink(&f, hint);
+                let (top, bottom) = (base - over * scale, base + under * scale);
+                assert!(bottom <= FOOTER_Y - PICK_HINT_GAP + 1e-3, "{scale} {hint}: ink to {bottom}");
+                // At the usual sizes it is under the list too, centred in the room.
+                if scale <= 1.25 {
+                    assert!(top >= LIST_Y + LIST_H + PICK_HINT_GAP, "{scale} {hint}: ink from {top}");
+                    assert!(((top + bottom) / 2.0 - (LIST_Y + LIST_H + FOOTER_Y) / 2.0).abs() < 1e-3);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1498,6 +1610,9 @@ mod tests {
         // Seven rows of one line fit; two-line rows above the selection push the first
         // drawn row down until the selection fits.
         assert_eq!(first_shown(&[51.0; 10], 0, 6), 0);
+        // A list that emptied under its selection (#9597), or is shorter than it.
+        assert_eq!((first_shown(&[], 0, 6), first_shown(&[], 3, 0)), (0, 0));
+        assert_eq!(first_shown(&[51.0; 2], 0, 6), 0);
         let mut h = vec![51.0; 10];
         h[1] = 86.0;
         h[2] = 86.0;

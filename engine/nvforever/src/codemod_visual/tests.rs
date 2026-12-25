@@ -236,6 +236,8 @@ fn spawn_rig(
         layers: vec![],
         meshes: vec![],
         hidden_shapes: vec![],
+        hidden_indices: vec![],
+        allow_partial_skin: false,
         by_ancestor: false,
         no_shadow: false,
     }];
@@ -345,6 +347,7 @@ fn codemod_cape_runs_in_production_mirror_and_bone_override_schedule() {
                 None,
             )],
             radii: vec![],
+            models: vec![],
         },
     ));
     app.init_resource::<HitParts>();
@@ -519,7 +522,7 @@ fn mirror_publishes_base_pose_even_across_a_visual_override() {
         let world = app.world_mut();
         let mut script = world.resource_mut::<ScriptState>();
         let game = &mut script.rt.as_mut().unwrap().game;
-        fnv_game::nvse::call(
+        fnv_extender::nvse::call(
             game,
             &RunCtx::default(),
             "setnifblocktranslation",
@@ -592,4 +595,191 @@ fn codemod_world_queries_use_live_static_physics_and_water() {
         );
         assert!(adapter.raycast(start, start).is_none());
     });
+}
+
+/// #8910: `skeleton-of(PLAYER)` finds the held weapon's nodes (the Animator's extra
+/// nodes, `##Slide`, `##Hammer`) by name after the rig's own bones, reads them through
+/// the holder up to `Weapon` as any bone, and takes a local override that moves the node.
+#[test]
+fn player_skeleton_reads_and_overrides_the_held_weapons_nodes() {
+    use nvf_assets::{actor::attach_held_nodes, model::ModelNode};
+    let mut app = App::new();
+    app.add_plugins((TransformPlugin, BoneOverridePlugin));
+    let names = ["Bip01", "Bip01 R Hand", "Weapon"];
+    let skel = PreparedSkeleton {
+        names: names.map(|n| Some(n.to_owned())).to_vec(),
+        parents: vec![None, Some(0), Some(1)],
+        locals: vec![
+            Transform::IDENTITY,
+            Transform::from_xyz(0., 10., 40.).with_rotation(Quat::from_rotation_y(0.4)),
+            Transform::from_xyz(2., 0., 1.),
+        ],
+        by_name: names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| ((*n).to_owned(), i))
+            .collect(),
+        ..default()
+    };
+    // The model's nodes, a child listed before its parent: `##Hammer` under an
+    // unnamed node under `##Slide`.
+    let model_node = |name: Option<&str>, parent, x: f32| ModelNode {
+        name: name.map(str::to_owned),
+        parent,
+        local: bevy::math::Affine3A::from_translation(Vec3::new(x, 0., 1.)),
+        billboard: None,
+        addon: None,
+        damage_stages: None,
+    };
+    let model = [
+        model_node(Some("##Hammer"), Some(2), 1.),
+        model_node(Some("##Slide"), None, 3.),
+        model_node(None, Some(1), -2.),
+    ];
+    let holder_place = Transform::from_xyz(0., 0., 5.).with_rotation(Quat::from_rotation_x(0.3));
+    let world = app.world_mut();
+    let parent = world.spawn(Transform::from_xyz(100., 0., 0.)).id();
+    let rig = {
+        let mut commands = world.commands();
+        let rig = spawn_actor(&mut commands, parent, Transform::IDENTITY, &skel, &[]);
+        let holder = commands.spawn((holder_place, Visibility::Inherited)).id();
+        commands.entity(rig.nodes[2]).add_child(holder);
+        let entities = crate::player_body::spawn_weapon_nodes(&mut commands, holder, &model);
+        let held = crate::player_body::held_weapon_bones(
+            rig.nodes[2],
+            holder,
+            holder_place,
+            &model,
+            &entities,
+        );
+        attach_held_nodes(&mut commands, rig.root, holder, held);
+        rig
+    };
+    world.flush();
+    let adapter = Adapter::default();
+    world.insert_resource(VisualRuntime {
+        adapter: adapter.clone(),
+        order: [("weapon-fix".to_owned(), 0)].into(),
+        budget: Duration::ZERO,
+        host: None,
+    });
+    world.init_resource::<BaseGlobals>();
+    let mut actors = VisualActors::default();
+    actors.by_ref.insert(PLAYER, rig.root);
+    world.insert_resource(actors);
+    world.resource_mut::<BoneOverrides>().track_actor(rig.root);
+    app.update();
+
+    let overlay = BoneTransform {
+        translation: VisualVec3 {
+            x: 9.,
+            y: 0.,
+            z: 0.,
+        },
+        rotation: BoneRotation {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+            w: 1.,
+        },
+        scale: 1.,
+    };
+    let (slide, hammer) = {
+        let world = app.world_mut();
+        let hammer_entity = {
+            let skeleton = world.get::<LiveSkeleton>(rig.root).unwrap();
+            skeleton
+                .get(skeleton.bone("##Hammer").unwrap())
+                .unwrap()
+                .entity
+        };
+        let global = world
+            .get::<GlobalTransform>(hammer_entity)
+            .unwrap()
+            .translation();
+        let mut found = None;
+        adapter.with_frame(world, || {
+            let Ok(skeleton) = adapter.skeleton_of(PLAYER) else {
+                panic!("the player's skeleton");
+            };
+            assert_eq!(
+                skeleton.bone_names(),
+                ["Bip01", "Bip01 R Hand", "Weapon", "##Slide", "##Hammer"]
+            );
+            assert_eq!(skeleton.bone("Weapon"), Some(2));
+            let slide = skeleton.bone("##Slide").expect("##Slide");
+            let hammer = skeleton.bone("##Hammer").expect("##Hammer");
+            let holder = skeleton.parent(slide).unwrap();
+            assert_eq!(
+                skeleton.parent(holder),
+                Some(2),
+                "the holder hangs from Weapon"
+            );
+            let unnamed = skeleton.parent(hammer).unwrap();
+            assert_eq!(skeleton.parent(unnamed), Some(slide));
+            let local = skeleton.local_transform(hammer).unwrap();
+            assert_eq!((local.translation.x, local.translation.z), (1., 1.));
+            let world_pose = skeleton.world_transform(hammer).unwrap();
+            let want = Vec3::from(space::to_game(global));
+            let got = Vec3::new(
+                world_pose.translation.x,
+                world_pose.translation.y,
+                world_pose.translation.z,
+            );
+            assert!(got.abs_diff_eq(want, 1e-3), "{got} != {want}");
+            adapter.set_local_override("weapon-fix", PLAYER, hammer, overlay);
+            found = Some((slide, hammer));
+        });
+        found.unwrap()
+    };
+    app.update();
+    let world = app.world();
+    let skeleton = world.get::<LiveSkeleton>(rig.root).unwrap();
+    let hammer_entity = skeleton.get(hammer).unwrap().entity;
+    assert_eq!(
+        world.get::<Transform>(hammer_entity).unwrap().translation,
+        Vec3::new(9., 0., 0.)
+    );
+    assert!(skeleton.get(slide).is_some());
+
+    // Cleared, the node takes its own place again on the next frame.
+    let world = app.world_mut();
+    adapter.with_frame(world, || {
+        adapter.clear_override("weapon-fix", PLAYER, hammer)
+    });
+    app.update();
+    let world = app.world();
+    assert_eq!(
+        world.get::<Transform>(hammer_entity).unwrap().translation,
+        Vec3::new(1., 0., 1.)
+    );
+}
+
+#[test]
+fn held_weapon_bones_survive_a_parent_index_past_the_node_list() {
+    use nvf_assets::model::ModelNode;
+    let node = |parent| ModelNode {
+        name: Some("##Clip".to_owned()),
+        parent,
+        local: bevy::math::Affine3A::IDENTITY,
+        billboard: None,
+        addon: None,
+        damage_stages: None,
+    };
+    // A malformed model: the second node names a parent that is not there.
+    let model = [node(None), node(Some(7))];
+    let mut world = World::new();
+    let weapon = world.spawn_empty().id();
+    let holder = world.spawn_empty().id();
+    let entities = [world.spawn_empty().id(), world.spawn_empty().id()];
+    let held = crate::player_body::held_weapon_bones(
+        weapon,
+        holder,
+        Transform::IDENTITY,
+        &model,
+        &entities,
+    );
+    assert_eq!(held.len(), 3);
+    // The node with the missing parent hangs from the holder.
+    assert!(held.iter().any(|(parent, bone)| bone.entity == entities[1] && *parent == holder));
 }

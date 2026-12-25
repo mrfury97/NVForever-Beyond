@@ -94,7 +94,8 @@ impl Game<'_> {
     /// The weapon `actor` should swap to now, if any (module notes).
     pub fn style_weapon_swap(&mut self, actor: FormId) -> Option<FormId> {
         // SetPreventWeaponSwitch: no swap of its own (`Game::prevent_weapon_switch`).
-        if actor == FormId::PLAYER_REF || self.is_dead(actor) || self.prevent_weapon_switch(actor) {
+        // Nor of a grenade held to throw (`crate::rearm`, "Thrown at range").
+        if actor == FormId::PLAYER_REF || self.is_dead(actor) || self.prevent_weapon_switch(actor) || self.rearms.thrown.contains_key(&actor) {
             return None;
         }
         // An NPC, or a creature that takes up people's weapons (`Game::rearms`: a super

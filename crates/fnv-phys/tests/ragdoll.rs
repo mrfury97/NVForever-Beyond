@@ -3,6 +3,7 @@
 
 use fnv_collide::ragdoll::{JointKind, Ragdoll, RagdollBody, RagdollJoint};
 use fnv_collide::{CollisionObject, Iso, Motion, Shape};
+use fnv_phys::ragdoll::calm::{all_calm, calm_for, net_motion, Past, CALM_TIME, CALM_WINDOW};
 use fnv_phys::*;
 use fnv_world::land::SIDE;
 use std::sync::Arc;
@@ -1388,28 +1389,42 @@ fn a_living_rig_reports_its_mass_centre_and_what_it_stands_on() {
     assert!(w.ragdoll_mass_center(99).is_none() && w.ragdoll_touches(99).is_empty());
 }
 
-/// How long after it starts a ragdoll's bones all stay under 12 units/s and 0.6 rad/s,
-/// measured as the engine does (net motion over 0.25 s windows, calm for 1.5 s: ragdoll.md
-/// §4 "Rest"); `None` when not within `seconds`.
+/// What [`calm_by`] judges a corpse by.
+#[derive(Clone, Copy, PartialEq)]
+enum Rule {
+    /// The flat limits before #9261: every bone under 12 units/s and 0.6 rad/s.
+    Flat,
+    /// The game's calm rule, its limbs left where furniture holds them (before #8921).
+    Limbs,
+    /// All of it, as the game does each window.
+    Game,
+}
+
+/// How long after it starts a ragdoll is calm by the game's rule (ragdoll.md §4 "Rest");
+/// `None` when not within `seconds`.
 fn calm_after(w: &mut PhysWorld, id: u32, hz: f32, seconds: f32) -> Option<f32> {
-    let window = (0.25 * hz).round() as usize;
-    let mut prev = nodes(w, id);
-    let mut calm = 0.0;
+    calm_by(Rule::Game, w, id, hz, seconds)
+}
+
+fn calm_by(rule: Rule, w: &mut PhysWorld, id: u32, hz: f32, seconds: f32) -> Option<f32> {
+    let window = (CALM_WINDOW * hz).round() as usize;
+    let some = |w: &PhysWorld| nodes(w, id).into_iter().map(Some).collect::<Vec<_>>();
+    let (mut prev, mut past, mut calm) = (some(w), Past::default(), 0.0);
     for i in 1..=(seconds * hz) as usize {
         w.step();
         if i % window != 0 {
             continue;
         }
-        let now = nodes(w, id);
-        let moving = prev.iter().zip(&now).any(|(a, b)| {
-            let d = (0..3).map(|k| (a.translation[k] - b.translation[k]).powi(2)).sum::<f32>().sqrt();
-            let trace: f32 = a.rotation.iter().zip(&b.rotation).map(|(x, y)| x * y).sum();
-            let turn = ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos();
-            d / 0.25 >= 12.0 || turn / 0.25 >= 0.6
-        });
+        let now = some(w);
+        let moved = net_motion(&prev, &now, CALM_WINDOW);
+        let reach = if rule == Rule::Flat { Vec::new() } else { w.ragdoll_reach(id) };
+        let nowhere = rule != Rule::Flat && past.going_nowhere(&now, CALM_WINDOW, &reach);
+        if rule == Rule::Game {
+            w.free_parted_limbs(id);
+        }
+        calm = calm_for(calm, CALM_WINDOW, all_calm(&moved, &reach), nowhere);
         prev = now;
-        calm = if moving { 0.0 } else { calm + 0.25 };
-        if calm >= 1.5 {
+        if calm >= CALM_TIME {
             return Some(i as f32 / hz);
         }
     }
@@ -1441,4 +1456,424 @@ fn a_dropped_person_comes_to_rest_by_itself() {
     let by = |t: f32| times.iter().filter(|&&x| x <= t).count();
     eprintln!("calm by 3 s: {} of 16, by 4 s: {}; {times:?}", by(3.0), by(4.0));
     assert!(by(3.0) >= 10, "calm by 3 s: {} of 16 ({times:?})", by(3.0));
+}
+
+fn rot_angle(a: &Iso, b: &Iso) -> f32 {
+    let trace: f32 = a.rotation.iter().zip(&b.rotation).map(|(x, y)| x * y).sum();
+    ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos()
+}
+
+/// Displacement of body a's pivot from body b's pivot, split into the signed component along
+/// body b's world sliding axis and the perpendicular lateral drift (game units).
+fn prismatic_offset(a: &Iso, b: &Iso, j: &RagdollJoint, scale: f32, sliding_b: [f32; 3]) -> (f32, f32) {
+    let pa = a.apply(j.pivot_a.map(|v| v * scale));
+    let pb = b.apply(j.pivot_b.map(|v| v * scale));
+    let axis = b.rotate(sliding_b);
+    let d = [pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]];
+    let along = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
+    let lat = [d[0] - along * axis[0], d[1] - along * axis[1], d[2] - along * axis[2]];
+    let lateral = (lat[0] * lat[0] + lat[1] * lat[1] + lat[2] * lat[2]).sqrt();
+    (along, lateral)
+}
+
+#[test]
+fn prismatic_zero_limits_locks_rotation_and_translation() {
+    use rapier3d::prelude::JointAxesMask;
+
+    // 90 degrees about +Z: local +X -> world +Y, local -Y -> world +X, local +Z -> world +Z.
+    let rot_z_90 = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let cases = [
+        (
+            "aligned",
+            ID,
+            Shape::Capsule { a: [0.0, 4.0, 0.0], b: [0.0, 26.0, 0.0], radius: 3.0 },
+            JointKind::Prismatic { sliding_a: Z, rotation_a: X, sliding_b: Z, rotation_b: X, min_distance: 0.0, max_distance: 0.0 },
+        ),
+        (
+            "rotated_90",
+            rot_z_90,
+            Shape::Capsule { a: [4.0, 0.0, 0.0], b: [26.0, 0.0, 0.0], radius: 3.0 },
+            JointKind::Prismatic { sliding_a: Z, rotation_a: [0.0, -1.0, 0.0], sliding_b: Z, rotation_b: X, min_distance: 0.0, max_distance: 0.0 },
+        ),
+    ];
+
+    for (label, rot_a, shape_a, kind) in cases {
+        let j = joint(0, 1, [0.0; 3], [0.0, 25.0, 15.0], kind);
+        let built = fnv_phys::ragdoll::joint(&j, 1.0 / 70.0, true);
+        assert_eq!(built.locked_axes, JointAxesMask::LOCKED_FIXED_AXES, "{label}: zero limits must lock all 6 axes");
+
+        let mut w = ground();
+        let mut head = body("upper", shape_a, 2.0, [0.0, 25.0, 39.0]);
+        head.object.node_transform.rotation = rot_a;
+        let base = body("base", Shape::Box { half_extents: [20.0, 20.0, 20.0] }, 2000.0, [0.0, 0.0, 24.0]);
+        let rag = Arc::new(Ragdoll { bodies: vec![head, base], joints: vec![j], problems: vec![] });
+        let rest: Vec<Iso> = rag.bodies.iter().map(|b| b.rest()).collect();
+        let rel0 = rest[1].inverse().compose(&rest[0]);
+        let r = w.add_ragdoll(&start(11, &rag, &rest));
+        assert_eq!((r.bodies, r.joints, r.errors.len()), (2, 1, 0), "{label}");
+        for _ in 0..120 {
+            w.step();
+        }
+        let n = nodes(&w, 11);
+        let gap = rag.joints[0].pivot_gap(&n[0], &n[1]);
+        let rel = n[1].inverse().compose(&n[0]);
+        let turn = rot_angle(&rel, &rel0);
+        assert!(gap < 0.5, "{label}: pivot gap drifted to {gap}");
+        assert!(turn < 0.05, "{label}: relative orientation rotated by {turn} rad");
+    }
+}
+
+#[test]
+fn prismatic_slides_along_axis_within_limits_without_rotating() {
+    use rapier3d::prelude::JointAxesMask;
+
+    let run = |sliding: [f32; 3], min_distance: f32, max_distance: f32, scale: f32| {
+        let kind = JointKind::Prismatic { sliding_a: sliding, rotation_a: X, sliding_b: sliding, rotation_b: X, min_distance, max_distance };
+        let j = joint(0, 1, [0.0; 3], [0.0, 25.0, 15.0], kind);
+        let built = fnv_phys::ragdoll::joint(&j, scale / 70.0, true);
+        assert_eq!(built.locked_axes, JointAxesMask::LOCKED_PRISMATIC_AXES);
+
+        let mut w = ground();
+        // Off-centre capsule puts torque on the joint so any unlocked rotation shows up immediately.
+        let slider = body("slider", Shape::Capsule { a: [0.0, 4.0, 0.0], b: [0.0, 20.0, 0.0], radius: 3.0 }, 2.0, [0.0, 25.0, 39.0]);
+        let base = body("base", Shape::Box { half_extents: [20.0, 20.0, 20.0] }, 2000.0, [0.0, 0.0, 24.0]);
+        let rag = Arc::new(Ragdoll { bodies: vec![slider, base], joints: vec![j], problems: vec![] });
+        let base_pos = [0.0, 0.0, 20.0 * scale + 4.0];
+        let pivot_world = [base_pos[0], base_pos[1] + 25.0 * scale, base_pos[2] + 15.0 * scale];
+        let start_nodes = [at(pivot_world), at(base_pos)];
+        let rel0 = start_nodes[1].inverse().compose(&start_nodes[0]);
+        let r = w.add_ragdoll(&RagdollStart { scale, ..start(12, &rag, &start_nodes) });
+        assert_eq!((r.bodies, r.joints, r.errors.len()), (2, 1, 0));
+        for _ in 0..120 {
+            w.step();
+        }
+        let n = nodes(&w, 12);
+        let (along, lateral) = prismatic_offset(&n[0], &n[1], &rag.joints[0], scale, sliding);
+        let turn = rot_angle(&n[1].inverse().compose(&n[0]), &rel0);
+        (along, lateral, turn)
+    };
+
+    // Gravity along -Z slides in the negative direction along +Z to min_distance.
+    let (along_neg, lat_neg, turn_neg) = run(Z, -14.0, 0.0, 1.0);
+    assert!((along_neg - (-14.0)).abs() < 0.8, "negative travel: {along_neg}");
+    assert!(lat_neg < 0.5 && turn_neg < 0.05, "lateral {lat_neg}, turn {turn_neg}");
+
+    // Flipping the sliding axis to -Z makes gravity slide in the positive direction to max_distance.
+    let (along_pos, lat_pos, turn_pos) = run([0.0, 0.0, -1.0], 0.0, 14.0, 1.0);
+    assert!((along_pos - 14.0).abs() < 0.8, "positive travel: {along_pos}");
+    assert!(lat_pos < 0.5 && turn_pos < 0.05, "lateral {lat_pos}, turn {turn_pos}");
+
+    // Actor scale 2.0 doubles the travel distance along the sliding axis.
+    let (along_2x, lat_2x, turn_2x) = run(Z, -14.0, 0.0, 2.0);
+    assert!((along_2x - (-28.0)).abs() < 1.2, "scaled travel: {along_2x}");
+    assert!(lat_2x < 1.0 && turn_2x < 0.05, "scaled lateral {lat_2x}, turn {turn_2x}");
+}
+
+#[test]
+fn prismatic_edge_cases_equal_nonzero_inverted_degenerate_nonfinite() {
+    use rapier3d::prelude::JointAxesMask;
+
+    let step_locked = |min_distance: f32, max_distance: f32, expected_mid: f32| {
+        let kind = JointKind::Prismatic { sliding_a: Z, rotation_a: X, sliding_b: Z, rotation_b: X, min_distance, max_distance };
+        let j = joint(0, 1, [0.0; 3], [0.0, 25.0, 15.0], kind);
+        assert_eq!(fnv_phys::ragdoll::joint(&j, 1.0 / 70.0, true).locked_axes, JointAxesMask::LOCKED_FIXED_AXES);
+
+        let mut w = ground();
+        let slider = body("slider", Shape::Capsule { a: [0.0, 4.0, 0.0], b: [0.0, 20.0, 0.0], radius: 3.0 }, 2.0, [0.0, 25.0, 39.0 + expected_mid]);
+        let base = body("base", Shape::Box { half_extents: [20.0, 20.0, 20.0] }, 2000.0, [0.0, 0.0, 24.0]);
+        let rag = Arc::new(Ragdoll { bodies: vec![slider, base], joints: vec![j], problems: vec![] });
+        let rest: Vec<Iso> = rag.bodies.iter().map(|b| b.rest()).collect();
+        let rel0 = rest[1].inverse().compose(&rest[0]);
+        let r = w.add_ragdoll(&start(13, &rag, &rest));
+        assert_eq!((r.bodies, r.joints, r.errors.len()), (2, 1, 0));
+        for _ in 0..120 {
+            w.step();
+        }
+        let n = nodes(&w, 13);
+        assert!(n.iter().all(|p| p.translation.iter().all(|v| v.is_finite())));
+        let (along, lateral) = prismatic_offset(&n[0], &n[1], &rag.joints[0], 1.0, Z);
+        let turn = rot_angle(&n[1].inverse().compose(&n[0]), &rel0);
+        assert!((along - expected_mid).abs() < 0.6, "locked offset {along} vs expected {expected_mid}");
+        assert!(lateral < 0.5 && turn < 0.05, "lateral {lateral}, turn {turn}");
+    };
+
+    // Equal non-zero limits lock rigidly at that offset.
+    step_locked(10.5, 10.5, 10.5);
+    // Inverted limits lock stably at the midpoint without blowing up.
+    step_locked(12.0, 4.0, 8.0);
+
+    // Degenerate axes fall back to a ball joint.
+    let zero_sliding = joint(
+        0,
+        1,
+        [0.0; 3],
+        [0.0; 3],
+        JointKind::Prismatic { sliding_a: [0.0; 3], rotation_a: X, sliding_b: Z, rotation_b: X, min_distance: 0.0, max_distance: 5.0 },
+    );
+    let collinear_rot = joint(
+        0,
+        1,
+        [0.0; 3],
+        [0.0; 3],
+        JointKind::Prismatic { sliding_a: Z, rotation_a: X, sliding_b: Z, rotation_b: [0.0, 0.0, -3.0], min_distance: 0.0, max_distance: 5.0 },
+    );
+    assert_eq!(fnv_phys::ragdoll::joint(&zero_sliding, 1.0 / 70.0, true).locked_axes, JointAxesMask::LOCKED_SPHERICAL_AXES);
+    assert_eq!(fnv_phys::ragdoll::joint(&collinear_rot, 1.0 / 70.0, true).locked_axes, JointAxesMask::LOCKED_SPHERICAL_AXES);
+
+    // Non-finite limits are rejected by joint_is_finite and skipped with ConvertError::BadDimension.
+    let nan_min = joint(
+        0,
+        1,
+        [0.0; 3],
+        [0.0, 25.0, 15.0],
+        JointKind::Prismatic { sliding_a: Z, rotation_a: X, sliding_b: Z, rotation_b: X, min_distance: f32::NAN, max_distance: 5.0 },
+    );
+    let inf_max = joint(
+        0,
+        1,
+        [0.0; 3],
+        [0.0, 25.0, 15.0],
+        JointKind::Prismatic { sliding_a: Z, rotation_a: X, sliding_b: Z, rotation_b: X, min_distance: 0.0, max_distance: f32::INFINITY },
+    );
+    assert!(!fnv_phys::ragdoll::joint_is_finite(&nan_min, 1.0 / 70.0));
+    assert!(!fnv_phys::ragdoll::joint_is_finite(&inf_max, 1.0 / 70.0));
+    assert_eq!(fnv_phys::ragdoll::joint(&nan_min, 1.0 / 70.0, true).locked_axes, JointAxesMask::LOCKED_FIXED_AXES);
+
+    let mut w = ground();
+    let rag = Arc::new(Ragdoll {
+        bodies: vec![
+            body("a", Shape::Sphere { radius: 4.0 }, 2.0, [0.0, 25.0, 39.0]),
+            body("b", Shape::Box { half_extents: [20.0, 20.0, 20.0] }, 2000.0, [0.0, 0.0, 24.0]),
+        ],
+        joints: vec![nan_min, inf_max],
+        problems: vec![],
+    });
+    let rest: Vec<Iso> = rag.bodies.iter().map(|b| b.rest()).collect();
+    let r = w.add_ragdoll(&start(14, &rag, &rest));
+    assert_eq!((r.bodies, r.joints), (2, 0));
+    assert_eq!(r.errors, vec![ConvertError::BadDimension, ConvertError::BadDimension]);
+    for _ in 0..60 {
+        w.step();
+    }
+    assert!(nodes(&w, 14).iter().all(|n| n.translation.iter().all(|v| v.is_finite())));
+}
+
+/// A prismatic joint's sliding axis is damped, never held by the stored friction, on an
+/// actor's ragdoll and a placed object's alike (ragdoll.md, Prismatic).
+#[test]
+fn prismatic_sliding_axis_is_damped_not_held() {
+    use rapier3d::prelude::JointAxis;
+    let kind = JointKind::Prismatic { sliding_a: Z, rotation_a: X, sliding_b: Z, rotation_b: X, min_distance: -1.0, max_distance: 1.0 };
+    let lin_x = JointAxis::LinX as usize;
+    let j = joint(0, 1, [0.0; 3], [0.0; 3], kind);
+    assert_eq!(j.max_friction, 100.0);
+    for friction in [true, false] {
+        let built = fnv_phys::ragdoll::joint(&j, 2.0 / 70.0, friction);
+        assert_eq!(built.motors[lin_x].damping, fnv_phys::ragdoll::JOINT_DAMPING, "friction {friction}");
+        assert_eq!(built.motors[lin_x].max_force, f32::MAX, "friction {friction}");
+    }
+}
+
+/// A small insect's corpse (made-up sizes and masses): a trunk, a head, two pairs of thin
+/// legs, and light arms and antennae of two short bones each, its joints with stored
+/// friction; no longer than a hand on any side.
+fn insect() -> Arc<Ragdoll> {
+    let cap = |a: [f32; 3], b: [f32; 3], radius: f32| Shape::Capsule { a, b, radius };
+    let rag = |twist: [f32; 3], plane: [f32; 3], cone: f32| JointKind::Ragdoll { twist_a: twist, plane_a: plane, twist_b: twist, plane_b: plane, cone_max: cone, plane_min: -cone, plane_max: cone, twist_min: -0.3, twist_max: 0.3 };
+    let hinge = |axis: [f32; 3], perp: [f32; 3]| JointKind::Hinge { axis_a: axis, perp_a: perp, axis_b: axis, perp_b: perp, limits: Some([-1.0, 1.0]) };
+    let mut bodies = vec![
+        body("trunk", cap([0.0, -7.0, 0.0], [0.0, 7.0, 0.0], 3.0), 4.0, [0.0, 0.0, 12.0]),
+        body("head", Shape::Sphere { radius: 2.5 }, 0.5, [0.0, 13.0, 14.0]),
+    ];
+    let mut joints = vec![joint(1, 0, [0.0, -3.0, 0.0], [0.0, 10.0, 2.0], rag(Y, Z, 0.5))];
+    for side in [-1.0f32, 1.0] {
+        for y in [-5.0f32, 2.0] {
+            let i = bodies.len();
+            bodies.push(body("thigh", cap([0.0; 3], [side * 6.0, 0.0, 0.0], 0.8), 0.2, [side * 4.0, y, 12.0]));
+            bodies.push(body("shin", cap([0.0; 3], [side * 1.0, 0.0, -9.0], 0.6), 0.1, [side * 11.0, y, 12.0]));
+            joints.push(joint(i, 0, [0.0; 3], [side * 4.0, y, 0.0], rag([side, 0.0, 0.0], Z, 0.7)));
+            joints.push(joint(i + 1, i, [0.0; 3], [side * 7.0, 0.0, 0.0], hinge(Y, Z)));
+        }
+        let arm = bodies.len();
+        bodies.push(body("arm", cap([0.0; 3], [side, 5.0, 0.0], 0.7), 0.15, [side * 3.0, 8.0, 13.0]));
+        bodies.push(body("claw", cap([0.0; 3], [0.0, 6.0, -1.0], 0.6), 0.1, [side * 4.0, 14.0, 13.0]));
+        joints.push(joint(arm, 0, [0.0; 3], [side * 3.0, 8.0, 1.0], rag(Y, Z, 0.9)));
+        joints.push(joint(arm + 1, arm, [0.0; 3], [side, 6.0, 0.0], hinge(X, Z)));
+        let feeler = bodies.len();
+        bodies.push(body("antenna 1", cap([0.0; 3], [side * 0.5, 4.0, 1.0], 0.4), 0.05, [side, 15.0, 16.0]));
+        bodies.push(body("antenna 2", cap([0.0; 3], [side * 0.5, 4.0, 0.0], 0.4), 0.05, [side * 1.6, 20.0, 17.0]));
+        joints.push(joint(feeler, 1, [0.0; 3], [side, 2.0, 2.0], rag(Y, Z, 0.8)));
+        joints.push(joint(feeler + 1, feeler, [0.0; 3], [side * 0.6, 5.0, 1.0], rag(Y, Z, 0.8)));
+    }
+    Arc::new(Ragdoll { bodies, joints, problems: vec![] })
+}
+
+fn placed(rag: &Ragdoll, heading: f32, tilt: f32, to: [f32; 3]) -> Vec<Iso> {
+    let ((sh, ch), (st, ct)) = (heading.sin_cos(), tilt.sin_cos());
+    let place = Iso { translation: to, rotation: [ch, -sh * ct, sh * st, sh, ch * ct, -ch * st, 0.0, st, ct] };
+    rag.bodies.iter().map(|b| place.compose(&b.rest())).collect()
+}
+
+
+/// #9261: a small insect's corpse comes to rest by itself within its 8 s, all but the odd
+/// one before the settle at their end would take over (6 s). By the flat limit on the spin its antennae, claws and
+/// shins, no longer than a finger, broke the calm spell again and again, and some of the
+/// corpses were never calm.
+#[test]
+fn a_small_insects_corpse_comes_to_rest_whatever_its_antennae_do() {
+    let mut never = 0;
+    let mut times = Vec::new();
+    for friction in [100.0f32, 5.0, 0.0] {
+        let mut rag = (*insect()).clone();
+        rag.joints.iter_mut().for_each(|j| j.max_friction = friction);
+        let rag = Arc::new(rag);
+        for scale in [1.0f32, 0.6] {
+            for k in 0..16 {
+                let drop = |rule: Rule| {
+                    let mut w = ground();
+                    let mut poses = placed(&rag, k as f32 * 0.83, 0.2 * k as f32, [100.0, 100.0, 34.0 + (k % 5) as f32 * 6.0]);
+                    poses.iter_mut().for_each(|p| p.translation = p.translation.map(|v| v * scale));
+                    w.add_ragdoll(&RagdollStart { scale, velocity: [40.0, 0.0, 0.0], ..start(0x10, &rag, &poses) });
+                    calm_by(rule, &mut w, 0x10, 60.0, 8.0)
+                };
+                never += usize::from(drop(Rule::Flat).is_none());
+                times.push(drop(Rule::Game).unwrap_or(f32::INFINITY));
+            }
+        }
+    }
+    times.sort_by(f32::total_cmp);
+    println!("{never} of {} never calm by the flat limits; calm after {times:?}", times.len());
+    assert!(never > 0, "the flat limits leave some moving, or the corpse shows nothing");
+    assert!(times[times.len() - 2] < 6.0 && times[times.len() - 1] <= 8.0, "{times:?}");
+}
+
+/// [`PhysWorld::ragdoll_reach`]: from the bone to its shape's farthest point, whatever its
+/// pose, at the ragdoll's scale.
+#[test]
+fn a_bones_reach_is_to_the_far_end_of_its_shape() {
+    let rag = insect();
+    for (scale, turn) in [(1.0f32, 0.0f32), (0.5, 1.2)] {
+        let mut w = ground();
+        let poses = placed(&rag, turn, turn, [100.0, 100.0, 60.0]);
+        w.add_ragdoll(&RagdollStart { scale, ..start(0x10, &rag, &poses) });
+        let reach = w.ragdoll_reach(0x10);
+        // The trunk (7 and its round end of 3, either way), the head (a ball of 2.5 round
+        // its bone), a thigh (from its bone out 6, and 0.8).
+        for (i, far) in [(0, 10.0), (1, 2.5), (2, 6.8)] {
+            assert!((reach[i] - far * scale).abs() < 0.01, "body {i} at {scale}: {reach:?}");
+        }
+    }
+    assert!(ground().ragdoll_reach(0x10).is_empty());
+}
+
+/// A fixed box of a piece of furniture, `half` round `at`.
+fn slab(w: &mut PhysWorld, id: u32, at: [f32; 3], half: [f32; 3]) {
+    let o = CollisionObject {
+        node: None, node_block: 0, node_transform: Iso::IDENTITY, body_transform: Iso::IDENTITY,
+        motion: Motion::Static, layer: layers::STATIC, mass: 0.0, friction: 0.5, restitution: 0.1,
+        shape: Shape::Box { half_extents: half }.into(), shell: 0.0, material: None, wind: false,
+    };
+    w.add_ref(&RefPose { form_id: id, position: at, rotation: ID, scale: 1.0 }, &[o]);
+}
+
+/// A shelf against a wall at y 100: a back, four boards 12 deep, two sides.
+fn shelf(w: &mut PhysWorld, z0: f32) {
+    slab(w, 0x500, [100.0, 104.0, z0 + 64.0], [40.0, 1.0, 64.0]);
+    for (i, z) in [4.0f32, 40.0, 76.0, 112.0].into_iter().enumerate() {
+        slab(w, 0x501 + i as u32, [100.0, 92.0, z0 + z], [40.0, 12.0, 1.0]);
+    }
+    slab(w, 0x510, [59.0, 92.0, z0 + 64.0], [1.0, 12.0, 64.0]);
+    slab(w, 0x511, [141.0, 92.0, z0 + 64.0], [1.0, 12.0, 64.0]);
+}
+
+/// The lowest point of a person's bodies.
+fn lowest(w: &PhysWorld, rag: &Ragdoll) -> f32 {
+    let low = |n: &Iso, of: &RagdollBody| match &*of.object.shape {
+        Shape::Capsule { a, b, radius } => n.apply(*a)[2].min(n.apply(*b)[2]) - radius,
+        Shape::Sphere { radius } => n.translation[2] - radius,
+        s => panic!("{s:?}"),
+    };
+    nodes(w, 0x10).iter().zip(&rag.bodies).map(|(n, b)| low(n, b)).fold(f32::MAX, f32::min)
+}
+
+/// A room's floor that is a placed reference, not terrain, its top at `z`.
+const FLOOR: u32 = 0x600;
+fn floor(w: &mut PhysWorld, z: f32) {
+    slab(w, FLOOR, [100.0, 100.0, z - 1.0], [2000.0, 2000.0, 1.0]);
+}
+
+/// A person killed standing against or partly in a shelf that stands on a reference's
+/// floor, 200 ways: by [`Rule`], how many were calm within 8 s, how many lie with a part
+/// more than 1.5 units under the floor, and how many had a body freed of the floor.
+fn killed_at_a_shelf(rule: Rule) -> (usize, usize, usize) {
+    let rag = person();
+    let (mut calm, mut under, mut freed) = (0, 0, 0);
+    for (y, push) in [(50.0f32, 60.0f32), (60.0, 60.0), (66.0, 60.0), (72.0, 60.0), (80.0, 0.0)] {
+        for k in 0..40 {
+            let mut w = ground();
+            floor(&mut w, 200.0);
+            shelf(&mut w, 200.0);
+            let poses = placed(&rag, k as f32 * 1.4, 0.12 * (k % 5) as f32, [75.0 + 1.4 * k as f32, y, 202.0]);
+            w.add_ragdoll(&RagdollStart { velocity: [0.0, push, 0.0], ..start(0x10, &rag, &poses) });
+            calm += usize::from(calm_by(rule, &mut w, 0x10, 60.0, 8.0).is_some());
+            under += usize::from(lowest(&w, &rag) < 200.0 - 1.5);
+            freed += usize::from(w.ragdoll_passes(0x10).iter().any(|p| p.1 == FLOOR));
+        }
+    }
+    (calm, under, freed)
+}
+
+/// #8921: a corpse against a shelf comes to rest. Its arms and head start across the thin
+/// boards from the trunk; held apart by the board and drawn together by the joint they
+/// shook, up to a tenth of a radian and more a frame, for as long as the corpse moved. The
+/// floor, a reference as the shelf is, stays solid to it: no more corpses end under it
+/// than with no limb freed (the fall itself drives the odd one through its thin box).
+#[test]
+fn a_corpse_against_a_shelf_comes_to_rest() {
+    let (before, now) = (killed_at_a_shelf(Rule::Limbs), killed_at_a_shelf(Rule::Game));
+    println!("of 200 (calm within 8 s, under the floor, freed of it): {before:?} with the limbs held, {now:?} with them freed");
+    assert!(before.0 < 185, "some shake on while a board holds their limbs off: {before:?}");
+    assert!(now.0 >= 192, "{now:?}");
+    assert!(now.1 <= before.1 && now.2 == 0, "{before:?} {now:?}");
+}
+
+/// A person lying on a reference's floor with an arm on the other side of a wall, on the
+/// floor too: the arm comes back through the wall and stays on the floor. Freed of all
+/// that touched either body, the arm and the chest sank into the floor by up to 10 units.
+#[test]
+fn an_arm_behind_a_wall_is_freed_of_the_wall_and_not_the_floor() {
+    let rag = person();
+    for half in [4.0f32, 5.0, 6.0, 7.0] {
+        for back in [1.0f32, -1.0] {
+            let mut w = ground();
+            floor(&mut w, 200.0);
+            slab(&mut w, 0x601, [100.0 - 9.5 - half, 100.0, 240.0], [half, 200.0, 40.0]);
+            let mut poses = placed(&rag, 0.0, std::f32::consts::FRAC_PI_2, [100.0, 200.0, 209.0]);
+            // The left arm along the wall's other side, toward the head or the feet.
+            let rotation = [0.0, back, 0.0, -back, 0.0, 0.0, 0.0, 0.0, 1.0];
+            poses[8] = Iso { translation: [100.0 - 9.5 - 2.0 * half - 4.0, poses[8].translation[1], 204.0], rotation };
+            poses[9] = Iso { translation: poses[8].apply([-26.0, 0.0, 0.0]), rotation };
+            w.add_ragdoll(&start(0x10, &rag, &poses));
+            let calm = calm_after(&mut w, 0x10, 60.0, 8.0);
+            let (low, passes) = (lowest(&w, &rag) - 200.0, w.ragdoll_passes(0x10).to_vec());
+            assert!(calm.is_some() && low > -0.5, "wall {half}, {back}: calm {calm:?}, {low} over the floor, {passes:?}");
+            assert!(!passes.is_empty() && passes.iter().all(|&(i, r)| i != 0 && r == 0x601), "wall {half}, {back}: {passes:?}");
+        }
+    }
+}
+
+/// A person dropped on a reference's floor has nothing to free, and lies on it.
+#[test]
+fn a_corpse_on_a_floor_is_freed_of_nothing() {
+    let rag = person();
+    let mut w = ground();
+    floor(&mut w, 60.0);
+    w.add_ragdoll(&start(0x10, &rag, &placed(&rag, 0.3, 0.2, [100.0, 100.0, 70.0])));
+    for i in 1..=480 {
+        w.step();
+        if i % 15 == 0 {
+            assert_eq!(w.free_parted_limbs(0x10), 0);
+        }
+    }
+    assert!(lowest(&w, &rag) > 59.0);
 }

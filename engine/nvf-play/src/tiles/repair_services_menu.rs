@@ -426,7 +426,8 @@ fn write(ui: &mut Ui, s: &Snapshot, st: &mut RepairServicesTiles) {
     // the same job, read and in its pictures].
     // Asking under the player's Repair All Confirmation tweak [design: our own words].
     let ask = if s.confirming { "? Again to confirm" } else { "" };
-    set(ui, &format!("{REPAIR_ALL}/button_text"), "string", Value::Str(format!("{words} ({}){ask}", s.total)));
+    // A placeholder in the words takes the total (#9142, `crate::repair::with_total`).
+    set(ui, &format!("{REPAIR_ALL}/button_text"), "string", Value::Str(format!("{}{ask}", crate::repair::with_total(words, s.total))));
     set(ui, DONE, "visible", on(true));
     set(ui, DONE, "target", on(true));
     for (button, hint) in [REPAIR_ALL, DONE].into_iter().zip(&s.hints) {

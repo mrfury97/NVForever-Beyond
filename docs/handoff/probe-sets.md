@@ -45,6 +45,8 @@ nothing is marked or loosened for them.
 | jip-n7 | 89 | L5.ext.jip.n7 | 84/89 | N7 JIP actor and game odds |
 | player-state | 31 | L5.ext.jip.playerstate | 31/31 | sweep-ranked getters, N8 pad |
 | mcm | 13 | L5.ext.mcm | 12/13 | N2 outside the pause menu (load order + MCM's ESP); in-menu rows not probed |
+| mcm-menu | 195 | L5.ext.engine.mcm.menu (engine only) | not recorded yet | #8796: MCM inside the pause menu: trigger, mod list, a mod chosen, its option rows, an on/off option flipped and back (load order + MCM's ESP + JustAssortedMods.esp); observer check 8796-mcm-menu-and-player-overrides |
+| knvse-player | 354 | L5.ext.engine.knvse.player (engine only) | not recorded yet | #8796: SetActorAnimationPath, SetScale and SetNifBlockScale on the player in third and first person; the same observer check |
 | plugin-odds | 42 | L5.ext.plugin.odds | 42/42 (+2 ITR rows the game could not run) | N9 JohnnyGuitar / ShowOff / ITR leftovers |
 | projectile | 33 | L5.ext.jip.projectile | 14/33 | impact handlers on a fired round; engine rows |
 | sky-sound | 193 | L5.ext.jip.skysound | 191/193 | N4 sound, weather (00171285 by name), image space; 2 save rows (current weather) |

@@ -128,24 +128,51 @@ const GREY_BLOOD_TEXTURES: &[(&str, u8)] = &[("decals\\fxbloodsplatterdecals01.d
 /// olive or khaki goo. The original's look is observer checks 5447-blood-decal-colour
 /// and 6976-radscorpion-decal-colour.
 ///
+/// The brightest texel then shows that colour at [`WORLD_BLOOD_LIGHT`] of its linear
+/// light, so the blood lies darker than the ground it soaks into.
+///
 /// `world` is a decal on the world (a splatter behind a shot actor or a dismembered
 /// limb's blood), not on a body.
 fn decal_tint(color: [u8; 3], diffuse: &str, world: bool) -> Color {
     let [r, g, b] = color;
     let tint = Color::srgb_u8(r, g, b);
-    let key = diffuse.replace('/', "\\").to_ascii_lowercase();
-    match GREY_BLOOD_TEXTURES.iter().find(|(path, _)| key.ends_with(path)).filter(|_| world) {
-        Some(&(_, brightest)) => {
+    match grey_blood(diffuse, world) {
+        Some((_, brightest)) => {
             let l = tint.to_linear();
             let peak = l.red.max(l.green).max(l.blue);
             let cap = Color::srgb_u8(BLOOD_PEAK, 0, 0).to_linear().red;
             let lighten = if peak > cap { cap / peak } else { 1.0 };
-            let gain = lighten / Color::srgb_u8(brightest, brightest, brightest).to_linear().red;
+            let gain = WORLD_BLOOD_LIGHT * lighten / Color::srgb_u8(brightest, brightest, brightest).to_linear().red;
             Color::LinearRgba(LinearRgba::new(l.red * gain, l.green * gain, l.blue * gain, 1.0))
         }
         None => tint,
     }
 }
+
+/// The grey blood texture's brightest opaque grey when `diffuse` is one of
+/// [`GREY_BLOOD_TEXTURES`] and the decal lies on the world.
+fn grey_blood(diffuse: &str, world: bool) -> Option<(&'static str, u8)> {
+    let key = diffuse.replace('/', "\\").to_ascii_lowercase();
+    GREY_BLOOD_TEXTURES.iter().find(|(path, _)| key.ends_with(path)).filter(|_| world).copied()
+}
+
+/// How much of its DODT colour's linear light the brightest texel of grey blood on the
+/// world shows ([`decal_tint`]) [design, #5447: player reports R-UVSVRP4Y and R-HHBBXSFA
+/// on 0.9.2, and a Goodsprings road check at noon on main after #6939]. At 1 the blood on
+/// sunlit gravel came out about sRGB (145, 40, 25) with the sheen off, as light as the
+/// ground round it and flat, as paint; at 0.35 it is about (95, 40, 25), a dark red the
+/// texture's grey shading still shows through. The median texel's base colour is about
+/// sRGB (71, 0, 2) for `BloodSpoutRedData`. The original's look is observer check
+/// 5447-blood-decal-colour.
+const WORLD_BLOOD_LIGHT: f32 = 0.35;
+
+/// The specular of grey blood on the world: Bevy's default reflectance (F0 4%), unmasked
+/// [design, #5447]. The normal map's alpha (180 to 255 inside the blood) masking a
+/// reflectance of 2.0 gave F0 about 0.16, four times a plain surface: in sunlight that
+/// white sheen washed the red out to a salmon pink (about sRGB (157, 70, 48) where the
+/// same spot is (144, 41, 24) without it), and it shifted as the camera moved (the
+/// owner's "iridescent" look).
+const WORLD_BLOOD_REFLECTANCE: f32 = 0.5;
 
 /// The strongest channel of the human blood's DODT colour, `BloodSpoutRedData`
 /// (0x0002ED48) (170, 0, 4) [observed: `fnvtool esm decode`, FalloutNV.esm IPCT
@@ -524,6 +551,7 @@ fn place(
             (Some(_), false) => (2.0, true),
             _ => (0.0, false),
         };
+        let (reflectance, masked) = if grey_blood(diffuse, hit.actor.is_none()).is_some() && reflectance > 0.0 { (WORLD_BLOOD_REFLECTANCE, false) } else { (reflectance, masked) };
         let material = materials.add(ForwardDecalMaterial {
             base: StandardMaterial {
                 base_color: decal_tint(data.color, diffuse, hit.actor.is_none()),
@@ -1263,17 +1291,18 @@ mod tests {
     #[test]
     fn blood_on_a_grey_texture_shows_the_records_colour() {
         // #5447 and #6939: BloodSpoutRedData's (170, 0, 4) over FXBloodSplatterDecals01
-        // (opaque greys 38 to 74, median 49): the brightest texel shows the colour itself.
+        // (opaque greys 38 to 74, median 49): the brightest texel shows the colour at
+        // WORLD_BLOOD_LIGHT of its linear light (#5447, 0.9.2 reports: a flat bright red).
         let red = decal_tint([170, 0, 4], r"Decals\FXBloodSplatterDecals01.dds", true).to_linear();
         let lin = |g: u8| Color::srgb_u8(g, g, g).to_linear().red;
         let want = Color::srgb_u8(170, 0, 4).to_linear();
-        assert!((red.red * lin(74) - want.red).abs() < 1e-4, "the brightest texel shows the colour: {red:?}");
+        assert!((red.red * lin(74) - want.red * WORLD_BLOOD_LIGHT).abs() < 1e-4, "the brightest texel shows the colour, darkened: {red:?}");
         assert!(red.green.abs() < 1e-6 && red.blue * lin(74) < 0.01);
         // #6939: the median texel is darker than the colour (not the flat "ketchup" red of
         // PR #5658, where it showed the colour and brighter texels went above it), but
         // #5447: still red, not the near-black plain multiply (red 0.012 in linear light).
         let median = Color::LinearRgba(LinearRgba::new(red.red * lin(49), 0.0, red.blue * lin(49), 1.0)).to_srgba();
-        assert!(median.red > 100.0 / 255.0 && median.red < 130.0 / 255.0, "the median texel: {median:?}");
+        assert!(median.red > 60.0 / 255.0 && median.red < 85.0 / 255.0, "the median texel, a dark red: {median:?}");
         assert!(want.red * lin(49) < 0.02, "the plain multiply is near black");
         // #6976: insect blood (255, 245, 176), (241, 255, 193) and the glowing ones'
         // (215, 255, 94) keep their hue, but no lighter than the human blood: the brightest
@@ -1283,8 +1312,8 @@ mod tests {
             let want = Color::srgb_u8(colour[0], colour[1], colour[2]).to_linear();
             let top = [t.red, t.green, t.blue].map(|c| c * lin(74));
             let peak = top.iter().fold(0.0f32, |a, &c| a.max(c));
-            assert!((peak - want.red.max(want.green).max(want.blue) * lin(170)).abs() < 1e-4, "{colour:?} gives {t:?}");
-            assert!((peak - Color::srgb_u8(170, 170, 170).to_linear().red).abs() < 1e-4, "{colour:?}: as light as the red");
+            assert!((peak - want.red.max(want.green).max(want.blue) * lin(170) * WORLD_BLOOD_LIGHT).abs() < 1e-4, "{colour:?} gives {t:?}");
+            assert!((peak - Color::srgb_u8(170, 170, 170).to_linear().red * WORLD_BLOOD_LIGHT).abs() < 1e-4, "{colour:?}: as light as the red");
             for (c, w) in top.iter().zip([want.red, want.green, want.blue]) {
                 assert!((c / peak - w / want.red.max(want.green).max(want.blue)).abs() < 1e-4, "{colour:?} keeps its hue: {t:?}");
             }
@@ -1297,5 +1326,8 @@ mod tests {
         // On a body, or another texture: the plain multiply.
         assert_eq!(decal_tint([170, 0, 4], r"Decals\FXBloodSplatterDecals01.dds", false), Color::srgb_u8(170, 0, 4));
         assert_eq!(decal_tint([255, 255, 255], r"Decals\ImpactDecalBallistic01.dds", true), Color::srgb_u8(255, 255, 255));
+        // #5447: no strong sheen on world blood (it washed the red to pink in sunlight).
+        assert!(grey_blood(r"Decals/FXBloodSplatterDecals01.dds", true).is_some());
+        assert!(grey_blood(r"Decals\FXBloodSplatterDecals01.dds", false).is_none());
     }
 }

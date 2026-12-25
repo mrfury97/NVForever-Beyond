@@ -1,0 +1,16 @@
+[[scenario]]
+name = "vats-classic-limb-groups"
+source = "#9449: the original's V.A.T.S. has one choice for each limb condition: a giant radscorpion's 12 body parts make 6 boxes, and picking the legs of a side lights all four [observed: capture o50e_vats_parts_9449] (docs/spec-notes/combat-data.md §1.5, docs/design/vats-mode.md §17.5)"
+note = "a giant radscorpion (VCrTier3GiantRadscorpionMed) placed 500 units north of the player (GOD) on the Goodsprings slope at 3 s; a .357 in hand, aimactor at 6.8 s, V at 7 s in the classic style, S five times (the other choices) and three times more, to the legs of the left side, then one attack queued and played. The preview's line has six figures and one choice lights four parts"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvforever/src/vats_highlight.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:VCrTier3GiantRadscorpionMed:1:500:0", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,6.8:aimactor", NVF_PLAY_TEST_KEYS = "7:v,8:s,8.5:s,9:s,9.5:s,10:s,10.4:s,10.7:s,11:s,11.4:mouse-left,11.9:e", NVF_PLAY_TEST_VATS_STYLE = "classic", NVF_PLAY_TEST_SHOTS = "7.8:vats_groups_0.png,8.3:vats_groups_1.png,8.8:vats_groups_2.png,9.3:vats_groups_3.png,9.8:vats_groups_4.png,10.3:vats_groups_5.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 18
+order = [[
+  { re = 'vats mode: on \(WeapNV357Revolver', label = "V enters VATS mode" },
+  { re = 'vats mode: preview [^:]*: [^,]+(, [^,]+){5}\s*$', label = "six choices for the radscorpion's twelve parts" },
+  { re = 'vats highlight: [0-9A-F]{8} part \d+(_\d+){3}: [1-9]\d* triangles', label = "the legs of a side are lit together" },
+  { re = 'vats mode: marked .* mark 1;', label = "an attack is queued" },
+  { re = 'vats mode: mark 1 goes to part \d+ \((Left Arm 2|Right \w+ \d)\) of \d+(_\d+){3}\s*$', label = "it goes to one of the four legs, on the left the one of the lowest type (#9886)" },
+]]

@@ -5,6 +5,10 @@ var<workgroup> contact_here: atomic<u32>;
 var<private> contact_rays: u32;
 
 fn contact_block(origin: vec3<f32>, direction: vec3<f32>, reach: f32) -> f32 {
+    let dir2 = dot(direction, direction);
+    if !(dir2 > 1e-12 && dir2 < 1e30 && reach > 0.15 && reach < 1e6 && all(abs(origin) < vec3<f32>(1e15))) {
+        return 0.0;
+    }
     var ray: ray_query;
     // Contact has no target lamp: fixtures and the other slots' housings can occlude.
     rayQueryInitialize(&ray, scene, RayDesc(RAY_FLAG_NONE, 0xffu, 0.15, reach, origin, normalize(direction)));
@@ -31,7 +35,7 @@ fn contact_block(origin: vec3<f32>, direction: vec3<f32>, reach: f32) -> f32 {
 }
 
 fn half_contact(p: vec3<f32>, n: vec3<f32>, tune: u32) -> f32 {
-    if abs(n.y) >= 0.90 { return 0.0; }
+    if !(dot(n, n) >= 1e-8 && dot(n, n) < 1e30 && abs(n.y) < 0.90) { return 0.0; }
     let up = normalize(vec3<f32>(0.0, 1.0, 0.0) - n * n.y);
     let side = cross(up, n);
     let origin = p + 0.4 * n;

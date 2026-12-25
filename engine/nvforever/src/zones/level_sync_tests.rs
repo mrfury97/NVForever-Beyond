@@ -76,6 +76,25 @@ fn read_again(sync: &mut LevelSync, w: &World<'_>, player: u16, lock: bool) -> V
 }
 
 #[test]
+fn only_changes_to_actor_level_multipliers_require_a_new_pass_over_settings() {
+    let (mut forms, refs) = tables();
+    forms.settings.insert("funrelated".into(), Setting::Float(1.0));
+    let mut w = World::new(&forms, &refs, SimConfig::default());
+    let mut sync = LevelSync::default();
+    let mut copy = HashMap::new();
+    assert_eq!(step(&mut sync, &w, 4, true, &mut copy), Some("full"));
+    w.change_setting("fUnrelated", Setting::Float(2.0)).unwrap();
+    assert_eq!(step(&mut sync, &w, 4, true, &mut copy), None);
+    w.change_setting("fLeveledActorMultHard", Setting::Float(1.25)).unwrap();
+    w.enter_zone(ZONE_A, 4);
+    assert_eq!(step(&mut sync, &w, 4, true, &mut copy), Some("some"));
+    w.change_setting("fLeveledActorMultHard", Setting::Float(2.0)).unwrap();
+    assert_eq!(step(&mut sync, &w, 4, true, &mut copy), Some("full"));
+    w.change_setting("fLeveledActorMultHard", Setting::Float(2.0)).unwrap();
+    assert_eq!(step(&mut sync, &w, 4, true, &mut copy), None);
+}
+
+#[test]
 fn entering_a_zone_reads_again_only_that_zones_actors() {
     let (forms, refs) = tables();
     let mut w = World::new(&forms, &refs, SimConfig::default());

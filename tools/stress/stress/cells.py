@@ -26,7 +26,7 @@ PROGRESS = re.compile(r"stress cell")
 PROBLEMS = {
     "model": re.compile(r"model not loaded: (.*)$"),
     "texture": re.compile(r"texture not loaded: (.*)$"),
-    "script": re.compile(r"script error in (.*)$"),
+    "script": re.compile(r"script error in (.*?)(?: \(and \d+ more since\))?$"),
 }
 
 

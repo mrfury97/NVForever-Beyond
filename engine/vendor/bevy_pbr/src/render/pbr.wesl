@@ -30,6 +30,9 @@ import bevy_core_pipeline::oit::draw::oit_draw;
 
 @if(FORWARD_DECAL)
 import package::decal::forward::get_forward_decal_info;
+// NVForever surface buffer, the general writer's encoding (#8634).
+@if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE)
+import nvf_assets::surface_buffer::{nvf_surface_0, nvf_surface_1_with_flags, nvf_surface_2, MARK_NONE, FLAG_VALID};
 
 @fragment
 fn fragment(
@@ -82,6 +85,15 @@ fn fragment(
 @if(!PREPASS_PIPELINE)
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
+        // [design, #8634] NVForever surface buffer, the general writer (nvf_assets
+        // surface_buffer.wesl): the normal and perceptual roughness the call above lit with, mark
+        // 0, W 0; solid (tree trunks, the code mods' stock content; engine/vendor/README.md).
+        // Unlit: no data.
+        @if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE) {
+            out.nvf_surface_0 = nvf_surface_0(pbr_input.N, pbr_input.material.perceptual_roughness, MARK_NONE);
+            out.nvf_surface_1 = nvf_surface_1_with_flags(vec3(0.0), FLAG_VALID);
+            out.nvf_surface_2 = nvf_surface_2(pbr_input.material.base_color.rgb, pbr_input.material.metallic);
+        }
     } else {
         out.color = pbr_input.material.base_color;
     }

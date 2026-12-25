@@ -1,0 +1,22 @@
+[[scenario]]
+name = "seamless-door-prewarm"
+source = "#8317 [design] (docs/design/seamless-doors.md §5): request material pipelines while the unseen interior is staged, without counting it as drawn"
+note = "Same start as seamless-door-instant at the Prospector Saloon. Check the order of requests and the first crossing. Compilation time and the number of variants depend on the driver and settings."
+areas = ["activation", "loading"]
+paths = ["engine/nvforever/src/door_prewarm.rs", "engine/nvforever/src/place_layers.rs", "engine/nvforever/src/world.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**"]
+platforms = ["windows"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_ACTIVATE = "1", NVF_DOOR_PREWARM = "1" }
+args = ["--play", "--pos=-67766,3498,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 6
+expect = [
+  { re = 'door prewarm: Location .* slot [BC], [1-9][0-9]* mesh/material pairs', label = "a staged interior has meshes to prepare" },
+]
+order = [[
+  { re = 'door prewarm: [1-9][0-9]* material, [0-9]+ depth/shadow keys requested', label = "request material pipelines before E" },
+  { text = "seamless: door 0x0010636F holds black", label = "a request does not count as drawing the saloon" },
+  { re = 'seamless: 0x0010636F into .*: faded', label = "finish the normal first crossing" },
+]]
+forbid = [
+  { text = "seamless: door 0x0010636F cuts to", label = "a cut on the first visit" },
+  { re = 'loading screen up: .* for interior 00106185', label = "falling back to a loading screen" },
+]

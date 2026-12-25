@@ -1,0 +1,16 @@
+[[scenario]]
+name = "drink-trough"
+source = "issue #8372 (docs/spec-notes/activators.md section 9.1): a Goodsprings trough's water, a placed water (0x001070FC, PWAT NVCleanWater1x402 whose DNAM names the water type NVCleanWaterGS 0x00174164) and no activator, is drunk from"
+note = "the player is put at the trough with player.moveto at 8 s and drinks from its water with the activate test aid at 12 s (the default activation by hand, as E). The crosshair's ray meeting the water surface is covered by nvf-play's activate tests (open_water_tests), not here. Set up from the issue's record reading, not a run: the expectation is unrun"
+areas = ["activation", "aid"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/data.rs", "crates/fnv-phys/src/water.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/script.rs"]
+env = { NVF_PLAY_TEST_SCRIPT = "12:activate:0x001070FC", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "8:player.moveto 001070FC;8.5:close" }
+args = ["--world", "WastelandNV", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'test aid: the player drinks from 0x001070FC: water 0x00174164', label = "the player drinks from the trough's water" },
+]
+forbid = [
+  { re = 'drink: 0x001070FC.s water .* has no actor effect', label = "its water's effect applies" },
+  { text = "panicked", label = "no panic" },
+]

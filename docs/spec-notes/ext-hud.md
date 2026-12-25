@@ -1,6 +1,6 @@
 # HUD reads, held controls and scripted weapon draws
 
-Plain-language notes for `crates/fnv-game/src/nvse_hud.rs` and the control functions in
+Plain-language notes for `crates/fnv-extender/src/nvse_hud.rs` and the control functions in
 `crates/fnv-game/src/script_input.rs`. Sources: the GECK wiki pages of each function
 [documented], and the hud1 and controls1 probe sets run in the original game on
 2026-10-27 [observed] (`tools/capture/jip_probes.py`; goldens stay private).

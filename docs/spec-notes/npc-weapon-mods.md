@@ -28,7 +28,7 @@ patch becomes a named, **off-by-default** NVForever setting in its own issue and
 
 ## 2. NVForever option and behaviour
 
-- **Setting (`[design]`):** `npc-weapon-mods` under **Gameplay › Game** (label `"NPC weapon
+- **Setting (`[design]`):** `npc-weapon-mods` under **Gameplay › Rules** (label `"NPC weapon
   mods"`, stored in `NVForever.ini` `[Settings]`, **off by default**). Uses JIP LN `57.30`'s
   default chance parameters (`uWMChancePerLevel=2`, `uWMChanceMin=10`, `uWMChanceMax=60`) as
   a single on/off row (`docs/design/settings-page.md` §0). `jip_nvse.ini` is never read.

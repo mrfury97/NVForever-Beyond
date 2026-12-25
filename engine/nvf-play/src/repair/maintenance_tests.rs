@@ -85,3 +85,26 @@ fn actual_script_message_opened_after_vendor_raw_confirmation_keeps_caps_until_f
     tap(&mut app, 116, Action::Confirm);
     assert_eq!(count(&app, CAPS), 1000 - cost as i32);
 }
+
+/// A co-op guest's repair (docs/spec-notes/coop-guest-services.md): the menu a guest's line
+/// opens runs in the guest's own game, so the repair mends the guest's own item and the
+/// caps come from the guest's own purse.
+#[test]
+fn a_co_op_guests_repair_mends_the_guests_item_and_charges_the_guest() {
+    let mut app = vendor_app(false);
+    {
+        let mut script = app.world_mut().resource_mut::<ScriptState>();
+        let game = &mut script.rt.as_mut().unwrap().game;
+        game.coop_guest = true;
+        game.world_logic_off = true;
+    }
+    tap(&mut app, 90, Action::Select(0));
+    let before = app.world().resource::<RepairServices>().0.as_ref().unwrap().drawn.as_ref().unwrap().clone();
+    let row = &before.rows[before.selected];
+    let Quote::Repair { to, cost } = row.quote else { panic!("fixture must have a genuine affordable quote") };
+    raw_tap(&mut app, 91, Action::Confirm);
+    app.update();
+    assert_eq!(count(&app, CAPS), 1000 - cost as i32, "the guest paid from its own caps");
+    let world = &app.world().resource::<SimState>().world;
+    assert!(world.peek(FormId::PLAYER_REF).unwrap().inventory.as_ref().unwrap().groups().any(|(item, extra, n)| item == GEAR && n == 1 && extra.condition == Some(to)), "the guest's own item is mended");
+}

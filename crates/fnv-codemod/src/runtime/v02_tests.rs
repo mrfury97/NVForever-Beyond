@@ -104,15 +104,15 @@ function-prefix = "LuaTwo_"
     assert_eq!(Manifest::parse(script).unwrap().api_version().unwrap(), ApiVersion::V02);
     assert!(Manifest::parse(&script.replace("api = \"0.2\"", "api = \"0.1\"")).is_ok());
     assert_eq!(crate::API_VERSION, "0.1");
-    // Script runtimes go up to 0.3.1; 0.4's motion tier needs a compiled component.
+    // Script runtimes support 0.1..=0.4 (0.4 motion-tier tokens still require a compiled component).
     for spelling in crate::API_VERSIONS {
         let parsed = Manifest::parse(&script.replace("api = \"0.2\"", &format!("api = {spelling:?}")));
-        if *spelling == "0.4" {
-            assert!(parsed.unwrap_err().to_string().contains("requires a compiled component"));
-            continue;
-        }
         assert_eq!(parsed.unwrap().api_version().unwrap().as_str(), *spelling);
     }
+    let motion_in_luau = script
+        .replace("api = \"0.2\"", "api = \"0.4\"")
+        .replace("permissions = [\"save\"]", "permissions = [\"anim.pose\"]");
+    assert!(Manifest::parse(&motion_in_luau).is_err());
 }
 
 #[test]

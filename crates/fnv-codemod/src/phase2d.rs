@@ -548,7 +548,7 @@ pub fn validate_vehicle_joint_spec(spec: &VehicleJointSpec) -> Result<(), String
 
 pub fn validate_winch_length(rest_length: f32) -> Result<f32, String> {
     validate_finite(rest_length, "rest_length")?;
-    if rest_length < 0.0 || rest_length > MAX_JOINT_REST_LENGTH {
+    if !(0.0..=MAX_JOINT_REST_LENGTH).contains(&rest_length) {
         return Err(format!(
             "winch rest_length must be in [0, {MAX_JOINT_REST_LENGTH}]"
         ));

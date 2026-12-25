@@ -5,7 +5,7 @@
 
 use fnv_esm::raw::{write_subrecords, Subrecord};
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_world::land::{load_land, LandParts, SIDE};
+use fnv_world::land::{load_land, HeightCache, LandParts, SIDE};
 use fnv_world::WorldIndex;
 
 const GREENHOUSE: u32 = 0x100;
@@ -84,4 +84,46 @@ fn a_land_without_heights_is_flat_at_its_worldspaces_default_height() {
     assert!(hill.heights.unwrap().iter().all(|h| *h == 400.0));
     // No default height named: no heights, as before.
     assert_eq!(load_land(&lo, &schema, BARE_LAND, LandParts::HEIGHTS).unwrap().heights, None);
+}
+
+/// The kept heights are the record's own, whether it has them, is flat or has none, and
+/// asking again reads nothing (the same allocation comes back; #9598).
+#[test]
+fn kept_heights_are_the_lands_own_and_read_once() {
+    let bytes = plugin();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let plugins = [Plugin::parse(&bytes, "Greenhouse.esm".into()).unwrap()];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let kept = HeightCache::default();
+    for land in [FLAT_LAND, HILL_LAND, BARE_LAND, 0x999] {
+        let own = load_land(&lo, &schema, land, LandParts::HEIGHTS).and_then(|l| l.heights);
+        assert_eq!(kept.heights(&lo, &schema, land).as_deref(), own.as_ref(), "{land:08X}");
+    }
+    let (a, b) = (kept.heights(&lo, &schema, HILL_LAND).unwrap(), kept.heights(&lo, &schema, HILL_LAND).unwrap());
+    assert!(std::sync::Arc::ptr_eq(&a, &b));
+}
+
+/// What the height under one actor costs, read from the record each time and kept
+/// (#9598): `cargo test --release --locked -p fnv-world --test flat_land -- --ignored
+/// --nocapture`. The synthetic LAND holds heights only, uncompressed: the game's own, with
+/// normals, colours and layers to inflate, cost more to read.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn bench_the_height_under_an_actor() {
+    let bytes = plugin();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let plugins = [Plugin::parse(&bytes, "Greenhouse.esm".into()).unwrap()];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let kept = HeightCache::default();
+    const N: u32 = 2000;
+    let time = |f: &dyn Fn() -> f32| {
+        let t = std::time::Instant::now();
+        for _ in 0..N {
+            std::hint::black_box(f());
+        }
+        t.elapsed().as_secs_f64() * 1e6 / f64::from(N)
+    };
+    let read = time(&|| load_land(&lo, &schema, HILL_LAND, LandParts::HEIGHTS).unwrap().heights.unwrap()[0]);
+    let again = time(&|| kept.heights(&lo, &schema, HILL_LAND).unwrap()[0]);
+    println!("the height under one actor: {read:.2} us read from the record, {again:.3} us kept");
 }

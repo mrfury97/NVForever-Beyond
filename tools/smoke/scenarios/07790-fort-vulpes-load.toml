@@ -3,12 +3,15 @@ name = "fort-vulpes-load"
 source = "issue #2560: the second half: --load the save fort-vulpes-write made in Caesar's tent; the Legion stays calm with Vulpes and he lives"
 areas = ["save", "ai", "combat"]
 paths = ["crates/fnv-game/src/functions/actor.rs", "crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/provocation.rs"]
-env = { NVFOREVER_HOME = "fort-vulpes-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "12:FortCaesarRef.getfactionrelation FortVulpesIncultaRef;13:close" }
+env = { NVFOREVER_HOME = "fort-vulpes-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "12:FortCaesarRef.getfactionrelation FortVulpesIncultaRef;12.3:FortVulpesIncultaRef.getdistance FortCaesarRef;13:close;14.5:FortVulpesIncultaRef.moveto player;15:close" }
 args = ["--play", "--load", "smoke-fort", "--no-voice"]
 run_seconds = 18
 expect = [
   { re = 'load: restored .*smoke-fort\.nvfsave: \d+ changed references', label = "the save in the tent is loaded" },
-  { text = "script: FortVulpesIncultaRef entered trigger 0x00176F0A", label = "Vulpes is back in the tent after the load" },
+  { re = 'script: (?P<n>\d+) actor\(s\) inside triggers put back from the save', range = [3, 100], label = "who was inside the tent's trigger (Vulpes, Caesar, Lucius) is put back from the save (#7353)" },
+  { re = 'script: FortVulpesIncultaRef entered trigger 0x00176F0A', count = 0, label = "so Vulpes does not enter it a second time" },
+  { text = "script: FortVulpesIncultaRef left trigger 0x00176F0A", count = 1, label = "moved out of it at 14.5 s he is counted out, so the load had put him inside" },
+  { re = 'console: GetDistance on \S+ >> (?P<n>[\d.]+)', range = [1, 1000], label = "Vulpes is back in the tent after the load, near Caesar" },
   { re = 'console: GetFactionRelation on \S+ >> [23]\.00', label = "Caesar still counts Vulpes a friend after the load" },
   { re = 'alert: .*→ Combat: detects \S*FortVulpesInculta', count = 0, label = "after the load nobody goes into combat with Vulpes (Caesar, Lucius, the Praetorians and the mongrels did half a second in)" },
   { re = 'alert: \S*FortVulpesInculta \S+ \S+ → Combat', count = 0, label = "after the load Vulpes goes into combat with nobody" },

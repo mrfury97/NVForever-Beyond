@@ -3,10 +3,26 @@
 //! [`AFTER_COMBAT_DELAY`] seconds, so the player sees the kill land and the body fall
 //! first [owner request 2026-10-30, issue #1050].
 //!
-//! - **In a fight**: a drawn, living actor in a combat state hunts the player (its target,
-//!   or an alarm it raised), as IsInCombat reads it; an actor left in an unloaded cell
-//!   keeps its state, so only drawn ones count (the wait menu's test, `crate::wait`).
-//!   Without the drawn list the game's own count stands (`experience::hunters`).
+//! - **In a fight**: a drawn, living actor is in the player's fight
+//!   (`Game::in_players_fight`), each counted for itself, so one enemy's death ends the
+//!   fight only when no other is left in it (#9444) [design: the owner's rule of
+//!   2026-10-16, "not … until the player is out of combat and not in a cautious state
+//!   (enemies are looking for the player)"; what the original does here is not known,
+//!   observer check 9444-level-up-with-an-enemy-left]:
+//!   - it fights the player or searches for the player (Combat, Alert or Lost with the
+//!     player its target, or an alarm the player raised), as IsInCombat reads it; or
+//!   - it would attack the player, stands within the alarms' reach
+//!     (`combat_group::ALARM_RADIUS`) and is in a combat state about the player's
+//!     companion (an alarm names the first of the foe's side to start), or was called by
+//!     an ally and cannot go to Alert (its package forbids it) or has not yet.
+//!
+//!   It is out of the fight when it is back in Normal with its alarm run out or its search
+//!   done, also while an ally still fights [design; how long the original keeps an
+//!   alarmed group in the fight is #9443's question]. A hostile that the fight never
+//!   alarmed does not count: it would hold the boxes for as long as it stands there.
+//! - An actor left in an unloaded cell keeps its state, so only drawn ones count (the wait
+//!   menu's test, `crate::wait`). Without the drawn list the game's own count stands
+//!   (`experience::hunters`).
 //! - **The delay** counts seconds of play: in the world and out of every menu. A fight
 //!   that starts again before it has run out starts it again.
 //! - Before any fight it is already over: nothing waits.
@@ -71,19 +87,18 @@ impl AfterCombat {
     }
 }
 
-/// Whether a drawn, living actor in a combat state hunts the player.
+/// Whether a drawn, living actor is in the player's fight.
 pub fn player_in_combat(g: &fnv_game::Game, living: &[(u32, [f32; 3])]) -> bool {
     drawn_hunters(g, living) > 0
 }
 
-/// The drawn, living actors in a combat state that hunt the player (their target, or an
-/// alarm the player raised). An actor left in a cell that is no longer loaded keeps its
-/// combat state in the game's awareness table, so the whole table
-/// (`fnv_game::experience::hunters`) can count fighters the player left far behind; they
-/// would hold the level-up menu shut for good (#3030).
-/// Who counts is `Game::hunts_player`'s rule, the sneak word's (#3139).
+/// The drawn, living actors in the player's fight (module notes). An actor left in a cell
+/// that is no longer loaded keeps its combat state in the game's awareness table, so the
+/// whole table (`fnv_game::experience::hunters`) can count fighters the player left far
+/// behind; they would hold the level-up menu shut for good (#3030).
+/// Who counts is `Game::in_players_fight`'s rule (#3139, #9444).
 pub fn drawn_hunters(g: &fnv_game::Game, living: &[(u32, [f32; 3])]) -> usize {
-    living.iter().filter(|&&(a, _)| g.hunts_player(FormId(a))).count()
+    living.iter().filter(|&&(a, _)| g.in_players_fight(FormId(a))).count()
 }
 
 fn watch(time: Res<Time>, state: Res<State<PlayState>>, script: Option<Res<ScriptState>>, actors: Option<Res<crate::hitvol::HitVolumes>>, mut after: ResMut<AfterCombat>) {

@@ -140,7 +140,7 @@ pub enum BroadcastRange {
 }
 
 impl BroadcastRange {
-    /// The range type of an `XRDO` code (LU's SetRadioBroadcastType, `fnv_game::nvse_lu2`).
+    /// The range type of an `XRDO` code (LU's SetRadioBroadcastType, `fnv_extender::nvse_lu2`).
     pub fn of_code(code: u32) -> BroadcastRange {
         BroadcastRange::of(code)
     }

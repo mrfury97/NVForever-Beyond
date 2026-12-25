@@ -50,12 +50,38 @@ pub const SURFACE_SLACK: f32 = 2.0;
 
 /// The collision hit the target is chosen from: the first hit, or a door found within
 /// [`DOOR_SLACK`] behind it when the first hit is not something the player can
-/// activate (`activatable`) and the door is.
-pub fn door_behind(first: Option<RayHit>, behind: Option<RayHit>, mut activatable: impl FnMut(u32) -> bool) -> Option<RayHit> {
+/// activate (`activatable`) and the door is, and the door lies inside the first hit's
+/// render box along the ray.
+///
+/// `first_exit` is where the ray leaves the first hit's render box (the farthest exit of
+/// its boxes), `None` when it has none the ray enters (no reference, no visual, or the eye
+/// inside the box). A building whose face stands before its own doorway encloses the door:
+/// the ray is still inside the building's box when it reaches the slab (#1339). Boards
+/// nailed across a doorway are a reference of their own, a few units deep, standing
+/// before the door: the ray has left their box before it reaches the door, and the door
+/// stays behind them (#9056: Evergreen Mills, a barricaded door offered Close through
+/// the boards) [design; that the original refuses the pick through a barricade is
+/// [hypothesis], observer check docs/handoff/observer-checks/9056-door-behind-barricade.md].
+/// Without a box to judge by, the door is promoted as before.
+pub fn door_behind(first: Option<RayHit>, behind: Option<RayHit>, first_exit: Option<f32>, mut activatable: impl FnMut(u32) -> bool) -> Option<RayHit> {
     match (first, behind) {
-        (Some(f), Some(b)) if b.distance <= f.distance + DOOR_SLACK && !f.form_id.is_some_and(&mut activatable) && b.form_id.is_some_and(&mut activatable) => Some(b),
+        (Some(f), Some(b))
+            if b.distance <= f.distance + DOOR_SLACK
+                && first_exit.is_none_or(|exit| b.distance <= exit)
+                && !f.form_id.is_some_and(&mut activatable)
+                && b.form_id.is_some_and(&mut activatable) =>
+        {
+            Some(b)
+        }
         (f, _) => f,
     }
+}
+
+/// Where the ray leaves `id`'s render boxes (the farthest exit among them), for
+/// [`door_behind`]; `None` when the ray enters none of them.
+pub fn box_exit(id: Option<u32>, boxes: &[BoxSpan]) -> Option<f32> {
+    let id = id?;
+    boxes.iter().filter(|b| b.0 == id).map(|b| b.2).reduce(f32::max)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +91,13 @@ pub enum Source {
     /// The ray picked a bed someone lies on, and the target is the sleeper
     /// ([`to_occupant`]); the distance is to the sleeper's body.
     Occupant,
+    /// A prompt a code mod shows for something that is not a reference (a mod vehicle's
+    /// seat or trunk, `crate::vehicle_prompt`): the mod handles the key itself, so
+    /// activation leaves it alone.
+    Mod,
+    /// The ray met a water surface before anything solid (a placed water or cell water,
+    /// drunk from: `fnv_phys::PhysWorld::water_on_ray`, #8372).
+    Water,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -105,6 +138,17 @@ pub fn choose(
     best
 }
 
+/// How far outside a posed body the crosshair may pass and still pick it by its rough box,
+/// game units [design, #9604: thin limbs and what the capsules leave out (hands, antennae,
+/// clothes) stay easy to aim at].
+pub const BODY_MARGIN: f32 = 12.0;
+
+/// How far the crosshair ray is followed to see whether it passes a posed body, game units
+/// [design, #9604]: past [`REACH`], since a body whose box starts within reach may itself
+/// lie a little beyond it, and stopping at the reach would count a ray aimed straight at it
+/// as a miss.
+pub const BODY_RAY: f32 = 2.0 * REACH;
+
 /// [`choose`] for the crosshair, with some boxes only rough (`rough`: an actor's render
 /// box, its skinned mesh's bind-pose bounds, which do not follow a body lying on the
 /// floor [hypothesis]). Any precise candidate — a precise box entered before the
@@ -129,6 +173,11 @@ pub fn choose_precise_first(
 /// ([design, #3664]: two nearby ragdolls both picked by bounds where one's oversized
 /// bind-pose box reaches over the other). Without posed segments, the nearest rough box
 /// entry wins as before, so a body without collision or posed segments stays searchable.
+///
+/// `body_distance` counts from the body's surface ([`crate::hitvol::ray_miss`]): a ray
+/// that passes more than [`BODY_MARGIN`] outside it aims at empty ground in the box, and that
+/// box is no target, alone or not [design, #9604: a fire ant's bind-pose box reached far
+/// over the bare floor beside its corpse].
 pub fn choose_precise_or_rough(
     hit: Option<RayHit>,
     bounds: impl IntoIterator<Item = (u32, f32, bool)>,
@@ -159,6 +208,9 @@ pub fn choose_precise_or_rough(
             continue;
         }
         let miss = body_distance(id);
+        if miss.is_some_and(|m| m > BODY_MARGIN) {
+            continue;
+        }
         let better = match best {
             None => true,
             Some((_, best_entry, best_miss)) => match (miss, best_miss) {
@@ -884,13 +936,38 @@ mod tests {
         let at = |id: u32, distance: f32| Some(RayHit { form_id: Some(id), distance });
         let usable = |id: u32| id != wall;
         // The Nipton town hall: its mesh at 89.2, the door 8.5 behind it.
-        assert_eq!(door_behind(at(wall, 89.2), at(door, 97.7), usable), at(door, 97.7));
+        assert_eq!(door_behind(at(wall, 89.2), at(door, 97.7), None, usable), at(door, 97.7));
         // Too far behind, or the first hit is usable itself: the first hit stands.
-        assert_eq!(door_behind(at(wall, 50.0), at(door, 50.0 + DOOR_SLACK + 1.0), usable), at(wall, 50.0));
-        assert_eq!(door_behind(at(crate_, 40.0), at(door, 45.0), usable), at(crate_, 40.0));
+        assert_eq!(door_behind(at(wall, 50.0), at(door, 50.0 + DOOR_SLACK + 1.0), None, usable), at(wall, 50.0));
+        assert_eq!(door_behind(at(crate_, 40.0), at(door, 45.0), None, usable), at(crate_, 40.0));
         // Ground (no reference) counts as not usable; nothing behind leaves it.
-        assert_eq!(door_behind(Some(RayHit { form_id: None, distance: 30.0 }), at(door, 35.0), usable), at(door, 35.0));
-        assert_eq!(door_behind(at(wall, 89.2), None, usable), at(wall, 89.2));
+        assert_eq!(door_behind(Some(RayHit { form_id: None, distance: 30.0 }), at(door, 35.0), None, usable), at(door, 35.0));
+        assert_eq!(door_behind(at(wall, 89.2), None, None, usable), at(wall, 89.2));
+    }
+
+    /// #9056 and #1339 together: a building's box encloses the doorway behind its face,
+    /// so the door is promoted; boards nailed before a door are a box of their own that
+    /// the ray leaves before it reaches the door, so the boards stand and the door is not
+    /// offered through them.
+    #[test]
+    fn a_door_behind_a_barricade_is_not_picked_through_it() {
+        let (building, boards, door) = (1, 4, 2);
+        let at = |id: u32, distance: f32| Some(RayHit { form_id: Some(id), distance });
+        let usable = |id: u32| id == door;
+        // The building: its box entered at 60, left far behind the door (at 400).
+        let boxes = [(building, 60.0, 400.0, false), (door, 96.0, 99.0, false)];
+        assert_eq!(box_exit(Some(building), &boxes), Some(400.0));
+        assert_eq!(door_behind(at(building, 89.2), at(door, 97.7), box_exit(Some(building), &boxes), usable), at(door, 97.7));
+        // Evergreen Mills: boards hit at 135, their box 133-137, the door's slab at 145.
+        let boxes = [(boards, 133.0, 137.0, false), (door, 144.0, 150.0, false)];
+        assert_eq!(door_behind(at(boards, 135.0), at(door, 145.0), box_exit(Some(boards), &boxes), usable), at(boards, 135.0));
+        // The boards drawn as two meshes: the farther exit counts.
+        let boxes = [(boards, 133.0, 137.0, false), (boards, 134.0, 146.0, false)];
+        assert_eq!(box_exit(Some(boards), &boxes), Some(146.0));
+        assert_eq!(door_behind(at(boards, 135.0), at(door, 145.0), box_exit(Some(boards), &boxes), usable), at(door, 145.0));
+        // No box for the first hit (none, or no reference): promoted as before.
+        assert_eq!(box_exit(Some(boards), &[]), None);
+        assert_eq!(box_exit(None, &boxes), None);
     }
 
     /// #3664: a collision hit on body A behind body B's rough render box picks A, while
@@ -940,8 +1017,8 @@ mod tests {
 
         let body_miss = |dir: Vec3| {
             move |id: u32| match id {
-                FRED => Some(ray_segment_distance(eye, dir, REACH, fred_hip.0, fred_hip.1)),
-                ANT => Some(ray_segment_distance(eye, dir, REACH, ant_torso.0, ant_torso.1)),
+                FRED => Some(ray_segment_distance(eye, dir, BODY_RAY, fred_hip.0, fred_hip.1)),
+                ANT => Some(ray_segment_distance(eye, dir, BODY_RAY, ant_torso.0, ant_torso.1)),
                 _ => None,
             }
         };
@@ -960,9 +1037,35 @@ mod tests {
         let p = choose_inside_with_body(None, None, [(FRED, 125.0, 165.0, true)], REACH, |_, _| false, |_| None, ANY).unwrap();
         assert_eq!(p, Pick { form_id: FRED, distance: 125.0, source: Source::Bounds });
 
-        // Rejected nearer-body actor does not block the other body.
-        let p = choose_inside_with_body(None, None, boxes, REACH, |_, _| false, body_miss(to_fred), |id| id != FRED).unwrap();
+        // Rejected nearer-body actor does not block the other body, when the ray passes near
+        // that one too; aimed at Fred alone, the ant off to the side is no target (#9604).
+        let near_both = |id: u32| Some(if id == FRED { 1.0 } else { 6.0 });
+        let p = choose_inside_with_body(None, None, boxes, REACH, |_, _| false, near_both, |id| id != FRED).unwrap();
         assert_eq!(p, Pick { form_id: ANT, distance: 83.0, source: Source::Bounds });
+        assert_eq!(choose_inside_with_body(None, None, boxes, REACH, |_, _| false, body_miss(to_fred), |id| id != FRED), None);
+    }
+
+    /// #9604: a lone rough box is a target only near the body posed in it.
+    #[test]
+    fn a_rough_box_away_from_its_body_is_no_target() {
+        const ANT: u32 = 0x0605_F11B;
+        const ITEM: u32 = 4;
+        let boxes = [(ANT, 82.0, 200.0, true)];
+        let pick = |miss: Option<f32>| choose_inside_with_body(None, None, boxes, REACH, |_, _| false, |_| miss, ANY);
+        assert_eq!(pick(Some(60.0)), None, "bare ground beside it");
+        assert_eq!(pick(Some(BODY_MARGIN + 0.1)), None);
+        let ant = Some(Pick { form_id: ANT, distance: 82.0, source: Source::Bounds });
+        assert_eq!(pick(Some(BODY_MARGIN)), ant);
+        assert_eq!(pick(Some(-5.0)), ant, "through the body");
+        assert_eq!(pick(None), ant, "no posed body: the box is all there is");
+        // The body's own collision still picks it, whatever the miss, and an item in the box
+        // is still found.
+        let hit = Some(RayHit { form_id: Some(ANT), distance: 120.0 });
+        let p = choose_inside_with_body(hit, hit, boxes, REACH, |_, _| false, |_| Some(60.0), ANY).unwrap();
+        assert_eq!(p.source, Source::Collision);
+        let with_item = [(ANT, 82.0, 200.0, true), (ITEM, 110.0, 115.0, false)];
+        let p = choose_inside_with_body(None, None, with_item, REACH, |_, _| false, |_| Some(60.0), ANY).unwrap();
+        assert_eq!(p.form_id, ITEM);
     }
 
     #[test]

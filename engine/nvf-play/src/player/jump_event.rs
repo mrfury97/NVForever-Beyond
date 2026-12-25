@@ -1,3 +1,4 @@
+use fnv_extender::traits::*;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use fnv_phys::character::CharacterStep;

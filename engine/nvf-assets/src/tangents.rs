@@ -115,16 +115,51 @@ impl Tangents<'_> {
                 }
                 Err(why) => {
                     count(counts.unusable(why), 1);
-                    mesh.generate_tangents().is_ok()
+                    generate(mesh)
                 }
             },
             Tangents::Stored(..) => {
                 count(&counts.generated_aid, 1);
-                mesh.generate_tangents().is_ok()
+                generate(mesh)
             }
-            _ => mesh.generate_tangents().is_ok(),
+            _ => generate(mesh),
         }
     }
+}
+
+/// Shapes [`generate`] gave no tangents for their non-finite input, and generator panics
+/// it caught (#9499).
+static GENERATOR_SKIPPED: AtomicU64 = AtomicU64::new(0);
+static GENERATOR_PANICS: AtomicU64 = AtomicU64::new(0);
+
+/// `Mesh::generate_tangents`, unable to take the model down (#9499): a mesh whose
+/// positions, normals or texture coordinates are not all finite gets none, and a panic
+/// inside the generator (bevy_mikktspace 1.0 unwraps on some geometry [observed: a
+/// regenerated distant-land block's `mikktspace.rs:518` in a 0.10.0 player log]) leaves
+/// the shape without them. Either way the shape is drawn, its normal map flat [design].
+fn generate(mesh: &mut Mesh) -> bool {
+    if !finite_for_tangents(mesh) {
+        count(&GENERATOR_SKIPPED, 1);
+        return false;
+    }
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| mesh.generate_tangents())) {
+        Ok(r) => r.is_ok(),
+        Err(_) => {
+            count(&GENERATOR_PANICS, 1);
+            warn!("tangents: the generator failed on a shape of {} vertices; it is drawn without generated tangents", mesh.count_vertices());
+            false
+        }
+    }
+}
+
+/// Whether every position, normal and texture coordinate the generator reads is finite.
+fn finite_for_tangents(mesh: &Mesh) -> bool {
+    let finite = |a: Option<&VertexAttributeValues>| match a {
+        Some(VertexAttributeValues::Float32x3(v)) => v.iter().flatten().all(|x| x.is_finite()),
+        Some(VertexAttributeValues::Float32x2(v)) => v.iter().flatten().all(|x| x.is_finite()),
+        _ => true,
+    };
+    finite(mesh.attribute(Mesh::ATTRIBUTE_POSITION)) && finite(mesh.attribute(Mesh::ATTRIBUTE_NORMAL)) && finite(mesh.attribute(Mesh::ATTRIBUTE_UV_0))
 }
 
 /// Why a shape's stored tangents are not used.
@@ -353,6 +388,30 @@ mod tests {
             }
         }
         (du, dv)
+    }
+
+    #[test]
+    fn degenerate_and_non_finite_shapes_pass_tangent_generation_without_a_panic() {
+        // #9499: a zero-area triangle, a repeated index and a triangle with no texture
+        // stretch, beside an ordinary one: generated, no panic.
+        let mut m = quad(false);
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+        m.insert_indices(Indices::U32(vec![0, 1, 2, 0, 0, 3, 0, 1, 3]));
+        assert!(generate(&mut m));
+        // NaN texture coordinates and a NaN position: no tangents, the mesh kept as it was.
+        for (attr, nan) in [(Mesh::ATTRIBUTE_UV_0, true), (Mesh::ATTRIBUTE_POSITION, false)] {
+            let mut m = quad(false);
+            if nan {
+                m.insert_attribute(attr, vec![[f32::NAN, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, f32::NAN]]);
+            } else {
+                m.insert_attribute(attr, vec![[0.0, 0.0, 0.0], [f32::NAN, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]]);
+            }
+            let before = GENERATOR_SKIPPED.load(Ordering::Relaxed);
+            assert!(!generate(&mut m));
+            assert!(m.attribute(Mesh::ATTRIBUTE_TANGENT).is_none());
+            assert!(GENERATOR_SKIPPED.load(Ordering::Relaxed) > before);
+        }
     }
 
     fn generated(mut mesh: Mesh) -> Vec<[f32; 4]> {

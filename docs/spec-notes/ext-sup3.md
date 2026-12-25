@@ -2,7 +2,7 @@
 
 21 SUP functions: the fly (TFC) camera's position, angles and raw rotation (12), the
 angles from the camera to a point (2), positions at an angle and distance (2) and the
-INI readers (5). Code: `crates/fnv-game/src/nvse_sup3.rs` (camera and positions),
+INI readers (5). Code: `crates/fnv-extender/src/nvse_sup3.rs` (camera and positions),
 `crates/fnv-game/src/mod_files.rs` (INI), the camera's place in
 `crates/fnv-game/src/functions/camera.rs` (`CameraRequests::tfc`) and the engine's side
 in `engine/nvf-play/src/free_cam.rs`. Tests: `crates/fnv-game/tests/sup3.rs`.
@@ -63,7 +63,8 @@ All of them: the section and key in any case [observed: ini.float.case, "Main" f
 supNVSE.ini], a space before a section's bracket [observed: ini.float.space,
 jip_nvse.ini], `\` or `/` in the path [observed: ini.float.backslash], and a `;` comment
 after a value. The file is read through `ModFiles::read_root`: NVForever's own copy
-first, then the game folder's.
+first, then for a `Data\...` path the Data the game sees, then the game folder's
+(file-enumeration-data-roots.md, "Reads of `Data\...` paths").
 
 **Decision**: a path that leaves the game folder (`..`, a drive, a root) is not read and
 gives the missing value, by `mod_files::on_disk` (the charter; PR #1291's review). The

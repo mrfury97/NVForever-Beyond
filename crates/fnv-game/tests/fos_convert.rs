@@ -1083,7 +1083,7 @@ fn fos_converts_to_valid_nvfsave_and_restores_all_sections() {
     body.game.check().unwrap();
 
     let restored_world = World::restore(&f.forms, &f.refs, &body.game.sim).unwrap();
-    let mut restored = Game::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
     assert_eq!(restored.world.global(FormId(GLOB_CUSTOM)), Ok(42.0));
     assert_eq!(restored.player.name.as_deref(), Some("Synthetic"));
     assert_eq!(restored.player_level(), 4.0);
@@ -1349,7 +1349,7 @@ fn midgame_player_extras_weapon_magazine_and_dead_counts_convert_and_restore() {
     body.game.check().unwrap();
 
     let restored_world = World::restore(&f.forms, &f.refs, &body.game.sim).unwrap();
-    let mut restored = Game::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
     assert_eq!(restored.player.dead_count.get(&FormId(NPC_BASE)), Some(&7));
     assert_eq!(restored.world.item_count(FormId::PLAYER_REF, FormId(WEAP_ID)).unwrap(), 4);
 
@@ -1520,7 +1520,7 @@ fn container_stashes_map_markers_and_created_refs_convert_and_restore() {
     body.game.check().unwrap();
 
     let restored_world = World::restore(&f.forms, &f.refs, &body.game.sim).unwrap();
-    let mut restored = Game::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
 
     // Container inventories: CONT_REF has 3 - 1 = 2 ITEM_ID and 2 WEAP_ID (1 modded at 0.5, 1 plain);
     // CONT28_REF has 3 + 4 = 7 ITEM_ID.
@@ -1756,7 +1756,7 @@ fn non_finite_fos_floats_are_sanitized_and_round_trip_cleanly() {
     let (_h, _shot, body): (SaveHeader, Vec<u8>, SaveBody<GameSnapshot>) = fnv_save::read_body(&out).unwrap();
     body.game.check().unwrap();
     let restored_world = World::restore(&f.forms, &f.refs, &body.game.sim).unwrap();
-    let restored = Game::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
+    let restored = fnv_extender::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
 
     // Valid quest var 4 survived while NaN (1) and +Inf (3) were omitted cleanly.
     let q_inst = restored.instances.get(&InstKey::Quest { quest: FormId(QUEST_ID) }).unwrap();
@@ -2087,7 +2087,7 @@ fn v2_player_skills_limbs_perks_companions_world_and_radio_round_trip() {
     let (_h, _shot, body): (SaveHeader, Vec<u8>, SaveBody<GameSnapshot>) = fnv_save::read_body(&out).unwrap();
     body.game.check().unwrap();
     let restored_world = World::restore(&f.forms, &f.refs, &body.game.sim).unwrap();
-    let mut restored = Game::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
 
     // Player base: sex, spells, SPECIAL (after bits 1+4), FaceGen appearance
     assert_eq!(restored.player.female, Some(true));
@@ -2337,7 +2337,7 @@ fn v2_non_finite_floats_in_new_fields_are_sanitized_cleanly() {
     let (_h, _shot, body): (SaveHeader, Vec<u8>, SaveBody<GameSnapshot>) = fnv_save::read_body(&out).unwrap();
     body.game.check().unwrap();
     let restored_world = World::restore(&f.forms, &f.refs, &body.game.sim).unwrap();
-    let restored = Game::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
+    let restored = fnv_extender::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
     assert!(restored.player.look.is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -2590,7 +2590,7 @@ fn v2_observed_decoder_fixes_round_trip_cleanly() {
     let (_h, _shot, body): (SaveHeader, Vec<u8>, SaveBody<GameSnapshot>) = fnv_save::read_body(&out).unwrap();
     body.game.check().unwrap();
     let restored_world = World::restore(&f.forms, &f.refs, &body.game.sim).unwrap();
-    let mut restored = Game::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
 
     assert_eq!(restored.player.female, Some(true));
     assert_eq!(restored.world.peek(FormId::PLAYER_REF).unwrap().scale, None);
@@ -2982,7 +2982,7 @@ fn v3_havok_terminals_destructibles_limbs_ash_packages_avs_created_actors_pgre_t
     let (_h, _shot, body): (SaveHeader, Vec<u8>, SaveBody<GameSnapshot>) = fnv_save::read_body(&out).unwrap();
     body.game.check().unwrap();
     let restored_world = World::restore(&f.forms, &f.refs, &body.game.sim).unwrap();
-    let restored = Game::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
+    let restored = fnv_extender::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
 
     // Companion with Havok + bit-3 cell change + 0x0D init_flag=1 + 0x2E flags=0x10 + package + AVs + BUG #6/#16
     let comp_st = restored.world.peek(FormId(COMPANION_REF)).unwrap();
@@ -3150,7 +3150,7 @@ fn v3_non_finite_floats_in_actor_avs_and_created_actors_are_sanitized() {
     let (_h, _shot, body): (SaveHeader, Vec<u8>, SaveBody<GameSnapshot>) = fnv_save::read_body(&out).unwrap();
     body.game.check().unwrap();
     let restored_world = World::restore(&f.forms, &f.refs, &body.game.sim).unwrap();
-    let restored = Game::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
+    let restored = fnv_extender::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
     assert!(restored.extra.get(&FormId(COMPANION_REF)).unwrap().av_damage.is_empty());
     assert!(restored.extra.get(&FormId(COMPANION_REF)).unwrap().av_permanent.is_empty());
 
@@ -3415,7 +3415,7 @@ fn v4_hotkeys_chosen_ammo_active_effects_mid_low_avs_created_ref_vars_and_factio
     assert_eq!(hk[7], serde_json::json!({ "item": ALCH_BUFF_ID, "mods": 0 }));
 
     let restored_world = World::restore(&f.forms, &f.refs, &body.game.sim).unwrap();
-    let restored = Game::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
+    let restored = fnv_extender::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
 
     // Active timed effect restored with Modifier applied to temporary pool (no worn duplicate)
     assert_eq!(restored.effects.len(), 1);
@@ -3762,7 +3762,7 @@ fn v5_unequipped_magazines_saved_base_names_tok18_subblocks_and_bit20_only_round
     let (_h, _shot, body): (SaveHeader, Vec<u8>, SaveBody<GameSnapshot>) = fnv_save::read_body(&out).unwrap();
     body.game.check().unwrap();
     let restored_world = World::restore(&f.forms, &f.refs, &body.game.sim).unwrap();
-    let mut restored = Game::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, restored_world, GameConfig::default(), &body.game).unwrap();
 
     // Unequipped weapon magazine round count persisted on Extra::magazine and survives equip!
     let inv = restored.world.peek(FormId::PLAYER_REF).unwrap().inventory.as_ref().unwrap();
@@ -3861,7 +3861,7 @@ fn v5_saved_names_cross_writer_priority_with_set_actor_full_name_set_cell_full_n
     };
     let converted = convert_fos(&fos, &f.data, &f.forms, &f.refs, &opts).unwrap();
     let world = World::restore(&f.forms, &f.refs, &converted.body.game.sim).unwrap();
-    let mut g = Game::restore(&f.data, world, GameConfig::default(), &converted.body.game).unwrap();
+    let mut g = fnv_extender::restore(&f.data, world, GameConfig::default(), &converted.body.game).unwrap();
 
     let run_s = |g: &mut Game, body: &str| -> String {
         match g.run_query(&format!("Begin Function {{ }}\nstring_var sOut\nlet sOut := {body}\nSetFunctionValue sOut\nEnd\n"), RunCtx::default()).unwrap() {
@@ -3889,7 +3889,7 @@ fn v5_saved_names_cross_writer_priority_with_set_actor_full_name_set_cell_full_n
     // 3. Snapshot/restore keeps converted `saved_names` while dropping session-only `name_overrides`.
     let snap0 = g.checked_snapshot().unwrap();
     let w0 = World::restore(&f.forms, &f.refs, &snap0.sim).unwrap();
-    let mut g0 = Game::restore(&f.data, w0, GameConfig::default(), &snap0).unwrap();
+    let mut g0 = fnv_extender::restore(&f.data, w0, GameConfig::default(), &snap0).unwrap();
     assert_eq!(g0.script_name(FormId(NPC_BASE)), Some("Fos Scout"));
     assert_eq!(run_s(&mut g0, "GetName OwnNpcBase"), "Fos Scout");
 
@@ -3910,7 +3910,7 @@ fn v5_saved_names_cross_writer_priority_with_set_actor_full_name_set_cell_full_n
     // 6. Verify final `names` survive snapshot/restore round-trip cleanly.
     let snap = g0.checked_snapshot().unwrap();
     let w2 = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let g2 = Game::restore(&f.data, w2, GameConfig::default(), &snap).unwrap();
+    let g2 = fnv_extender::restore(&f.data, w2, GameConfig::default(), &snap).unwrap();
     assert_eq!(g2.script_name(FormId(NPC_BASE)), Some("Message Name"));
     assert_eq!(g2.script_name(FormId(ROOM_ID)), Some("Message Name"));
 }
@@ -4012,7 +4012,7 @@ fn v5_destructible_intermediate_stage_0x56_hp_and_hypothesis_field_tracking() {
     );
 
     let world = World::restore(&f.forms, &f.refs, &converted.body.game.sim).unwrap();
-    let restored = Game::restore(&f.data, world, GameConfig::default(), &converted.body.game).unwrap();
+    let restored = fnv_extender::restore(&f.data, world, GameConfig::default(), &converted.body.game).unwrap();
 
     // Intermediate stage: damage = 60.0 (stage 0 reached), destroyed MUST remain false!
     let mid_ex = restored.extra.get(&FormId(DEST_MID_REF)).unwrap();
@@ -4198,7 +4198,7 @@ fn regression_bugs_14_to_18_round_trip_cleanly() {
     assert_eq!(converted.report.converted.get("actor_base_sex"), Some(&1));
 
     let world = World::restore(&f.forms, &f.refs, &converted.body.game.sim).unwrap();
-    let restored = Game::restore(&f.data, world, GameConfig::default(), &converted.body.game).unwrap();
+    let restored = fnv_extender::restore(&f.data, world, GameConfig::default(), &converted.body.game).unwrap();
 
     // BUG #14: Pip-Boy radio selected cleanly despite world radio with conversation block preceding it.
     assert!(restored.radio.pipboy.on);

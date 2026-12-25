@@ -1,0 +1,17 @@
+[[scenario]]
+name = "stall-watch-render-thread"
+source = "#9254 (engine/nvforever/src/stall_watch.rs, engine/vendor/bevy_render/src/nvf_waits.rs): a player's game drew no frame for 13 to 18 s at a time and the log said nothing of why. The stall's second line names what the main and the render thread were in and the processor time they used"
+note = "the render thread sleeps 13 s in its Prepare set, 6 s after its first frame (NVF_PLAY_TEST_STALL=6:13:render); the main thread waits for it. That system touches no data, so it starts with the frame and earlier sets can be open too, waiting for it"
+areas = ["crash"]
+paths = ["engine/nvforever/src/stall_watch.rs", "engine/vendor/bevy_render/src/nvf_waits.rs", "engine/nvf-play/src/waits.rs"]
+platforms = ["windows"]
+env = { NVF_PLAY_TEST_STALL = "6:13:render" }
+args = ["--cell", "Goodsprings"]
+run_seconds = 30
+expect = [
+  "test aid NVF_PLAY_TEST_STALL: the render thread sleeps 13 s",
+  { re = 'stall: the main loop has drawn no frame for 1\d s \(after frame \d+\)', label = "the stall logged" },
+  { re = 'stall: in \d+ looks over [\d.]+ s: main thread: (.+, )?waiting for the render thread \d+; render thread, sets open: (.+, )?Prepare \d+(, .+)?; under way: .+; processor s: main \d\.\d, render 0\.\d', label = "the main thread waiting for the render thread, with Prepare, where it sleeps, among the sets open" },
+  { re = 'stall: frames again after 1[2-4]\.\d s without one', label = "frames again, with the stall's length" },
+  "run log: the game exited normally",
+]

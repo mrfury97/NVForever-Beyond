@@ -6,7 +6,7 @@ members = ["nvf-assets", "nvf-play", "nvf-rtgi", "nvf-rtgi-live", "nvf-viewer", 
 exclude = ["vendor/wgpu-ffx", "vendor/wgpu-ffx/wgpu-ffx", "vendor/wgpu-ffx/wgpu-ffx-shaders-spv"]
 
 [workspace.package]
-version = "0.9.2"
+version = "0.10.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
@@ -27,6 +27,7 @@ fnv-world = { path = "../crates/fnv-world" }
 fnv-sim = { path = "../crates/fnv-sim" }
 fnv-script = { path = "../crates/fnv-script" }
 fnv-game = { path = "../crates/fnv-game" }
+fnv-extender = { path = "../crates/fnv-extender" }
 fnv-ui = { path = "../crates/fnv-ui" }
 fnv-actor = { path = "../crates/fnv-actor" }
 fnv-combat = { path = "../crates/fnv-combat" }

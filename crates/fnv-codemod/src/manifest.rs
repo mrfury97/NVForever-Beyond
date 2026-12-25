@@ -129,6 +129,90 @@ pub struct Manifest {
     pub dependencies: BTreeMap<String, DependencySpec>,
     #[serde(default)]
     pub limits: Limits,
+    #[serde(default)]
+    pub network: NetworkConfig,
+}
+
+pub const MAX_NETWORK_ALLOW_HOSTS: usize = 32;
+pub const MAX_NETWORK_HOST_BYTES: usize = 255;
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetworkConfig {
+    #[serde(default, alias = "allow-hosts")]
+    pub allow_hosts: Vec<String>,
+}
+
+/// Strictly validate and canonicalize a `host:port` entry for `[network].allow_hosts`.
+/// Rejects wildcards (`*`), empty hosts, invalid ports (`0` or non-numeric),
+/// schemes (`://`), paths/queries/fragments (`/`, `?`, `#`), credentials (`@`),
+/// whitespace, and control characters.
+pub fn validate_allow_host_entry(raw: &str) -> Result<String> {
+    ensure!(
+        !raw.is_empty() && raw.len() <= MAX_NETWORK_HOST_BYTES,
+        "network allow_hosts entry {raw:?} must be 1..={MAX_NETWORK_HOST_BYTES} bytes"
+    );
+    ensure!(
+        !raw.contains('*'),
+        "network allow_hosts entry {raw:?} must not contain wildcards (*)"
+    );
+    ensure!(
+        !raw.contains("://")
+            && !raw
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '?' | '#' | '@' | '\\')),
+        "network allow_hosts entry {raw:?} must be bare host:port with no scheme, path, or whitespace"
+    );
+    let (host, port_str) = if let Some(rest) = raw.strip_prefix('[') {
+        let Some((ipv6, after)) = rest.split_once(']') else {
+            bail!("network allow_hosts entry {raw:?} has unterminated IPv6 bracket");
+        };
+        let Some(port_str) = after.strip_prefix(':') else {
+            bail!("network allow_hosts entry {raw:?} must specify :port");
+        };
+        let addr: std::net::Ipv6Addr = ipv6
+            .parse()
+            .with_context(|| format!("invalid IPv6 literal in allow_hosts entry {raw:?}"))?;
+        (format!("[{addr}]"), port_str)
+    } else {
+        let Some((host, port_str)) = raw.rsplit_once(':') else {
+            bail!("network allow_hosts entry {raw:?} must be host:port");
+        };
+        ensure!(
+            !host.is_empty() && !host.contains(':') && !host.contains(['[', ']']),
+            "invalid host in network allow_hosts entry {raw:?}"
+        );
+        let lower = host.to_ascii_lowercase();
+        if let Ok(ipv4) = lower.parse::<std::net::Ipv4Addr>() {
+            (ipv4.to_string(), port_str)
+        } else {
+            ensure!(
+                !lower.starts_with('.') && !lower.ends_with('.') && !lower.contains(".."),
+                "invalid hostname {host:?} in network allow_hosts"
+            );
+            for label in lower.split('.') {
+                ensure!(
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+                    "invalid hostname label {label:?} in network allow_hosts entry {raw:?}"
+                );
+            }
+            (lower, port_str)
+        }
+    };
+    let port: u16 = port_str
+        .parse()
+        .with_context(|| format!("invalid port in network allow_hosts entry {raw:?}"))?;
+    ensure!(
+        port > 0,
+        "network allow_hosts entry {raw:?} port must be 1..=65535"
+    );
+    Ok(format!("{host}:{port}"))
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -227,6 +311,27 @@ fn relative_file(name: &str, extension: &str) -> bool {
 }
 
 impl Manifest {
+    /// Whether this manifest requests any Pillar 5 external network capability.
+    pub fn has_network_permissions(&self) -> bool {
+        self.permissions.contains("net.localhost")
+            || self.permissions.contains("net.http")
+            || self.script_permissions.contains("net.localhost")
+            || self.script_permissions.contains("net.http")
+    }
+
+    /// Canonical, deterministic signature of `[network].allow_hosts` (sorted,
+    /// deduplicated, lowercase `host:port` joined by `,`). Used to automatically
+    /// invalidate player network approval if a mod update changes its requested hosts.
+    pub fn network_hosts_signature(&self) -> String {
+        let canonical: BTreeSet<String> = self
+            .network
+            .allow_hosts
+            .iter()
+            .filter_map(|entry| validate_allow_host_entry(entry).ok())
+            .collect();
+        canonical.into_iter().collect::<Vec<_>>().join(",")
+    }
+
     /// Required dependencies from both `[dependencies]` (non-optional) and `[load.requires]`.
     pub fn required_dependencies(&self) -> impl Iterator<Item = (&str, &VersionReq)> {
         self.load
@@ -311,12 +416,20 @@ impl Manifest {
                 );
             }
             Runtime::ScriptHost | Runtime::Luau => {
-                // The bundled script hosts link the 0.3 worlds; the 0.4 motion
-                // tier is for compiled components (code-mods-0.4-animation.md §5).
-                ensure!(
-                    api < ApiVersion::V04,
-                    "api = \"0.4\" requires a compiled component; script runtimes support up to \"0.3.1\""
-                );
+                // The 0.4 motion tier requires a compiled Wasm component
+                // (code-mods-0.4-animation.md §5); all non-motion 0.4 pillars
+                // (radio, VATS/cinematics, destructibles, procedural, world)
+                // are available to Luau script mods.
+                for permission in manifest
+                    .permissions
+                    .iter()
+                    .chain(&manifest.script_permissions)
+                {
+                    ensure!(
+                        !crate::capabilities::is_motion_tier_token(permission),
+                        "motion-tier permission {permission:?} requires runtime = \"wasm\" (compiled component)"
+                    );
+                }
                 ensure!(
                     manifest.component.is_empty(),
                     "script runtimes use a bundled script host component"
@@ -370,6 +483,50 @@ impl Manifest {
                 manifest.id
             );
         }
+        ensure!(
+            manifest.network.allow_hosts.len() <= MAX_NETWORK_ALLOW_HOSTS,
+            "network.allow_hosts may list at most {MAX_NETWORK_ALLOW_HOSTS} entries"
+        );
+        for entry in &manifest.network.allow_hosts {
+            validate_allow_host_entry(entry)?;
+        }
         Ok(manifest)
+    }
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+
+    #[test]
+    fn validates_network_allow_hosts_and_rejects_wildcards_or_junk() {
+        assert_eq!(
+            validate_allow_host_entry("127.0.0.1:8080").unwrap(),
+            "127.0.0.1:8080"
+        );
+        assert_eq!(
+            validate_allow_host_entry("[::1]:9000").unwrap(),
+            "[::1]:9000"
+        );
+        assert_eq!(
+            validate_allow_host_entry("API.Example.COM:443").unwrap(),
+            "api.example.com:443"
+        );
+        for bad in [
+            "",
+            "*",
+            "*.example.com:443",
+            "http://127.0.0.1:8080",
+            "127.0.0.1:8080/path",
+            "127.0.0.1:0",
+            "127.0.0.1",
+            "user@127.0.0.1:8080",
+            "127.0.0.1:abc",
+        ] {
+            assert!(
+                validate_allow_host_entry(bad).is_err(),
+                "expected {bad:?} to be rejected"
+            );
+        }
     }
 }

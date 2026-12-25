@@ -85,6 +85,14 @@ own rules are not known]:
   `include` or `template`), those trailing elements are hoisted onto the enclosing parent
   so they are not dropped as unknown operators (explicitly closed traits keep unknown
   inner tags inside the trait and still warn);
+- [hypothesis] an element that is no operator (a trait, tile, `include` or `template`)
+  written inside an operator that stands directly in a tile, or at the top of a prefab,
+  rather than inside a trait, is kept on that tile after the operator, with a warning; the
+  operator itself stays as it was (`xml::take_traits_out_of_tile_operator`). Kill Feed
+  (ESPless)'s `combatlog.xml` puts a `<_KF_Attacker>` inside such an `<add>` in each of its
+  ten feed rows [observed: player report R-WKRV6QE8 log, #9042]; dropping it left the rows
+  without that trait. Inside a trait an operator's non-operator element is still dropped
+  with `is no operator`. Observer check 9042-trait-in-tile-level-operator;
 - what is still open at the end of a file is closed there (each included file is read
   on its own, so this stays inside the include);
 - a start tag cut short by `<` ends there: open when the cutting tag is its own closing
@@ -312,6 +320,15 @@ The names with no record in the vanilla masters, by spelling:
 `sTotalFundsText`, `sTravel`, `sTune`, `sVDSGManual`, `sVDSGPlate`, `sVatsAiming`,
 `sVatsBodyPart`, `sVatsSelect`, `sVatsTarget`, `sWinLossText`, `sXPProgressMarker`,
 `squit`.
+
+**Mod-derived `BUILT_IN` addition (`sRadsPerSecond`)** [hypothesis]: outside the vanilla
+menu census above, mod HUD XML such as MAPMO - Main and Pause Menus Overhaul (Nexus
+`#74365`, preset `MAPMOVER=621`, `menus/prefabs/mapmo/hudmainmenu/rads_counter.xml`) reads
+unprefixed `<string>&sRadsPerSecond;</string>`. The `"RAD/SEC"` wording itself is
+[observed: `docs/spec-notes/hud.md §14.2` (`RadiationMeter/radiation_text`), `docs/spec-notes/radiation.md §5` (`+9 RAD/SEC`, issue #894)], while mapping `sRadsPerSecond`
+to `"RAD/SEC"` in `fnv_ui::strings::BUILT_IN` is [hypothesis] because no `GMST` record with
+that Editor ID appears in the vanilla masters or MAPMO plugins. Load-order `GMST` overrides
+still take precedence.
 
 ## 3. Traits
 
@@ -926,7 +943,7 @@ marked]:
 | `me()` | 1798 | the tile itself |
 | `sibling(name)` | 1660 | the tile of that name under the same parent |
 | `sibling()` | 2 | the tile just before it under the same parent |
-| `screen()` | 451 | the view: traits `width`, `height`, `cropx`, `cropy`, `resolutionconverter`, set by the engine. Width is 960 × window width/height, height 960 and `resolutionconverter` 960 / window height [observed: hud_menus capture 2026-10-31, three window sizes] (1280 x 720, 1920 x 1080 and 1280 x 1024). NVForever uses those interface units only while `[UI] TileMenus` names a menu drawn from its file (`tiles::interface_screen`), and writes `cropx` and `cropy` only while `DialogMenu` draws a conversation (dialogue-menu.md §6.2); otherwise it keeps window pixels and no converter [design: preserve default play; applying the observed units unconditionally is a follow-up]. `fnvtool ui tree --screen` writes the size it is given [design] |
+| `screen()` | 451 | the view: traits `width`, `height`, `cropx`, `cropy`, `resolutionconverter`, set by the engine. Width is 960 × window width/height, height 960 and `resolutionconverter` 960 / window height [observed: hud_menus capture 2026-10-31, three window sizes] (1280 x 720, 1920 x 1080 and 1280 x 1024). NVForever writes those interface units while `[UI] TileMenus` names a menu drawn from its file (`tiles::interface_screen`); otherwise the HUD's view in its own units, 960 / HUD scale high and as wide by the window's shape, with the converter divided by the scale (`tiles::write_hud_screen`): the units the HUD's mod tiles are drawn in, so a mod window placed by `screen()` keeps its corner and size on any window [design: #5767; before it, window pixels put such a window past the right edge and half as large again at 3440 x 1440]. It writes `cropx` and `cropy` only while `DialogMenu` draws a conversation (dialogue-menu.md §6.2) [design]. `fnvtool ui tree --screen` writes the size it is given [design] |
 | `globals()` | 244 | `globals.xml`'s tile (`gloabls()`, once, read the same) |
 | `io()` | 242 | the menu the tile is in, whose traits the game's code reads and writes (barter reads `io()`'s `_IsContainerListSelected`, which its `<menu>` declares) |
 | `child(name)` | 148 | the child of that name; `child()` the first child |
@@ -939,14 +956,28 @@ A trait that is not there reads 0 [hypothesis], except omitted built-in `alpha`,
 `brightness`, and `visible` on real UI tiles (excluding `screen`, `strings`, and
 `globals`), which follow per-tile-kind defaults while preserving
 `StructDep::MissingTrait` invalidation and keeping `red`/`green`/`blue` at 0 for
-`<systemcolor>` inheritance (#6742). Applying the live `GetUIFloat` observations below
-to XML `<copy>` expression reads (`read_trait`) is [hypothesis]. Stock XML trait
-omissions were verified with `fnvtool bsa extract` on `Fallout - Misc.bsa`
-(`menus\main\hud_main_menu.xml`: `XPMeter`, `HitPoints`, and `RadiationMeter` `<rect>`
-tiles omit `<alpha>`, `<brightness>`, and `<visible>`; `XPAmount` `<text>` omits
-`<alpha>` and `<brightness>` and authors `<visible>`; `HUDMainMenu` `<menu>` omits
-`<brightness>` and authors `<alpha>` and `<visible>`; `menus\main\inventory_menu.xml`:
-`IM_HeadlineRect` `<rect>` omits `<alpha>`, `<brightness>`, and `<visible>`):
+`<systemcolor>` inheritance (#6742) [design: even though live `<image>` RGB reads
+`xpp_rgb=255,255,255`, `head_rgb=255,255,255`, `ddt_rgb=255,255,255`,
+`im_v1_rgb=255,255,255`, `im_h1_rgb=255,255,255`, `im_rose_rgb=255,255,255`,
+`im_bg_rgb=255,255,255` via `GetUIFloat` (while closed `InventoryMenu` `<menu>` reads
+`im_menu_rgb=-999,-999,-999`), keeping `red`/`green`/`blue` at `0` in `read_trait` lets
+child `<image>` prefabs copying `parent` RGB inherit the enclosing menu's
+`<systemcolor>` instead of forcing pure white]. Applying the live `GetUIFloat`
+observations below to XML `<copy>` expression reads (`read_trait`) is [hypothesis].
+Stock XML trait omissions were verified with `fnvtool bsa extract` on
+`Fallout - Misc.bsa` (`menus\main\hud_main_menu.xml`: `XPMeter`, `HitPoints`, and
+`RadiationMeter` `<rect>` tiles omit `<alpha>`, `<brightness>`, and `<visible>`;
+`XPAmount` `<text>` omits `<alpha>` and `<brightness>` and authors `<visible>`;
+`HUDMainMenu` `<menu>` omits `<brightness>` and authors `<alpha>` and `<visible>`;
+`XPPointer` `<image>` omits `<alpha>` and `<brightness>` and authors `<visible>`;
+`crippled_limb_indicator\Head` `<image>` authors `<alpha>` and omits `<brightness>` and
+`<visible>`; `DDTIcon` `<image>` authors `<alpha>` and `<visible>` and omits
+`<brightness>`; `menus\main\inventory_menu.xml`: `IM_HeadlineRect` `<rect>` omits
+`<alpha>`, `<brightness>`, and `<visible>`, while `IM_CompassRose` `<image>` omits
+`<alpha>`, `<brightness>`, and `<visible>`, `IM_Headline_v1` `<image>` includes
+`vertical_fade_line.xml` and omits `<alpha>` and `<visible>`, `IM_Headline_h1`
+`<image>` includes `line.xml` and omits `<alpha>` and `<visible>`, and `IM_Background`
+`<image>` omits `<alpha>` and `<visible>` and authors `<brightness>`):
 - `<text>`: `alpha=255`, `brightness=255` [observed: Fallout: New Vegas 1.4.0.525
   (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 + JohnnyGuitarNVSE 528, 2026-12-08,
   `GSDocMitchellHouse`, `FalloutNV.esm` only, isolated staging copy, read-only,
@@ -955,16 +986,36 @@ tiles omit `<alpha>`, `<brightness>`, and `<visible>`; `XPAmount` `<text>` omits
   `<visible>` in `menus\main\hud_main_menu.xml` so its live `0` reading is not an
   omitted-trait default; `1.0` matches NVForever's existing visible-by-default
   rendering for unauthored `<text>` tiles].
-- `<menu>`: `brightness` absent (`-999` -> `0`) [observed: same catalog: `HUDMainMenu`
-  `brightness=-999`]; omitted `alpha` and `visible` stay unchanged at `0` (absent)
-  until a live `<menu>` omitted-trait probe runs (`HUDMainMenu` authors `<alpha>` and
-  `<visible>` in stock XML).
-- `<rect>`: `visible=1`, `alpha`/`brightness` absent (`-999` -> `0`) [observed: same
-  catalog: `HitPoints`/`XPMeter`/`RadiationMeter` `alpha=-999`, `brightness=-999`;
-  `InventoryMenu/GLOW_BRANCH/IM_MainRect/IM_HeadlineRect` `visible=1`].
-- `<image>`: stays unchanged at `0` (omitted) until a live `<image>` omitted-trait
-  probe runs.
-- `screen`, `strings`, `globals`: all absent (`-999` -> `0`) [observed: same catalog].
+- `<menu>`: `alpha` and `brightness` absent (`-999` -> `0`) [observed: same catalog
+  (`HUDMainMenu` `brightness=-999`) and Fallout: New Vegas 1.4.0.525 (040020D0) +
+  xNVSE 6.4.9 + JIP LN NVSE 57.30 + JohnnyGuitarNVSE 528, 2026-12-17,
+  `GSDocMitchellHouse`, `FalloutNV.esm` only, isolated staging copy, read-only,
+  `tools/capture/nvse/catalogs/image_omitted_trait_defaults.json`: closed root
+  `InventoryMenu` `im_menu=-999,-999,0`, `im_menu_rgb=-999,-999,-999`]; omitted
+  `visible` stays unchanged at `0` (absent) until a live `<menu>` omitted-`visible`
+  probe runs (`HUDMainMenu` authors `<alpha>` and `<visible>` in stock XML; closed
+  `InventoryMenu` reads `im_menu=-999,-999,0`).
+- `<rect>`: `visible=1`, `alpha`/`brightness` absent (`-999` -> `0`) [observed:
+  `wave4_ui_trait_defaults.json`: `HitPoints`/`XPMeter`/`RadiationMeter` `alpha=-999`,
+  `brightness=-999`; `InventoryMenu/GLOW_BRANCH/IM_MainRect/IM_HeadlineRect` `visible=1`].
+- `<image>`: `alpha=255`, `brightness=255`, `visible=1` [observed: Fallout: New Vegas
+  1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 + JohnnyGuitarNVSE 528,
+  2026-12-17, `GSDocMitchellHouse`, `FalloutNV.esm` only, isolated staging copy,
+  read-only, `tools/capture/nvse/catalogs/image_omitted_trait_defaults.json`:
+  `HUDMainMenu/XPMeter/XPPointer` (`xpp=255,255,0`, `xpp_rgb=255,255,255`),
+  `HUDMainMenu/crippled_limb_indicator/Head` (`head=0,255,1`, `head_rgb=255,255,255`),
+  `HUDMainMenu/DDTIcon` (`ddt=255,255,0`, `ddt_rgb=255,255,255`),
+  `InventoryMenu/GLOW_BRANCH/IM_MainRect/IM_HeadlineRect/IM_Headline_v1`
+  (`im_v1=255,255,1`, `im_v1_rgb=255,255,255`),
+  `InventoryMenu/GLOW_BRANCH/IM_MainRect/IM_HeadlineRect/IM_Headline_h1`
+  (`im_h1=255,255,1`, `im_h1_rgb=255,255,255`),
+  `InventoryMenu/GLOW_BRANCH/IM_MainRect/IM_HotKeyWheel/IM_CompassRose`
+  (`im_rose=255,255,1`, `im_rose_rgb=255,255,255`), and
+  `InventoryMenu/GLOW_BRANCH/IM_Background` (`im_bg=255,90,1`,
+  `im_bg_rgb=255,255,255`)], while `red`/`green`/`blue` stay `0` in `read_trait`
+  [design: `<systemcolor>` inheritance (#6742)].
+- `screen`, `strings`, `globals`: all absent (`-999` -> `0`) [observed:
+  `wave4_ui_trait_defaults.json`].
 
 When `sibling(name)` names the tile's own case-insensitive name, NVForever searches only
 preceding siblings in reverse child order (so the first tile of that name resolves to
@@ -1239,7 +1290,10 @@ this change.
    ```
 
    [observed: those lists] Both `:` and `::` separate include, target and optional
-   tile name. Targets are menu names in mixed case or `@...` paths relative to `menus\`
+   tile name. A line may mix them: Companion Map Icons' `UIO\Public\CompanionMapIcons.txt`
+   writes `Stentorious\CompanionMapIcons\LocalMapQuestMarker.xml::MapMenu:LocalMapQuestMarker`
+   [observed: 0.10.0 log audit, #8614], so a run of `:` of any length separates the fields.
+   Targets are menu names in mixed case or `@...` paths relative to `menus\`
    (`@Prefabs\...`, `@globals.xml`, etc.) [documented: UIO Nexus mod-author guide,
    "Adding support for your mod"; no plugin DLL or source read]. `;`
    lines and blank lines separate groups. Conditions contain `true`, `?plugin`,
@@ -1319,9 +1373,19 @@ this change.
    descendants pass `mod_tile_drawn` without an archived name comparison, including
    name collisions; the archived baseline is built without UIO [design].
 
+   A menu entry whose file the menu's own content already includes (directly, through
+   nested includes, or inside a template body) is skipped with the reason "already
+   included by the menu": MCM's `start_menu.xml` includes `includes_StartMenu.xml`,
+   which includes `MCM\MCM.xml`, while UIO's `supported.txt` lists
+   `mcm\mcm.xml:startmenu` too, and adding it twice builds two `MCM` tiles and runs
+   its prefab entries twice (#9269). [hypothesis: UIO itself does not add such a file
+   a second time; the original builds one MCM; UIO's code not read.] Only the menu's
+   file counts, not another UIO entry's addition, so two entries may add one file to
+   two tiles [design].
+
    [design] Reports distinguish unique applied entries from application counts
    (prefabs can be read repeatedly), and skip reasons condition false, file missing,
-   target missing. Target missing also means not loaded yet in the current tree.
+   target missing, already included by the menu. Target missing also means not loaded yet in the current tree.
    The game uses `GameData::load_order` and logs decisions at startup and new
    applications during menu lifetime sync. `fnvtool ui menus|tree|mod-tiles` includes
    a `uio` report; it discovers top-level .esm/.esp names in Data and overlays for
@@ -1807,6 +1871,15 @@ power of two (`256`, `512`, `1024`, `2048`) [design], driving both the render-ta
 `textureSize`, or specifies a non-finite / `< 1` / invalid value, NVForever defaults to
 `1024` so unmodded vanilla behavior is unchanged [design].
 
+Placement on wide windows [design, #5767]: the window is laid out as the HUD's other mod
+tiles, in the HUD's interface units, with `screen()` written in those units
+(`tiles::write_hud_screen`, §4.2's `screen()` row), so a window anchored to a corner by
+`screen()` stays in that corner at its size at 21:9 and 32:9 as at 16:9 (tested with a
+synthetic layout, not the mod's file). `nvforever::minimap_render` logs the window's box
+in interface units and pixels, and the window's size, whenever it changes ("modern
+minimap: window at …"). Open: that this is the fault in report R-JF4JSXE5 is a
+[hypothesis]; a run with the mod on an ultrawide window confirms it.
+
 [hypothesis] Realtime Pip-Boy Map's UIO override may change the Modern Minimap HUD
 tile's visibility and move it off-screen for a rendering path that depends on
 `Depth Resolve`. The third-party XML interaction is unverified in the original game.
@@ -1866,7 +1939,7 @@ menu layouts.
   default 0), and `user3` (y offset, default 0), plus `NOGLOW_BRANCH/TEM_TitleText`,
   `NOGLOW_BRANCH/TEM_TextInputBox/TEM_InputText`, and `NOGLOW_BRANCH/TEM_OKButton`.
 - [design: `crates/fnv-game/src/ui_text_input.rs`, `crates/fnv-game/src/ui_loading.rs`,
-  `crates/fnv-game/src/nvse_jip12.rs`, `engine/nvf-play/src/chargen.rs`]
+  `crates/fnv-extender/src/nvse_jip12.rs`, `engine/nvf-play/src/chargen.rs`]
   - While `ShowTextInputMenu` is active (`Game::text_input().is_some()`),
     `ui_loading::sync` prefers `nvse\plugins\textinput\texteditmenu.xml` when present in
     the VFS, falling back to the indexed `TextEditMenu` class path

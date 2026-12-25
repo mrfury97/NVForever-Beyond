@@ -7,7 +7,7 @@ use super::render::{keeps, newer, pick, stamp_at, Departing, Handoffs, LaneFrame
 use super::guard::{offer, window_cost, Act, Guard, Offer, CLOSING_SPACING, MOST_PACE, PROBE_EVERY, SIDE, WINDOW_FRAMES};
 use super::rounds::{enforced, give_back_request, measured_points, take_over_request, Batches, StaticRequest, SHARE_MS, batches_within, estimate_ms, lane_admits, lane_admits_at, plausible, FLOOR_MS, lane_first_points, lane_next_points, lane_sample, latch, FIRST_MS, nearest, per_frame, smaller, smaller_at, Gate, Rounds, Sample, Turn, BUDGET_MS, LANE_BATCHES, LEAST_POINTS, MOST_BATCHES};
 use super::stamps::span_ms;
-use super::watch::{differs, Change, Clock, Torch, TorchWatch, Watch, GAP, HOLD, REST, TORCH_MOVED, TORCH_POWER, TORCH_SETTLE, TORCH_TURNED_DEG};
+use super::watch::{differs, Change, Clock, Torch, TorchWatch, Watch, FLIPS, GAP, HOLD, REST, TORCH_MOVED, TORCH_POWER, TORCH_REST_DEG, TORCH_REST_MOVED, TORCH_SETTLE, TORCH_TURNED_DEG};
 use super::{acceptance_said, enqueue, gain_aid, gpu_window, lamp_aid, lane_as_entry, status, torch_rule, torch_taken, turn_aid, GpuWindow, LampAid, Relit, TorchRule, TurnAid};
 use crate::lights::{LightMotion, MovingLight};
 use crate::rtgi_collect::assemble::LampSeen;
@@ -1870,4 +1870,70 @@ fn the_switch_pressed_in_a_pause_with_the_light_put_out() {
     assert_eq!(w.frame(None, DT), Some(Torch::Went), "put out in the pause: it goes");
     assert_eq!(w.frame(None, DT), None);
     assert_eq!(w.frame(Some(torch_at(0.0, AHEAD)), DT), Some(Torch::Came), "on again later: it comes");
+}
+
+/// A lamp that keeps flipping dark and bright (a light its model's loop drives) is taken FLIPS
+/// times within GAP, then waits for the gap, taken then as it stands (#8342); another lamp's switch
+/// is not held for it.
+#[test]
+fn a_lamp_that_keeps_flipping_is_rate_limited() {
+    let mut w = Watch::new(room(), 0);
+    let mut dark = room();
+    dark.lamps[0].lamp.display = [0.0; 3];
+    let lights = [dark.clone(), room()];
+    // Flipping every 0.1 s for 2 s.
+    let mut taken = 0;
+    let mut t = 0.0;
+    for i in 0..20 {
+        if w.frame(lights[i % 2].clone(), 0.1, 0) == Some(Change::Switched) {
+            taken += 1;
+        }
+        t += 0.1;
+    }
+    assert!(taken >= FLIPS as usize, "{taken}");
+    assert!(taken <= (FLIPS as f32 * (t / GAP).ceil()) as usize + 1, "{taken} rounds in {t} s");
+    assert!(taken < 20, "not every flip");
+    // Another lamp's switch in the same window is taken at once.
+    let mut w = Watch::new(room(), 0);
+    for (i, l) in [dark.clone(), room()].into_iter().enumerate() {
+        assert_eq!(w.frame(l, 0.01, 0), Some(Change::Switched), "flip {i}");
+    }
+    assert_eq!(w.frame(dark.clone(), 0.01, 0), None, "the third within the gap waits");
+    let mut other = room();
+    other.lamps[1].lamp.display = [0.0; 3];
+    assert_eq!(w.frame(other, 0.01, 0), Some(Change::Switched), "another lamp's");
+    // After the gap, the flipping lamp's state is taken as it stands.
+    let mut w = Watch::new(room(), 0);
+    w.frame(dark.clone(), 0.01, 0);
+    w.frame(room(), 0.01, 0);
+    assert_eq!(w.frame(dark.clone(), 0.01, 0), None);
+    assert_eq!(w.frame(dark.clone(), GAP, 0), Some(Change::Switched), "after the gap");
+}
+
+/// A slow pan (each frame under the stillness, adding up) and an idle sway about the accepted pose
+/// start no rest after rest (#8342): a slow pan is taken once it stops, a sway within the rest's
+/// threshold never.
+#[test]
+fn the_pip_boy_light_does_not_rest_while_panning_or_swaying() {
+    let turned = |deg: f32| {
+        let r = deg.to_radians();
+        [r.sin(), r.cos(), 0.0]
+    };
+    // A pan of 0.05 degrees a frame (3 a second): turned at TORCH_TURNED_DEG, never "rested" on the way.
+    let mut w = TorchWatch::default();
+    w.frame(Some(torch_at(0.0, AHEAD)), DT);
+    let got: Vec<_> = (1..=120).map(|i| w.frame(Some(torch_at(0.0, turned(i as f32 * 0.05))), DT)).collect();
+    assert!(!got.contains(&Some(Torch::Rested)), "{got:?}");
+    assert!(got.iter().filter(|g| g.is_some()).all(|g| *g == Some(Torch::Turned)), "{got:?}");
+    // A sway of a twentieth of a degree and a tenth of a unit about the accepted pose: nothing.
+    let mut w = TorchWatch::default();
+    w.frame(Some(torch_at(0.0, AHEAD)), DT);
+    for i in 0..600 {
+        let s = (i as f32 * 0.2).sin();
+        assert_eq!(w.frame(Some(torch_at(0.1 * s, turned(0.05 * s))), DT), None, "sway {i}");
+    }
+    // Stopped past the rest's threshold: rested once.
+    let at = torch_at(TORCH_REST_MOVED + 0.5, turned(TORCH_REST_DEG + 0.1));
+    let got: Vec<_> = (0..((TORCH_SETTLE / DT).ceil() as usize + 30)).map(|_| w.frame(Some(at), DT)).collect();
+    assert_eq!(got.iter().filter(|g| g.is_some()).collect::<Vec<_>>(), vec![&Some(Torch::Rested)], "{got:?}");
 }

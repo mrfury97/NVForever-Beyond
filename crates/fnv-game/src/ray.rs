@@ -24,7 +24,7 @@ pub enum CastKind {
 
 /// Shared existing actor-origin mapping of the script ray queries, game units.
 /// This is not a native eye-height parity claim (vats-script-clearance.md).
-pub(crate) const ACTOR_RAY_EYE_HEIGHT: f32 = 64.0;
+pub const ACTOR_RAY_EYE_HEIGHT: f32 = 64.0;
 
 /// The first thing a cast meets.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -2,7 +2,7 @@
 
 The last 17 SUP functions (the names `handover.md` of 2026-11-08 called SUP batch 4; the
 branch `claude/sup-batch4` claimed for them was never pushed, so they are built here on
-`claude/sup-batch4b`). Code: `crates/fnv-game/src/nvse_sup4.rs`, the kept calls in
+`claude/sup-batch4b`). Code: `crates/fnv-extender/src/nvse_sup4.rs`, the kept calls in
 `crates/fnv-game/src/delayed.rs`, the VM's hand-overs in `fnv_script::vm` (Ar_SetFloatsFrom's
 output variables, MarkScriptOnLoad's calling script, the plugins' `ar_` functions passed to
 the host), and the engine's save and load names in `engine/nvf-play/src/save.rs` and

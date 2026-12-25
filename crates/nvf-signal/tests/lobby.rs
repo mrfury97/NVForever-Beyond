@@ -30,6 +30,7 @@ fn create(si: &mut StandIn, max: u8, now: Instant) -> LobbyCreated {
         name: "Courier".into(),
         listing: None,
         origin: None,
+        plugins: Vec::new(),
         edition: None,
     };
     let (status, body) = si.create(&serde_json::to_string(&req).unwrap(), now, 1_000);
@@ -102,6 +103,7 @@ fn store_editions_pass_through_the_service() {
         name: "Courier".into(),
         listing: None,
         origin: None,
+        plugins: Vec::new(),
         edition: Some("GOG<b>".into()),
     };
     let (status, body) = si.create(&serde_json::to_string(&req).unwrap(), t0, 0);
@@ -150,6 +152,7 @@ fn origins_kept_shown_and_blocked() {
         name: "Courier".into(),
         listing: None,
         origin: Some("Bad/Fork".into()),
+        plugins: Vec::new(),
         edition: None,
     };
     let (status, body) = si.create(&serde_json::to_string(&req).unwrap(), t0, 0);
@@ -164,6 +167,7 @@ fn origins_kept_shown_and_blocked() {
     // A body from before the field reads as unknown.
     let old: LobbyInfo = serde_json::from_str(r#"{"protocol":1,"build":"b","load_order_hash":"","players":1,"max_players":2,"full":false}"#).unwrap();
     assert_eq!(old.origin, "unknown");
+    assert!(old.plugins.is_empty());
 
     let mut w = Wires::default();
     let hc = si.open(&lobby.code).unwrap();
@@ -202,6 +206,7 @@ fn moderation_blocks_and_closes() {
         name: "Courier".into(),
         listing: None,
         origin: None,
+        plugins: Vec::new(),
         edition: None,
     };
     let (status, body) = si.create(&serde_json::to_string(&req).unwrap(), t0, 0);
@@ -647,6 +652,7 @@ fn browser_listings_passwords_and_reports() {
             name: name.into(),
             listing,
             origin: None,
+            plugins: Vec::new(),
             edition: None,
         };
         let (status, body) = si.create(&serde_json::to_string(&req).unwrap(), t0, 1_000);

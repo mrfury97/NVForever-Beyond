@@ -59,6 +59,12 @@ A FourCC file may also set `DDPF_ALPHAPIXELS` (flags 0x5): it reads as the 0x4 r
 its FourCC, the bit adds nothing [observed: Honest Hearts' tree textures, e.g.
 `textures\nvdlc02\landscape\trees\nvdlc02treebark.dds`, `DXT5`/`DXT1` with flags 0x5,
 which the original draws textured; refused, they drew white (#4488)].
+The high bit `0x80000000`, which is no flag of the format [documented: MS
+"DDS_PIXELFORMAT"], is ignored beside a FourCC the same way: flags 0x80000004 read as the
+0x4 row [observed: texture packs' DXT5 normal maps such as
+`textures\clutter\signs\streetsignsurban_n.dds`, refused in 0.10.0 player logs (#9472);
+hypothesis: some writers set it to mark a normal map, and the original reads the FourCC].
+Beside RGB or alone it still names no row.
 
 ## 3. Sizes [observed: exact for all 26,907 files]
 
@@ -83,6 +89,11 @@ which the original draws textured; refused, they drew white (#4488)].
   rows (only levels whose row is not already a multiple of four bytes differ) would hold
   more bytes than the layout needs; they are taken as trailing data (below) and the rows
   of such levels read skewed [hypothesis: no such file seen].
+- DXT3/DXT5 place eight alpha bytes before eight RGB bytes. Their RGB palette always
+  has four entries; DXT1 needs descending packed RGB565 endpoints for that palette
+  [documented: Microsoft Direct3D 9, "Opaque and 1-Bit Alpha Textures" and "Textures
+  with Alpha Channels"]. Swapping the endpoints swaps indices 0 with 1 and 2 with 3.
+  With equal endpoints all source RGB entries can be represented by DXT1 entry 0.
 - Cube maps (capabilities-2 value 0xFE00: cube map with all six faces [documented: MS
   DDS]) store six faces one after another, each a full mip chain. Six files are cube maps.
 - A volume texture is marked by capabilities-2 bit 0x200000 (`DDSCAPS2_VOLUME` [documented:

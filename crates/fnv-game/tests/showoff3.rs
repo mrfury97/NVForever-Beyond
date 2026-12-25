@@ -3,12 +3,13 @@
 //! seeded randomizer, easing by code, temporary faction relations, the player's flags and
 //! the aux timers' countdowns.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig, RunCtx};
-use fnv_game::nvse_showoff3::{Mt19937, DEFAULT_SEED};
+use fnv_extender::nvse_showoff3::{Mt19937, DEFAULT_SEED};
 use fnv_game::GameData;
 use fnv_script::vm::XVal;
 use fnv_script::FunctionTable;
@@ -78,7 +79,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {

@@ -342,6 +342,13 @@ pub(super) fn live_writes(features: wgpu::TextureFormatFeatures, limits: &wgpu::
     Ok(())
 }
 
+/// Whether the live updates' kernel is made after the entry's two (`made`: they were): where live
+/// updates were admitted, and not where the device's answer is already a refusal (#8342: nothing
+/// would use it, and its build takes seconds on a thread under the gate).
+pub(super) fn spawns_live(made: bool, live: Option<&Result<(), String>>, capability: Option<&Result<(), String>>) -> bool {
+    made && matches!(live, Some(Ok(()))) && !matches!(capability, Some(Err(_)))
+}
+
 /// The two kernels, each on a thread of its own at once, under the gate as Bevy's pipelines are
 /// made; in no list of pipelines (`nvf_rtgi_live::Kernel`) but through the renderer's driver cache
 /// where it has one (`cache`, kept on disk by pipeline_disk_cache.rs), so that a start after the
@@ -371,7 +378,10 @@ fn make_kernels(link: Link, device: wgpu::Device, cache: Option<wgpu::PipelineCa
         if kernels.is_ok() {
             crate::pipeline_disk_cache::outside_pipelines_made();
         }
-        let live = kernels.is_ok() && link.lock().live == Some(Ok(()));
+        let live = {
+            let s = link.lock();
+            spawns_live(kernels.is_ok(), s.live.as_ref(), s.capability.as_ref())
+        };
         link.lock().kernels = Some(kernels);
         if live {
             let theirs = link.clone();

@@ -5,8 +5,8 @@ note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids re
 requires = ["NVF_SMOKE_DEV_AIDS"]
 areas = ["renderer", "graphics"]
 paths = [
-  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume.wesl", "engine/nvforever/src/rtgi_volume/hook.rs", "engine/nvforever/src/rtgi_volume/entry*",
-  "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/nvforever/src/physical_ibl.rs", "engine/nvf-assets/src/nif_material.rs",
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume.wesl", "engine/vendor/bevy_pbr/src/render/pbr_functions.wesl", "engine/nvforever/src/rtgi_volume/entry*",
+  "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/nvforever/src/physical_ibl.rs", "engine/nvforever/src/environment_light.rs", "engine/nvf-assets/src/nif_material.rs",
   "engine/nvforever/src/rtgi_collect/assemble.rs", "engine/nvf-rtgi/src/light.rs", "engine/nvf-rtgi/src/gather.rs", "engine/nvf-rtgi/src/fit.rs", "engine/nvf-rtgi-live/src/kernel.wgsl", "engine/nvf-rtgi-live/src/tables.rs", "engine/nvf-rtgi-live/src/live.rs",
 ]
 env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }

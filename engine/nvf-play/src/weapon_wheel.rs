@@ -35,6 +35,7 @@
 
 pub mod draw;
 
+use fnv_extender::traits::*;
 use crate::bindings::{ControlInput, InputDevice};
 use crate::control::PlayerControl;
 use crate::hotkeys::{self, Hotkeys, Slot, Used, CONTROLS, SLOTS};
@@ -231,9 +232,13 @@ impl WeaponWheel {
                 out.push(Outcome::Tap(k));
             }
         }
+        // Towards the target and no further: at the target the ease stays put. It used to
+        // fall whenever it was not below the target, so a wheel fully open eased out again
+        // on the next frame by that frame's `dt`, and a long frame (a hitch) put the game
+        // clock back at full speed behind the open wheel (#6015).
         let target = if self.open.is_some() { 1.0 } else { 0.0 };
         let step = f.dt / EASE;
-        self.ease = if target > self.ease { (self.ease + step).min(1.0) } else { (self.ease - step).max(0.0) };
+        self.ease = if target > self.ease { (self.ease + step).min(target) } else { (self.ease - step).max(target) };
         out
     }
 
@@ -349,11 +354,14 @@ impl Plugin for WeaponWheelPlugin {
             .add_message::<TouchHotkey>()
             .add_message::<UiSound>()
             .init_resource::<Hotkeys>()
+            .init_resource::<hotkeys::GoneHotkeys>()
             .init_resource::<WheelStats>()
             .insert_resource(WheelAid { steps, ..default() })
             .add_systems(Update, (run_aid, read).chain().in_set(PlaySet::Input).in_set(WheelRead).before(crate::control::read_controls))
-            .add_systems(Last, report);
+            .add_systems(Last, report)
+            .add_systems(Last, hotkeys::clear_gone_items.in_set(hotkeys::ClearGone));
         crate::save::add_save_hook(app, hotkeys::SAVE_HOOK);
+        crate::save::add_save_hook(app, hotkeys::GONE_SAVE_HOOK);
         draw::build(app);
     }
 }
@@ -410,6 +418,7 @@ type Availability<'w> = (
     Option<Res<'w, crate::vats_mode::VatsMode>>,
     Res<'w, WheelAid>,
     Option<Res<'w, NextState<PlayState>>>,
+    Option<Res<'w, crate::control::IdleHold>>,
 );
 
 /// The wheel's scroll, the scope (whose wheel zoom it yields to) and combat (a reload under way).
@@ -453,7 +462,7 @@ fn read(
     ),
     (real, clock, state): Clocks,
     windows: Query<&Window, With<PrimaryWindow>>,
-    (vats, aid, next_play): Availability<'_>,
+    (vats, aid, next_play, idle_hold): Availability<'_>,
     mut wheel: ResMut<WeaponWheel>,
     mut control: ResMut<PlayerControl>,
     (hotkeys, mut sim, mut used, mut stats): (Res<Hotkeys>, ResMut<SimState>, MessageWriter<ItemUsed>, ResMut<WheelStats>),
@@ -480,6 +489,13 @@ fn read(
     let toggle_in_hand = tweaks.as_ref().is_some_and(|t| t.hotkey_toggles_in_hand);
     let quiet = tweaks.as_ref().is_some_and(|t| t.quiet_hotkeys);
     let hotkeys_off = tweaks.as_ref().is_some_and(|t| t.no_weapon_hotkeys);
+    let drinking = crate::control::drink_frozen(idle_hold.as_deref());
+    // A drink freezes weapon state, so any pending swap is cancelled before `SwapWait::step`
+    // rather than completing or resuming later [design, #8933].
+    if drinking && wheel.swap_pending() {
+        wheel.swap = SwapWait::default();
+        info!("hotkeys: pending weapon swap cancelled, {}", crate::control::idle_hold_why(idle_hold.as_deref()));
+    }
     // A swap waiting for the weapon in hand to go away: the clips of the last frame say
     // whether it has (`crate::combat::WeaponAnim`; no body to time it: at once).
     let away = anim.as_deref().is_none_or(|a| !a.ready && !a.drawing && !a.holstering);
@@ -534,8 +550,8 @@ fn read(
             || (c == crate::bindings::Control::Hotkey4 && dpad(GamepadButton::DPadLeft, false))
             || crate::quick_loot::holds_hotkey(c, controller);
         let down = input.pressed(c);
-        // A hotkey held through a menu is no press when play comes back (#5904).
-        if !stale.keep(i, down, playing) || taken {
+        // A hotkey held through a menu or a drink is no press when play comes back (#5904) [design, #8933].
+        if !stale.keep(i, down, playing && !drinking) || taken {
             continue;
         }
         f.down[i] = down;
@@ -566,7 +582,8 @@ fn read(
     }
     f.click = input.mouse.just_pressed(MouseButton::Left) || aid.click;
     f.cancel = input.mouse.just_pressed(MouseButton::Right) || input.keys.just_pressed(KeyCode::Escape) || aid.cancel;
-    f.blocked = *state.get() != PlayState::Playing || vats.is_some_and(|v| v.holds_input()) || input.kill_cam.as_ref().is_some_and(|k| k.active());
+    // Drinking blocks the wheel and touch hotkeys just as menus, VATS and kill cams do [design, #8933].
+    f.blocked = *state.get() != PlayState::Playing || drinking || vats.is_some_and(|v| v.holds_input()) || input.kill_cam.as_ref().is_some_and(|k| k.active());
     // At most one touch action per frame. Covered/menu/controller/script-disabled
     // requests are discarded now, never replayed after their admission context changes.
     let touch_playing = next_play.as_deref().is_none_or(|next| !matches!(next,NextState::Pending(state)|NextState::PendingIfDifferent(state) if *state!=PlayState::Playing));
@@ -625,7 +642,7 @@ fn read(
     // mouse wheel steps to the next hotkey (up) or the one before holding a carried
     // weapon not in hand [design: docs/design/tweaks.md].
     let notches = scroll.as_ref().map_or(0.0, |s| s.delta.y);
-    let wheel_steps = tweaks.as_ref().is_some_and(|t| t.wheel_cycles_hotkeys) && notches != 0.0 && !crate::quick_loot::holds_input() && !control.third_person_view() && !scope.is_some_and(|s| s.on);
+    let wheel_steps = tweaks.as_ref().is_some_and(|t| t.wheel_cycles_hotkeys) && !input.wheel_consumed(notches) && notches != 0.0 && !crate::quick_loot::holds_input() && !control.third_person_view() && !scope.is_some_and(|s| s.on);
     // Up the list: the wheel rolled up, or the D-pad's right (the tweak above).
     let up = if wheel_steps { Some(notches > 0.0) } else { pad_step };
     if let (Some(up), false, false, false, false, false) = (up, f.blocked, was_open, wheel.is_open(), hotkeys_off, reloading_blocks) {
@@ -1138,6 +1155,31 @@ mod tests {
         assert_eq!(w.blur(), 0.0);
     }
 
+    /// #6015: once fully open, the wheel's slow clock holds for as long as it is open,
+    /// through ordinary frames and through a long one (a hitch). Before the fix the ease
+    /// fell on every frame it sat at 1, and a frame of `EASE` or longer put the clock back
+    /// at full speed behind the open wheel.
+    #[test]
+    fn the_slow_clock_holds_while_the_wheel_stays_open() {
+        let mut w = WeaponWheel::default();
+        let mut f = down(frame(0.0), 0);
+        f.pressed = Some(0);
+        w.step(&f);
+        assert_eq!(w.step(&down(frame(HOLD), 0)), vec![Outcome::Opened(0)]);
+        w.step(&down(frame(EASE), 0));
+        assert!((w.time_scale() - WHEEL_SCALE).abs() < 1e-6, "fully eased in");
+        for (i, dt) in [1.0 / 60.0, 1.0 / 60.0, 0.05, 0.1, EASE, 0.5, 1.0 / 60.0].into_iter().enumerate() {
+            assert!(w.step(&down(frame(dt), 0)).is_empty(), "frame {i}: nothing happens, the key is still held");
+            assert!(w.is_open());
+            assert!((w.time_scale() - WHEEL_SCALE).abs() < 1e-6, "frame {i} ({dt} s): the clock stays at {WHEEL_SCALE}, not {}", w.time_scale());
+            assert!((w.amount() - 1.0).abs() < 1e-6, "frame {i}: fully eased, as `read` needs to report the slow clock");
+        }
+        // Closed, it eases out and stays out.
+        w.step(&frame(EASE));
+        w.step(&frame(1.0 / 60.0));
+        assert_eq!(w.time_scale(), 1.0);
+    }
+
     #[test]
     fn the_stick_points_where_it_is_pushed() {
         let mut w = WeaponWheel::default();
@@ -1216,7 +1258,7 @@ mod tests {
             match gate {
                 0=>{let mut g=crate::pad::PlatformInputGate::default();g.set_blocked(true);app.insert_resource(g);},
                 1=>{app.insert_state(PlayState::Menu);},
-                2=>{app.insert_resource(crate::script_input::ScriptBlocked{keys:vec![app.world().resource::<crate::bindings::Bindings>().get(CONTROLS[AMMO_SWAP]).key.unwrap()],mouse:vec![]});},
+                2=>{app.insert_resource(crate::script_input::ScriptBlocked{keys:vec![app.world().resource::<crate::bindings::Bindings>().get(CONTROLS[AMMO_SWAP]).key.unwrap()],..default()});},
                 _=>{app.world_mut().resource_mut::<crate::bindings::Bindings>().device=InputDevice::Controller;},
             }
             app.world_mut().write_message(TouchHotkey(AMMO_SWAP));app.world_mut().write_message(TouchHotkey(usize::MAX));app.update();

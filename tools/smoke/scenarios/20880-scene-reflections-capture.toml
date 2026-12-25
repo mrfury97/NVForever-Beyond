@@ -2,7 +2,7 @@
 name = "scene-reflections-capture"
 source = "[design, #6035] docs/spec-notes/pbr-materials.md \"The captured scene\": with Reflections on authored materials on Scene, the world camera's reflection cube is captured from the scene (one face a frame), filtered by Bevy's runtime filter and bound in place of the synthetic cube; generated sets only (the reflection field's fixture written into a fresh folder of the run and mounted over every loose layer, as authored-reflections-sky), no game-derived file"
 areas = ["renderer", "textures", "sky"]
-paths = ["engine/nvforever/src/scene_cube.rs", "engine/nvforever/src/scene_cube_blend.wesl", "engine/nvforever/src/reflection_sky.rs", "engine/nvf-assets/src/reflection_cube.rs", "engine/nvforever/src/world.rs", "engine/vendor/bevy_pbr/src/light_probe/", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/main.rs"]
+paths = ["engine/nvforever/src/scene_cube.rs", "engine/nvforever/src/scene_cube_blend.wesl", "engine/nvforever/src/reflection_sky.rs", "engine/nvf-assets/src/reflection_cube.rs", "engine/nvforever/src/world.rs", "engine/vendor/bevy_pbr/src/light_probe/", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/main.rs", "engine/nvforever/src/environment_light.rs"]
 env = { NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "pbr-reflect-home", NVF_PLAY_TEST_GOD = "1" }
 # Authored materials on and the reflections row on Scene, pinned (a given switch wins over a saved row in a timed run).
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--graphics-only", "authored-materials,authored-reflections-scene"]
@@ -16,6 +16,7 @@ expect = [
   { text = "scene cube: on (", count = 1, label = "the capture camera and textures made once the synthetic cube is attached" },
   { re = 'scene cube: bound on the world camera \S+ \(refresh [1-9]\d*\), in place of the synthetic cube', count = 1, label = "the first filtered capture replaces the synthetic cube's content" },
   { re = 'scene cube summary: [1-9]\d* refreshes finished \([1-9]\d* first, ', count = 1, label = "the exit summary counts the captures" },
+  { re = 'environment light summary: pair changes by view: world camera [1-9]\d*, scope 0, mod RTT 0, water mirror 0, scene capture 0, room probe 0, own cube 0;', count = 1, label = "with the display-value lighting the capture camera is never lit (environment_light.rs `table`, #6467 slice 3a)" },
 ]
 order = [["reflection cube: attached to", "scene cube: on (", "scene cube: bound on the world camera", "scene cube summary:"]]
 forbid = [

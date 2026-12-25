@@ -96,7 +96,7 @@ impl<T> Default for ShaderData<T> {
 /// Making a module (naga's parse, validation and output, then the driver's module) took
 /// 751 ms of a Novac start's pipelines in all, and Bevy made each under the shader cache's
 /// one lock, so the compile threads took turns [observed 2026-11-19, `pipeline timing:`
-/// lines: lock waits 3.9 s in all]. Now the cache composes under the lock and hands the
+/// lines: lock waits 3.9 s in all]. The deferred path also composes off the lock and hands the
 /// source out; the caller makes the module without the lock and gives it back with
 /// [`ShaderCache::finish`]. A module asked for by two pipelines at once is made once: the
 /// second waits on the first's [`ModuleSlot`].
@@ -199,6 +199,77 @@ impl<ShaderModule> Drop for ModuleBuild<ShaderModule> {
     }
 }
 
+/// A reserved module. Resolve every reservation before waiting on any module slot.
+pub struct PreparedModule<M>(ModuleStep<M>, Option<Box<Composition>>);
+
+impl<M> PreparedModule<M> {
+    /// Call without holding the shader or layout cache lock.
+    pub fn compose<D>(
+        self,
+        cache: &std::sync::Mutex<ShaderCache<M, D>>,
+    ) -> Result<ModuleStep<M>, ShaderCacheError> {
+        let Self(step, job) = self;
+        let Some(job) = job else { return Ok(step) };
+        let output = job.compile();
+        cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .commit(step, output)
+    }
+}
+
+struct Composition {
+    revision: u64,
+    paths: Arc<HashMap<wesl::syntax::ModulePath, AssetId<Shader>>>,
+    shaders: Arc<HashMap<AssetId<Shader>, Shader>>,
+    module_path: wesl::syntax::ModulePath,
+    compiler_options: wesl::CompileOptions,
+    constants_source: String,
+    composed_key: Option<String>,
+}
+
+struct CompositionOutput {
+    revision: u64,
+    key: Option<String>,
+    result: Result<(String, Vec<wesl::syntax::ModulePath>), (bool, String)>,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static ON_COMPILE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = Default::default();
+}
+
+impl Composition {
+    fn compile(self) -> CompositionOutput {
+        use wesl::Resolver;
+        #[cfg(test)]
+        if let Some(hook) = ON_COMPILE.take() {
+            hook();
+        }
+        let resolver = ShaderResolver::new(&self.paths, &self.shaders, &self.constants_source);
+        let result = wesl::compile(&self.module_path, &self.compiler_options, &resolver)
+            .map(|compiled| {
+                let modules = compiled
+                    .modules
+                    .iter()
+                    .map(|m| resolver.canonical_path(&m.path))
+                    .collect();
+                (compiled.to_string(), modules)
+            })
+            .map_err(|error| {
+                (
+                    is_module_not_found(&error),
+                    error.diagnostic().render_plain(),
+                )
+            });
+        CompositionOutput {
+            revision: self.revision,
+            key: self.composed_key,
+            result,
+        }
+    }
+}
+
 enum OwnedShaderSource {
     SpirV(Vec<u8>),
     Wgsl(String),
@@ -219,8 +290,8 @@ pub struct ShaderCache<ShaderModule, RenderDevice> {
         ShaderCacheSource,
         &ValidateShader,
     ) -> Result<ShaderModule, ShaderCacheError>,
-    module_path_to_asset_id: HashMap<wesl::syntax::ModulePath, AssetId<Shader>>,
-    shaders: HashMap<AssetId<Shader>, Shader>,
+    module_path_to_asset_id: Arc<HashMap<wesl::syntax::ModulePath, AssetId<Shader>>>,
+    shaders: Arc<HashMap<AssetId<Shader>, Shader>>,
     import_path_shaders: HashMap<ShaderImport, AssetId<Shader>>,
     waiting_on_import: HashMap<ShaderImport, Vec<AssetId<Shader>>>,
     missing_import_logged: HashSet<AssetId<Shader>>,
@@ -344,7 +415,8 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
         id: AssetId<Shader>,
         shader_defs: &[ShaderDefVal],
     ) -> Result<Arc<ShaderModule>, ShaderCacheError> {
-        match self.step(Some(pipeline), id, shader_defs, false)? {
+        let prepared = self.step(Some(pipeline), id, shader_defs, false)?;
+        match self.resolve(prepared)? {
             ModuleStep::Ready(module) => Ok(module),
             ModuleStep::Build(build) => {
                 let made = (self.load_module)(&self.device, build.source(), &build.validate);
@@ -364,7 +436,85 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
         id: AssetId<Shader>,
         shader_defs: &[ShaderDefVal],
     ) -> Result<ModuleStep<ShaderModule>, ShaderCacheError> {
+        let prepared = self.prepare_deferred(pipeline, id, shader_defs)?;
+        self.resolve(prepared)
+    }
+
+    /// Reserve the module now and compose cache misses after releasing the lock.
+    pub fn prepare_deferred(
+        &mut self,
+        pipeline: Option<CachedPipelineId>,
+        id: AssetId<Shader>,
+        shader_defs: &[ShaderDefVal],
+    ) -> Result<PreparedModule<ShaderModule>, ShaderCacheError> {
         self.step(pipeline, id, shader_defs, true)
+    }
+
+    fn resolve(
+        &mut self,
+        prepared: PreparedModule<ShaderModule>,
+    ) -> Result<ModuleStep<ShaderModule>, ShaderCacheError> {
+        let PreparedModule(step, job) = prepared;
+        match job {
+            None => Ok(step),
+            Some(job) => self.commit(step, job.compile()),
+        }
+    }
+
+    fn commit(
+        &mut self,
+        mut step: ModuleStep<ShaderModule>,
+        output: CompositionOutput,
+    ) -> Result<ModuleStep<ShaderModule>, ShaderCacheError> {
+        let ModuleStep::Build(build) = &mut step else {
+            unreachable!()
+        };
+        let id = build.id;
+        // A first composition can discover imports absent from the dependency graph.
+        // Reject even errors from an obsolete resolver. Build::drop wakes all waiters.
+        if self.shaders_set != output.revision {
+            return Err(ShaderCacheError::ShaderImportNotYetAvailable);
+        }
+        let (wgsl, modules) = output.result.map_err(|(missing, message)| {
+            let error = if missing {
+                if self.missing_import_logged.insert(id) {
+                    warn!(
+                        "Shader `{}` has an unresolved import:\n{}",
+                        self.shaders[&id].path, message
+                    );
+                }
+                ShaderCacheError::ShaderImportNotYetAvailable
+            } else {
+                ShaderCacheError::ProcessShaderError(message)
+            };
+            if let Some(slot) = &build.slot {
+                slot.fill(Err(error.clone()));
+            }
+            error
+        })?;
+        for path in &modules {
+            if let Some(&dep) = self.module_path_to_asset_id.get(path)
+                && dep != id
+            {
+                self.data.entry(dep).or_default().dependents.insert(id);
+            }
+        }
+        if let (Some(store), Some(key)) = (&self.composed, output.key) {
+            let deps = modules
+                .into_iter()
+                .map(|module| {
+                    let path = module.to_string();
+                    let hash = module_source_hash(&self.path_ids, &self.source_hashes, &path);
+                    (path, hash)
+                })
+                .collect();
+            store
+                .misses
+                .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            store.put(key, wgsl.clone(), deps);
+        }
+        build.source = OwnedShaderSource::Wgsl(wgsl);
+        Ok(step)
     }
 
     /// NVForever modules off the lock: keep the module made from `build` (unless its shader
@@ -400,7 +550,8 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
         id: AssetId<Shader>,
         shader_defs: &[ShaderDefVal],
         shared: bool,
-    ) -> Result<ModuleStep<ShaderModule>, ShaderCacheError> {
+    ) -> Result<PreparedModule<ShaderModule>, ShaderCacheError> {
+        let mut composition = None;
         let shader = self
             .shaders
             .get(&id)
@@ -535,72 +686,16 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                                 }
                                 OwnedShaderSource::Wgsl(wgsl)
                             } else {
-                                let shader_resolver = ShaderResolver::new(
-                                    &self.module_path_to_asset_id,
-                                    &self.shaders,
-                                    &constants_source,
-                                );
-
-                                let compiled = wesl::compile(
-                                    &module_path,
-                                    &compiler_options,
-                                    &shader_resolver,
-                                )
-                                .map_err(|error| {
-                                    // We use render_plain to avoid rendering ANSI codes
-                                    // Workaround for: https://github.com/tokio-rs/tracing/issues/3378
-                                    if is_module_not_found(&error) {
-                                        if self.missing_import_logged.insert(id) {
-                                            warn!(
-                                                "Shader `{}` has an unresolved import:\n{}",
-                                                shader.path,
-                                                error.diagnostic().render_plain()
-                                            );
-                                        }
-                                        ShaderCacheError::ShaderImportNotYetAvailable
-                                    } else {
-                                        ShaderCacheError::ProcessShaderError(
-                                            error.diagnostic().render_plain(),
-                                        )
-                                    }
-                                })?;
-
-                                let mut composed_deps = Vec::new();
-                                for used in &compiled.modules {
-                                    let used_path = match &used.path.origin {
-                                        wesl::syntax::PathOrigin::Package(pkg)
-                                            if pkg.contains('/') =>
-                                        {
-                                            Cow::Owned(wesl::syntax::ModulePath {
-                                                origin: wesl::syntax::PathOrigin::Package(
-                                                    pkg.rsplit('/').next().unwrap().to_string(),
-                                                ),
-                                                components: used.path.components.clone(),
-                                            })
-                                        }
-                                        _ => Cow::Borrowed(&used.path),
-                                    };
-                                    if let Some(dep_id) =
-                                        self.module_path_to_asset_id.get(used_path.as_ref())
-                                        && *dep_id != id
-                                    {
-                                        wesl_dependencies.push(*dep_id);
-                                    }
-                                    if self.composed.is_some() {
-                                        let path = used_path.to_string();
-                                        let hash = module_source_hash(&self.path_ids, &self.source_hashes, &path);
-                                        composed_deps.push((path, hash));
-                                    }
-                                }
-
-                                let wgsl = compiled.to_string();
-                                if let (Some(store), Some(key)) = (&self.composed, composed_key) {
-                                    store
-                                        .misses
-                                        .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                                    store.put(key, wgsl.clone(), composed_deps);
-                                }
-                                OwnedShaderSource::Wgsl(wgsl)
+                                composition = Some(Box::new(Composition {
+                                    revision: self.shaders_set,
+                                    paths: self.module_path_to_asset_id.clone(),
+                                    shaders: self.shaders.clone(),
+                                    module_path,
+                                    compiler_options,
+                                    constants_source,
+                                    composed_key,
+                                }));
+                                OwnedShaderSource::Wgsl(String::new())
                             }
                         } else {
                             return Err(ShaderCacheError::ProcessShaderError(format!(
@@ -635,7 +730,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
             self.data.entry(dep_id).or_default().dependents.insert(id);
         }
 
-        Ok(step)
+        Ok(PreparedModule(step, composition))
     }
 
     fn clear(&mut self, id: AssetId<Shader>) -> Vec<CachedPipelineId> {
@@ -708,7 +803,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                         pipelines_to_queue.extend(self.clear(existing));
                     }
                     self.path_ids.insert(module_path.to_string(), id);
-                    self.module_path_to_asset_id.insert(module_path, id);
+                    Arc::make_mut(&mut self.module_path_to_asset_id).insert(module_path, id);
                 }
                 None => warn!(
                     "Shader `{}` has a malformed import path `{:?}`",
@@ -725,7 +820,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
         {
             self.shared_paths.insert(shader.path.clone());
         }
-        self.shaders.insert(id, shader);
+        Arc::make_mut(&mut self.shaders).insert(id, shader);
         pipelines_to_queue
     }
 
@@ -737,7 +832,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
         let pipelines_to_queue = self.clear(id);
         self.source_hashes.remove(&id);
         self.shaders_set += 1;
-        if let Some(shader) = self.shaders.remove(&id) {
+        if let Some(shader) = Arc::make_mut(&mut self.shaders).remove(&id) {
             if self.by_path.get(&shader.path) == Some(&id) {
                 self.by_path.remove(&shader.path);
             }
@@ -749,7 +844,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                 && self.module_path_to_asset_id.get(&module_path) == Some(&id)
             {
                 self.path_ids.remove(&module_path.to_string());
-                self.module_path_to_asset_id.remove(&module_path);
+                Arc::make_mut(&mut self.module_path_to_asset_id).remove(&module_path);
             }
         }
 
@@ -873,6 +968,138 @@ pub enum ShaderCacheError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
+
+    fn paused_compile(
+        cache: Arc<Mutex<ShaderCache<String, ()>>>,
+        defs: Vec<ShaderDefVal>,
+        panic_inside: bool,
+    ) -> (
+        mpsc::Sender<()>,
+        std::thread::JoinHandle<Result<Arc<String>, ShaderCacheError>>,
+    ) {
+        let (entered, started) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            ON_COMPILE.set(Some(Box::new(move || {
+                entered.send(()).unwrap();
+                paused.recv_timeout(Duration::from_secs(10)).unwrap();
+                assert!(!panic_inside, "simulated compiler panic");
+            })));
+            let job = cache
+                .lock()
+                .unwrap()
+                .prepare_deferred(None, test_ids().2, &defs)?;
+            let ModuleStep::Build(build) = job.compose(&cache)? else {
+                panic!()
+            };
+            let ShaderCacheSource::Wgsl(text) = build.source() else {
+                panic!()
+            };
+            cache.lock().unwrap().finish(build, Ok(text))
+        });
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        (resume, worker)
+    }
+
+    #[test]
+    fn distinct_compositions_overlap_and_identical_requests_share_one_module() {
+        let mut cache = test_cache();
+        let (_, _, root) = set_test_shaders(&mut cache);
+        let cache = Arc::new(Mutex::new(cache));
+        let (a, first) = paused_compile(cache.clone(), vec![], false);
+        let (b, second) = paused_compile(cache.clone(), vec!["BRIGHT".into()], false);
+        let duplicate = cache
+            .try_lock()
+            .unwrap()
+            .prepare_deferred(None, root, &[])
+            .unwrap();
+        let ModuleStep::Wait(slot) = duplicate.compose(&cache).unwrap() else {
+            panic!()
+        };
+        let waiter = std::thread::spawn(move || slot.wait().unwrap());
+        a.send(()).unwrap();
+        b.send(()).unwrap();
+        let made = first.join().unwrap().unwrap();
+        assert!(Arc::ptr_eq(&made, &waiter.join().unwrap()));
+        assert_ne!(made, second.join().unwrap().unwrap());
+    }
+
+    #[test]
+    fn compiler_panic_releases_waiters_and_allows_retry() {
+        let mut cache = test_cache();
+        let (_, _, root) = set_test_shaders(&mut cache);
+        let cache = Arc::new(Mutex::new(cache));
+        let (resume, worker) = paused_compile(cache.clone(), vec![], true);
+        let duplicate = cache
+            .lock()
+            .unwrap()
+            .prepare_deferred(None, root, &[])
+            .unwrap();
+        let ModuleStep::Wait(slot) = duplicate.compose(&cache).unwrap() else {
+            panic!()
+        };
+        resume.send(()).unwrap();
+        assert!(worker.join().is_err());
+        assert!(matches!(
+            slot.wait(),
+            Err(ShaderCacheError::ShaderImportNotYetAvailable)
+        ));
+        let (resume, worker) = paused_compile(cache, vec![], false);
+        resume.send(()).unwrap();
+        worker.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn changed_resolver_rejects_composition_before_store_and_module_publication() {
+        use core::sync::atomic::Ordering::Relaxed;
+        for remove in [false, true] {
+            let mut cache = test_cache();
+            let (maths, _, root) = set_test_shaders(&mut cache);
+            let store = Arc::new(ComposedStore::from_bytes(&[]));
+            cache.set_composed_store(Some(store.clone()));
+            let cache = Arc::new(Mutex::new(cache));
+            let (resume, worker) = paused_compile(cache.clone(), vec![], false);
+            let replace = || {
+                cache.lock().unwrap().set_shader(
+                    maths,
+                    Shader::from_wesl(
+                        "fn double(x: f32) -> f32 { return x * 73.0; }",
+                        "embedded://bevy_render/maths.wesl",
+                    ),
+                );
+            };
+            if remove {
+                cache.lock().unwrap().remove(maths);
+            } else {
+                replace();
+            }
+            resume.send(()).unwrap();
+            assert!(matches!(
+                worker.join().unwrap(),
+                Err(ShaderCacheError::ShaderImportNotYetAvailable)
+            ));
+            assert_eq!(store.misses.load(Relaxed), 0);
+            if remove {
+                let mut guard = cache.lock().unwrap();
+                let job = guard.prepare_deferred(None, root, &[]).unwrap();
+                let duplicate = guard.prepare_deferred(None, root, &[]).unwrap();
+                drop(guard);
+                let ModuleStep::Wait(slot) = duplicate.compose(&cache).unwrap() else {
+                    panic!()
+                };
+                assert!(job.compose(&cache).is_err());
+                assert!(slot.wait().is_err());
+                replace();
+            }
+            let (resume, worker) = paused_compile(cache.clone(), vec![], false);
+            resume.send(()).unwrap();
+            assert!(worker.join().unwrap().unwrap().contains("73"));
+            assert_eq!(store.misses.load(Relaxed), 1);
+        }
+    }
 
     fn test_cache() -> ShaderCache<String, ()> {
         ShaderCache::new((), |_, source, _| match source {

@@ -1,6 +1,7 @@
 //! `TempCloneForm` SOUN aliases and `SetSoundSourceFile` / `SetSoundTraitNumeric`
 //! inheritance and isolation in `fnv-game`.
 
+use fnv_extender::traits::*;
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig, RunCtx};
@@ -67,13 +68,13 @@ fn fixture() -> Fixture {
 }
 
 fn call(g: &mut Game, name: &str, args: &[XVal]) -> XVal {
-    fnv_game::nvse::call(g, &RunCtx::default(), name, None, args).unwrap().unwrap()
+    fnv_extender::nvse::call(g, &RunCtx::default(), name, None, args).unwrap().unwrap()
 }
 
 #[test]
 fn temp_cloned_sounds_inherit_isolate_and_chain_source_and_numeric_traits() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     let orig = FormId(SOUN_ORIG);
 
     // Baseline authored SOUN values.

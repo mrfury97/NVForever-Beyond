@@ -37,6 +37,19 @@ Animal Control, Bug Stomper, Lord Death …) with a ShowMessage, `UnlockChalleng
 next tier, `RemoveRecurringFromChallenge` once a perk's last rank is given, or
 `AddAchievement`.
 
+**The rank in a challenge perk's message (#9168).** A perk-giving reward script stores
+AddPerk's result in a local variable and passes that variable to the ShowMessage whose
+text names the perk's rank, after a HasPerk check against the last rank [observed:
+FalloutNV.esm SCPT 0x0015EABB, Animal Control, decompiled with `fnvtool script
+decompile`; AddPerk's result stored the same way in SCPT 0x0015EAB4, 0x0015EABA-0x0015EABD,
+0x0015EAC0, 0x0015EACC, 0x0016577E, 0x00167721 and two in TaleOfTwoWastelands.esm]. So
+AddPerk returns the rank the actor holds after the call: 1, 2, 3 as each rank is given,
+the last rank again when there is none left to give, the rank held (0 if none) when a
+co-op guest is refused a companion perk, and 1 for a teammate perk (`forTeammates`
+nonzero, no ranks) [hypothesis: from the scripts' use; the GECK wiki gives AddPerk no return
+value. Until #9168 ours returned 0 and every such message said Rank 0 (a player's report)].
+The original's message not read yet: observer check 9168-challenge-perk-rank-message.
+
 The value meanings are read off the records against their descriptions; no document
 gives them [observed unless marked]:
 
@@ -59,7 +72,10 @@ gives them [observed unless marked]:
   "Complete challenges", 35 "Kill anything", 37 "Win at Caravan", 4 "Pick locks", 5 "Hack
   … terminals", 32 "Craft items", 1 "Discover locations" … all 41 fit.
 - **SNAM**: the victims' list (type 0), the victim's base NPC (1: Caesar 00121FEF,
-  Kimball 0013002D, Elijah), the marker reference (4), the item (5: RadAway, Rad-X,
+  Kimball 0013002D, Elijah; and one hit, type 3: Caesar again, GunRunnersArsenal.esm
+  01000A6A "Even a God-King Can Bleed", the only one of the masters' 18 type-3
+  challenges with an SNAM [observed: 2026-12-19, `fnvtool esm decode` over every CHAL of
+  the six masters]), the marker reference (4), the item (5: RadAway, Rad-X,
   Turbo), the item list (9, 10), the ingredient (12: the Sierra Madre chip).
 - **XNAM**: a weapon list (types 0, 1, 2, 3, 8), or a list of markers (type 4: "Visited
   every location in the Big MT").
@@ -71,7 +87,7 @@ Every count is the player's; others' deeds count nothing [design].
 | type | moves by | on | filters |
 |---|---|---|---|
 | 0, 1, 2 | 1 | `Game::kill` with the player the killer | victim (SNAM list, SNAM form against the reference or its base, creature type), weapon |
-| 3 | 1 | `Game::hit` by the player (damage > 0, critical, crippled), a knockdown by the player | body part, weapon (value3, XNAM; value2 is the hit kind) |
+| 3 | 1 | `Game::hit` by the player (damage > 0, critical, crippled), a knockdown by the player | victim when SNAM is set (against the reference or its base, as type 1; #8448), body part, weapon (value3, XNAM; value2 is the hit kind) |
 | 4 | 1 | the compass's discovery of a marker | SNAM, XNAM |
 | 5, 9 | 1 | `Game::ingest` by the player | SNAM, SNAM list |
 | 6, 10 | the count | every item added to the player (`ItemAdded`: AddItem, pick-ups, the loot and barter menus) | SNAM, SNAM list |
@@ -102,17 +118,30 @@ Every count is the player's; others' deeds count nothing [design].
   the player at the start of the next rules frame, in its own variables (InstKey
   Challenge), never inside the hit or kill [design; hypothesis that every reward script
   is such an effect script, §2].
-- Corner messages [hypothesis: wording and icon; the masters hold no setting for them,
-  and no master CHAL record has an ICON (§1)]: "Challenge completed: <name>" and
-  "<name> <progress>/<threshold>" (each time progress passes a multiple of the interval)
-  both use the default Vault Boy corner-message icon (`glow_message_vaultboy_neutral.dds`,
-  127 × 127 in `InterfaceShared.tai`) [hypothesis: exact original mood face for challenge
-  completion is not yet observed in the running original game]. Earlier builds passed the
+- **The original's corner notice** [observed: capture `o50s_challenge_notice_9477`, save
+  nvftest, 2026-12-23, #9477; the same in `o49e_quest_or_challenge_9041`, 2026-12-22]: two
+  lines beside the smiling Vault Boy, the challenge's name and its count some spaces apart,
+  and under them the CHAL description:
+
+      <name>   3/5
+      <description>
+
+  That was CHAL 0x0015EAE6 (quests completed). CHAL 0x0015EB3E (stimpaks used)
+  shows the same after the twentieth stimpak, with 20/100. The completing step shows the
+  same box with the full count (5/5) and the description, with no word of completion and no second
+  message. Both are recurring challenges; one that ends for good was not completed.
+- Corner messages: NVForever shows that box each time progress passes a multiple of the
+  interval and at the completing step, for every challenge [hypothesis: that one that ends
+  for good is shown the same], with three spaces before the count [design]; a challenge
+  without a description shows the first line alone [design]. The icon is the default Vault
+  Boy corner-message icon (`glow_message_vaultboy_neutral.dds`, 127 × 127 in
+  `InterfaceShared.tai`) [hypothesis: that this is the face seen; the masters hold no setting
+  for it, and no master CHAL record has an ICON (§1)]. Earlier builds passed the
   Pip-Boy perk illustration `interface\icons\pipboyimages\perks\perk_challenge.dds`
   (256 × 256, not in `InterfaceShared.tai`), which overflowed the corner bracket
   (issue #3433).
 - Log: `challenge: <name> <p>/<t>` for each step (damage challenges only at an interval),
-  `challenge: <name> <t>/<t>, completed`, `challenge notice: <text>`.
+  `challenge: <name> <t>/<t>, completed`, `challenge notice: <text>` (its lines joined by " / ").
 - Saved: `PlayerState::challenges` (progress, the part step, completed, times, unlocked,
   not recurring). The queued rewards are not saved.
 

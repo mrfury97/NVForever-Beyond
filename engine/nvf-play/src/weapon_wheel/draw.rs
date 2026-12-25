@@ -125,7 +125,8 @@ struct SliceView {
     count: Option<String>,
     /// Nothing in it.
     empty: bool,
-    /// Its item is not carried.
+    /// Its item is not carried: drawn at half strength for the frame it went, before
+    /// `crate::hotkeys::ClearGone` empties the slot at the frame's end (#9283).
     gone: bool,
     /// The slot is Ammo Swap (`Hotkeys::is_ammo_swap`).
     swap: bool,
@@ -206,7 +207,7 @@ fn shown(hotkeys: &Hotkeys, sim: &mut SimState, combat: Option<&crate::combat::C
         let weapon = combat.and_then(|c| c.forms.weapons.get(&id));
         let icon = item.as_ref()
             .and_then(|_| crate::hotkeys::icon_override(id, script))
-            .or_else(|| item.as_ref().and_then(|it| it.icon.clone()).filter(|p| !p.trim().is_empty()))
+            .or_else(|| item.as_ref().and_then(|_| sim.world.item_icon(id)))
             .or_else(|| item.as_ref().map(|it| crate::pipboy::hotkey_panel::type_icon(it.kind, weapon.and_then(|w| w.skill.as_deref())).to_string()));
         let n = match (item.as_ref().map(|i| i.kind), combat, weapon) {
             (Some(ItemKind::Weapon), Some(c), Some(w)) if !c.forms.ammo_choices(w).is_empty() => {
@@ -722,6 +723,7 @@ mod tests {
             kind,
             value: Some(10),
             money: None,
+            auto_worth: None,
             weight: Some(1.0),
             slots: None,
             projectile: None,

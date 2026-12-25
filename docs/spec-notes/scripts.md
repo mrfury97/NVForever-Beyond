@@ -178,7 +178,10 @@ the unknown opcode 0x127C) decodes with values only [observed]. The functions an
   [observed].
 - **enum, animation group**: PlayGroup 864, IsAnimPlaying 114 (codes 0 Idle, 2
   SpecialIdle, 3 Forward, 4 Backward, 5 Left, 6 Right, 7–10 Fast*, 15 TurnLeft, 17 Aim,
-  24 Equip, 25 Unequip [observed]; 227 JumpStart, 228 JumpLoop [observed: a mod's compiled
+  24 Equip, 25 Unequip [observed]; 1 DynamicIdle [hypothesis: B42 Melee Bash 0.6b
+  (Nexus Mods 68055), B42Bash.esp, B42BashAnimS, comparing the PlayGroup name in
+  plugin source with the operand decoded by fnvtool script decompile, no extender
+  DLL or source consulted]; 227 JumpStart, 228 JumpLoop [observed: a mod's compiled
   script, JustAssortedMods.esp 4.6 `JVSAnimEffectScript`, whose two IsAnimPlaying calls
   carry these codes in source order; no shipped unit names them]; 44 Attack4, 47
   Attack4IS, 50 Attack5, 62 Attack7, 201 JamB, 223 Stagger [observed: the PlayGroup calls
@@ -529,6 +532,9 @@ function does. Tests run the VM in strict mode; the game runs it in lenient mode
     `if` as with the first. What the original does with a ` ,` token is not observed;
     that it is passed over, so the expression stops with two values left, is a
     [hypothesis].
+- The log names the expression a script stops at so, once (`script: <unit> stops at the
+  expression: …`, `EventKind::MalformedExpression`): operands and operators in their
+  compiled order, so a surplus argument stands after its call [design, #9619].
 - Comparisons give 1 or 0; `&&` and `||` test for non-zero; arithmetic is in double
   precision [hypothesis]; vanilla `/` by 0 and `%` by 0 return the left-hand dividend
   (`10 / 0 -> 10.0`, `10 % 0 -> 10.0`) and `%` truncates operands to integers
@@ -632,6 +638,32 @@ in the 5C captures (layer5-captures.md §5) unless tagged:
   Fail flag is applied after its script [hypothesis on the order].
 - **Complete and Fail Quest flags both set completed** (GetQuestCompleted 1) and do not
   stop the quest; only a script's StopQuest does (VMS22, VMS16 stage 110).
+- **A Fail Quest stage on a quest already completed leaves it completed** [observed:
+  capture job o47b_fail_after_complete_8576, 2026-12-20: VMS22 90 then 100 and
+  NVDLC02MS02 100 then NVDLC02MQ04 10 read GetQuestCompleted 1, GetQuestFailed 0; VMS16
+  110 then 100 stays failed (GetQuestFailed 1); MS02 still reads GetQuestRunning 1 after
+  its stage 255, whose script has no StopQuest; observer check
+  8576-fail-stage-after-complete. Before that: a
+  player's account of the original, #8576, Honest Hearts: Bighorners of the Eastern
+  Virgin, turned in, stays completed when Crush the White Legs begins; hypothesis: that
+  the fail flag is the step the original leaves out]. The data [observed: `fnvtool
+  script decompile`, `fnvtool esm decode`]: NVDLC02MQ04's stage 10 (and NVDLC02MQ05's,
+  NVDLC02MQ06's) sets stage 255 of each side quest that the game still reports as
+  running; NVDLC02MS02's stage 100 has the Complete Quest flag and no StopQuest, a
+  completed quest that was not stopped reads GetQuestRunning 1 (VMS22 above), and its
+  stage 255 has the Fail Quest flag, so the fail stage is reached on the turned-in
+  quest. Of the 42 quests of the six masters that some script fails behind such a
+  GetQuestRunning guard, 9 have a complete stage whose own script has no StopQuest:
+  NVDLC02MS02 and the eight House quests (VMQHouse1 to VMQHouse8, failed at 66, 110 or
+  200 when the player turns on Mr. House). `Game::set_stage`: the stage is marked done
+  and its script runs, but a quest that was completed and not failed when the call came
+  is not made failed and no failure is told. `set_stage` itself never stops a quest:
+  MS02's stage 255 script (0x0100A3B9: it clears `bLostCalfFollowPlayer` and re-evaluates
+  a package) has no StopQuest, so the quest goes on running, as the original's did
+  [observed: o47b_fail_after_complete_8576, GetQuestRunning 1 after stage 255; #9255
+  corrected this note, which said ours stopped it, and the test, whose fixture gave that
+  stage a StopQuest]. The Pip-Boy's status of such a quest was not seen: observer check
+  [8576-fail-stage-after-complete](../handoff/observer-checks/8576-fail-stage-after-complete.md).
 - **SetObjectiveDisplayed 1 on a hidden objective clears its completed flag;
   SetObjectiveCompleted does not display** (VMS16 objectives 5 and 10). On an objective
   already displayed it **keeps** the flag [observed: o5_00, 2026-10-31, VMS19 65 and
@@ -706,8 +738,9 @@ in the 5C captures (layer5-captures.md §5) unless tagged:
   supply drop; observer check 66].
 - **GetSecondsPassed** returns the game time between the start of the instance's
   previous per-frame run (GameMode, ScriptEffectUpdate) and the start of this one, read
-  from a clock with 1/64 s resolution [observed: every drop is a multiple of 0.015625 s;
-  hypothesis that the clock, not the frame, is quantised], 0 on the first run, and the
+  unrounded: the 1/64 s clock steps read from layer5-captures.md §5.4 made a countdown
+  from 1 land on exactly 0 and stall, where the original's mailbox bomb went off in 4 of
+  4 tries [observed: o48c, observer check 9145, #9145], 0 on the first run, and the
   same value for every call in one run [documented: GECK wiki GetSecondsPassed]. It does
   **not** depend on when the script last called it [observed: VCG01's countdowns,
   restarted by a stage after a pause in which the script had not called it (the
@@ -801,7 +834,7 @@ the original (test `snapshots_round_trip`).
 | GameMode | every frame: the OnLoad blocks due (below), then running quests whose delay has passed (FormID order), then scripted references in loaded cells, disabled ones included (FormID order), then the scripted items the player carries (FormID order), then active magic effects (§7.6), then dialogue lines (§7.7). A menu opened by one of these scripts holds the ones after it until it closes (§7.7) | quest scripts before object scripts [observed for one pair: BeatrixFX's GameMode moved GameHour on and two Goodsprings windows (WastelandWindowScript, copying GetCurrentTime every frame) saw the new hour in the same frame, `L5.quest.script_order`, layer5-captures.md §9.3 c]; every other part of the order [hypothesis]; delays [observed]; carried items [observed: JarPistolPowder, `L5.quest.onadd_gamemode`; other holders not modelled, hypothesis: the wiki's Scripting for Beginners page says an item's script runs while its holder is loaded, owner export 2026-10-09]; disabled references [documented: GECK wiki Object scripts, owner export 2026-10-09] |
 | MenuMode | instead of GameMode while a menu is open (`Game::menu`, a message box included); a block's menu code must match; quests run it on their delay, counted in menu time only | VCG01's `MenuMode 1036` set stage 40 while the race menu was open [observed: layer5-captures.md §10.3]; the delay counter [hypothesis] |
 | OnActivate | an activation by hand runs the block *instead of* the default action, inside the activation; the default runs only if the block calls `Activate`; a scripted `Activate` (flag 0) runs the default and never the block; with flag 1 the block runs instead, or the default when the target has no block; the block runs on dead actors too; a block parameter (`OnActivate player`) must match the activator | [observed: `L5.quest.ref_activation`, `.dead_activation`, layer5-captures.md §8.3 d, f; documented: GECK wiki Activate] |
-| OnLoad | scripted references in a cell when it becomes loaded (the player's cell, plus the 5×5 grid outdoors), at once, disabled ones included; a reference enabled in a loaded cell at the start of the next frame, not inside Enable (again, for one that ran it disabled at the cell load) | cell load [hypothesis]; disabled ones at the cell load [observed: VMS15's rising plane had run its OnLoad while disabled, read on the line after its Enable, layer5-captures.md §8.3 d; that it was the cell load and not Enable is the narrowest reading, hypothesis]; after Enable [observed: jukebox and broken radio, layer5-captures.md §8.3 d] |
+| OnLoad | scripted references in a cell when it becomes loaded (the player's cell, plus the 5×5 grid outdoors), at once; a disabled actor (`ACHR`/`ACRE`, by its own flag or an enable parent) runs none until it is enabled (directly or through its enable parent), while a disabled non-actor still runs at the cell load; a reference enabled in a loaded cell at the start of the next frame, not inside Enable (again, for one that ran it disabled at the cell load) | cell load [hypothesis]; disabled non-actors at the cell load [observed: VMS15's rising plane, a disabled ACTI, had run its OnLoad while disabled, read on the line after its Enable, layer5-captures.md §8.3 d; that it was the cell load and not Enable is the narrowest reading, hypothesis]; disabled actors do not, and run it on Enable (#6018) [documented: GECK wiki OnLoad, "OnLoad blocks won't run on most disabled objects, because their 3D data isn't loaded"; observed: Cottonwood Cove's initially-disabled veterans disabled the early guards when their OnLoad ran at the cell load]; after Enable [observed: jukebox and broken radio, layer5-captures.md §8.3 d] |
 | OnAdd / OnEquip / OnUnequip | AddItem (each item of a form list), pick-up, EquipItem / UnequipItem, on the item's script, inside the call; the item's GameMode follows by the next frame | [documented: AddItem's OnAdd; per call, not per item, hypothesis; observed: OnAdd then GameMode by the next frame, `L5.quest.onadd_gamemode`] |
 | OnDeath | KillActor | [hypothesis: at once] |
 | SayToDone | when a line said by SayTo or Say ends, after its end result script (§7.7); also the runner input `say_to_done` | after Say too [documented: GECK tutorials, level-design.md §11.2 D1]; the order [hypothesis] |
@@ -860,8 +893,11 @@ Disabled references run their per-frame blocks [documented: GECK wiki Object scr
 owner export 2026-10-09; observed for GameMode: capture job `od_09a_disabled_ref_script`,
 2026-10-18, the skull's timer fell at its enabled rate while disabled,
 owner-decision-captures.md; round 3 had them stopped, a hypothesis]; deleted ones do not.
-OnLoad at a cell load runs for disabled references too (§7.2 OnLoad row; it was "needs
-the reference enabled" until 2026-10-24, a hypothesis the rising plane refuted).
+OnLoad at a cell load runs for disabled non-actor references too (§7.2 OnLoad row; it was
+"needs the reference enabled" until 2026-10-24, a hypothesis the rising plane refuted).
+A disabled actor does not run it at the cell load (#6018) [documented: GECK wiki OnLoad,
+"OnLoad blocks won't run on most disabled objects, because their 3D data isn't loaded"];
+its OnLoad runs when it is enabled (`Game::note_enabled`).
 Return ends the script for the run, later blocks of the same event included (§4.2).
 
 ### 7.3 Functions
@@ -1225,11 +1261,13 @@ Ownership lives in the reference's Layer 4 extra data; SetOwnership with no owne
 the player's base (0x7) [documented]. Destruction: the stage is the highest DSTD index
 whose health percent the remaining health (DEST health − damage) has fallen to, and
 GetDestructionStage gives it counted from 1 (index + 1), 0 when damaged above every stage,
-−1 without data or damage [documented −1: GECK wiki GetDestructionStage; the rest
-hypothesis; the count from 1 fits the masters' scripts, which compare it with values only
-it reaches: Zeta's generator core (eight stages) disables itself at 7, its Destroy stage,
-and tests 8; Point Lookout's Brain (seven stages) bursts at 7; DLC04DarMuckBubble (two
-stages) tests `>= 2` (#3053, observer check 247)]; a stage with the Destroy flag sets the
+−1 without data or damage [documented −1: GECK wiki GetDestructionStage; observed
+2026-12-24, original game, captures `p51a_car_burn_4798` and `p51b_car_after_blast_4798`
+(#9844): −1 on an untouched `Car01`, 0 once damaged above its first stage, then 1 to 6 for
+its six stages, whose damage-stage fields equal the index, so it is not that field that is
+read. The mantis egg 0x000EF40C read 2, then 3, and its script placed 12 nymphs, not 24:
+the block runs once per change, not once per stage passed]; a stage with the Destroy flag
+sets the
 destroyed state, one with Disable disables the reference, a stage change runs
 OnDestructionStageChange [hypothesis from the flag names]; a block with a parameter
 (`Begin OnDestructionStageChange 3`) runs only for the stage reached counted from 1 (DSTD

@@ -1,0 +1,33 @@
+[[scenario]]
+name = "cloud-height-steps"
+source = "[design, #4727 part B] docs/design/graphics-enhanced.md §3.23, \"Cloud height\" (engine/nvforever/src/cloud_height.rs `follow_cloud_height`): started with --graphics-only physical-pbr,volumetric-clouds-high at Goodsprings at noon in a home of its own, the Cloud height row starts at Default (the archetype clouds' base 20,000 units over the ground reference, as before the row); from the pause menu's settings (NVF_PLAY_TEST_SETTINGS) it is set to High, Higher, Highest and back to Default, and each change logs the base's new height once (1.5, 2.5 and 4 times 20,000), in that order, without a rendering or shader error"
+areas = ["renderer", "graphics", "weather", "settings"]
+paths = ["engine/nvforever/src/cloud_height.rs", "engine/nvforever/src/cloud_archetypes.rs", "engine/nvforever/src/cloud_archetype_march.wesl", "engine/nvforever/src/cloud_shadows.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVFOREVER_HOME = "cloud-height-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:18", NVF_PLAY_TEST_SETTINGS = "11:cloud-height=High,12.5:cloud-height=Higher,14:cloud-height=Highest,15.5:cloud-height=Default" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "physical-pbr,volumetric-clouds-high"]
+run_seconds = 22
+expect = [
+  { text = "physical PBR: on", count = 1, label = "the run's Physical lighting is on (the archetype clouds can draw)" },
+  { re = "cloud height: Default \\(x1\\.00\\): the archetype clouds' base 20000 units over the ground reference", count = 2, label = "Default at the start and again at the end: today's base" },
+  { re = "cloud height: High \\(x1\\.50\\): the archetype clouds' base 30000 units over the ground reference", count = 1, label = "High: 1.5 times the base's height" },
+  { re = "cloud height: Higher \\(x2\\.50\\): the archetype clouds' base 50000 units over the ground reference", count = 1, label = "Higher: 2.5 times" },
+  { re = "cloud height: Highest \\(x4\\.00\\): the archetype clouds' base 80000 units over the ground reference", count = 1, label = "Highest: 4 times" },
+]
+order = [[
+  { re = "cloud height: Default \\(x1\\.00\\)", label = "Default at the start" },
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: cloud-height=High", label = "High set in play" },
+  { re = "cloud height: High \\(x1\\.50\\)", label = "the High line after it" },
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: cloud-height=Higher", label = "Higher set in play" },
+  { re = "cloud height: Higher \\(x2\\.50\\)", label = "the Higher line after it" },
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: cloud-height=Highest", label = "Highest set in play" },
+  { re = "cloud height: Highest \\(x4\\.00\\)", label = "the Highest line after it" },
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: cloud-height=Default", label = "Default set again in play" },
+  { re = "cloud height: Default \\(x1\\.00\\)", label = "the Default line after it" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+  { text = "failed to process shader", label = "a shader that does not build" },
+  { text = "DeviceLost", label = "the GPU device was lost" },
+  { re = "NVF_PLAY_TEST_SETTINGS: (\"|no switch|\\S+ is a (list|slider):|cloud-height is greyed)", label = "every aid step is understood and the row is not greyed with the archetype clouds' rows on" },
+]
+note = "Written 2026-12-14 (#4727 part B). First run 2026-12-14 failed: under #7711's material pack rule the row was greyed in this run (Physical lighting from the command line, no pack), so the pause menu dropped each pick without a word (pause.rs `view_disabled`); fixed so the row follows the run's Physical lighting (#8060 has since dropped the pack rule). Passed 2026-12-14 on a dev-aids build of 056e7ed6a8, with physical-lighting-volumetric and water-volumetric-cloud-reflection. In that run the start logged (at once) and the four steps in the pause menu (eased), the archetype march drawing throughout; not an expectation, as the march depends on the bake, the cover and the aerial table at the time."

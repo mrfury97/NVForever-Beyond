@@ -1154,6 +1154,16 @@ ipper.nif`), each link's
   keeps the barrel within 3° of the hold (3.5° blended) and `Camera1st` within 0.3 units.
   Both clips' arm tracks are linear quaternion keys; `Bip01 Translate`, `Bip01 Rotate` and
   the BB gun's parts have Euler keys, the first two all zero.
+- Every gun's attack in `_1stperson` has a down-the-sights form (`2hrattack3is.kf`) but
+  `2hrattack4.kf`, the Laser Rifle's; `1hpattack4is.kf` and `2haattack4is.kf` exist (#9701)
+  [observed: the file list of `Fallout - Meshes.bsa`; `2hh` and `2hl` have no `aimis` either].
+  `2hrattack4.kf` (0.5 s, `Hit` 0.033 s, priority 55) keeps the hip hold: at its first frame
+  the gun is within 0.4 units of `2hraim.kf`'s place and 12.8 units off `2hraimis.kf`'s. It
+  pulls the gun straight back 6.8 units by 0.06 s with a turn under 2 degrees, the hands
+  within 0.05 units of their place on the gun, and ends as it began [observed: the clips'
+  keys posed on this skeleton]. Down the sights NVForever plays that motion over the sights'
+  hold [design: `player_body/sights_shot.rs`; what the original does: observer check
+  9701-attack4-down-the-sights].
 - The BB guns down the sights in the original (#4960) [observed: two recordings of the
   original by the owner, 2026-11-29, unmodded, near Goodsprings, 800×452; frames read at
   up to 20 a second against the ammo count]:

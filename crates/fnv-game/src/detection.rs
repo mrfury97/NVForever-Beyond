@@ -303,7 +303,8 @@ impl Settings {
         };
 
         let value = self.base_value + sound + visual + self.skill_mult * (detector_skill - target_skill);
-        Detection { value, band: self.band(value), attenuation: a, sound, visual, detector_skill, target_skill, seen: s.camera_sight.unwrap_or(seen), clear: s.line_of_sight, ambush_sighting: None }
+        let cloaked = p.target_invisible && self.stealthboy_mult <= 0.0;
+        Detection { cloaked, loud: s.action_sound > 0.0, target_sneaking: s.sneaking, value, band: self.band(value), attenuation: a, sound, visual, detector_skill, target_skill, seen: s.camera_sight.unwrap_or(seen), clear: s.line_of_sight, ambush_sighting: None }
     }
 }
 
@@ -497,6 +498,15 @@ pub struct Detection {
     /// whichever way the detector faces: `Situation::line_of_sight`. A force greet needs
     /// it ([`Game::greet_sight`]).
     pub clear: bool,
+    /// The target's cloak takes its whole visual term away: all there is to it is its
+    /// noise and the detector's own skill. A hostile starts no fight over that
+    /// ([`Game::fights_cloaked`], #9149, #9881), and no search either unless it knows of
+    /// the target ([`Game::knows_of`]) or the target was [`Self::loud`].
+    pub cloaked: bool,
+    /// The target made an action sound (a shot) in this measurement.
+    pub loud: bool,
+    /// The target was sneaking ([`crate::joining`]).
+    pub target_sneaking: bool,
     /// Where the target and trigger were when a waiting ambusher detected the target.
     pub ambush_sighting: Option<AmbushSighting>,
 }
@@ -589,7 +599,63 @@ impl Detections {
     }
 }
 
+/// What the HUD's sneak word says of the player, and with it `GetPCDetectionState`
+/// ([`Game::player_sneak_state`], docs/spec-notes/hud.md §9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SneakState {
+    /// `[HIDDEN]`
+    Hidden,
+    /// `[CAUTION]`
+    Caution,
+    /// `[DETECTED]`
+    Detected,
+    /// `[DANGER]`
+    Danger,
+}
+
+impl SneakState {
+    /// `GetPCDetectionState`'s number [documented: JIP LN's page of the function, 0 hidden,
+    /// 1 caution, 2 detected, 3 danger; docs/spec-notes/jip-traits-4.md §10].
+    pub fn code(self) -> u8 {
+        match self {
+            SneakState::Hidden => 0,
+            SneakState::Caution => 1,
+            SneakState::Detected => 2,
+            SneakState::Danger => 3,
+        }
+    }
+}
+
 impl Game<'_> {
+    /// The player's sneak state, and an actor behind it: `Danger` with one fighting the
+    /// player ([`Game::fights_player`]); else `Caution` with one searching for the player
+    /// ([`Game::searches_for_player`]); else `Detected` with the most sure detector
+    /// ([`Game::player_detectors_for_sneak`]); else `Hidden` with none [hypothesis: the
+    /// words' meaning as players describe them; the original's rule is not documented].
+    /// The one rule for the HUD's sneak word and `GetPCDetectionState` (#9519): an actor
+    /// that only half-notices the player and does not search for it is neither's caution.
+    /// One that searches and detects a cloaked player, which starts no fight, reads as
+    /// `Detected` [observed: 2026-12-24, one trial of a shot past a hostile,
+    /// GetPCDetectionState 2 with GetDetected 1, #9881].
+    pub fn player_sneak_state(&self) -> (SneakState, Option<FormId>) {
+        // The table is ordered by FormID: the first of each is the lowest.
+        let actors = || self.awareness.actors.keys().copied();
+        if let Some(who) = actors().find(|&id| self.fights_player(id)) {
+            return (SneakState::Danger, Some(who));
+        }
+        if let Some(who) = actors().find(|&id| self.searches_for_player(id) && !self.detects_cloaked_player(id)) {
+            return (SneakState::Caution, Some(who));
+        }
+        match self.player_detectors_for_sneak().first() {
+            Some(&who) => (SneakState::Detected, Some(who)),
+            None => (SneakState::Hidden, None),
+        }
+    }
+
+    fn detects_cloaked_player(&self, actor: FormId) -> bool {
+        self.detection.pairs.get(&(actor, FormId::PLAYER_REF)).is_some_and(|(d, _)| d.cloaked && d.band == Band::Detected)
+    }
+
     /// Whether an actor not with the player ([`Game::with_player`]) has the player in the
     /// detected band at its latest measurement: the sneak word's `[DETECTED]`
     /// (docs/spec-notes/hud.md §9). A companion's own detection is kept for its AI (#1159).
@@ -801,6 +867,8 @@ impl Game<'_> {
         self.other.jip11.light.insert(target, s.light);
         if self.other.jip11.forced_detection.contains_key(&target) {
             d.value = self.forced_detection(target, d.value);
+            // The script's word, whatever the cloak.
+            d.cloaked = false;
             d.band = settings.band(d.value);
         }
         let out_cold = self.extra.get(&detector).is_some_and(|e| e.unconscious || (detector != FormId::PLAYER_REF && e.knocked_out.is_some()));
@@ -1070,6 +1138,23 @@ mod tests {
         assert!(near(other.detector_skill, 0.81 * 50.0 * 0.8));
         assert!(foe.value > s.evaluate(&Pair::default(), &sit).value);
         assert!(other.value < s.evaluate(&Pair::default(), &sit).value);
+    }
+
+    /// #9149: a cloak that takes the whole visual term away leaves the steps and the
+    /// detector's own skill, and a shot, which is marked; a cloak that a load order's
+    /// fSneakStealthboyMult makes a partial one is none.
+    #[test]
+    fn a_cloaked_target_is_marked_and_keeps_the_formulas_value() {
+        let s = Settings::default();
+        let boy = Pair { target_invisible: true, ..Pair::default() };
+        let near_by = Situation { distance: 170.0, ..outdoors(100.0) };
+        let still = s.evaluate(&boy, &near_by);
+        assert!(still.cloaked && !still.loud && still.band == Band::Noticed, "{still:?}");
+        assert!(s.evaluate(&boy, &Situation { running: true, moving: true, ..near_by }).cloaked);
+        let shot = s.evaluate(&boy, &Situation { action_sound: 10.0, ..near_by });
+        assert!(shot.cloaked && shot.loud);
+        assert!(!s.evaluate(&Pair::default(), &near_by).cloaked);
+        assert!(!Settings { stealthboy_mult: 0.5, ..s }.evaluate(&boy, &near_by).cloaked);
     }
 
     #[test]

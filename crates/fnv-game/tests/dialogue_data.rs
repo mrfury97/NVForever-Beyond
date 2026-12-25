@@ -67,7 +67,7 @@ fn the_masters_dialogue() {
 /// pool and actor references come from the issue's data survey. Per-listing-quest insertion restores that pool in HELLO
 /// (see docs/spec-notes/dialogue.md §1.2); this does not establish original-game behavior.
 fn powder_ganger_hellos_keep_their_shared_random_pool(l: &Loaded) {
-    use fnv_game::game::{Game, GameConfig};
+    use fnv_game::game::GameConfig;
     use fnv_sim::{SimConfig, World};
     let hello = l.data.by_edid("HELLO").unwrap();
     let pool = [0x0015_1A7B, 0x0015_1A7A, 0x0015_694C, 0x0015_694D].map(FormId);
@@ -86,7 +86,7 @@ fn powder_ganger_hellos_keep_their_shared_random_pool(l: &Loaded) {
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..16 {
             let world = World::new(&l.forms, &l.refs, SimConfig::default());
-            let mut g = Game::new(&l.data, world, GameConfig { seed, ..GameConfig::default() });
+            let mut g = fnv_extender::new_game(&l.data, world, GameConfig { seed, ..GameConfig::default() });
             g.new_game();
             for &line in &pool {
                 assert!(g.can_say(actor, Some(FormId::PLAYER_REF), line), "{actor}: {line}");
@@ -109,7 +109,7 @@ fn powder_ganger_hellos_keep_their_shared_random_pool(l: &Loaded) {
 /// The original ordering, ownership, indices and Random flags are retained. This is
 /// selection coverage, not a reproduction of the quest's original-game conditions.
 fn vms07_shared_greetings_remain_selectable_with_controlled_eligibility(l: &mut Loaded) {
-    use fnv_game::game::{Game, GameConfig};
+    use fnv_game::game::GameConfig;
     use fnv_sim::{SimConfig, World};
     let greeting = l.data.greeting.unwrap();
     let source = l.data.by_edid("VMS07Greeting").unwrap();
@@ -127,7 +127,7 @@ fn vms07_shared_greetings_remain_selectable_with_controlled_eligibility(l: &mut 
         def.speaker = Some(FormId::PLAYER_REF);
         def.flags &= !(info_flag::LOW_INTELLIGENCE | info_flag::HIGH_INTELLIGENCE);
         let world = World::new(&l.forms, &l.refs, SimConfig::default());
-        let mut g = Game::new(&l.data, world, GameConfig::default());
+        let mut g = fnv_extender::new_game(&l.data, world, GameConfig::default());
         // Do not run new-game result scripts while eligibility is isolated.
         g.quest(quest).running = true;
         assert!(g.can_say(FormId::PLAYER_REF, Some(FormId::PLAYER_REF), info));
@@ -141,10 +141,10 @@ fn vms07_shared_greetings_remain_selectable_with_controlled_eligibility(l: &mut 
 /// 5 is not dim, 2 is; a Low Intelligence line is said to a dim player only, a High
 /// Intelligence one only to one who is not (`Game::player_dim`).
 fn a_dim_player_gets_the_dumb_responses_and_lines(l: &Loaded) {
-    use fnv_game::game::{Game, GameConfig};
+    use fnv_game::game::GameConfig;
     use fnv_sim::{SimConfig, World};
     let world = World::new(&l.forms, &l.refs, SimConfig::default());
-    let mut g = Game::new(&l.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&l.data, world, GameConfig::default());
     g.new_game();
     assert!(!g.player_dim());
     let int = fnv_game::actor_values::INTELLIGENCE;
@@ -163,10 +163,10 @@ fn a_dim_player_gets_the_dumb_responses_and_lines(l: &Loaded) {
 /// greeted another actor with the player's lines]. The selection without the rule, kept
 /// here for comparison, takes Topic lines for most of them.
 fn sunny_opens_conversations_with_conversation_lines(l: &Loaded) {
-    use fnv_game::game::{Game, GameConfig};
+    use fnv_game::game::GameConfig;
     use fnv_sim::{SimConfig, World};
     let world = World::new(&l.forms, &l.refs, SimConfig::default());
-    let mut g = Game::new(&l.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&l.data, world, GameConfig::default());
     g.new_game();
     let sunny = l.data.by_edid("SunnyRef").expect("SunnyRef");
     let hello = g.hello_topic().expect("HELLO");

@@ -7,8 +7,8 @@
 //!   when all pass;
 //! - [`security`] (Windows): the signature checks of `sl.interposer.dll` and NVIDIA's
 //!   `nvngx_*.dll`, which the game's loader also runs before loading them;
-//! - the DLSS folder ([`resolve_folder`]: `NVF_DLSS_DIR`, else `dlss` beside the program), the
-//!   files it must hold ([`FILES`], [`FG_FILES`]) and the release's pins ([`RELEASE_DLLS`]).
+//! - the DLSS folder ([`resolve_folder`]: `NVF_DLSS_DIR`, else `dlss` beside the program, else
+//!   the other channel's install's, #8793), the files it must hold ([`FILES`], [`FG_FILES`]) and the release's pins ([`RELEASE_DLLS`]).
 //!
 //! Moved here unchanged from the game, apart from the paths: its log lines go through `tracing`
 //! (the game's log collects them as before) and the developer-only test address of the
@@ -106,12 +106,51 @@ pub enum FolderSource {
     EnvDir,
     /// `<program folder>\dlss`.
     BesideProgram,
+    /// The `dlss` folder of the other channel's install (#8793): the stable install's, seen from
+    /// the nightly in its `nightly` folder, or the nightly's, seen from the stable install.
+    OtherChannel,
+}
+
+/// The nightly install's folder inside the stable install [documented:
+/// docs/design/nightly-channel.md §5; the launcher's `channel::NIGHTLY_DIR`].
+pub const NIGHTLY_DIR: &str = "nightly";
+
+/// The game program's file name, by which a folder is known as an install.
+fn game_program() -> String {
+    format!("nvforever{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Whether `folder` holds the four upscaling files ([`FILES`]) as files: what the loader looks
+/// for first (the game's `dlss::missing_files`); its own checks still decide.
+pub fn holds_upscaling_files(folder: &Path) -> bool {
+    FILES.iter().all(|name| folder.join(name).is_file())
+}
+
+/// The other channel's install, seen from the program folder `exe_dir` (#8793): the folder
+/// above when `exe_dir` is named [`NIGHTLY_DIR`] (the nightly as the launcher installs it,
+/// inside the stable install), else `exe_dir`'s own [`NIGHTLY_DIR`] folder; either only when it
+/// holds the game program. A nightly unpacked by hand elsewhere has none, as in the launcher's
+/// `channel::stable_dir`.
+pub fn other_install(exe_dir: &Path) -> Option<PathBuf> {
+    let other = if exe_dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case(NIGHTLY_DIR)) {
+        exe_dir.parent()?.to_path_buf()
+    } else {
+        exe_dir.join(NIGHTLY_DIR)
+    };
+    other.join(game_program()).is_file().then_some(other)
 }
 
 /// The folder: `NVF_DLSS_DIR` when set (it must be absolute: Streamline wants absolute plugin
 /// paths [documented: `sl_core_types.h:565`] and the signature check a full path
 /// [documented: `sl_security.h:328-330`]), else `dlss` beside the program (`exe_dir`, the
 /// folder of `nvforever.exe`; the launcher sits beside it in a release).
+///
+/// #8793: the stable and nightly installs share `NVForever.ini`, so a DLSS choice made in one
+/// is asked for in the other. When the folder beside the program lacks the four upscaling
+/// files and the other channel's install ([`other_install`]) has them in its `dlss` folder,
+/// that folder is the one: both channels then use one set of files, downloaded once, and a
+/// download that adds the frame generation files adds them there for both. Nothing is copied.
+/// The loader checks that folder exactly as it checks its own (preflight, signatures).
 pub fn resolve_folder(dir_var: Option<&std::ffi::OsStr>, exe_dir: Option<&Path>) -> Result<(PathBuf, FolderSource), String> {
     match dir_var.filter(|v| !v.is_empty()) {
         Some(v) => {
@@ -122,8 +161,32 @@ pub fn resolve_folder(dir_var: Option<&std::ffi::OsStr>, exe_dir: Option<&Path>)
                 Err(format!("{ENV_DIR}={} is not an absolute path", path.display()))
             }
         }
-        None => exe_dir.map(|d| (d.join(FOLDER_NAME), FolderSource::BesideProgram)).ok_or_else(|| "the program's own folder is unknown".to_string()),
+        None => {
+            let dir = exe_dir.ok_or_else(|| "the program's own folder is unknown".to_string())?;
+            let own = dir.join(FOLDER_NAME);
+            if !holds_upscaling_files(&own) {
+                if let Some(shared) = other_install(dir).map(|o| o.join(FOLDER_NAME)).filter(|f| holds_upscaling_files(f)) {
+                    return Ok((shared, FolderSource::OtherChannel));
+                }
+            }
+            Ok((own, FolderSource::BesideProgram))
+        }
     }
+}
+
+/// Remove Nightly (the launcher, docs/design/nightly-channel.md §5) deletes the nightly
+/// install; when its `dlss` folder holds the four upscaling files and the stable install has
+/// no `dlss` folder, it is moved into the stable install first, so the files the stable game
+/// may have been using through [`resolve_folder`] stay (#8793). Returns whether it moved them.
+/// A rename within one folder tree, through the same write guard as the download.
+pub fn keep_before_removing_nightly(stable: &Path) -> std::io::Result<bool> {
+    let (from, to) = (stable.join(NIGHTLY_DIR).join(FOLDER_NAME), stable.join(FOLDER_NAME));
+    if to.symlink_metadata().is_ok() || !holds_upscaling_files(&from) {
+        return Ok(false);
+    }
+    fnv_install::guard_write(&to, None).map_err(std::io::Error::other)?;
+    std::fs::rename(&from, &to)?;
+    Ok(true)
 }
 
 /// The DLSS folder made, through the same write guard as the download (never inside the game
@@ -204,6 +267,104 @@ mod tests {
         assert_eq!(resolve_folder(Some(elsewhere.as_os_str()), None), Ok((elsewhere, FolderSource::EnvDir)));
         assert!(resolve_folder(Some(OsStr::new("relative\\dlss")), Some(&exe)).unwrap_err().contains("not an absolute path"));
         assert!(resolve_folder(None, None).is_err());
+    }
+
+    /// A made-up install: the game program and, when `files`, a `dlss` folder with the four
+    /// upscaling files (empty stand-ins, no NVIDIA file).
+    fn install(dir: &Path, files: bool) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(game_program()), b"").unwrap();
+        if files {
+            std::fs::create_dir_all(dir.join(FOLDER_NAME)).unwrap();
+            for f in FILES {
+                std::fs::write(dir.join(FOLDER_NAME).join(f), b"stand-in").unwrap();
+            }
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nvf-dlss-files-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    /// #8793: one set of files serves both channels' installs, whichever holds it.
+    #[test]
+    fn a_channel_without_the_files_uses_the_other_channels() {
+        let d = scratch("channels");
+        let (stable, nightly) = (d.join("NVForever"), d.join("NVForever").join(NIGHTLY_DIR));
+        let beside = |dir: &Path| resolve_folder(None, Some(dir));
+        // Files in the stable install only: the nightly uses them.
+        install(&stable, true);
+        install(&nightly, false);
+        assert_eq!(other_install(&nightly).as_deref(), Some(stable.as_path()));
+        assert_eq!(other_install(&stable).as_deref(), Some(nightly.as_path()));
+        assert_eq!(beside(&nightly), Ok((stable.join("dlss"), FolderSource::OtherChannel)));
+        assert_eq!(beside(&stable), Ok((stable.join("dlss"), FolderSource::BesideProgram)));
+        // An empty or partial folder of its own does not hide the other's full one.
+        std::fs::create_dir_all(nightly.join("dlss")).unwrap();
+        std::fs::write(nightly.join("dlss").join(FILES[0]), b"stand-in").unwrap();
+        assert_eq!(beside(&nightly), Ok((stable.join("dlss"), FolderSource::OtherChannel)));
+        // Its own four files win.
+        install(&nightly, true);
+        assert_eq!(beside(&nightly), Ok((nightly.join("dlss"), FolderSource::BesideProgram)));
+        // Files in the nightly only: the stable install uses them.
+        std::fs::remove_dir_all(stable.join("dlss")).unwrap();
+        assert_eq!(beside(&stable), Ok((nightly.join("dlss"), FolderSource::OtherChannel)));
+        // Neither has them: its own folder, which the download fills and the reason names.
+        std::fs::remove_dir_all(nightly.join("dlss")).unwrap();
+        assert_eq!(beside(&nightly), Ok((nightly.join("dlss"), FolderSource::BesideProgram)));
+        assert_eq!(beside(&stable), Ok((stable.join("dlss"), FolderSource::BesideProgram)));
+        // NVF_DLSS_DIR still wins over both.
+        install(&stable, true);
+        let env = d.join("mine");
+        assert_eq!(resolve_folder(Some(env.as_os_str()), Some(&nightly)), Ok((env, FolderSource::EnvDir)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Only an install counts: a folder named `nightly` with no game in the folder above (a
+    /// nightly unpacked by hand), or a `nightly` folder that holds no game, is not looked in.
+    #[test]
+    fn only_another_install_is_looked_in() {
+        let d = scratch("not-installs");
+        let unpacked = d.join("Downloads").join(NIGHTLY_DIR);
+        install(&unpacked, false);
+        std::fs::create_dir_all(d.join("Downloads").join("dlss")).unwrap();
+        for f in FILES {
+            std::fs::write(d.join("Downloads").join("dlss").join(f), b"stand-in").unwrap();
+        }
+        assert_eq!(other_install(&unpacked), None, "no game above");
+        assert_eq!(resolve_folder(None, Some(&unpacked)), Ok((unpacked.join("dlss"), FolderSource::BesideProgram)));
+        let stable = d.join("NVForever");
+        install(&stable, false);
+        install(&stable.join(NIGHTLY_DIR), true);
+        std::fs::remove_file(stable.join(NIGHTLY_DIR).join(game_program())).unwrap();
+        assert_eq!(other_install(&stable), None, "a nightly folder without the game");
+        assert_eq!(resolve_folder(None, Some(&stable)), Ok((stable.join("dlss"), FolderSource::BesideProgram)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn removing_nightly_keeps_its_files_for_stable() {
+        let d = scratch("remove");
+        let stable = d.join("NVForever");
+        install(&stable, false);
+        install(&stable.join(NIGHTLY_DIR), true);
+        assert!(keep_before_removing_nightly(&stable).unwrap());
+        assert!(holds_upscaling_files(&stable.join("dlss")));
+        assert!(!stable.join(NIGHTLY_DIR).join("dlss").exists());
+        // Stable has a dlss folder of its own (even an empty one): left as it is.
+        install(&stable.join(NIGHTLY_DIR), true);
+        assert!(!keep_before_removing_nightly(&stable).unwrap());
+        assert!(holds_upscaling_files(&stable.join(NIGHTLY_DIR).join("dlss")));
+        std::fs::remove_dir_all(stable.join("dlss")).unwrap();
+        std::fs::create_dir_all(stable.join("dlss")).unwrap();
+        assert!(!keep_before_removing_nightly(&stable).unwrap(), "an empty folder of the player's stays");
+        // The nightly without the files: nothing to keep.
+        std::fs::remove_dir_all(stable.join("dlss")).unwrap();
+        std::fs::remove_dir_all(stable.join(NIGHTLY_DIR).join("dlss")).unwrap();
+        assert!(!keep_before_removing_nightly(&stable).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

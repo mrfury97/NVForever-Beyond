@@ -201,7 +201,9 @@ impl Plugin for ArmWrestlePlugin {
             .init_resource::<ArmScreen>()
             .init_resource::<ArmEndHold>()
             .add_message::<ArmEnded>()
-            .add_systems(Update, (gate, look, open).chain().after(PlaySet::Activation).before(PlaySet::Ui))
+            // Before the scripts, as the minigames' `open` (#7899): this frame's scripts see the
+            // Extra games' switch and the seated card's state.
+            .add_systems(Update, (gate, look, open).chain().after(PlaySet::Activation).before(PlaySet::Scripts))
             .add_systems(
                 Update,
                 (watch_foe, keys, step, draw)

@@ -1,0 +1,143 @@
+name: profiler
+
+# The Profiler channel (#8602): a build of `main` with the Tracy client in nvforever and
+# tracy-capture beside it, for finding where the game spends its time. Built exactly as the
+# nightly is (the gate, build.yml and the publish job are the nightly's; the difference is
+# build.yml's engine_features and bundle_tracy inputs and the `profiler-` tag prefix of
+# tools/release/nightly.py) and published into the same code-free repository,
+# NVForever-Nightly, as a release that is never "latest": that repository's
+# /releases/latest stays the newest nightly (docs/design/nightly-channel.md §7). Nothing here
+# writes to this repository.
+#
+# Phase 2 runs by hand only (workflow_dispatch). The weekly run, `cron: "0 5 * * 0"`
+# (Sundays, 05:00 UTC), is added in phase 5, when the launcher shows the channel; until
+# then no run happens unless a maintainer starts it. Only the publish job holds the
+# publishing token (NIGHTLY_PUBLISH_TOKEN); the build jobs, which run every dependency's
+# build script, see no token that can write anywhere (#1999).
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build even if the newest profiler build already has main's head"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: profiler
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  NIGHTLY_REPO: LootJunkieAzza/NVForever-Nightly
+
+jobs:
+  # Decides whether to build: main moved since the newest profiler build, and `ci` passed on it
+  # (or, for a docs-only head, on the newest commit below it that changes built paths).
+  # Always main's head, whichever branch a hand run names.
+  gate:
+    if: contains(fromJSON('["LootJunkieAzza/NVForever", "Forever-Engine/NVForever"]'), github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      publish: ${{ steps.gate.outputs.publish }}
+      head: ${{ steps.gate.outputs.head }}
+      build_id: ${{ steps.gate.outputs.build_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          # The whole first-parent history (docs-only walk, notes since the last stable
+          # tag), without file contents the job never reads.
+          fetch-depth: 0
+          filter: blob:none
+      - name: Gate
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force && '--force' || '' }}
+        run: python3 tools/release/nightly.py gate --repo "$GITHUB_REPOSITORY" --nightly-repo "$NIGHTLY_REPO" --prefix profiler- $FORCE
+      - name: Notes
+        if: steps.gate.outputs.publish == 'true'
+        env:
+          HEAD_SHA: ${{ steps.gate.outputs.head }}
+          PREVIOUS: ${{ steps.gate.outputs.previous }}
+        run: python3 tools/release/nightly.py notes --repo "$GITHUB_REPOSITORY" --head "$HEAD_SHA" --previous "$PREVIOUS" --prefix profiler- --out notes.md
+      - uses: actions/upload-artifact@v7
+        if: steps.gate.outputs.publish == 'true'
+        with:
+          name: profiler-notes
+          path: notes.md
+          if-no-files-found: error
+          retention-days: 1
+
+  # The same build as the nightly's, with nvforever built with its `tracy` feature and
+  # tracy-capture bundled. The Windows programs are signed exactly when a release's are
+  # (#6163; docs/releasing.md); the secrets reach build.yml's package job alone and the
+  # publish token never goes there.
+  build:
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.gate.outputs.head }}
+      archive_name: NVForever-profiler-${{ needs.gate.outputs.build_id }}
+      channel: profiler
+      build_id: ${{ needs.gate.outputs.build_id }}
+      git_commit: ${{ needs.gate.outputs.head }}
+      engine_features: tracy
+      bundle_tracy: true
+    secrets:
+      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+
+  # Publishes into NVForever-Nightly with its own token; this repository's token stays
+  # read-only. `--latest=false`: the launcher reads that repository's /releases/latest as
+  # the newest nightly (§7), so a profiler build must never take its place. Then keeps the
+  # newest 4 profiler builds; the nightlies are not touched.
+  publish:
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    steps:
+      # This workflow's own commit, not the one built: publish needs only
+      # tools/release/nightly.py, which the built commit may predate (the gate can build an
+      # older green commit; the first nightly, 20261212.1, failed its prune that way).
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: profiler-notes
+          path: notes
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.NIGHTLY_PUBLISH_TOKEN }}
+          BUILD_ID: ${{ needs.gate.outputs.build_id }}
+          HEAD_SHA: ${{ needs.gate.outputs.head }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::The NIGHTLY_PUBLISH_TOKEN secret is not set (docs/design/nightly-channel.md §2)."
+            exit 1
+          fi
+          day=$(date -u -d "${BUILD_ID%%.*}" '+%-d %b %Y')
+          n=${BUILD_ID##*.}
+          title="Profiler $day"
+          [ "$n" != 1 ] && title="$title #$n"
+          gh release create "profiler-$BUILD_ID" dist/* \
+            --repo "$NIGHTLY_REPO" \
+            --title "$title (${HEAD_SHA:0:7})" \
+            --notes-file notes/notes.md \
+            --latest=false
+      - name: Keep the newest 4
+        env:
+          GH_TOKEN: ${{ secrets.NIGHTLY_PUBLISH_TOKEN }}
+        run: python3 tools/release/nightly.py prune --prefix profiler- --nightly-repo "$NIGHTLY_REPO" --keep 4

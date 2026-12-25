@@ -1,0 +1,13 @@
+[[scenario]]
+name = "blood-under-corpse-outdoors"
+source = "issue #5447 (player reports R-UVSVRP4Y, R-HHBBXSFA on 0.9.2): in daylight on the Goodsprings road the blood under a shot body was a flat, saturated bright red, lighter than the gravel, and it painted across the corpse's clothes and arm. The body stays clear since #6939 (decals.rs WORLD_FRONT_FADE); the blood on the world is now darker (WORLD_BLOOD_LIGHT) and has no strong sheen washing it pink (WORLD_BLOOD_REFLECTANCE) (docs/spec-notes/impact-decals.md §2)"
+note = "the blood-under-corpse setup outdoors at noon: God mode on the Goodsprings road, Easy Pete (EasyPeteRef 00104C80) is brought in front of the player at 4 s and killed from the console at 6 s; looking down at his body, the 10mm pistol with no spread shoots it three times from 10 s, so the blood splatters on the ground under him. The frames at 13 s and 15 s show the corpse lying in the blood in sunlight"
+areas = ["combat", "render"]
+paths = ["engine/nvforever/src/decals.rs", "engine/vendor/bevy_pbr/src/decal/forward.rs", "engine/vendor/bevy_pbr/src/decal/forward.wesl"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:20", NVF_PLAY_TEST_SCRIPT = "4:moveto:0x00104C80:player:0:120:0", NVF_PLAY_TEST_CONSOLE = "6:EasyPeteRef.kill;6.3:close", NVF_PLAY_TEST_CONTROL = "8:weapon,10:aimcorpse,10.1:fire,10.6:aimcorpse,10.7:fire,11.2:aimcorpse,11.3:fire,12:aimcorpse", NVF_PLAY_TEST_SHOTS = "13:blood_under_corpse_outdoors.png,15:blood_under_corpse_outdoors_late.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 17
+expect = [
+  { re = 'decals: \w+ splatters blood \(\w+\) on the world behind a shot actor at \([-0-9]+, [-0-9]+, [-0-9]+\), facing \([-0-9.]+, [-0-9.]+, (0\.9\d|1\.00)\): side \d+, front fade 3', label = "a shot through Pete's body splatters blood on the ground under him" },
+]
+manual = "blood_under_corpse_outdoors.png: Pete's body drawn solid over the blood, no red patch across his clothes or arm; the blood a dark red lying in the ground's light, not a flat bright red"

@@ -77,6 +77,11 @@ pub struct Item {
     /// playtest list 7, item 7].
     #[serde(skip)]
     pub money: Option<i32>,
+    /// An ingestible with Auto-Calculate on: what it is worth, its effect count, in place of
+    /// `value` (the record's Potion Value, 0 on those) [documented: GECK wiki Ingestible;
+    /// #5461]. [`Item::worth`] gives it first.
+    #[serde(skip)]
+    pub auto_worth: Option<i32>,
     pub weight: Option<f32>,
     /// ARMO BMDT biped flags: the body slots the item occupies when worn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -201,6 +206,7 @@ impl Item {
         Self {
             kind,
             value,
+            auto_worth: None,
             money: None,
             weight,
             slots: None,
@@ -270,10 +276,10 @@ impl Item {
     /// and non-playable biped items (armour) not in the player's either, while
     /// non-playable weapons and ammo are [documented: GECK wiki "Unplayable Items"]. Other
     /// kinds never carry the flag in the records; set on one, it hides it everywhere.
-    /// What the item is worth in caps: its Value, or a note's or coin's
-    /// [`Item::money`].
+    /// What the item is worth in caps: an auto-calculated ingestible's
+    /// [`Item::auto_worth`], its Value, or a note's or coin's [`Item::money`].
     pub fn worth(&self) -> Option<i32> {
-        self.value.or(self.money)
+        self.auto_worth.or(self.value).or(self.money)
     }
 
     pub fn listed(&self, players: bool) -> bool {
@@ -562,6 +568,10 @@ pub struct FormStore {
     pub setting_names: HashMap<String, String>,
     /// Encounter zones (ECZN) by FormID.
     pub zones: HashMap<FormId, ZoneDef>,
+    /// ARMO ICO2, the female inventory icon, of the armours that have one: a path under
+    /// `textures\` as [`Item::icon`] is [documented: xEdit wbDefinitionsFNV.pas ARMO].
+    /// Beside the items and not in [`Item`], as few of them have one [design].
+    female_icons: HashMap<FormId, String>,
     pub issues: Issues,
     /// Fast-path guard: `false` when no Code Mods 0.2 runtime forms/patches/injections exist.
     has_runtime_overlay: AtomicBool,
@@ -610,7 +620,10 @@ impl FormStore {
         for (id, l, issues) in loaded {
             store.issues.merge(issues);
             match l {
-                Loaded::Base(b) => {
+                Loaded::Base(b, female_icon) => {
+                    if let Some(i) = female_icon {
+                        store.female_icons.insert(id, i);
+                    }
                     if let Some(e) = &b.edid {
                         store.edids.insert(e.to_ascii_lowercase(), id);
                     }
@@ -662,6 +675,23 @@ impl FormStore {
                 BaseData::Item(_) => Some(ItemRef::Runtime(arc)),
                 _ => None,
             },
+        }
+    }
+
+    /// An armour's female inventory icon (ICO2), when its record has one.
+    pub fn female_icon(&self, id: FormId) -> Option<&str> {
+        self.female_icons.get(&id).map(String::as_str)
+    }
+
+    /// Whether the load order defines `id` as something that is not an inventory item: a
+    /// record of another type, or a LIGH without "Can be Carried" (one that does not
+    /// decode included), which has no base form here but keeps its signature
+    /// ([`ItemKind::from_sig`]). A form it does not define at all is unknown, not this
+    /// (#9520).
+    pub fn is_not_an_item(&self, id: FormId) -> bool {
+        match self.get(id) {
+            Some(b) => !matches!(b.data, BaseData::Item(_)),
+            None => self.sig(id).is_some_and(|s| ItemKind::from_sig(&s).is_none_or(|k| k == ItemKind::Light)),
         }
     }
 
@@ -879,7 +909,7 @@ fn link_projectiles(mut loaded: Vec<(FormId, Loaded, Issues)>) -> Vec<(FormId, L
     let mut firing: HashMap<FormId, Vec<FormId>> = HashMap::new();
     let mut weapons: std::collections::HashSet<FormId> = std::collections::HashSet::new();
     for (id, l, _) in &loaded {
-        if let Loaded::Base(b) = l {
+        if let Loaded::Base(b, _) = l {
             if let BaseData::Item(Item { kind: ItemKind::Weapon, projectile, .. }) = &b.data {
                 weapons.insert(*id);
                 if let Some(p) = projectile {
@@ -889,7 +919,7 @@ fn link_projectiles(mut loaded: Vec<(FormId, Loaded, Issues)>) -> Vec<(FormId, L
         }
     }
     for (_, l, issues) in &mut loaded {
-        if let Loaded::Base(b) = l {
+        if let Loaded::Base(b, _) = l {
             if let BaseData::Projectile { item, can_be_disabled } = &mut b.data {
                 let source = item.take().filter(|w| weapons.contains(w));
                 let ws = firing.get(&b.id).map(Vec::as_slice).unwrap_or_default();
@@ -906,7 +936,8 @@ fn link_projectiles(mut loaded: Vec<(FormId, Loaded, Issues)>) -> Vec<(FormId, L
 }
 
 enum Loaded {
-    Base(Box<BaseForm>),
+    /// The form, and an armour's female icon (`FormStore::female_icon`).
+    Base(Box<BaseForm>, Option<String>),
     Global(Option<String>, f32),
     Setting(String, Setting),
     Zone(Option<String>, ZoneDef),
@@ -947,6 +978,7 @@ fn load_one(lo: &LoadOrder, schema: &Schema, id: FormId, pi: usize, r: &Record, 
                         kind,
                         value: None,
                         money: None,
+                        auto_worth: None,
                         weight: None,
                         slots: None,
                         projectile: None,
@@ -968,7 +1000,7 @@ fn load_one(lo: &LoadOrder, schema: &Schema, id: FormId, pi: usize, r: &Record, 
                         modulates_voice: false,
                         weapon_traits: None,
                     }),
-                })),
+                }), None),
                 None => Loaded::Skip,
             };
         }
@@ -1114,7 +1146,8 @@ fn load_one(lo: &LoadOrder, schema: &Schema, id: FormId, pi: usize, r: &Record, 
     };
     let prompt = if &sig == b"ACTI" { first(&d, b"XATO").and_then(text).filter(|t| !t.trim().is_empty()) } else { None };
     let voice_filter = &sig == b"TACT" && r.header.flags & NO_VOICE_FILTER == 0;
-    Loaded::Base(Box::new(BaseForm { id, sig, edid, name, script, prompt, voice_filter, data }))
+    let female_icon = if &sig == b"ARMO" { icon_path(&d, b"ICO2") } else { None };
+    Loaded::Base(Box::new(BaseForm { id, sig, edid, name, script, prompt, voice_filter, data }), female_icon)
 }
 
 /// Whether the record's header carries the flag the schema names "Quest Item" for its
@@ -1126,6 +1159,29 @@ fn quest_flag(schema: &Schema, r: &Record) -> bool {
 /// Item types whose records have both a value and a weight field [documented: xEdit].
 fn kind_has_value_weight(kind: ItemKind) -> bool {
     !matches!(kind, ItemKind::Note | ItemKind::CasinoChip | ItemKind::CaravanMoney | ItemKind::CaravanCard)
+}
+
+/// The `ENIT` flag the editor's Auto-Calculate box leaves clear (xEdit names bit 0 "No
+/// Auto-Calc (Unused)") [documented: xEdit ALCH; observed: FalloutNV.esm with `fnvtool esm decode
+/// --schema schemas/fnv`, every ALCH with a price has it set, the nine without it have value 0;
+/// the original's value for them is the effect count, o41a_aid_value_5461, #5461].
+const AID_NO_AUTO_CALC: &str = "No Auto-Calc (Unused)";
+
+/// What an ingestible with Auto-Calculate on (the "No Auto-Calc" flag clear) is worth: the
+/// number of its effects, in place of its Potion Value (docs/spec-notes/aid-items.md §1)
+/// [documented: GECK wiki Ingestible, "the cost will be equal to the number of effects the
+/// Ingestible has, instead of the Potion Value field"]. `None` for one priced by its Potion
+/// Value. Sunset Sarsaparilla is one: the original gives it 3, its effect count
+/// [observed: o41a_aid_value_5461, #5461].
+fn aid_auto_worth(d: &[Decoded]) -> Option<i32> {
+    let enit = first(d, b"ENIT")?;
+    let auto = enit.get("flags").is_some_and(|f| !has_flag(f, AID_NO_AUTO_CALC));
+    auto.then(|| d.iter().filter(|x| &x.sig == b"EFID").count() as i32)
+}
+
+/// An icon's path in the record's field `sub`; `None` for an empty one.
+fn icon_path(d: &[Decoded], sub: &[u8; 4]) -> Option<String> {
+    first(d, sub).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
 fn item(kind: ItemKind, d: &[Decoded]) -> Option<Item> {
@@ -1221,12 +1277,16 @@ fn item(kind: ItemKind, d: &[Decoded]) -> Option<Item> {
             ItemKind::CaravanMoney => data.and_then(Value::as_i64).map(|v| v as i32),
             _ => None,
         },
+        auto_worth: match kind {
+            ItemKind::Aid => aid_auto_worth(d),
+            _ => None,
+        },
         weight: weight.map(|w| w as f32).filter(|w| w.is_finite()),
         slots: slots.map(|s| s as u32),
         // File-local here; made global by the caller.
         projectile: projectile.map(FormId),
         health,
-        icon: first(d, b"ICON").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        icon: icon_path(d, b"ICON"),
         placed_count: match kind {
             ItemKind::Ammo => data.and_then(|v| int(v, "clip_rounds")).map(|n| n as i32).filter(|&n| n > 0),
             _ => None,
@@ -1483,6 +1543,35 @@ fn leveled(lo: &LoadOrder, pi: usize, id: FormId, d: &[Decoded], issues: &mut Is
 }
 
 #[cfg(test)]
+mod aid_value_tests {
+    use super::*;
+    use fnv_esm::decode::SubStatus;
+    use serde_json::json;
+
+    fn sub(sig: &[u8; 4], value: Value) -> Decoded {
+        Decoded { sig: *sig, status: SubStatus::Ok, value: Some(value) }
+    }
+
+    fn enit(value: i64, set: &[&str]) -> Decoded {
+        sub(b"ENIT", json!({ "value": value, "flags": { "value": 0, "set": set } }))
+    }
+
+    #[test]
+    fn an_auto_calculated_ingestible_is_worth_its_effect_count() {
+        // Sunset Sarsaparilla's shape: value 0, "No Auto-Calc" clear, three effects (#5461).
+        let effects = || ["0x000F04AB", "0x0000014E", "0x00162BCB"].map(|e| sub(b"EFID", json!(e)));
+        let with = |first: Decoded| std::iter::once(first).chain(effects()).collect::<Vec<Decoded>>();
+        let auto = item(ItemKind::Aid, &with(enit(0, &[]))).unwrap();
+        assert_eq!((auto.value, auto.auto_worth, auto.worth()), (Some(0), Some(3), Some(3)), "the record's value is kept as it is");
+        // A priced one (a Stimpak's shape): the Potion Value, whatever its effects.
+        let priced = item(ItemKind::Aid, &with(enit(75, &[AID_NO_AUTO_CALC, "Medicine"]))).unwrap();
+        assert_eq!((priced.value, priced.auto_worth, priced.worth()), (Some(75), None, Some(75)));
+        // No ENIT: nothing auto-calculated.
+        assert_eq!(aid_auto_worth(&effects()), None);
+    }
+}
+
+#[cfg(test)]
 mod disarm_tests {
     use super::*;
 
@@ -1498,5 +1587,30 @@ mod disarm_tests {
         // Several from there: the lowest FormID.
         assert_eq!(disarmed_weapon(proj, &[FormId(0x0000_5000), nv, fo3]), Some(nv));
         assert_eq!(disarmed_weapon(proj, &[]), None);
+    }
+}
+
+#[cfg(test)]
+mod not_an_item_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_defined_record_can_be_no_item() {
+        // #9520: a light that cannot be carried has a signature here and no base form.
+        let mut forms = FormStore::default();
+        let (light, wall, weapon, chest, lantern, unknown) = (FormId(1), FormId(2), FormId(3), FormId(4), FormId(5), FormId(6));
+        for (id, sig) in [(light, b"LIGH"), (wall, b"STAT"), (weapon, b"WEAP"), (chest, b"CONT"), (lantern, b"LIGH")] {
+            forms.sigs.insert(id, *sig);
+        }
+        let base = |id, sig: &[u8; 4], data| BaseForm { id, sig: *sig, edid: None, name: None, script: None, prompt: None, voice_filter: false, data };
+        forms.bases.insert(chest, base(chest, b"CONT", BaseData::Container(Container { respawns: false, entries: Vec::new() })));
+        let carried = Decoded {
+            sig: *b"DATA",
+            status: fnv_esm::decode::SubStatus::Ok,
+            value: Some(serde_json::json!({ "value": 7, "weight": 1.0, "flags": { "value": 2, "set": ["Can be Carried"] } })),
+        };
+        forms.bases.insert(lantern, base(lantern, b"LIGH", BaseData::Item(item(ItemKind::Light, &[carried]).unwrap())));
+        let not_items: Vec<FormId> = [light, wall, weapon, chest, lantern, unknown].into_iter().filter(|&id| forms.is_not_an_item(id)).collect();
+        assert_eq!(not_items, [light, wall, chest]);
     }
 }

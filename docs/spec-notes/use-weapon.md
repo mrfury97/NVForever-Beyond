@@ -97,6 +97,13 @@ never attack [documented: catalogue notes on SetRestrained].
 
 ## 5. Open questions
 
+- Whether a Use Weapon package whose Number of Bursts are spent is taken up again by the
+  next evaluation, and after how long (#5449). NVForever restarts a list package aimed at
+  an object at the next periodic choice [hypothesis: TTW's Citadel rifle practice,
+  `CitInitiatePracticeRifleBASE`, Number of Bursts 3, otherwise stays done for its
+  hours after its first volleys, and the owner saw the initiates not shoot; docs/design/use-weapon.md "The end"]. To watch in the original: the rifle
+  initiate at midday for a few minutes, the time between the end of one run of volleys
+  and the first shot of the next (observer check 5449-citadel-grenade-practice, item 2).
 - What "blocked" means for Hold Fire When Blocked (someone in the way, a wall, both).
 - Whether the shots of the function form one volley or follow the weapon's own rate.
 - What Auto Fire against Volley Fire changes, and whether a burst is a volley.

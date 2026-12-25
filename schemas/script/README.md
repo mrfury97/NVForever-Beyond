@@ -13,6 +13,14 @@
   behaviour notes and original-engine bugs for each base-game function, keyed by wiki
   page. Edit this file, then regenerate.
 
+- `extender_signatures.tsv` (#7898), **written by** `tools/capture/extender_signatures.py
+  --write`: the name, origin, opcodes and parameter list of every extender function the
+  engine implements (`crates/fnv-game/data/extender_registry.tsv`), as `functions.json`
+  and `command_opcodes.json` give them. Extender rows of `functions.json` have been edited
+  by hand since it was last generated, so a regeneration (or another hand edit) can change
+  the signature of a function that works today; tools/capture/tests fails until this file
+  is written again, so the change shows in review.
+
 Conventions, sources, tags and the bytecode observations are in
 [`docs/spec-notes/script-functions.md`](../../docs/spec-notes/script-functions.md); the
 readable base-game table is

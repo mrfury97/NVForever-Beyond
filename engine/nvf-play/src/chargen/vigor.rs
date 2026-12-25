@@ -76,6 +76,7 @@ pub struct VigorPlugin;
 
 impl Plugin for VigorPlugin {
     fn build(&self, app: &mut App) {
+        crate::ScriptStep::Chargen.configure(app);
         let aid = match std::env::var("NVF_PLAY_TEST_VIGOR").map(|v| model::parse_aid(&v)) {
             Ok(Ok(a)) => a,
             Ok(Err(e)) => {
@@ -89,7 +90,7 @@ impl Plugin for VigorPlugin {
             .insert_resource(VigorAid(aid))
             .add_systems(
                 Update,
-                (warm, open_close, input).chain().in_set(PlaySet::Scripts).before(crate::script::run_scripts).run_if(resource_exists::<GameData>),
+                (warm, open_close, input).chain().in_set(crate::ScriptStep::Chargen).before(crate::script::run_scripts).run_if(resource_exists::<GameData>),
             )
             .add_systems(Update, draw.in_set(PlaySet::Ui).run_if(resource_exists::<GameData>))
             .add_systems(Last, report);

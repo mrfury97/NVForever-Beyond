@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mods-page-value-save"
+source = "issue #7901, the cause of #2298, #2944 (docs/spec-notes/mcm.md 6): the pointer chooses the mod and a click sets its option once, through MCM's round trip; the first half, which saves the game for mods-page-value-load"
+note = "needs no mod in Data: the plugins, menu files and UIO list are the fixture home (its README.md). Run on 2026-12-24; engine/nvf-play/src/pause/mods_page_smoke_fixture.rs plays the same mod and clicks headless"
+areas = ["ui", "menus", "scripts", "save"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/mods_page_smoke_fixture.rs", "engine/nvf-play/src/script.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-game/src/ui_functions.rs", "crates/fnv-ui/src/**", "tools/smoke/fixtures/mods-page-home/**", "tools/smoke/smoke/esp.py"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/mods-page-home", NVF_PLAY_TEST_MOD_LOG = "1", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PAUSE = "16:30", NVF_PLAY_TEST_PAUSE_MENU = "17:mods,25:shot,27:back", NVF_PLAY_TEST_POINTER = "19:340:218,19.5:340:218:click,21:640:218,21.5:640:218:click,24:900:900", NVF_PLAY_TEST_CONSOLE = "33:save mods-page-value;34:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "NVFModsPage.esp", "NVFModsPageMod.esp"]
+run_seconds = 38
+expect = [
+  { re = 'pause menu: the column draws Continue, Save, Load, .*Mods, Quit', label = "the pause column is drawn, the Mods entry in it" },
+  { text = "tiles: MCM's window is open on the Mods page", count = 1, label = "MCM's window opens" },
+  { text = "tiles: clicked StartMenu/MCM/MCM_ModList/Mod1", label = "the pointer clicks the mod's row" },
+  { text = "tiles: clicked StartMenu/MCM/MCM_Options/Option1", label = "and then its option" },
+  { re = 'Option2 "Second option" x \S+ y \S+ visible 1', label = "both options are drawn on rows of their own" },
+  { re = 'save: wrote .*mods-page-value\.nvfsave \(manual', label = "the game is saved" },
+  { text = "MCM's window did not open", count = 0, label = "no click is lost" },
+]
+order = [
+  [{ re = '_ActiveMod 2,.*2 rows on: Option1 "Smoke option" x \S+ y \S+ visible 1 title y \S+ _type 5 _value 0 shown "0"', label = "the mod's page fills in, the option off" }, { re = '_ActiveMod 2,.*2 rows on: Option1 "Smoke option" x \S+ y \S+ visible 1 title y \S+ _type 5 _value 1 shown "1"', label = "the click turns it on" }, { text = "save: wrote", label = "and the game is saved" }],
+]

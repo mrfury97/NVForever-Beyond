@@ -394,6 +394,108 @@ fn precompiled_cache_tracks_bytes_and_rejects_modified_entries() {
     assert!(!cache.compile(&no_fuel, &one).unwrap().1);
 }
 
+/// #6194: with its key kept outside the cache, a later start (a new `CacheTrust` reading
+/// the key file) takes the compiled code; an entry written under another key is rebuilt.
+#[test]
+fn persistent_cache_key_reuses_entries_across_starts() {
+    use crate::cache::KEY_FILE;
+    let root = tempfile::tempdir().unwrap();
+    let keys = tempfile::tempdir().unwrap();
+    let key_dir = keys.path().join("keys");
+    let wasm = fixture("", "", "", "", "");
+    let engine = engine().unwrap();
+    let start = || Cache::open(CacheTrust::persistent(root.path(), &key_dir).unwrap()).unwrap();
+    assert!(
+        !start().compile(engine, &wasm).unwrap().1,
+        "the first start compiles"
+    );
+    let key = std::fs::read(key_dir.join(KEY_FILE)).unwrap();
+    assert_eq!(key.len(), 32);
+    assert!(
+        start().compile(engine, &wasm).unwrap().1,
+        "a later start reuses the entry"
+    );
+    assert_eq!(
+        std::fs::read(key_dir.join(KEY_FILE)).unwrap(),
+        key,
+        "the key is kept"
+    );
+
+    let other_keys = tempfile::tempdir().unwrap();
+    let other =
+        Cache::open(CacheTrust::persistent(root.path(), other_keys.path()).unwrap()).unwrap();
+    assert!(
+        !other.compile(engine, &wasm).unwrap().1,
+        "another key's entry is a miss"
+    );
+    assert!(other.compile(engine, &wasm).unwrap().1);
+    assert!(
+        !start().compile(engine, &wasm).unwrap().1,
+        "the entry was replaced under the other key"
+    );
+
+    // The host takes the same trust: a host for a new game start hits the cache.
+    let host = Host::new(
+        Some(CacheTrust::persistent(root.path(), &key_dir).unwrap()),
+        0,
+        Duration::ZERO,
+    )
+    .unwrap();
+    assert!(
+        host.cache
+            .as_ref()
+            .unwrap()
+            .compile(engine, &wasm)
+            .unwrap()
+            .1
+    );
+}
+
+#[test]
+fn persistent_cache_key_refuses_a_key_the_cache_could_supply() {
+    use crate::cache::KEY_FILE;
+    let root = tempfile::tempdir().unwrap();
+    // Inside the cache folder, or the cache folder itself: refused before anything is read.
+    assert!(CacheTrust::persistent(root.path(), root.path()).is_err());
+    assert!(CacheTrust::persistent(root.path(), &root.path().join("codemods")).is_err());
+    assert!(!root.path().join(KEY_FILE).exists());
+
+    let keys = tempfile::tempdir().unwrap();
+    std::fs::write(keys.path().join(KEY_FILE), [7; 31]).unwrap();
+    assert!(
+        CacheTrust::persistent(root.path(), keys.path()).is_err(),
+        "a short key"
+    );
+    std::fs::write(keys.path().join(KEY_FILE), [7; 33]).unwrap();
+    assert!(
+        CacheTrust::persistent(root.path(), keys.path()).is_err(),
+        "a long key"
+    );
+    assert_eq!(
+        std::fs::read(keys.path().join(KEY_FILE)).unwrap(),
+        [7; 33],
+        "a bad key is left as it is"
+    );
+
+    std::fs::write(keys.path().join(KEY_FILE), [7; 32]).unwrap();
+    assert!(CacheTrust::persistent(root.path(), keys.path()).is_ok());
+    let alias = keys.path().join("alias");
+    std::fs::hard_link(keys.path().join(KEY_FILE), &alias).unwrap();
+    assert!(
+        CacheTrust::persistent(root.path(), keys.path()).is_err(),
+        "a hard-linked key"
+    );
+    std::fs::remove_file(alias).unwrap();
+
+    let links = tempfile::tempdir().unwrap();
+    let linked = links.path().join("linked-keys");
+    crate::files::link_dir(keys.path(), &linked);
+    assert!(
+        CacheTrust::persistent(root.path(), &linked).is_err(),
+        "a linked key folder"
+    );
+}
+
 #[test]
 fn cache_rejects_cache_supplied_keys_linked_paths_and_oversize_entries() {
     use crate::cache::MAX_CACHE_BYTES;

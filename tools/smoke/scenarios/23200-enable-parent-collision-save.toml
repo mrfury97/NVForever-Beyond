@@ -1,0 +1,13 @@
+[[scenario]]
+name = "enable-parent-collision-save"
+source = "issues #7225 and #8300 (docs/spec-notes/physics.md §6.1.1): the first half of a save and load with an enable parent switched: in the Northern Passage the marker 0x0017B882 is disabled by the console, so its rocks' collision goes, and the game is saved; enable-parent-collision-load reads the save, so run them together"
+areas = ["physics", "save"]
+paths = ["engine/nvf-play/src/phys.rs", "engine/nvf-play/src/phys/**", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/save.rs", "crates/fnv-sim/src/world.rs"]
+env = { NVFOREVER_HOME = "enable-parent-collision-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "8:0017B882.disable;9:save smoke-parent-collision;10.5:close", NVF_PLAY_TEST_GOTO = "5:-21711:133278:5600,12:-21711:133278:5600" }
+args = ["--cell", "NorthernPassage", "--play", "--no-voice", "--no-music", "--no-messages", "--hour", "12"]
+run_seconds = 15
+order = [[
+  { re = 'test aid: go to \(-21711, 133278, 5600\): feet \(.*\) on Some\(Ref \{ form_id: 1407766,', label = "as placed, the rock holds the player up" },
+  { re = 'save: wrote .*smoke-parent-collision\.nvfsave \(manual, \d+ bytes, \d+ changed references\)', label = "the save is written with the marker disabled" },
+  { re = 'test aid: go to \(-21711, 133278, 5600\): feet \(.*\) on (?!Some\(Ref \{ form_id: 140776[2-8],)', label = "the ray passes where the rock stood" },
+]]

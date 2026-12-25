@@ -1,0 +1,29 @@
+[[scenario]]
+name = "scene-reflections-cold-pipelines"
+source = "[observed + design, #8586] engine/nvforever/src/scene_cube.rs (module notes \"When\", Reason::Ready) and engine/nvforever/src/pipeline_gate.rs (PipelineGate::busy, PipelineGate::asked): in a home with no pipeline cache the scene cube's first and settle captures could both be drawn while the capture view's own pipelines (first asked for during its first capture) were still compiling; Bevy skips those draws, so the faces held the clear colour and a player standing still kept a flat reflection until a move of 256 units [observed: first starts after an update, 2026-12-17]. A capture drawn while any pipeline compiled, or while one was first asked for, is now taken again once none is compiling; generated sets only (the reflection field's fixture, as scene-reflections-capture), no game-derived file"
+areas = ["renderer", "textures", "sky"]
+paths = ["engine/nvforever/src/scene_cube.rs", "engine/nvforever/src/scene_cube_blend.wesl", "engine/nvforever/src/reflection_sky.rs", "engine/nvf-assets/src/reflection_cube.rs", "engine/nvforever/src/world.rs", "engine/vendor/bevy_pbr/src/light_probe/", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/main.rs", "engine/nvforever/src/pipeline_gate.rs"]
+# A cold driver cache each run (NVF_PLAY_TEST_SPIRV_SALT=run: every pipeline compiled afresh by the driver), in a home of its own.
+env = { NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "scene-cube-cold-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SPIRV_SALT = "run" }
+# Authored materials on and the reflections row on Scene, pinned (a given switch wins over a saved row in a timed run). No actors and a still noon sky in clear weather (as volumetric-light-picture): nothing walks in or turns the light to ask for pipelines late.
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--no-actors", "--hour", "12", "--weather", "NVWastelandClear", "--still-sky", "--size", "1280x720", "--graphics-only", "authored-materials,authored-reflections-scene"]
+run_seconds = 60
+timeout = 480
+expect = [
+  { re = 'pbr mount pack: \d+ generated files written under ', count = 1, label = "the generated sets are in the run's own fresh folder, mounted with the game's" },
+  { text = "scene cube: switched on by the Scene choice of Reflections on authored materials (", count = 1, label = "the row's Scene read at the start adds the capture" },
+  { text = "scene cube: on (", count = 1, label = "the capture camera and textures made once the synthetic cube is attached" },
+  { re = 'scene cube: refresh [1-9]\d* was drawn while [1-9]\d* pipelines were still compiling \(or first asked for\); it is taken again once none is', label = "the first capture asks for its own view's pipelines, compiled afresh on the salted cache" },
+  { re = 'scene cube summary: [1-9]\d* refreshes finished \([1-9]\d* first, .*, [1-9]\d* drawn while pipelines compiled, the last drawn with no pipeline compiling; ', count = 1, label = "the marked capture was taken again: the last was drawn with no pipeline compiling (the bug itself: main has neither text)" },
+]
+order = [["scene cube: on (", "was drawn while", "scene cube summary:"]]
+forbid = [
+  { re = 'pbr mount pack: FAIL' },
+  { text = "scene cube: falls back to the synthetic cube", label = "no fall-back in a plain Goodsprings start" },
+  { text = "scene cube: still on the synthetic cube", label = "the filter's wait did not run long" },
+  { text = "a filter pipeline failed" },
+  { text = "the blend pipeline failed", label = "the fade's compute pass compiled (scene_cube_blend.wesl)" },
+  { text = "another 3D camera active (Scene cube camera)", label = "streaming does not count the capture camera (world.rs)" },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error' },
+]
+note = "The scene cube on a cold pipeline cache (#8586): scene-reflections-capture's run with NVF_PLAY_TEST_SPIRV_SALT=run, so on Vulkan the driver compiles every pipeline afresh (0.6-0.8 s each, pipeline_disk_cache.rs), no actors and a still sky. The capture view's own variants (no MSAA, no tone mapping, no prepass, no cascades; the start's prewarm draws only the main and shadow views) are first asked for during its first capture: the gate's count of pipelines ever asked for grows while it draws, so the first capture of every start is marked whatever the backend or cache (the vendored bevy_render pipeline_cache.rs adds an entry only for a pipeline a view asks for), and on the salted cache they are also still compiling. It is taken again by the first capture that starts once none is compiling: the retake ('pipelines ready'), or the settle capture when the first ends after SETTLE_SECS, which is why the retake line is not expected. The summary's last-capture statement is the fix itself (main has neither text). Its one risk is load: other games on the machine slow the compiles (each game's pipeline gate counts its own), and a compile tail outlasting the 60 s leaves the last capture marked at exit; a FAIL on that line with compiles still running at the end is load, to be rerun alone (--slots 1). The 30 s wait for the synthetic cube ('scene cube: still waiting') is not forbidden here as in scene-reflections-capture: its clock may run under a long cold loading screen."

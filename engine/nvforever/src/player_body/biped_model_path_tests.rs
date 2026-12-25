@@ -23,7 +23,7 @@ fn fixture() -> (ActorWorld, Game<'static>) {
 }
 
 fn set_path(game: &mut Game<'_>, armor: FormId, sex: u8, path: &str) {
-    fnv_game::nvse::call(
+    fnv_extender::nvse::call(
         game,
         &Default::default(),
         "setbipedmodelpathalt",
@@ -54,7 +54,7 @@ fn biped_model_paths_replace_both_sexes_and_follow_first_person_variants() {
     world.actors.armors.get_mut(&ADDON).unwrap().worn = [None, None];
     set_path(&mut game, ADDON, 0, "devices/pack.nif");
     set_path(&mut game, PIPBOY, 0, "panels/Male.NIF");
-    fnv_game::nvse::call(
+    fnv_extender::nvse::call(
         &mut game, &Default::default(), "setbipedmodelpath", None,
         &[XVal::Str(r"Meshes\panels\Female.NIF".into()), XVal::Num(1.0), XVal::Ref(PIPBOY.0)],
     ).unwrap().unwrap();

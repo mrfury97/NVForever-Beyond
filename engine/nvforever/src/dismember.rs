@@ -83,6 +83,21 @@ struct GorePiece {
     settled: bool,
     /// Where it started (game units), to tell its own flight from the corpse's travel.
     start: Vec3,
+    /// It goes when its actor's body is no longer drawn; false for debris that outlives
+    /// its reference (a blown-up turret's, `nvf_play::combat::ObjectDebris::outlives`).
+    bound: bool,
+    /// Laid by an OnLoad block ([`Dismembered::dressing`]), not thrown: `PhysWorld::steps`
+    /// when it was, until it has come to rest ([`dressing_busy`]).
+    laid: Option<u64>,
+}
+
+/// Physics steps before a laid piece's stillness counts: it starts still and drops from
+/// where its limb was [design, #9164].
+const LAID_STEPS: u64 = 6;
+
+/// Whether a piece laid at physics step `laid` lies `still` for good at step `now`.
+fn laid_to_rest(laid: u64, now: u64, still: bool) -> bool {
+    still && now.saturating_sub(laid) >= LAID_STEPS
 }
 
 /// An actor's gore on its way to rest: pieces thrown (less those lost), the distances from
@@ -152,7 +167,20 @@ impl Plugin for DismemberPlugin {
                     .run_if(resource_exists::<Combat>)
                     .run_if(resource_exists::<PhysState>),
             )
+            .add_systems(
+                Update,
+                dressing_busy.after(throw_gore).after(move_pieces).after(nvf_play::PlaySet::Activation).run_if(resource_exists::<nvf_play::dismember::Dressing>),
+            )
             .add_systems(Last, report);
+    }
+}
+
+/// Tell the loading screen's picture whether gore an OnLoad block took is still being laid
+/// (`nvf_play::dismember::Dressing`, #9164).
+fn dressing_busy(gore: Res<Gore>, pieces: Query<&GorePiece>, mut dressing: ResMut<nvf_play::dismember::Dressing>) {
+    let busy = gore.waiting.iter().any(|(e, _)| e.dressing) || pieces.iter().any(|p| p.laid.is_some());
+    if dressing.busy != busy {
+        dressing.busy = busy;
     }
 }
 
@@ -671,8 +699,10 @@ fn throw_gore(
             gore.waiting.push((e, tries + 1));
             continue;
         }
-        // The explosion (visual and sound) and the blood.
-        if let Some(x) = explosion {
+        // The explosion (visual and sound) and the blood. A part an OnLoad block took as its
+        // place loaded went before anyone looked: no blast, no sound, its blood only the
+        // stains under it (dismemberment.md §5 "Dressing a room", #9164).
+        if let Some(x) = explosion.filter(|_| !e.dressing) {
             explosions.write(ExplosionFx { explosion: x, point: at_a, cause: None, normal: None, look: ExplosionLook::Own, gore: true, shared: false, own: false, remote: false });
             if let Some(ex) = sfx.as_deref().and_then(|s| s.forms.explosions.get(&x)) {
                 for sound in ex.sound_1.into_iter().chain(ex.sound_2) {
@@ -684,13 +714,15 @@ fn throw_gore(
             // The impact material of the actor's Model/Animation source, not the placed
             // base's (docs/spec-notes/actors.md §1.3).
             let r = FormId(e.form_id);
-            let base = sim.base_of(e.form_id).map(|b| script.as_deref().and_then(|s| s.rt.as_ref()).map_or(b, |rt| { let (seed, at) = sim.pick(&rt.game, r); rt.game.data.model_base_at(b, seed, at) }));
+            let base = sim.base_of(e.form_id).map(|b| script.as_deref().and_then(|s| s.rt.as_ref()).map_or(b, |rt| { let (seed, at) = sim.pick(&rt.game, r); rt.game.runtime_template_source_id(b, seed, at, |d| d.template_model).unwrap_or(b) }));
             let material = base.and_then(|b| s.forms.actor_material(b)).unwrap_or("organic");
             if let Some(impact) = s.forms.impact_id(set, material) {
                 for k in 0..decals.min(MAX_BLOOD) {
-                    let d = (random_dir(&mut gore.rng) + Vec3::from(e.dir) * 0.5).normalize_or_zero();
-                    impacts.write(ImpactFx { impact, shooter: FormId(e.form_id), point: (at + d * 4.0).to_array(), normal: (-d).to_array(), dir: d.to_array(), actor: None, no_spray: false, no_decal: false, splatter: false, shot: None });
-                    if k == 0 {
+                    let along = if e.dressing { Vec3::NEG_Z * 2.0 } else { Vec3::from(e.dir) * 0.5 };
+                    let d = (random_dir(&mut gore.rng) + along).normalize_or_zero();
+                    let shooter = if e.dressing { FormId(0) } else { FormId(e.form_id) };
+                    impacts.write(ImpactFx { impact, shooter, point: (at + d * 4.0).to_array(), normal: (-d).to_array(), dir: d.to_array(), actor: None, no_spray: false, no_decal: false, splatter: e.dressing, shot: None });
+                    if k == 0 && !e.dressing {
                         if let Some(i) = s.forms.impacts.get(&impact) {
                             for sound in i.sound_1.into_iter().chain(i.sound_2) {
                                 sounds.write(PlaySound { sound, at: Some(at_a) });
@@ -703,7 +735,7 @@ fn throw_gore(
         // The pieces, at the size the actor is drawn: the reference's scale times a
         // creature's base scale (#1587: giant ants threw pieces at a full ant's size).
         let actor_scale = sim.ref_scale(e.form_id) * rig.map_or(1.0, |r| r.base_scale);
-        let (thrown, farthest, lowest) = throw_pieces(&mut commands, world_root, &models.meshes, &mut phys, &mut gore, e.form_id, origin, frame, actor_scale, &wanted, &loaded, Vec3::from(e.dir));
+        let (thrown, farthest, lowest) = throw_pieces(&mut commands, world_root, &models.meshes, &mut phys, &mut gore, e.form_id, origin, frame, actor_scale, &wanted, &loaded, (!e.dressing).then_some(Vec3::from(e.dir)), true);
         gore.thrown += thrown;
         gore.landed.entry(e.form_id).or_default().thrown += thrown;
         while gore.pieces.len() > MAX_PIECES {
@@ -713,11 +745,12 @@ fn throw_gore(
         }
         let what = if e.exploded { "exploded" } else { "severed" };
         info!(
-            "dismember: gore for {:08X} {} {what}: {thrown} pieces{}{} at ({:.0}, {:.0}, {:.0}); the pieces start within {farthest:.0} units of {} at ({:.0}, {:.0}, {:.0}){}",
+            "dismember: gore for {:08X} {} {what}: {thrown} pieces{}{}{} at ({:.0}, {:.0}, {:.0}); the pieces start within {farthest:.0} units of {} at ({:.0}, {:.0}, {:.0}){}",
             e.form_id,
             part.name.as_deref().unwrap_or("part"),
             replacement.map_or(String::new(), |m| format!(" ({m} and {} debris)", wanted.len() - 1)),
-            if explosion.is_some() { ", explosion" } else { "" },
+            if explosion.is_some() && !e.dressing { ", explosion" } else { "" },
+            if e.dressing { ", laid down as its place loaded" } else { "" },
             at.x,
             at.y,
             at.z,
@@ -732,7 +765,8 @@ fn throw_gore(
 
 /// Throw the pieces of `wanted` (model path and scale, `loaded` their models) as physics
 /// bodies of `owner`'s: placed at `origin` in `frame` times `scale`, flying out along
-/// `dir` and up, spinning. The pieces thrown, the farthest one's start from `origin` and
+/// `dir` and up, spinning; with no `dir` laid down still, to drop where they are
+/// ([`Dismembered::dressing`]). The pieces thrown, the farthest one's start from `origin` and
 /// the lowest one's height.
 #[allow(clippy::too_many_arguments)]
 fn throw_pieces(
@@ -747,7 +781,8 @@ fn throw_pieces(
     scale: f32,
     wanted: &[(String, f32)],
     loaded: &[Option<Arc<PreparedModel>>],
-    dir: Vec3,
+    dir: Option<Vec3>,
+    bound: bool,
 ) -> (u32, f32, f32) {
     let mut thrown = 0;
     let mut farthest = 0.0f32;
@@ -763,9 +798,10 @@ fn throw_pieces(
             let k = sc.x.max(0.01);
             let id = gore.next;
             gore.next = gore.next.wrapping_add(1).max(1);
-            let d = (random_dir(&mut gore.rng) + dir * 0.6 + Vec3::Z * 0.6).normalize_or_zero();
+            let d = (random_dir(&mut gore.rng) + dir.unwrap_or_default() * 0.6 + Vec3::Z * 0.6).normalize_or_zero();
             let speed = PIECE_SPEED.0 + (PIECE_SPEED.1 - PIECE_SPEED.0) * gore.rng.next_f32();
             let spin = random_dir(&mut gore.rng) * PIECE_SPIN * gore.rng.next_f32();
+            let (speed, spin) = if dir.is_some() { (speed, spin) } else { (0.0, Vec3::ZERO) };
             phys.world.add_gore(&GoreStart {
                 id,
                 actor: owner,
@@ -777,7 +813,7 @@ fn throw_pieces(
                 angvel: spin.to_array(),
                 mass: PIECE_MASS,
             });
-            let holder = commands.spawn((Transform::from_translation(t).with_rotation(q).with_scale(Vec3::splat(k)), Visibility::Inherited, ChildOf(world_root), GorePiece { id, actor: owner, settled: false, start: t })).id();
+            let holder = commands.spawn((Transform::from_translation(t).with_rotation(q).with_scale(Vec3::splat(k)), Visibility::Inherited, ChildOf(world_root), GorePiece { id, actor: owner, settled: false, start: t, bound, laid: dir.is_none().then(|| phys.world.steps()) })).id();
             farthest = farthest.max(t.distance(origin));
             lowest = lowest.min(t.z);
             for (rel, si) in shapes {
@@ -828,14 +864,18 @@ fn throw_object_debris(
             continue;
         }
         let at = Vec3::from(d.at);
-        let (thrown, farthest, _) = throw_pieces(&mut commands, world_root, &models.meshes, &mut phys, &mut gore, d.reference.0, at, Mat3::IDENTITY, 1.0, &wanted, &loaded, Vec3::ZERO);
+        // Debris that outlives its reference (a blown-up turret's, which is removed) belongs
+        // to nobody: the crosshair names no piece of it and it opens no inventory [design].
+        let owner = if d.outlives { 0 } else { d.reference.0 };
+        let (thrown, farthest, _) = throw_pieces(&mut commands, world_root, &models.meshes, &mut phys, &mut gore, owner, at, Mat3::IDENTITY, 1.0, &wanted, &loaded, Some(Vec3::ZERO), !d.outlives);
         gore.thrown += thrown;
         while gore.pieces.len() > MAX_PIECES {
             let (id, ent) = gore.pieces.remove(0);
             phys.world.remove_gore(id);
             commands.entity(ent).despawn();
         }
-        info!("destroyed: {} throws {thrown} debris pieces of {} (within {farthest:.0} units of ({:.0}, {:.0}, {:.0}))", d.reference, d.debris, at.x, at.y, at.z);
+        let who = if d.outlives { "turret death" } else { "destroyed" };
+        info!("{who}: {} throws {thrown} debris pieces of {} (within {farthest:.0} units of ({:.0}, {:.0}, {:.0}))", d.reference, d.debris, at.x, at.y, at.z);
     }
 }
 
@@ -911,7 +951,7 @@ fn move_pieces(mut commands: Commands, mut pieces: Query<(Entity, &mut GorePiece
     let loaded: HashSet<u32> = rigs.iter().map(|r| r.reference).collect();
     let mut gone = Vec::new();
     for (e, mut p, mut t) in &mut pieces {
-        if !loaded.contains(&p.actor) {
+        if p.bound && !loaded.contains(&p.actor) {
             gone.push((p.id, e));
             continue;
         }
@@ -937,6 +977,12 @@ fn move_pieces(mut commands: Commands, mut pieces: Query<(Entity, &mut GorePiece
         t.translation = Vec3::from(d.translation);
         t.rotation = Quat::from_mat3(&Mat3::from_cols_array(&d.rotation).transpose());
         let still = s.sleeping || Vec3::from(s.linvel).length() < 1.0;
+        if let Some(laid) = p.laid {
+            if !laid_to_rest(laid, phys.world.steps(), still) {
+                continue;
+            }
+            p.laid = None;
+        }
         if p.settled || !still {
             continue;
         }
@@ -1010,11 +1056,21 @@ mod tests {
         assert_eq!(lost_piece(true, None, -100_000.0), None, "an interior has no terrain to fall through");
     }
 
+    /// #9164: a piece an OnLoad block laid starts still, so its first frames say nothing;
+    /// after them it counts as down once it lies still.
+    #[test]
+    fn a_laid_piece_is_down_only_after_it_has_dropped() {
+        assert!(!laid_to_rest(100, 100, true), "just laid");
+        assert!(!laid_to_rest(100, 100 + LAID_STEPS - 1, true));
+        assert!(!laid_to_rest(100, 100 + LAID_STEPS, false), "still dropping");
+        assert!(laid_to_rest(100, 100 + LAID_STEPS, true));
+    }
+
     /// #7231: the head and limbs an exploded torso takes with it throw no gore of their
     /// own; another actor's parts, and a part gone alone, still do.
     #[test]
     fn only_the_torso_throws_gore_when_the_whole_body_goes() {
-        let gone = |form_id: u32, location: i32, exploded: bool| Dismembered { form_id, data: FormId(0x900), part: location as usize, location, exploded, point: [0.0; 3], dir: [0.0; 3] };
+        let gone = |form_id: u32, location: i32, exploded: bool| Dismembered { form_id, data: FormId(0x900), part: location as usize, location, exploded, point: [0.0; 3], dir: [0.0; 3], dressing: false };
         let thrown = gore_thrown(vec![gone(1, 0, true), gone(1, 1, true), gone(1, 3, true), gone(2, 1, true), gone(3, 7, false)]);
         assert_eq!(thrown.iter().map(|e| (e.form_id, e.location)).collect::<Vec<_>>(), vec![(1, 0), (2, 1), (3, 7)]);
         let alone = gore_thrown(vec![gone(1, 1, true), gone(1, 13, false)]);

@@ -386,3 +386,63 @@ fn xfonts_vfs_loads_mapmo_slots_21_and_22_tex_only_while_keeping_vanilla_unchang
     assert!(face(&f9_path, stand_in, Some(&data), &mut images, true).image.is_none());
     assert_eq!(slot_font_path(42, &extra), None);
 }
+
+/// A synthetic font of two textures (#8612, docs/spec-notes/fonts.md §2.4): the names one
+/// after the other (284 bytes each), 'A' on the first page and 'B', the same box, on the
+/// second (its number 0 the float 1).
+fn synthetic_two_page_fnt(first: &str, second: &str) -> Vec<u8> {
+    let one = synthetic_fnt(first);
+    let mut bytes = vec![0u8; fnv_font::FILE_SIZE + 284];
+    bytes[..12 + 284].copy_from_slice(&one[..12 + 284]);
+    bytes[4..8].copy_from_slice(&2u32.to_le_bytes());
+    bytes[12 + 284..12 + 284 + second.len()].copy_from_slice(second.as_bytes());
+    bytes[12 + 2 * 284..].copy_from_slice(&one[12 + 284..]);
+    let a = 12 + 2 * 284 + (b'A' as usize) * 56;
+    let b = 12 + 2 * 284 + (b'B' as usize) * 56;
+    bytes.copy_within(a..a + 56, b);
+    bytes[b..b + 4].copy_from_slice(&1.0f32.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn fnt_with_two_textures_draws_from_its_pages_stacked() {
+    let fnt_bytes = synthetic_two_page_fnt("Two_0_Lod_A", "Two_1_Lod_A");
+    let files = OwnedFontFiles::new(&[
+        ("two.fnt", fnt_bytes),
+        ("two_0_lod_a.tex", synthetic_tex(4, 2, [10, 20, 30, 255])),
+        ("two_1_lod_a.dds", synthetic_rgba_dds(2, 2, [200, 100, 50, 255])),
+    ]);
+    let data = files.data();
+    let mut images = Assets::<Image>::default();
+    let stand_in = plain_font(20.0, 10.0);
+    let loaded = face("textures\\fonts\\two.fnt", stand_in.clone(), Some(&data), &mut images, true);
+    assert_ne!(loaded.font, stand_in, "the install's own font, not the stand-in");
+    let (handle, size) = loaded.image.expect("a two-texture font should load");
+    // A 4 x 2 page over a 2 x 2 one.
+    assert_eq!(size, Vec2::new(4.0, 4.0));
+    assert_eq!(loaded.font.texture, "Two_0_Lod_A");
+    let img = images.get(&handle).unwrap();
+    assert_eq!(img.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
+    let px = |x: usize, y: usize| -> [u8; 4] { img.data.as_deref().unwrap()[(y * 4 + x) * 4..(y * 4 + x) * 4 + 4].try_into().unwrap() };
+    assert_eq!(px(3, 1), [10, 20, 30, 255]);
+    assert_eq!(px(1, 3), [200, 100, 50, 255]);
+    assert_eq!(px(3, 3), [0, 0, 0, 0]);
+    // 'A' keeps the first page's top half, 'B' is moved onto the second page.
+    assert_eq!(loaded.font.glyph(b'A').uv, [0.0, 0.0, 0.5, 0.25]);
+    assert_eq!(loaded.font.glyph(b'B').uv, [0.0, 0.5, 0.25, 0.75]);
+    assert_eq!(loaded.font.glyph(b'B').advance(), loaded.font.glyph(b'A').advance());
+}
+
+#[test]
+fn fnt_with_two_textures_and_a_missing_page_returns_stand_in() {
+    let files = OwnedFontFiles::new(&[
+        ("two.fnt", synthetic_two_page_fnt("Two_0_Lod_A", "Two_1_Lod_A")),
+        ("two_0_lod_a.tex", synthetic_tex(4, 2, [10, 20, 30, 255])),
+    ]);
+    let data = files.data();
+    let mut images = Assets::<Image>::default();
+    let stand_in = plain_font(20.0, 10.0);
+    let loaded = face("textures\\fonts\\two.fnt", stand_in.clone(), Some(&data), &mut images, true);
+    assert!(loaded.image.is_none());
+    assert_eq!(loaded.font, stand_in);
+}

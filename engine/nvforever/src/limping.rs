@@ -38,6 +38,9 @@
 //!   This departs from the original, which limps with a pistol out [observed: first
 //!   person, 2.01-2.12 steps a second walking, animation.md §9.5].
 //!
+//! - **Co-op**: an actor another game simulates (a guest's copy of the host's NPC, another
+//!   player) limps when that game says so ([`RemoteLimps`], filled by `coop/acts.rs`).
+//!
 //! The player limps too: `player_body.rs` plays the same folder's clips (and the
 //! first-person folder's) while `nvf_play::combat::PlayerLimbs` says a leg is crippled.
 
@@ -52,7 +55,12 @@ use nvf_play::sim::SimState;
 
 /// Left and Right Mobility Condition, the legs' place among the limb conditions 25–31
 /// (`fnv_game::actor_values::LIMB_CONDITIONS`, the order of `nvf_play::combat::PlayerLimbs`).
-const LEGS: [u16; 2] = [29, 30];
+pub const LEGS: [u16; 2] = [29, 30];
+
+/// Whether each actor another game simulates limps there (module notes); one not in it limps
+/// by this game's own limb conditions.
+#[derive(Resource, Default)]
+pub struct RemoteLimps(pub std::collections::HashMap<u32, bool>);
 
 /// How often the conditions are read, in seconds [design: a limb is crippled by a hit,
 /// and a quarter second is quick enough to see].
@@ -63,6 +71,7 @@ pub struct LimpingPlugin;
 impl Plugin for LimpingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LimpStats>()
+            .init_resource::<RemoteLimps>()
             .add_systems(Update, limp.after(nvf_play::PlaySet::Scripts).before(crate::locomotion::walk_test))
             .add_systems(Last, report);
     }
@@ -96,7 +105,7 @@ fn limp(
     mut residents: Option<ResMut<Residents>>,
     fighters: Option<Res<crate::npc_combat::Fighters>>,
     mut actors: Query<(&ActorRig, &mut Locomotion)>,
-    mut stats: ResMut<LimpStats>,
+    (mut stats, remote): (ResMut<LimpStats>, Res<RemoteLimps>),
 ) {
     let (Some(mut script), Some(mut sim)) = (script, sim) else { return };
     let Some(rt) = script.rt.as_mut() else { return };
@@ -156,7 +165,7 @@ fn limp(
             }
             // No limp under Ignore Crippled Limbs (72) [documented: GECK wiki Stats List,
             // "movement animations and speed are unaffected by having crippled legs"].
-            let want = !game.ignores_crippled_limbs(id) && LEGS.iter().any(|&c| game.is_crippled(id, c));
+            let want = remote.0.get(&rig.reference).copied().unwrap_or_else(|| !game.ignores_crippled_limbs(id) && LEGS.iter().any(|&c| game.is_crippled(id, c)));
             // Slower on crippled legs, limping clips or not; given next frame.
             let pace = game.leg_speed_mult(id) as f32;
             if stats.legs.get(&rig.reference).copied().unwrap_or(1.0) != pace {

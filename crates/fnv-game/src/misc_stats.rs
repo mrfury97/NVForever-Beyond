@@ -85,6 +85,7 @@ pub const DISINTEGRATIONS: u16 = 29;
 pub const HAVE_LIMBS_CRIPPLED: u16 = 30;
 pub const SPEECH_FAILURES: u16 = 31;
 pub const ITEMS_CRAFTED: u16 = 32;
+pub const WEAPON_MODIFICATIONS: u16 = 33;
 pub const ITEMS_REPAIRED: u16 = 34;
 pub const TOTAL_THINGS_KILLED: u16 = 35;
 pub const DISMEMBERED_LIMBS: u16 = 36;
@@ -96,7 +97,7 @@ pub const BLACKJACK_GAMES_PLAYED: u16 = 41;
 pub const SLOTS_GAMES_PLAYED: u16 = 42;
 
 /// The codes the rules or the engine count (the others only ModPCMiscStat changes).
-pub const COUNTED: [u16; 35] = [
+pub const COUNTED: [u16; 36] = [
     QUESTS_COMPLETED,
     LOCATIONS_DISCOVERED,
     PEOPLE_KILLED,
@@ -123,6 +124,7 @@ pub const COUNTED: [u16; 35] = [
     HAVE_LIMBS_CRIPPLED,
     SPEECH_FAILURES,
     ITEMS_CRAFTED,
+    WEAPON_MODIFICATIONS,
     ITEMS_REPAIRED,
     TOTAL_THINGS_KILLED,
     DISMEMBERED_LIMBS,
@@ -227,7 +229,7 @@ impl Game<'_> {
         // JohnnyGuitar's sleep/wait handlers: 1 wait, 2 sleep [documented:
         // SetJohnnyOnSleepWaitEventHandler] (`crate::nvse_jg8`).
         let mode = fnv_script::vm::XVal::Num(if sleep { 2.0 } else { 1.0 });
-        self.jg8_fire(crate::nvse_jg8::Ev::SleepWait, std::slice::from_ref(&mode), vec![mode.clone()]);
+        (crate::ext_calls::EXTENDER.jg8_fire)(self, crate::ext_state::nvse_jg8::Ev::SleepWait, std::slice::from_ref(&mode), vec![mode.clone()]);
     }
 
     /// A quest was completed (CompleteQuest, a Complete Quest stage): every quest counts,
@@ -238,7 +240,7 @@ impl Game<'_> {
         self.cover_completed(quest);
         self.emit(crate::trace::EventKind::QuestCompleted { quest });
         self.coop_rewards.completed(self.frame, quest);
-        self.jg_event(crate::nvse_jip3::JgEvent::CompleteQuest, Some(quest));
+        (crate::ext_calls::EXTENDER.jg_event)(self, crate::ext_state::nvse_jip3::JgEvent::CompleteQuest, Some(quest));
     }
 
     /// The player killed `victim` (called while it still lives): an NPC is a person, a
@@ -275,6 +277,7 @@ mod tests {
         assert_eq!(code("Bobbleheads Found"), None);
         assert_eq!(code("Caravan Games Won"), Some(CARAVAN_GAMES_WON));
         assert_eq!(code("Caravan Games Lost"), Some(CARAVAN_GAMES_LOST));
+        assert_eq!(code("Weapon Modifications"), Some(WEAPON_MODIFICATIONS));
         assert!(COUNTED.iter().all(|&c| (c as usize) < NAMES.len()));
     }
 

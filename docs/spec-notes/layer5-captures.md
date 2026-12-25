@@ -319,10 +319,20 @@ time between two runs of the quest script.
   default" [documented]). A delay shorter than a frame runs the script every frame. What
   the flag does is not visible here [hypothesis: an editor-side default for the field].
 - A stopped quest's GameMode does not run (no change in 120 loops, every case).
-- **GetSecondsPassed comes in steps of 1/64 s** (0.015625): every drop is a multiple of it,
-  while the game ran at about 60 loops per second (300 loops per 5 s)
-  [hypothesis: the game's frame timer has the 15.625 ms resolution of the Windows system
-  clock]. 0.5 s came as 32/64, sometimes 31 or 33.
+- **The drops sit on a 1/128 s grid** (0.0078125): every drop is a multiple of it, most
+  of 1/64 s (0.015625), while the game ran at about 60 loops per second (300 loops per
+  5 s). 0.5 s came as 64/128, sometimes 63/128 or 65/128 (0.4921875, 0.5078125), which
+  are not multiples of 1/64. NVForever first read this as a game clock with 1/64 s steps
+  (the 15.625 ms of the Windows system clock) and rounded GetSecondsPassed to it; it no
+  longer does (#9145). Under such a clock a countdown from 1 at a steady 60 fps lands on
+  exactly 64/64 and stops on 0, which is neither `> 0` nor `< 0`; the original's mailbox
+  bomb (TrapMailboxSCRIPT, which counts from 1 that way) went off in 4 of 4 tries
+  [observed: o48c_mailbox_trap_try1_9145 … try4, observer check 9145]. A grid of 1/128
+  is the spacing of single-precision floats between 65536 and 131072, where these timers
+  stood (set to 100000) [hypothesis: the countdown's value passes through a 32-bit float
+  near 100000, so the grid is the timer's, not the clock's; 1/60 s rounds to 2/128 and
+  2/60 s to 4/128, the drops seen]. GetSecondsPassed is therefore the unrounded game time
+  between runs.
 - The first run after StartQuest is not regular: VMQ03aTimer, VCG00 and VCG01 ran within
   the 12 loops between StartQuest and the first sample (drops of 1/64), VMS40Timer only
   about 3.9 s after StartQuest, with a drop of 3.95 s [hypothesis: the time to a quest's
@@ -890,8 +900,8 @@ each restore the six limb conditions); for Update, the ability ImplantRegenBoost
   i.e. the 120 s duration counted in GetSecondsPassed time (2,992 game loops, 120 s of real
   time by the screenshots: 25 loops/s). Over all captures the reading was 119.82–119.94 s,
   although it is up to a frame late: the game ends the effect up to 0.2 s of stopwatch
-  time before 120 s [hypothesis: the effect counts unrounded frame times while
-  GetSecondsPassed comes in 1/64 s steps, or the use frame counts]. The duration
+  time before 120 s [hypothesis: the effect counts its time otherwise than the
+  script's GetSecondsPassed, or the use frame counts]. The duration
   scenarios therefore compare `seconds` within 0.25 s.
 - **Menus pause it.** A second Cateye, with Doc's dresser's container menu open for 31 s of
   real time (screenshots) during the effect: Finish again 119.94 s of stopwatch time after
@@ -1157,7 +1167,7 @@ For the candidate: frames × `frame_seconds` outside menus since the last
 
 **Tolerance of `seconds`** (`L5.intro.*` compare with `abs_tol` 0.1): the stopwatch is
 read the frame after the wait saw the change, `start_stopwatch` takes effect a frame after
-the previous read, and GetSecondsPassed comes in 1/64 s steps (§5.4). At the 25–40 loops
+the previous read, and the capture read GetSecondsPassed on a 1/64 s grid (§5.4). At the 25–40 loops
 per second of the capture sessions a frame is 0.025–0.04 s; at the candidate's 1/60 s it
 is 0.017 s. Two frames plus one step is under 0.1 s. Measured: restarted timers came at
 0.95–1.0 × their fTimer (0.953 and 0.961 for 1.0 s, 2.969 for 3.0 s); the two passes

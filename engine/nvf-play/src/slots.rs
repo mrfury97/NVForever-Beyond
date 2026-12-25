@@ -884,7 +884,8 @@ fn step(
             if let Some(rt) = script.and_then(|x| x.into_inner().rt.as_mut()) {
                 s.earnings = casino::add_earnings(&mut rt.game, s.casino, net, s.max_winnings);
                 rt.game.count_stat(fnv_game::misc_stats::SLOTS_GAMES_PLAYED, 1.0);
-                if casino::winnings_level(s.earnings, s.max_winnings) >= 4 {
+                // No Casino Bans: never banned at the max winnings [design: docs/design/tweaks.md].
+                if casino::bans_at_max(&rt.game.tweaks, s.earnings, s.max_winnings) {
                     s.banned = true;
                     stats.bans += 1;
                 }

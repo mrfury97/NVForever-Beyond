@@ -26,7 +26,7 @@ fn vats_base(id: FormId, sig: [u8; 4], data: BaseData) -> BaseForm {
         script: None, prompt: None, voice_filter: false, data }
 }
 fn vats_item(kind: ItemKind) -> BaseData {
-    BaseData::Item(Item { kind, value: Some(1), money: None, weight: Some(0.5), slots: None, projectile: None,
+    BaseData::Item(Item { kind, value: Some(1), money: None, auto_worth: None, weight: Some(0.5), slots: None, projectile: None,
         health: Some(100), non_playable: false, cant_drop: false, armor_class: default(), power_armor: false,
         armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: true,
         not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None,
@@ -132,7 +132,7 @@ fn vats_parent_scene_with_style(mode: &str, style: &str) -> VatsParentScene {
     let caps: Vec<_> = centers.iter().enumerate().map(|(i, p)| fnv_phys::PartCapsule { part: i as u8, a: [p[0], p[1], p[2] - 3.0], b: [p[0], p[1], p[2] + 3.0], radius: 6.0 }).collect();
     app.world_mut().resource_mut::<nvf_play::phys::PhysState>().world.set_actor_parts(actor.0, volume, &caps);
     app.world_mut().resource_mut::<ActorParts>().by_ref.insert(actor.0, PosedParts { data: FormId(0), weapon: None,
-        segments: caps.iter().map(|p| PartSegment { part: p.part, limb: if p.part == 0 { fnv_combat::data::Limb::Head } else { fnv_combat::data::Limb::Torso }, a: p.a, b: p.b, radius: None }).collect() });
+        segments: caps.iter().map(|p| PartSegment { part: p.part, limb: if p.part == 0 { fnv_combat::data::Limb::Head } else { fnv_combat::data::Limb::Torso }, a: p.a, b: p.b, radius: None, fitted: false }).collect() });
     for (part, point) in part_points.iter().enumerate() {
         let projected = camera_value.world_to_viewport(&transform, nvf_play::space::to_bevy(centers[part])).unwrap();
         assert!(projected.distance(*point) < 0.01, "actual projection matches the authored posed body");

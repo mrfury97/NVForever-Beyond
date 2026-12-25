@@ -25,7 +25,7 @@ since 2026-12-13 it follows the answer below):
   computed from the worn armour's DT and DR rather than from the damage alone; a Nexus
   forum thread ("Armor condition damage formula", forums.nexusmods.com topic 7104301)
   gives a piecewise rule found by testing, with less wear when the hit does not pass the
-  DT; the Fallout wiki says armour degrades when the attack exceeds its DT.
+  DT; another claim is that armour wears only when the attack exceeds its DT.
 
 In the original, with god mode off and the player healed between hits
 (`player.restoreav health 1000`):

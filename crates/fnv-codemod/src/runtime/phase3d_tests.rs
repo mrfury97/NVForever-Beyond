@@ -706,3 +706,46 @@ end
     );
 }
 
+
+/// #8186: retiring every mod goes from the last of the load order to the first, so a
+/// dependent's `on-shutdown` runs while what it depends on is loaded.
+#[test]
+fn retiring_every_mod_shuts_dependents_down_before_their_dependencies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let perms = r#""interop.call", "events", "save""#;
+    let base_code = br#"
+function on_init() end
+"#;
+    let top_code = br#"
+function on_shutdown()
+    local ids = {}
+    for _, m in ipairs(mod_interop.list_loaded_mods()) do
+        table.insert(ids, m.mod_id)
+    end
+    storage.set("at_shutdown", table.concat(ids, " "))
+end
+"#;
+    let mut discovery = Discovery::default();
+    let mut settings = Settings::default();
+    for (id, extra, code) in [
+        ("base-mod", "", &base_code[..]),
+        ("top-mod", "[dependencies]\nbase-mod = \"^1.0\"\n", &top_code[..]),
+    ] {
+        let toml = manifest_toml(id, "1.0.0", "0.3", "luau", "main.luau", perms, extra);
+        let pkg = write_pkg(tmp.path(), id, &toml, &[("main.luau", code)]);
+        settings.mods.insert(id.into(), true);
+        discovery.packages.insert(id.into(), pkg);
+    }
+    let plan = resolve(&discovery, &settings, &DiscoveryOptions::default(), &[], &[]);
+    assert_eq!(plan.order, ["base-mod", "top-mod"]);
+
+    let fixture = super::gameplay_tests::WorldFixture::new();
+    let mut game = fixture.game();
+    let mut host = Host::new(None, 7, Duration::ZERO).unwrap();
+    let failed = host.load_plan_in_game(&discovery, &plan, None, &mut game);
+    assert!(failed.is_empty(), "load failures: {failed:?}");
+
+    let saved = host.retire_all_in_game(&mut game);
+    let seen = saved["top-mod"].storage.get("at_shutdown").expect("on-shutdown ran");
+    assert_eq!(String::from_utf8_lossy(seen), "base-mod top-mod");
+}

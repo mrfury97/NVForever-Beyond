@@ -1,0 +1,21 @@
+[[scenario]]
+name = "goodsprings-cemetery-bloatflies"
+source = "#8297 (player report): the bloatflies by the Goodsprings water tower and graves were not there"
+note = "The four bloatflies at the Goodsprings cemetery are VERT1SurvivalSkillCritter01REF..04REF (0x00168C25..28, FalloutNV.esm): placed initially disabled, with no enable parent; only stage 10 of VCG03 'By a Campfire on the Trail' enables them (Sunny's line 0x0015D97E sets it). So before Sunny sends the player for a Broc Flower and Xander Root they do not exist, as the data says. The run checks that one is disabled before the stage, that all four are there after it, and that they are still by the graves (GetPos x within the cemetery, -63599 to -60000) 25 s later"
+areas = ["quests", "actors"]
+paths = ["engine/nvf-play/src/activate.rs", "engine/nvf-play/src/console.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "4:00168C25.getdisabled;5:setstage 0015D912 10;5.5:close;30:00168C25.getpos x;30.2:00168C26.getpos x;30.4:00168C27.getpos x;30.6:00168C28.getpos x;30.8:00168C25.getdisabled;31:close" }
+args = ["--world", "WastelandNV", "--pos", "-61800,11600,10400", "--play", "--no-voice", "--no-messages"]
+run_seconds = 34
+timeout = 900
+order = [[
+  { re = 'GetDisabled on VERT1SurvivalSkillCritter01REF >> 1\.00', label = "disabled before the quest stage" },
+  { re = 'console: > setstage 0015D912 10' },
+  { re = 'reference 0x00168C25 present' },
+  { re = 'GetPos on VERT1SurvivalSkillCritter01REF >> -6(3[0-5]|[012]\d|09)\d\d\.', label = "bloatfly 1 still at the cemetery" },
+  { re = 'GetPos on VERT1SurvivalSkillCritter02REF >> -6(3[0-5]|[012]\d|09)\d\d\.', label = "bloatfly 2 still at the cemetery" },
+  { re = 'GetPos on VERT1SurvivalSkillCritter03REF >> -6(3[0-5]|[012]\d|09)\d\d\.', label = "bloatfly 3 still at the cemetery" },
+  { re = 'GetPos on VERT1SurvivalSkillCritter04REF >> -6(3[0-5]|[012]\d|09)\d\d\.', label = "bloatfly 4 still at the cemetery" },
+  { re = 'GetDisabled on VERT1SurvivalSkillCritter01REF >> 0\.00', label = "enabled after the quest stage" },
+]]
+expect = ["reference 0x00168C26 present", "reference 0x00168C27 present", "reference 0x00168C28 present"]

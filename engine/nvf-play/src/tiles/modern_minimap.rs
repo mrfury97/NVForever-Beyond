@@ -74,6 +74,51 @@ pub fn rendered(ui: &mut Ui, r: &Request, filename: &str) {
     ui.set_string(&format!("{ROOT}/MapRender/filename"), filename);
 }
 
+/// Where the map window is drawn: its box in the HUD's interface units, as the HUD's mod
+/// tiles are laid out (`layout_hud_overlay`), and in the window's logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    pub units: super::layout::Rect,
+    pub pixels: super::layout::Rect,
+    /// Whether the window and every tile above it show.
+    pub visible: bool,
+}
+
+/// The map window's [`Placement`] in a window `window_width` x `window_height` logical
+/// pixels with the HUD at `hud_scale` (`crate::interface::ui_scale`): a unit is
+/// `window_height / 960 × hud_scale` pixels, as `draw::hud` draws the HUD's mod tiles
+/// [design: #5767, the log line the issue asks for]. None without the mod's window.
+pub fn placement(ui: &Ui, window_height: f32, hud_scale: f32) -> Option<Placement> {
+    let root = ui.find_tile(ROOT)?;
+    let measure = |_: f64, _: &str, _: Option<f64>| (0.0, 0.0);
+    let b = super::layout::hud_overlay_box(ui, root, &measure)?;
+    let s = if hud_scale.is_finite() && hud_scale > 0.0 { f64::from(hud_scale) } else { 1.0 };
+    let px = f64::from(window_height) / 960.0 * s;
+    let r = b.rect;
+    let pixels = super::layout::Rect { left: r.left * px, top: r.top * px, width: r.width * px, height: r.height * px };
+    Some(Placement { units: r, pixels, visible: b.visible })
+}
+
+impl std::fmt::Display for Placement {
+    /// The log line: where the window is drawn and at what size, both ways.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (u, p) = (self.units, self.pixels);
+        write!(
+            f,
+            "modern minimap: window at ({:.0}, {:.0}), {:.0} x {:.0} interface units; ({:.0}, {:.0}), {:.0} x {:.0} pixels{}",
+            u.left,
+            u.top,
+            u.width,
+            u.height,
+            p.left,
+            p.top,
+            p.width,
+            p.height,
+            if self.visible { "" } else { " (hidden)" }
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,5 +317,97 @@ mod tests {
         assert_eq!(ui.shape(), shape);
         let other = ui.find_tile("HUDMainMenu/Other").unwrap();
         assert!(ui.tile(other).get(fnv_ui::input::CLIP_WINDOW_BY_CLIPS).is_none());
+    }
+
+    /// A synthetic HUD window placed by `screen()` the two ways a corner window can be
+    /// [design: #5767; not the mod's file]: `Fixed`, 300 units square, its right edge 24
+    /// units in from the view's and its top 30 down; `Share`, as wide as 0.15 of the view's
+    /// width, square, in the same corner. Both clip a map picture twice their size.
+    fn corner_windows() -> Ui {
+        let path = r"menus\main\hud_main_menu.xml";
+        let file = r#"<menu name="HUDMainMenu"> <locus> 1 </locus>
+            <rect name="ModernMinimap"> <locus> 1 </locus> <clipwindow> 1 </clipwindow>
+              <width> 300 </width> <height> 300 </height>
+              <x> <copy src="screen()" trait="width"/> <sub src="me()" trait="width"/> <sub> 24 </sub> </x>
+              <y> 30 </y>
+              <image name="MapRender"> <x> -150 </x> <y> -150 </y> <width> 600 </width> <height> 600 </height>
+                <clips> 1 </clips> <filename> nvf:modern_minimap </filename> </image>
+            </rect>
+            <rect name="Share"> <locus> 1 </locus>
+              <width> <copy src="screen()" trait="width"/> <mul> 0.15 </mul> </width>
+              <height> <copy src="me()" trait="width"/> </height>
+              <x> <copy src="screen()" trait="width"/> <sub src="me()" trait="width"/> <sub> 24 </sub> </x>
+              <y> 30 </y>
+            </rect> </menu>"#;
+        let src = MemSource::default().with(path, file);
+        let mut ui = Ui::new();
+        ui.load_menu(&src, path).unwrap();
+        ui
+    }
+
+    /// The view as the HUD draws it, in pixels: `screen()` written as play writes it.
+    fn drawn_at(window: (f32, f32), hud_scale: f32, write: impl Fn(&mut Ui)) -> (Ui, Placement, Rect) {
+        let mut ui = corner_windows();
+        write(&mut ui);
+        ui.update();
+        mark_window(&mut ui);
+        ui.update();
+        let p = placement(&ui, window.1, hud_scale).unwrap();
+        let share = ui.find_tile("HUDMainMenu/Share").unwrap();
+        let b = super::super::layout::hud_overlay_box(&ui, share, &no_text).unwrap().rect;
+        let px = f64::from(window.1) / 960.0 * f64::from(hud_scale);
+        let share = Rect { left: b.left * px, top: b.top * px, width: b.width * px, height: b.height * px };
+        (ui, p, share)
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 0.01
+    }
+
+    #[test]
+    fn a_corner_window_stays_in_its_corner_at_its_size_on_any_aspect() {
+        for (w, h) in [(1920.0_f32, 1080.0_f32), (2560.0, 1080.0), (3440.0, 1440.0), (5120.0, 1440.0), (1280.0, 1024.0)] {
+            for scale in [1.0_f32, 0.75, 1.5] {
+                let (ui, p, share) = drawn_at((w, h), scale, |ui| super::super::write_hud_screen(ui, w, h, scale));
+                let px = f64::from(h) / 960.0 * f64::from(scale);
+                let (ww, wh) = (f64::from(w), f64::from(h));
+                let at = format!("{w} x {h} at {scale}");
+                // Its size: 300 units, whatever the window's width.
+                assert!(close(p.units.width, 300.0) && close(p.pixels.width, 300.0 * px), "{at}: {p:?}");
+                // Its corner: the right edge 24 units in, the top 30 down, on the screen.
+                assert!(close(p.pixels.left + p.pixels.width, ww - 24.0 * px), "{at}: {p:?}");
+                assert!(close(p.pixels.top, 30.0 * px), "{at}: {p:?}");
+                assert!(p.pixels.left >= 0.0 && p.pixels.top + p.pixels.height <= wh, "{at}: {p:?}");
+                assert!(p.visible);
+                // A share of the view's width is that share of the window's pixels.
+                assert!(close(share.width, 0.15 * ww) && close(share.left + share.width, ww - 24.0 * px), "{at}: {share:?}");
+                // The clipped map picture stops at the window.
+                assert_eq!(crop_of(&ui, "MapRender"), Some(p.units), "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_windows_pixels_put_it_off_its_corner_and_too_large() {
+        // What play wrote before #5767 (`write_screen` with the window's pixels): at
+        // 3440 x 1440 the view is 2293 units wide but `screen()` read 3440, so the window
+        // stood past the right edge and a share of the width came out half as large again.
+        let (w, h) = (3440.0_f32, 1440.0_f32);
+        let (_, p, share) = drawn_at((w, h), 1.0, |ui| super::super::write_screen(ui, w, h, false));
+        assert!(p.pixels.left > f64::from(w), "off the screen: {p:?}");
+        assert!(close(share.width, 1.5 * 0.15 * f64::from(w)), "{share:?}");
+        // At 16:9 1920 x 1080 too, by an eighth.
+        let (_, p, _) = drawn_at((1920.0, 1080.0), 1.0, |ui| super::super::write_screen(ui, 1920.0, 1080.0, false));
+        assert!(p.pixels.left + p.pixels.width > 1920.0, "{p:?}");
+    }
+
+    #[test]
+    fn the_placement_line_names_the_place_and_size_both_ways() {
+        let (_, p, _) = drawn_at((3440.0, 1440.0), 1.0, |ui| super::super::write_hud_screen(ui, 3440.0, 1440.0, 1.0));
+        assert_eq!(
+            p.to_string(),
+            "modern minimap: window at (1969, 30), 300 x 300 interface units; (2954, 45), 450 x 450 pixels"
+        );
+        assert_eq!(placement(&Ui::new(), 1440.0, 1.0), None);
     }
 }

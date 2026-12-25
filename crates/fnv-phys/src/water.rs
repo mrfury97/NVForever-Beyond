@@ -182,6 +182,38 @@ impl PhysWorld {
         self.water.cells.get(&WaterArea::Exterior(gx, gy)).map(|&surface| (surface, 0))
     }
 
+    /// Where a ray from `eye` along `dir` (a unit vector) first meets a water surface from
+    /// above, within `reach`: the distance and the receiver as
+    /// [`PhysWorld::water_surface_with_receiver`] names it (a placed water's reference, 0
+    /// for cell water). A surface counts only where that precedence gives it at the point
+    /// met, so a placed volume's top hides the cell water under it and a cell's surface
+    /// inside a placed volume is not met. An eye under a surface meets none of it: water
+    /// is looked at from above (the drink prompt, #8372) [hypothesis].
+    pub fn water_on_ray(&self, eye: [f32; 3], dir: [f32; 3], reach: f32) -> Option<(f32, u32)> {
+        if dir[2] >= 0.0 || !reach.is_finite() {
+            return None;
+        }
+        let cells = self.water.cells.iter().map(|(&a, &s)| (Some(a), s, 0));
+        let placed = self.water.placed.values().flatten().map(|w| (None, w.surface, w.form_id));
+        cells
+            .chain(placed)
+            .filter_map(|(area, surface, receiver)| {
+                if eye[2] < surface {
+                    return None;
+                }
+                let t = (surface - eye[2]) / dir[2];
+                if !(0.0..=reach).contains(&t) {
+                    return None;
+                }
+                let p = [eye[0] + dir[0] * t, eye[1] + dir[1] * t, surface];
+                if area.is_some_and(|a| !a.contains(p[0], p[1])) {
+                    return None;
+                }
+                (self.water_surface_with_receiver(p) == Some((surface, receiver))).then_some((t, receiver))
+            })
+            .reduce(|a, b| if b.0 < a.0 { b } else { a })
+    }
+
     /// The water areas with their surface heights, in order.
     pub fn water(&self) -> impl Iterator<Item = (WaterArea, f32)> + '_ {
         self.water.cells.iter().map(|(&a, &s)| (a, s))
@@ -220,6 +252,34 @@ mod tests {
 
         world.set_water(WaterArea::Interior, Some(10.0));
         assert_eq!(world.water_surface_with_receiver([10.0, 10.0, 10.0]), Some((10.0, 0)));
+    }
+
+    #[test]
+    fn a_ray_meets_the_first_surface_by_the_same_precedence() {
+        let mut world = PhysWorld::new(PhysParams::default());
+        world.set_water(WaterArea::Exterior(0, 0), Some(0.0));
+        let down = [0.0, 0.6, -0.8];
+        // Cell water: from 100 above, 125 along the ray.
+        let (d, r) = world.water_on_ray([100.0, 100.0, 100.0], down, 150.0).unwrap();
+        assert!((d - 125.0).abs() < 1e-3 && r == 0);
+        // Out of reach, looking up, or from under the surface: none.
+        assert_eq!(world.water_on_ray([100.0, 100.0, 100.0], down, 100.0), None);
+        assert_eq!(world.water_on_ray([100.0, 100.0, 100.0], [0.0, 0.6, 0.8], 150.0), None);
+        assert_eq!(world.water_on_ray([100.0, 100.0, -10.0], down, 150.0), None);
+        // A trough's water (a placed volume) over the cell water hides it.
+        let trough = PlacedWater {
+            form_id: 42,
+            centre: [100.0, 100.0 + 0.6 * 50.0 / 0.8, 40.0],
+            rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            half: [40.0, 40.0, 10.0],
+            surface: 50.0,
+        };
+        world.water.placed.insert(42, vec![trough]);
+        let (d, r) = world.water_on_ray([100.0, 100.0, 100.0], down, 150.0).unwrap();
+        assert!((d - 62.5).abs() < 1e-3 && r == 42);
+        // Looking past the trough's footprint: the cell water again.
+        let (d, r) = world.water_on_ray([100.0, 300.0, 100.0], down, 150.0).unwrap();
+        assert!((d - 125.0).abs() < 1e-3 && r == 0);
     }
 
     #[test]

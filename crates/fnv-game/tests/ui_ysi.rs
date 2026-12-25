@@ -1,6 +1,7 @@
 //! Clean-room integration tests for `menus/ySI/ySI.xml` menu injection and icon-template
 //! binding (`fnv_game::ui_ysi`, `fnv_game::ui_loading`). Uses synthetic XML fixtures only.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -93,7 +94,7 @@ fn run(g: &mut Game, name: &str, args: &[XVal]) -> XVal {
 #[test]
 fn absent_ysi_xml_leaves_hud_and_menus_unchanged() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let src = base_menus();
     let paths = src.files.keys().cloned().collect::<Vec<_>>();
     ui_loading::load(&mut g, Box::new(src), paths);
@@ -107,7 +108,7 @@ fn absent_ysi_xml_leaves_hud_and_menus_unchanged() {
 #[test]
 fn present_ysi_xml_injects_into_hud_and_item_menus_deduplicates_uio_and_supports_scripts() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     // Also add a UIO manifest injecting `..\ySI\ySI.xml` into RecipeMenu (as Recipe Menu ySI does)
     // to verify deduplication when UIO already applied it.
     let src = base_menus()
@@ -164,7 +165,7 @@ fn present_ysi_xml_injects_into_hud_and_item_menus_deduplicates_uio_and_supports
 #[test]
 fn malformed_ysi_xml_and_missing_templates_refuse_gracefully_without_panicking() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let malformed = r#"<rect name="ySI"><_ySI><copy>1</copy><unknownop>&unknown;</unknownop></_ySI></rect><template name="BrokenTpl"><width>99</width></template>"#;
     let src = base_menus().with(ui_ysi::YSI_XML_PATH, malformed);
     let paths = src.files.keys().cloned().collect::<Vec<_>>();
@@ -187,7 +188,7 @@ fn yui_ini_gates_xml_injection_sorting_icons_and_hotkey_icons() {
 
     // 1. Shipped yUI.ini with bSortingIcons = 0 skips ySI.xml injection and disables UI gates,
     //    yet script ySIGetTrait queries remain active (see crates/fnv-game/src/yui_ini.rs).
-    let mut g_off = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_off = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     g_off.small.ysi_tag.insert(item, "(fba1)".into());
     g_off.small.ysi_icon_by_tag.insert("(fba1)".into(), "Owned/item_icon.dds".into());
     g_off.set_yui_config(Some(fnv_game::yui_ini::YuiConfig::parse(
@@ -229,7 +230,7 @@ fn yui_ini_gates_xml_injection_sorting_icons_and_hotkey_icons() {
             None
         }
     });
-    let mut g_on = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_on = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     g_on.small.ysi_icon.insert(item, "Owned/item_icon.dds".into());
     g_on.set_yui_config(layered);
     assert!(g_on.ysi_xml_enabled());
@@ -253,7 +254,7 @@ fn yui_ini_gates_xml_injection_sorting_icons_and_hotkey_icons() {
             None
         }
     });
-    let mut g_or = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_or = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     g_or.small.ysi_icon.insert(item, "Owned/item_icon.dds".into());
     g_or.set_yui_config(yui1_ysi0);
     assert!(g_or.ysi_xml_enabled());
@@ -264,7 +265,7 @@ fn yui_ini_gates_xml_injection_sorting_icons_and_hotkey_icons() {
     assert!(g_or.ui_tree.find_tile("HUDMainMenu/ySI").is_some(), "yUI=1 + ySI=0 must still inject ySI.xml");
 
     // 3. Individual [Sorting and Icons] toggles and bMatchingCursor apply independently.
-    let mut g_split = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g_split = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     g_split.small.ysi_icon.insert(item, "Owned/item_icon.dds".into());
     g_split.set_yui_config(Some(fnv_game::yui_ini::YuiConfig::parse(
         b"[General]\nbSortingIcons = 1\nbMatchingCursor = 1\n[Sorting and Icons]\nbSortInventory = 1\nbAddInventoryIcons = 0\nbReplaceHotkeyIcons = 0\n",

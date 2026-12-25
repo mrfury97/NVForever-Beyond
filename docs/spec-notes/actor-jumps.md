@@ -123,6 +123,27 @@ a step above its feet, and the point of its path it walks to is not up there
 (issue #5683: Boone, following the player, jumped Julie Farkas's desk and stood on it); a
 fence is still cleared and a high step its way climbs still jumped.
 
+**An item on top** (issue #9899; `Walker::reach_for`, `Walker::climbs_for`). An actor
+fetching an item walks to the navmesh point nearest it, which for an item on a rock is on
+the ground below. When the item lies within 160 units (horizontally) and more than 128
+above the height the path walks at, out of a person's reach from there, the item's height
+counts as the way's: the actor climbs to it, and while it is up there the last stretch
+of its way stays with the physics (the navmesh walker would take it down through the
+rock). An item on a desk is no reason to climb.
+[observed: smoke `combat-npc-rearm`, 2026-12-24: Violet was refused the jump ("would stand
+on top at z 4621, its way goes on at z 4530") going for an item at about 4679, and in the
+failing runs came off the rock's side.]
+
+**A jump keeps its way** (`Leap`, #9899). From the take-off to the landing nothing is
+decided again: no new jump, no detour of the stuck rule, no walk ended in the air. A jump
+taken along the path goes on towards the path's next point; one taken on a detour keeps
+the detour's direction. The stuck rule's second counts on in the air and is judged once
+the actor is down (`Unstuck::aloft`), and a landing more than a step above any earlier one
+of the same climb counts as getting on. After 1.5 s in the air the stuck rule takes over
+again (the actor hangs on something). Landed means grounded and not rising: along an
+edge the controller calls a rising body grounded for some frames, which was taken for a
+landing and jumped from again in the air [observed: a trace of the unit test].
+
 ## 5. The body in the air [design on §2]
 
 - In the air (`actor_jumps.rs`): a walker flying over a ledge; a character off the ground

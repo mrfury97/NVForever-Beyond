@@ -274,7 +274,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.new_game();
     g
 }
@@ -707,7 +707,7 @@ fn a_package_locking_a_load_door_locks_its_partners_lock() {
     f.refs.by_cell.get_mut(&FormId(CELL)).unwrap().retain(|&r| r != b);
     f.data.package_defs.insert(FormId(PACK), PackageDef { flags: flags::LOCK_DOORS_AT_START, ..Default::default() });
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, package_interval: Some(10.0), ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, package_interval: Some(10.0), ..GameConfig::default() });
     g.new_game();
     g.world.unlock(b).unwrap();
     assert!(!g.world.lock_of(a).unwrap().locked);
@@ -754,7 +754,7 @@ fn location_game(f: &mut Fixture, flag: u32, locked: bool) -> Game<'_> {
     let location = Some(Location { kind: LocationKind::InCell(Some(FormId(LOCATION_CELL))), radius: 0 });
     f.data.package_defs.insert(FormId(LOCATION_PACK), PackageDef { flags: flag, location, ..Default::default() });
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, package_interval: Some(10.0), ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, package_interval: Some(10.0), ..GameConfig::default() });
     g.new_game();
     for d in [depart, there] {
         set_door_locked(&mut g, d, locked);
@@ -836,7 +836,7 @@ fn location_list_game(f: &mut Fixture, flag: u32, locked: bool) -> Game<'_> {
     let location = Some(Location { kind: LocationKind::InCell(Some(FormId(LOCATION_CELL))), radius: 0 });
     f.data.package_defs.insert(FormId(LOCATION_PACK), PackageDef { flags: flag, location, ..Default::default() });
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, package_interval: Some(10.0), ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, package_interval: Some(10.0), ..GameConfig::default() });
     g.new_game();
     for d in [depart, there] {
         set_door_locked(&mut g, d, locked);
@@ -1043,7 +1043,7 @@ fn a_save_with_the_player_disabled_loads_with_the_player_enabled() {
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
     let world = World::restore(&f.forms, &f.refs, &back.sim).unwrap();
     assert_eq!(world.is_enabled(FormId::PLAYER_REF), Ok(false), "the save holds the player disabled");
-    let mut h = Game::restore(&f.data, world, g.cfg, &back).unwrap();
+    let mut h = fnv_extender::restore(&f.data, world, g.cfg, &back).unwrap();
     assert_eq!(h.world.is_enabled(FormId::PLAYER_REF), Ok(true));
     h.activate(FormId::PLAYER_REF, FormId(REF_PLAYER_LOAD), ActMode::Hand).unwrap();
     assert_eq!(teleports(&h, REF_PLAYER_LOAD), 1);

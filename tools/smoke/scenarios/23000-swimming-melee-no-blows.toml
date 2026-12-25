@@ -1,0 +1,12 @@
+[[scenario]]
+name = "swimming-melee-no-blows"
+source = "#7535 [observed: captures p55b_swim_ghoul_7535, p55b_swim_coyote_7535, p55b_swim_lakelurk_7535, p55b_swim_fiend_7535, 2026-12-24]: a melee NPC whose character swims strikes no blow until it wades or stands again (fnv_combat::swim_melee); npc_combat.rs logs it once a fight"
+note = "the player swims out from the Boulder Beach shore as wade-in-swim and waits there (god mode) for the beach's attackers that follow it in. At this place an attacker came within reach swimming in the run of 2026-12-15, when the rule was still a slower pace (#7599)"
+areas = ["combat", "actors", "physics"]
+paths = ["crates/fnv-combat/src/swim_melee.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/swimming.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_MOVE = "10:1:0,17:0:0" }
+args = ["--play", "--pos=56992,37536,2745", "--heading", "90", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+expect = [
+  { re = 'npc combat: .* swims: it strikes no blow at the player until it stands again', label = "a swimming melee attacker holds its blows" },
+]

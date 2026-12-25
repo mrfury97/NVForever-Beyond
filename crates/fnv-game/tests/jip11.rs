@@ -3,6 +3,7 @@
 //! base faction ranks, the unarmed effect, the dead) and the engine channels (breath,
 //! falls, armour hits, the weapon condition penalty).
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -121,7 +122,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g
 }
@@ -392,4 +393,69 @@ fn get_actor_velocity_alt_honors_get_local_flag() {
     let script_l = "float vx\nfloat vy\nfloat vz\nint ok = player.GetActorVelocityAlt vx vy vz 1\nSetFunctionValue (sv_Construct \"%g %.1f %.1f %.1f\" ok vx vy vz)";
     assert_eq!(q(&mut g, script_w), XVal::Str("1 100.0 20.0 5.0".into()));
     assert_eq!(q(&mut g, script_l), XVal::Str("1 -20.0 100.0 5.0".into()));
+}
+
+#[test]
+fn actor_velocity_getters_prefer_phys_velocity_over_position_diff() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, "player.SetAngle Z 90");
+    g.tick();
+    let pos = g.ref_pos_rot(FormId::PLAYER_REF).unwrap().0;
+    // Stale diff vs synced live physics velocity.
+    g.jip2.velocity.insert(FormId::PLAYER_REF, (pos, [900.0, 800.0, 700.0]));
+    g.jip2.phys_velocity.insert(FormId::PLAYER_REF, [210.0, -70.0, 35.0]);
+
+    assert!((n(&mut g, "player.GetActorVelocity X") - 210.0).abs() < 1e-4);
+    assert!((n(&mut g, "player.GetActorVelocity Y") - (-70.0)).abs() < 1e-4);
+    assert!((n(&mut g, "player.GetActorVelocity Z") - 35.0).abs() < 1e-4);
+    // Lowercase ASCII axis codes ('x'=120, 'y'=121, 'z'=122) are accepted too.
+    assert!((n(&mut g, "player.GetActorVelocity 120") - 210.0).abs() < 1e-4);
+    assert!((n(&mut g, "player.GetActorVelocity 121") - (-70.0)).abs() < 1e-4);
+    assert!((n(&mut g, "player.GetActorVelocity 122") - 35.0).abs() < 1e-4);
+    let expected_mag = (210.0_f64.powi(2) + (-70.0_f64).powi(2) + 35.0_f64.powi(2)).sqrt();
+    assert!((n(&mut g, "player.GetActorVelocity") - expected_mag).abs() < 1e-3);
+
+    let alt_w = "float vx\nfloat vy\nfloat vz\nint ok = player.GetActorVelocityAlt vx vy vz 0\nSetFunctionValue (sv_Construct \"%g %.1f %.1f %.1f\" ok vx vy vz)";
+    let alt_l = "float vx\nfloat vy\nfloat vz\nint ok = player.GetActorVelocityAlt vx vy vz 1\nSetFunctionValue (sv_Construct \"%g %.1f %.1f %.1f\" ok vx vy vz)";
+    assert_eq!(q(&mut g, alt_w), XVal::Str("1 210.0 -70.0 35.0".into()));
+    assert_eq!(q(&mut g, alt_l), XVal::Str("1 70.0 210.0 35.0".into()));
+
+    let lin = "float vx\nfloat vy\nfloat vz\nplayer.GetLinearVelocity \"*\" vx vy vz\nSetFunctionValue (sv_Construct \"%.1f %.1f %.1f\" vx vy vz)";
+    assert_eq!(q(&mut g, lin), XVal::Str("30.0 -10.0 5.0".into()));
+
+    // Clearing phys_velocity falls back to tracked position diff.
+    g.jip2.phys_velocity.remove(&FormId::PLAYER_REF);
+    assert!((n(&mut g, "player.GetActorVelocity X") - 900.0).abs() < 1e-4);
+}
+
+/// The engine's physics, lent for a script tick: the player's character velocity only.
+struct PlayerMoving;
+impl fnv_game::phys_ask::PhysAsk for PlayerMoving {
+    fn view(&self, _r: FormId) -> Option<fnv_extender::nvse_jip13::PhysView> {
+        None
+    }
+    fn velocity(&self, r: FormId) -> Option<[f32; 3]> {
+        (r == FormId::PLAYER_REF).then_some([120.0, -45.0, 60.0])
+    }
+}
+
+#[test]
+fn actor_velocity_first_question_is_answered_by_the_lent_physics_and_marks_the_actor_asked() {
+    // #8370: the engine syncs `phys_velocity` only for actors a getter asked about; the
+    // first question about one is answered by the lent physics at once. Made-up values.
+    let f = fixture();
+    let mut g = game(&f);
+    g.tick();
+    assert!(g.jip2.velocity_asked.is_empty());
+    assert!(g.jip2.phys_velocity.is_empty());
+    let x = fnv_game::phys_ask::with_phys(&PlayerMoving, || n(&mut g, "player.GetActorVelocity X"));
+    assert!((x - 120.0).abs() < 1e-4);
+    let z = fnv_game::phys_ask::with_phys(&PlayerMoving, || n(&mut g, "player.GetActorVelocity Z"));
+    assert!((z - 60.0).abs() < 1e-4);
+    assert!(g.jip2.velocity_asked.contains(&FormId::PLAYER_REF), "the engine syncs it from now on");
+    // A value the engine synced this frame wins over the lent answer.
+    g.jip2.phys_velocity.insert(FormId::PLAYER_REF, [10.0, 20.0, 30.0]);
+    let y = fnv_game::phys_ask::with_phys(&PlayerMoving, || n(&mut g, "player.GetActorVelocity Y"));
+    assert!((y - 20.0).abs() < 1e-4);
 }

@@ -1,0 +1,26 @@
+[[scenario]]
+name = "gi-blues-roy-then-wayne"
+source = "issue #2714: Wayne's reaction after the player talks to Roy. [documented: #2714 record audit] Roy's goodbye 0x0011361A sets RoyState and Roy's timer; his object script then says 0x0011361F with plain Say; Wayne's reaction is his Say Once GREETING 0x0011363B under GetQuestVariable VMS19 RoyState == 1, said when the player talks to him (roy-say-pause-resume holds the same line across the pause menu)"
+note = "[design, #2714] VMS19 stage 30 (objective 60); the player talks to Roy on his chair, asks the King's question and takes the choice of topic VFreeformFreesideVFSLocalVictim03Topic004 to his goodbye, then walks up to Wayne and talks to him: Roy's line to Wayne plays to the end once, and Wayne greets with the changed line 0x0011363B, not his other GREETING 0x0011363A"
+areas = ["dialogue", "quests"]
+paths = ["crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/script.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "6:setstage VMS19 30;6.3:close", NVF_PLAY_TEST_SCRIPT = "22:moveto:player:0x0011365D:45:0:0,44:moveto:player:0x0011365E:-60:0:0", NVF_PLAY_TEST_LOOK = "22.5:270:-35,44.5:90:-25", NVF_PLAY_TEST_TALK = "24:VFSRoyREF=0|VFreeformFreesideVFSLocalVictim03Topic004;46:VFSWayneREF=leave" }
+args = ["--play", "--world", "FreesideFortWorld", "--pos=6800,1600,1000", "--heading", "0", "--hour", "12", "--no-messages", "--no-voice"]
+run_seconds = 60
+order = [[
+  "dialogue: conversation with VFSRoyREF started",
+  { re = 'choice \d+ made: .*\[VFreeformFreesideVFSLocalVictim03Topic004\], VFSRoyREF answers with 0x0011361A', label = "the player takes Roy's goodbye" },
+  "script: VFSRoyREF ended line 0x0011361A",
+  "script: VFSRoyREF says 0x0011361F",
+  "script: VFSRoyREF ended line 0x0011361F",
+  "dialogue: the player talks to VFSWayneREF: its greeting is 0x0011363B",
+  "script: VFSWayneREF says 0x0011363B",
+]]
+expect = [
+  { text = "script: VFSRoyREF says 0x0011361F", count = 1, label = "Roy tells Wayne to talk once" },
+  { text = "script: VFSRoyREF ended line 0x0011361F", count = 1, label = "and finishes the line" },
+]
+forbid = [
+  "script: VFSRoyREF cut line 0x0011361F",
+  "script: VFSWayneREF says 0x0011363A",
+]

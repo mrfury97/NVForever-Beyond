@@ -19,16 +19,20 @@
 //!   actor carries no melee weapon for 22 [documented: GECK wiki Use Weapon Package,
 //!   Notes]), else the gun drawn on it; any other weapon, or none, swings (**Melee**
 //!   below) [design]. A weapon type's pick the actor does not hold is taken up first
-//!   (`takes_up`, `Game::arm_for_weapon_use`: a held grenade put away for the fists),
-//!   and the swings wait until `outfits.rs` has redressed it [design, #3668]. Its drawn model is the one it was spawned with: a use naming
-//!   another weapon fires that weapon's shots from the model it holds (models are not
-//!   swapped live yet).
+//!   (`takes_up`, `Game::arm_for_weapon_use`: a held grenade put away for the fists, or a
+//!   weapon its package names, which it carries, #8274),
+//!   and the swings wait until `outfits.rs` has redressed it [design, #3668]. A named weapon the
+//!   actor does not carry fires its shots from the model it holds.
 //! - **Always Hit**: no spread at all, aimed at the chest or object aim point [design: the
 //!   shot can still meet cover between them]. **Do No Damage**: the shots are harmless
 //!   (`nvf_play::combat::ActorFire::harmless`). **Crouch To Reload**: it crouches
 //!   (`Game::sneaks`) while its weapon reloads.
 //! - **The end**: all shots fired, or its target dead or gone: the game ends the use
 //!   (`Game::end_weapon_use`).
+//!
+//! **Aim** (#8274): while it carries out its use the actor has a combat gunman's pose
+//! (`Fighters::set_users`), which `attack_anims` bends its aim by and plays its shots on.
+//! A thrown weapon leaves the hand at its clip's `Release` key.
 //!
 //! **Melee** (docs/design/use-weapon.md §3.1): a use naming a melee or unarmed weapon,
 //! or naming none on an actor with no gun drawn (its melee weapon drawn, else its fists,
@@ -37,10 +41,8 @@
 //! melee fighters (`npc_combat`): the reach and spacing of `npc_combat::melee_spacing` /
 //! `creature_spacing`, which this sets on the game's use (`WeaponUse::reach`) for the AI
 //! to close in by (a script's use; a package's swings from where it stands); a blow every
-//! `npc_combat::STRIKE_SECONDS` over the weapon's attack speed. Scripted swings do not
-//! establish an attack pose yet (`attack_anims::start` requires a fighter pitch or an
-//! existing attack), so no clip timing reaches them in play [design, #2535: open].
-//! If a clip is published, a creature's next blow waits for its boundary
+//! `npc_combat::STRIKE_SECONDS` over the weapon's attack speed. The swings play their
+//! clips (the pose above, #8274), so a creature's next blow waits for its boundary
 //! (`SwingClip::ready_in`) [design, #2535]; a person's keeps the base wait, brought
 //! forward by an earlier `a:` key (`SwingClip::person_ready_in`; the maintainer's
 //! decision of 2026-11-18 on #2971). Volley pauses also hold the next blow, on their own
@@ -58,7 +60,7 @@ use crate::attack_anims::{AttackTimes, Move, PlayAttack, SwingClip, SwingPick, D
 use crate::combat_tactics as tactics;
 use crate::limbs::ActorRig;
 use crate::locomotion::Dying;
-use crate::npc_combat::{creature_reach, creature_spacing, engage, facing_off, is_gun, melee_spacing, next_unit, CombatBodies, CHEST, CREATURE_REACH, MUZZLE_AHEAD, STRIKE_SECONDS};
+use crate::npc_combat::{aim_pitch, aims_down_sights, creature_reach, creature_spacing, embedded_node_index, engage, facing_off, is_gun, melee_spacing, next_unit, CombatBodies, Fighters, UserPose, CHEST, CREATURE_REACH, MUZZLE_AHEAD, STRIKE_SECONDS};
 use crate::ragdoll::Corpse;
 use crate::weapons::{HeldWeapon, Muzzle, WeaponHold};
 use crate::world::bevy_to_game;
@@ -78,7 +80,7 @@ use nvf_play::phys::PhysState;
 use nvf_play::player::{Player, EYE_HEIGHT};
 use nvf_play::script::{with_world, ScriptState};
 use nvf_play::sim::SimState;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod targets;
 pub(crate) use targets::target_place;
@@ -144,7 +146,50 @@ struct Shooter {
     idle: f32,
     /// The clock at its last shot.
     last_shot: Option<f32>,
+    /// It aims down its weapon's sights.
+    sights: bool,
+    /// Seconds it has waited for the weapon it took up to be drawn on it ([`REARM_WAIT`]).
+    rearming: f32,
 }
+
+/// How long a shooter waits for the model of the weapon it has equipped for its use to be
+/// put on it (`outfits.rs`) before it fires without it, seconds [design: a model that
+/// cannot be drawn must not leave a quest waiting for shots].
+const REARM_WAIT: f32 = 3.0;
+
+/// The people's attack clips a thrown weapon plays (`1gtattackthrow.kf` …).
+const THROWN_STANCE: &str = "1gt";
+
+/// Whether `ws` is thrown by hand (a grenade, a spear): its projectile leaves at its
+/// clip's `Release` key, not as the arm goes back.
+fn thrown(ws: &WeaponStats) -> bool {
+    ws.anim_type.as_deref().and_then(fnv_actor::weapon::AnimType::from_name).is_some_and(|t| t.prefix() == THROWN_STANCE)
+}
+
+/// The skeleton node a use's shot is drawn from when its weapon has no [`Muzzle`]: an
+/// embedded weapon's node (WEAP `NNAM`) where the skeleton has it, as `npc_combat` draws
+/// a fight's shots; else, for a thrown weapon, the `Weapon` node the hand holds it by
+/// (its model has no `ProjectileNode`). `None` otherwise: drawn from the eyes [design,
+/// #8287: Liberty Prime's laser (`LibertyPrimeLaser`, NNAM `ProjectileNode_Laser`, a
+/// node of `creatures\libertyprime\skeleton.nif` under `Bip01 Head`) and his thrown
+/// bombs (`LibertyPrimeWeapBomb`, `libertyprimeweapbomb.nif` with `Prn` `Weapon` and no
+/// projectile node) left from a man's eye height over his feet, 112 units up a body
+/// several hundred tall, in TTW's Take It Back! (the owner's run, 2026-12-15) [observed:
+/// `fnvtool nif decode`, `fnvtool esm decode`]].
+fn shot_node<'a>(rig: &ActorRig, ws: &'a WeaponStats) -> Option<(usize, &'a str)> {
+    if let Some(node) = ws.embedded_node.as_deref().filter(|_| ws.embedded) {
+        if let Some(i) = embedded_node_index(&rig.skel.names, node) {
+            return Some((i, node));
+        }
+    }
+    if thrown(ws) {
+        return rig.skel.by_name.get(WEAPON_NODE).map(|&i| (i, WEAPON_NODE));
+    }
+    None
+}
+
+/// The skeleton node a held weapon hangs from (`Prn` `Weapon`).
+const WEAPON_NODE: &str = "Weapon";
 
 /// How long an actor between two uses keeps its gun's cycle: the time left before its
 /// next shot and what its magazine holds [design: chosen; the original's is not known].
@@ -153,7 +198,7 @@ const KEEP_IDLE: f32 = 30.0;
 
 impl Shooter {
     fn new(seq: u64, weapon: FormId, ws: &WeaponStats, timing: Timing) -> Shooter {
-        Shooter { seq, weapon, cycle: Cycle::new(ws, timing, false, ws.clip_size.max(1)), pulled: false, wait: 0.0, held: None, told: false, reload_timed: false, idle: 0.0, last_shot: None }
+        Shooter { seq, weapon, cycle: Cycle::new(ws, timing, false, ws.clip_size.max(1)), pulled: false, wait: 0.0, held: None, told: false, reload_timed: false, idle: 0.0, last_shot: None, sights: false, rearming: 0.0 }
     }
 
     /// It goes on to another use with the same gun: the gun's cycle (the time left
@@ -165,6 +210,10 @@ impl Shooter {
         self.held = None;
         self.told = false;
         self.idle = 0.0;
+        // A model that never came is not waited for again at each new use.
+        if self.rearming < REARM_WAIT {
+            self.rearming = 0.0;
+        }
     }
 
     /// A frame without a use: the cycle and the wait run on. Whether it is kept.
@@ -361,12 +410,15 @@ fn pick_arm(
     }
 }
 
-/// What a use asking for a weapon type (`WeaponUse::weapon_type`) has its actor take up
-/// for `arm` (`Some(None)`: its fists); `None` for any other use, and for a creature's
-/// own attack, which needs nothing in hand [design, #3668].
-fn takes_up(w: &fnv_game::use_weapon::WeaponUse, arm: Arm) -> Option<Option<FormId>> {
+/// What a use has its actor take up for `arm` (`Some(None)`: its fists): what was picked
+/// for a weapon type (`WeaponUse::weapon_type`) [design, #3668], or the weapon a package
+/// names, when the actor carries it (`carries`) [design, #8274: the Misfits' grenades
+/// flew while they held their rifles; the UseWeapon function equips its own]. `None` for
+/// any other use, and for a creature's own attack, which needs nothing in hand.
+fn takes_up(w: &fnv_game::use_weapon::WeaponUse, arm: Arm, carries: impl Fn(FormId) -> bool) -> Option<Option<FormId>> {
     match (w.weapon, w.weapon_type, arm) {
         (None, Some(_), Arm::Melee(wp)) => Some(wp),
+        (Some(named), _, Arm::Gun(f) | Arm::Melee(Some(f))) if f == named && matches!(w.source, Source::Package(_)) && carries(f) => Some(Some(f)),
         _ => None,
     }
 }
@@ -375,6 +427,12 @@ fn takes_up(w: &fnv_game::use_weapon::WeaponUse, arm: Arm) -> Option<Option<Form
 pub struct Shooters {
     by: HashMap<u32, Shooter>,
     swingers: HashMap<u32, Swinger>,
+    /// Throws under way: seconds until each leaves the hand ([`thrown`]), and the node it
+    /// leaves from ([`shot_node`]), read again at the release. They go on when the use
+    /// that asked for them is over.
+    throws: Vec<(f32, ActorFire, Option<Entity>)>,
+    /// (shooter, weapon) pairs whose drawn shot origin has been logged.
+    origin_told: BTreeSet<(u32, FormId)>,
     stats: Stats,
     rng: u64,
 }
@@ -414,6 +472,8 @@ struct Stats {
     blocked: usize,
     target_away: usize,
     restrained: usize,
+    /// Times it held fire out cold (SetUnconscious 1 or knocked out, #7048).
+    unconscious: usize,
     /// Melee: blows begun, landed (harmless ones included), harmless, out of reach when
     /// they would have landed, and gone on a combo.
     blows: usize,
@@ -457,6 +517,7 @@ pub(crate) fn shoot(
     (mut fire, mut strike, mut anims): (MessageWriter<ActorFire>, MessageWriter<ActorStrike>, MessageWriter<PlayAttack>),
     mut times: ResMut<AttackTimes>,
     (blocks, phys): (Option<Res<ActorBlocks>>, Option<Res<PhysState>>),
+    mut fighters: Option<ResMut<Fighters>>,
     (bones, staged, door): (Query<&GlobalTransform>, crate::world::StagedHold, Option<Res<nvf_play::seamless::Staged>>),
 ) {
     let dt = time.delta_secs();
@@ -494,6 +555,22 @@ pub(crate) fn shoot(
     let bodies = CombatBodies::new(phys.as_deref(), blocks.as_deref());
     let s = &mut *shooters;
     let mut still: Vec<u32> = Vec::new();
+    // How each of them aims this frame (`Fighters::set_users`).
+    let mut aims: Vec<(u32, UserPose)> = Vec::new();
+    // Throws whose clip reached its release leave the hand, unless their thrower fell.
+    s.throws.retain(|(_, f, _)| places.contains_key(&f.shooter.0));
+    for (left, ..) in &mut s.throws {
+        *left -= dt;
+    }
+    let (due, winding): (Vec<_>, Vec<_>) = std::mem::take(&mut s.throws).into_iter().partition(|t| t.0 <= 0.0);
+    s.throws = winding;
+    for (_, mut f, node) in due {
+        // From where the hand is at the release, not where it was at the wind-up.
+        if let Some(g) = node.and_then(|e| bones.get(e).ok()) {
+            f.muzzle = Some(bevy_to_game(g.translation()).to_array());
+        }
+        fire.write(f);
+    }
     with_world(rt, &mut sim, |rt| {
         let g = &mut rt.game;
         for (_, rig, global, _, hold, _, _) in &actors {
@@ -529,10 +606,12 @@ pub(crate) fn shoot(
             // else its fists or a creature's own attack (module notes).
             let scale = global.affine().transform_vector3(Vec3::Z).length().max(0.1);
             let Some(arm) = pick_arm(c, g, me, &w, weapons.get(&id).copied(), &rig.skeleton, scale) else { continue };
-            // A package's weapon type the held weapon is not of: the actor takes up what
-            // was picked (the fists for a held grenade, #3668) and swings once it is
-            // drawn (`outfits.rs` redresses it from the rules' equipment).
-            if let Some(want) = takes_up(&w, arm) {
+            // A package's weapon type the held weapon is not of, or a package's named
+            // weapon it carries but does not hold (#8274): the actor takes up what was
+            // picked (the fists for a held grenade, #3668) and goes on once it is drawn
+            // (`outfits.rs` redresses it from the rules' equipment).
+            let carries = |f: FormId| g.world.peek(me).and_then(|s| s.inventory.as_ref()).is_some_and(|i| i.count(f) > 0);
+            if let Some(want) = takes_up(&w, arm, carries) {
                 let held = g.weapon_equipped(me);
                 if g.arm_for_weapon_use(me, want) {
                     let name_of = |f: Option<FormId>| f.map_or("its fists".to_string(), |f| g.data.name(f));
@@ -546,7 +625,11 @@ pub(crate) fn shoot(
                 melee => {
                     still.push(id);
                     let x = MeleeCtx { c, me, name: &name, target_name: &target_name, global, hold, feet, eyes, tfeet, teyes, places: &places, dt, scale };
+                    let contact = bodies.gap(id, w.target.0, tfeet).map(|gap| (feet[0] - tfeet[0]).hypot(feet[1] - tfeet[1]) - gap);
                     swing(g, s, &mut times, &x, &w, melee, &bodies, (&mut strike, &mut anims));
+                    let at = [tfeet[0], tfeet[1], tfeet[2] + (teyes[2] - tfeet[2]) * CHEST];
+                    let distance = (feet[0] - tfeet[0]).hypot(feet[1] - tfeet[1]);
+                    aims.push((id, UserPose { pitch: aim_pitch(eyes, at), weapon: weapons.get(&id).copied(), sights: false, distance, contact }));
                     continue;
                 }
             };
@@ -613,7 +696,26 @@ pub(crate) fn shoot(
                 }
             }
             let tchest = object_at.map(|(_, aim)| aim).or_else(|| chests.get(&w.target.0).copied()).unwrap_or([tfeet[0], tfeet[1], tfeet[2] + (teyes[2] - tfeet[2]) * CHEST]);
+            // It aims at its target as a combat gunman does, pauses between volleys
+            // included (#8274).
+            let away_flat = (tfeet[0] - feet[0]).hypot(tfeet[1] - feet[1]);
+            let on_it = weapons.get(&id).copied();
+            shooter.sights = !thrown(ws) && aims_down_sights(shooter.sights, vec::len(vec::sub(tchest, eyes)), ws.sight_fov);
+            aims.push((id, UserPose { pitch: aim_pitch(eyes, tchest), weapon: on_it, sights: shooter.sights, distance: away_flat, contact: None }));
+            // The weapon it has equipped for the use is not on its body yet. An actor with
+            // no model in hand is waited for only when its package had it take the weapon
+            // up: the ARCHIMEDES turret has none, and its script asks again every second
+            // (#2544).
+            let comes = on_it.is_some() || matches!(w.source, Source::Package(_));
+            let rearming = comes && on_it != Some(gun) && g.weapon_equipped(me) == Some(gun) && shooter.rearming < REARM_WAIT;
+            if rearming {
+                shooter.rearming += dt;
+                if shooter.rearming >= REARM_WAIT {
+                    warn!("use weapon: {name} {me} fires its {weapon_name} without holding it: no model of it was put in its hand");
+                }
+            }
             // What holds its fire this frame.
+            let unconscious = g.is_out_cold(me);
             let restrained = g.extra.get(&me).is_some_and(|e| e.restrained);
             let away = w.target_here.and_then(|r| fnv_ai::goal::place_of_ref(g, r)).is_some_and(|p| (p.pos[0] - tfeet[0]).hypot(p.pos[1] - tfeet[1]) > TARGET_HERE_RADIUS);
             let blocker = if w.hold_fire_when_blocked {
@@ -625,7 +727,9 @@ pub(crate) fn shoot(
             } else {
                 None
             };
-            let why = if restrained {
+            let why = if unconscious {
+                Some("unconscious")
+            } else if restrained {
                 Some("restrained")
             } else if away {
                 Some("its target is not where the use wants it")
@@ -637,6 +741,7 @@ pub(crate) fn shoot(
             if why != shooter.held {
                 if let Some(why) = why {
                     match why {
+                        "unconscious" => s.stats.unconscious += 1,
                         "restrained" => s.stats.restrained += 1,
                         "someone stands in its line of fire" => s.stats.blocked += 1,
                         _ => s.stats.target_away += 1,
@@ -649,7 +754,8 @@ pub(crate) fn shoot(
             let off = facing_off(global, feet, tfeet);
             let arc = shot_facing(ws.aim_arc);
             let facing = off <= arc;
-            let ready = why.is_none() && drawn && facing;
+            // A throw waits a frame for its clip, which says when it leaves the hand.
+            let ready = why.is_none() && drawn && facing && !rearming && !(fresh && thrown(ws));
             // No pull while it reloads (a pull would close a round-by-round reload after a
             // round); an empty magazine is reloaded at once, as the combat AI's gunmen do.
             let reloading = shooter.cycle.reloading();
@@ -673,7 +779,17 @@ pub(crate) fn shoot(
                             }
                         }
                         shooter.last_shot = Some(clock);
-                        let muzzle = muzzle_at.get(&id).copied();
+                        // Drawn from the weapon's muzzle; else from the skeleton's node for
+                        // it ([`shot_node`]); else from the eyes.
+                        let node = if muzzle_at.contains_key(&id) { None } else { shot_node(rig, ws).and_then(|(i, n)| Some((*rig.nodes.get(i)?, n))) };
+                        let muzzle = muzzle_at.get(&id).copied().or_else(|| node.and_then(|(e, _)| bones.get(e).ok()).map(|g| bevy_to_game(g.translation()).to_array()));
+                        if s.origin_told.insert((id, gun)) {
+                            match (muzzle, node) {
+                                (Some(m), Some((_, n))) => info!("use weapon: {name} {me} draws its {weapon_name}'s shots from its node {n}, {:.0} units over its feet", m[2] - feet[2]),
+                                (Some(m), None) => info!("use weapon: {name} {me} draws its {weapon_name}'s shots from the weapon's muzzle, {:.0} units over its feet", m[2] - feet[2]),
+                                (None, _) => info!("use weapon: {name} {me} draws its {weapon_name}'s shots from its eyes, {:.0} units over its feet (no muzzle or node)", eyes[2] - feet[2]),
+                            }
+                        }
                         let to = vec::sub(tchest, eyes);
                         let straight = vec::scale(to, 1.0 / vec::len(to).max(1.0));
                         let origin = vec::add(eyes, vec::scale(straight, MUZZLE_AHEAD));
@@ -688,8 +804,17 @@ pub(crate) fn shoot(
                             let stance = Stance { aiming: false, moving: false, running: false, sneaking: false, airborne: false, skill, strength, aiming_move_divisor: 1.0, ..Stance::default() };
                             spread::cone_deg(spread::actor_spread(&c.rules, &c.tuning, ws, &stance), 0.0, ws, &[])
                         };
-                        fire.write(ActorFire { shooter: me, weapon: gun, origin, aim, cone, muzzle, harmless: w.no_damage, sure: w.always_hit.then_some(w.target) });
-                        anims.write(PlayAttack { actor: id, weapon: Some(gun), melee: false, sights: false, kind: Default::default(), power: None, swing: None });
+                        let shot = ActorFire { shooter: me, weapon: gun, origin, aim, cone, muzzle, harmless: w.no_damage, sure: w.always_hit.then_some(w.target) };
+                        match times.release(id, gun).filter(|_| thrown(ws)) {
+                            Some(t) => {
+                                info!("use weapon: {name} {me} throws its {weapon_name}: it leaves the hand in {t:.2} s");
+                                s.throws.push((t, shot, node.map(|(e, _)| e)));
+                            }
+                            None => {
+                                fire.write(shot);
+                            }
+                        }
+                        anims.write(PlayAttack { actor: id, weapon: Some(gun), melee: false, sights: shooter.sights, kind: Default::default(), power: None, swing: None });
                         s.stats.shots += 1;
                         s.stats.sure += usize::from(w.always_hit);
                         s.stats.harmless += usize::from(w.no_damage);
@@ -716,10 +841,14 @@ pub(crate) fn shoot(
                     }
                     Event::ReloadStarted => {
                         s.stats.reloads += 1;
+                        anims.write(PlayAttack { actor: id, weapon: Some(gun), melee: false, sights: false, kind: Move::Reload, power: None, swing: None });
                         if let Some(u) = g.weapon_uses.get_mut(&me).filter(|u| u.crouch_to_reload) {
                             u.crouched = true;
                             s.stats.crouched += 1;
                         }
+                    }
+                    Event::ReloadRound => {
+                        anims.write(PlayAttack { actor: id, weapon: Some(gun), melee: false, sights: false, kind: Move::ReloadRound, power: None, swing: None });
                     }
                     Event::Reloaded { .. } => {
                         if let Some(u) = g.weapon_uses.get_mut(&me) {
@@ -740,6 +869,9 @@ pub(crate) fn shoot(
             }
         }
     });
+    if let Some(f) = fighters.as_deref_mut() {
+        f.set_users(aims);
+    }
 }
 
 /// What [`swing`] reads of the actor and its target this frame.
@@ -858,6 +990,7 @@ fn swing(
         return;
     }
     // What holds its swings this frame (as it holds shots).
+    let unconscious = g.is_out_cold(me);
     let restrained = g.extra.get(&me).is_some_and(|e| e.restrained);
     let target_away = w.target_here.and_then(|r| fnv_ai::goal::place_of_ref(g, r)).is_some_and(|p| (p.pos[0] - x.tfeet[0]).hypot(p.pos[1] - x.tfeet[1]) > TARGET_HERE_RADIUS);
     let blocked = w.hold_fire_when_blocked
@@ -865,7 +998,9 @@ fn swing(
             .iter()
             .filter(|(k, _)| **k != id && **k != w.target.0)
             .any(|(_, p)| tactics::in_line_of_fire(x.eyes, tchest, [p.0[0], p.0[1], p.0[2] + (p.1[2] - p.0[2]) * CHEST], tactics::LINE_OF_FIRE_WIDTH));
-    let why = if restrained {
+    let why = if unconscious {
+        Some("unconscious")
+    } else if restrained {
         Some("restrained")
     } else if target_away {
         Some("its target is not where the use wants it")
@@ -877,6 +1012,7 @@ fn swing(
     if why != sw.held {
         if let Some(why) = why {
             match why {
+                "unconscious" => s.stats.unconscious += 1,
                 "restrained" => s.stats.restrained += 1,
                 "someone stands in its line of fire" => s.stats.blocked += 1,
                 _ => s.stats.target_away += 1,
@@ -902,7 +1038,7 @@ fn swing(
     let delay = times.hit.get(&id).copied().unwrap_or(DEFAULT_HIT);
     let dir = vec::normalize(vec::sub(tchest, x.eyes));
     sw.blows.push((delay, ActorStrike { attacker: me, target: w.target, weapon, creature_damage, point: tchest, dir, anim: None }));
-    let pick = SwingPick { next, rolls: [next_unit(&mut s.rng), next_unit(&mut s.rng)] };
+    let pick = SwingPick { next, rolls: [next_unit(&mut s.rng), next_unit(&mut s.rng)], turn: None };
     anims.write(PlayAttack { actor: id, weapon, melee: true, sights: false, kind: Move::Attack, power: None, swing: Some(pick) });
     s.stats.blows += 1;
     sw.strike_in = STRIKE_SECONDS / speed;
@@ -1052,7 +1188,7 @@ mod tests {
                     } else {
                         let ch = phys.world.add_character(id, fnv_phys::CharacterParams::default(), at);
                         let standing_height = ch.params.height;
-                        phys.npcs.insert(id, NpcBody { ch, prev_feet: at, velocity: [25.0, 0.0], jump: false, sink: 0.0, lift: Default::default(), standing_height, sneak_crouch: false, step_accum: 0.0, last_step_dt: 0.0 });
+                        phys.npcs.insert(id, NpcBody { ch, prev_feet: at, velocity: [25.0, 0.0], script_vel: Default::default(), jump: false, sink: 0.0, lift: Default::default(), standing_height, sneak_crouch: false, step_accum: 0.0, last_step_dt: 0.0 });
                     }
                 }
                 let bodies = CombatBodies::new(Some(&phys), Some(&blocks));

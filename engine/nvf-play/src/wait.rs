@@ -56,7 +56,7 @@
 pub mod model;
 
 use crate::bindings::{Control, ControlInput};
-use crate::control::{group, ControlLocks, LockStats};
+use crate::control::{group, LockStats};
 use crate::furniture::PlayerSeat;
 use crate::menu::ActiveMenu;
 use crate::pause::{AidTime, Paused};
@@ -110,25 +110,21 @@ impl WaitMenu {
 }
 
 /// Open the menu. The default is the player's own request (the Wait control, lying down
-/// on a bed, the test aid).
+/// on a bed, activating a bed, the test aid).
 #[derive(Message, Clone, Copy, Debug, Default, PartialEq)]
 pub struct OpenWait {
     /// A script's choice of the Sleep or the Wait menu (`ShowSleepWaitMenu`); `None`:
-    /// the Sleep menu when the player lies on a bed.
+    /// the Sleep menu when the player lies on a bed or activated one ([`Self::bed`]).
     pub sleep: Option<bool>,
     /// A script opens it without the check of the conditions: no refusal applies.
     pub unchecked: bool,
     /// These hours start passing at once (`SetPCSleepHours`).
     pub hours: Option<u32>,
+    /// The bed the player activated without lying down on it (`bed-lie-down` off,
+    /// `crate::furniture::LieDownInBeds`): the Sleep menu, for a sleep in that bed (its
+    /// owner's refusal, its script told) as when the player lies on it (#7423).
+    pub bed: Option<u32>,
 }
-
-/// Outdoors and indoors, how near a hostile actor refuses a wait or a sleep, game units.
-/// The original reads the game settings `fHostileActorExteriorDistance` and
-/// `fHostileActorInteriorDistance` [documented: GECK wiki IsHostilesNearby]; neither has
-/// a record in FalloutNV.esm and no source read gives their values, so these two numbers
-/// are NVForever's [engineering choice] until someone reads them off the original
-/// (`GetGS` in its console). A plugin that sets the settings is followed.
-pub const HOSTILE_DISTANCE: [f32; 2] = [2048.0, 1024.0];
 
 /// An accepted hour has passed: the calendar is one hour on (whoever moves the world's
 /// people moves them on, `nvforever`'s residents).
@@ -252,8 +248,8 @@ impl Plugin for WaitPlugin {
             .add_systems(PreUpdate, aid_pointer.after(bevy::input::InputSystems).before(bevy::ui::UiSystems::Focus))
             // Before the scripts, as the running clock is (`crate::sim`): a frame's
             // scripts all see the hour that passed in it.
-            .add_systems(Update, pass_hours.run_if(in_state(PlayState::Menu)).before(PlaySet::Scripts))
-            .add_systems(Update, pass_behind_screen.run_if(in_state(PlayState::Loading)).run_if(|m: Res<WaitMenu>| m.is_open()))
+            .add_systems(Update, pass_hours.run_if(in_state(PlayState::Menu)).after(PlaySet::Activation).before(PlaySet::Scripts))
+            .add_systems(Update, pass_behind_screen.after(crate::PlaySet::Activation).before(crate::PlaySet::Scripts).run_if(in_state(PlayState::Loading)).run_if(|m: Res<WaitMenu>| m.is_open()))
             .add_systems(
                 Update,
                 (
@@ -321,7 +317,7 @@ fn script_requests(mut script: Option<ResMut<ScriptState>>, mut menu: ResMut<Wai
         info!("wait menu: a script asks: {r:?}");
         match (r, menu.0.as_mut()) {
             (RestRequest::Menu { sleep, check }, _) => {
-                open.write(OpenWait { sleep: Some(sleep), unchecked: !check, hours: None });
+                open.write(OpenWait { sleep: Some(sleep), unchecked: !check, ..Default::default() });
             }
             // With the menu open the hours start in it; a sleep already passing takes
             // the new count.
@@ -333,7 +329,7 @@ fn script_requests(mut script: Option<ResMut<ScriptState>>, mut menu: ResMut<Wai
                 }
             }
             (RestRequest::Sleep { hours }, _) => {
-                open.write(OpenWait { sleep: Some(true), unchecked: true, hours: Some(hours) });
+                open.write(OpenWait { sleep: Some(true), unchecked: true, hours: Some(hours), ..Default::default() });
             }
             (RestRequest::Wake, Some(m)) if m.sleep => {
                 input.write(WaitInput(Command::Cancel));
@@ -393,8 +389,7 @@ fn refusal(
     crate::script::with_world(rt, sim, |rt| {
         let g = &mut rt.game;
         if let Some(feet) = feet {
-            let near = |p: &[f32; 3]| (0..3).map(|k| (p[k] - feet[k]).powi(2)).sum::<f32>() <= distance * distance;
-            let close: Vec<FormId> = actors.iter().filter(|(_, p)| near(p)).map(|(id, _)| FormId(*id)).collect();
+            let close: Vec<FormId> = actors_within(actors, feet, distance).into_iter().map(FormId).collect();
             let hostile = close.iter().copied().find(|&a| fnv_game::rest::hostile_to_player(g, a));
             info!("wait menu: {} living actors drawn, {} within {distance:.0} units, {}", actors.len(), close.len(), if hostile.is_some() { "one of them hostile" } else { "none hostile" });
             if let Some(a) = hostile {
@@ -416,6 +411,15 @@ fn refusal(
         let owner = bed.filter(|_| sleep && !g.tweaks.sleep_in_owned_beds).and_then(|b| fnv_game::rest::bed_owned_by_another(g, FormId(b)))?;
         Some((Refusal::OwnedBed, format!("the bed belongs to {}", g.data.name(owner))))
     })
+}
+
+/// The living actors (`crate::hitvol::HitVolumes::living`) within `distance` of the
+/// player's `feet`: the ones the Wait menu and fast travel ask about (§9 rule 5;
+/// fast-travel.md rule 5), `distance` being `fnv_game::rest::hostile_distance`'s. The
+/// distance itself is compared, not its square, so a negative setting matches no one, as
+/// in `IsHostilesNearby` and the fast-travel check (`d <= distance`).
+pub(crate) fn actors_within(actors: &[(u32, [f32; 3])], feet: [f32; 3], distance: f32) -> Vec<u32> {
+    actors.iter().filter(|(_, p)| (0..3).map(|k| (p[k] - feet[k]).powi(2)).sum::<f32>().sqrt() <= distance).map(|(id, _)| *id).collect()
 }
 
 /// Whether the player takes radiation damage now: rads from the world (radiation
@@ -530,7 +534,7 @@ fn open(
     (words, refusals): (Res<Words>, Res<RefusalWords>),
     mut stats: ResMut<WaitStats>,
     mut script: Option<ResMut<ScriptState>>,
-    (locks, crossing): (Option<Res<ControlLocks>>, Option<Res<crate::seamless::fade::Held>>),
+    (locks, crossing, idle_hold): crate::seamless::fade::LockSources,
     lock_stats: Option<ResMut<LockStats>>,
     (phys, location, actors, mut corner): (Res<crate::phys::PhysState>, Res<crate::Location>, Res<crate::hitvol::HitVolumes>, Option<ResMut<crate::corner_messages::CornerMessages>>),
 ) {
@@ -539,7 +543,7 @@ fn open(
     let by_script = asked.sleep.is_some();
     if !by_script && locks.is_some_and(|l| l.pipboy) {
         // The crossing's own hold (`seamless::fade::HELD`) is not a script's lock (#5771).
-        let by = crate::seamless::fade::lock_holder(crossing.as_deref(), group::PIPBOY);
+        let by = crate::seamless::fade::lock_holder(crossing.as_deref(), idle_hold.as_deref(), group::PIPBOY);
         info!("wait menu: stays shut, {} (Pip-Boy)", by.why());
         stats.refused += 1;
         if let (Some(mut s), crate::seamless::fade::LockHolder::Script) = (lock_stats, by) {
@@ -553,16 +557,14 @@ fn open(
     }
     // The player's tweak: waiting on a chair is sleeping [design: docs/design/tweaks.md].
     let chair_sleep = seat.on.is_some() && script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.sleep_on_chairs);
-    let sleep = asked.sleep.unwrap_or(seat.bed || chair_sleep);
-    let bed = seat.on.filter(|_| seat.bed);
+    let bed = asked.bed.or(seat.on.filter(|_| seat.bed));
+    let sleep = asked.sleep.unwrap_or(bed.is_some() || chair_sleep);
     if !asked.unchecked {
         let player = phys.player.as_ref();
         let indoors = location.interior.is_some();
-        let distance = ["fHostileActorExteriorDistance", "fHostileActorInteriorDistance"].map(|name| match sim.forms.settings.get(&name.to_ascii_lowercase()) {
-            Some(fnv_sim::settings::Setting::Float(v)) => Some(*v),
-            _ => None,
-        })[usize::from(indoors)]
-        .unwrap_or(HOSTILE_DISTANCE[usize::from(indoors)]);
+        // fHostileActorExteriorDistance / InteriorDistance: 3000 / 2000 unless a plugin
+        // or a script set them (`fnv_game::rest::hostile_distance`, #8957).
+        let distance = fnv_game::rest::hostile_distance(&sim.world, indoors);
         let rt = script.as_mut().and_then(|s| s.rt.as_mut());
         // Furniture holds the player off the ground's rules (a bed, a chair).
         let airborne = seat.on.is_none() && player.is_some_and(|c| !c.grounded && !c.swimming);
@@ -585,7 +587,11 @@ fn open(
     match sim.world.calendar() {
         Ok(c) => info!(
             "wait menu: open as {} at {} (GameHour {:.3}, GameDaysPassed {:.3})",
-            if m.sleep { "sleep (the player lies on a bed)" } else { "wait" },
+            match (m.sleep, asked.bed) {
+                (false, _) => "wait",
+                (true, Some(_)) => "sleep (the player activated a bed and stays standing)",
+                (true, None) => "sleep (the player lies on a bed)",
+            },
             words.date_line(&c),
             c.hour,
             c.days_passed
@@ -594,7 +600,7 @@ fn open(
     }
     // Scripts run MenuMode 1012 from now on.
     if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
-        // GetSleepWaitMenuState tells the sleep from the wait (`fnv_game::nvse_jg8`).
+        // GetSleepWaitMenuState tells the sleep from the wait (`fnv_extender::nvse_jg8`).
         rt.game.other.jg8.sleep_menu = m.sleep;
         rt.game.open_menu(crate::script::MENU_SLEEP_WAIT);
         // The bed's own script learns that the player sleeps on it.
@@ -727,10 +733,9 @@ fn apply(mut input: MessageReader<WaitInput>, mut menu: ResMut<WaitMenu>, mut ne
 /// [`HOUR_SECONDS`], a log line for each, and the menu closes after the last. The time
 /// is the aids' clock, which goes on while a menu holds the picture (`crate::pause`).
 ///
-/// Each hour also passes for the player's body (`fnv_game::Game::pass_hours`): active
-/// effects advance by the seconds of play an hour stands for, Hardcore's needs rise, a
-/// sleep lowers sleep deprivation (docs/spec-notes/aid-items.md §6, §11); a line says
-/// what changed.
+/// Each hour also advances effects and needs (`crate::aid::hour_passed`): active
+/// effects advance by the seconds of play an hour stands for, Hardcore's needs rise,
+/// and a sleep lowers sleep deprivation (docs/spec-notes/aid-items.md §6, §11).
 #[allow(clippy::too_many_arguments)]
 fn pass_hours(
     time: AidTime,
@@ -1374,6 +1379,85 @@ mod tests {
         app.update();
         assert!(app.world().resource::<WaitMenu>().is_open(), "Sleep must open when Combat hostile is beyond hostile radius");
         assert_eq!(app.world().resource::<WaitStats>().turned_down[Refusal::HostilesNear as usize], 1);
+    }
+
+    /// Lie down in beds off (#7423): a bed's activation asks for the menu with the bed, and
+    /// it opens as the Sleep menu with the player standing (no seat); without a bed the
+    /// player's own request is a wait.
+    #[test]
+    fn a_bed_activated_without_lying_down_opens_the_sleep_menu() {
+        let (script, sim) = crate::menu::classic_dialogue_tests::classic_merchant_world();
+        let mut phys = crate::phys::PhysState::default();
+        let mut character = phys.world.add_character(FormId::PLAYER_REF.0, Default::default(), [0.0; 3]);
+        character.grounded = true;
+        phys.player = Some(character);
+        let mut app = App::new();
+        app.insert_resource(bevy::prelude::State::new(PlayState::Playing))
+            .init_resource::<NextState<PlayState>>()
+            .init_resource::<WaitMenu>()
+            .init_resource::<WaitStats>()
+            .init_resource::<ActiveMenu>()
+            .init_resource::<Paused>()
+            .init_resource::<PlayerSeat>()
+            .insert_resource(sim)
+            .insert_resource(phys)
+            .insert_resource(script)
+            .insert_resource(Words::default())
+            .insert_resource(RefusalWords::default())
+            .insert_resource(crate::Location { world: 1, interior: None })
+            .insert_resource(crate::hitvol::HitVolumes::default())
+            .add_message::<OpenWait>()
+            .add_systems(Update, open);
+        let close = |app: &mut App| {
+            app.world_mut().resource_mut::<WaitMenu>().0 = None;
+            app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.menu = None;
+        };
+
+        app.world_mut().write_message(OpenWait::default());
+        app.update();
+        assert_eq!(app.world().resource::<WaitMenu>().0.as_ref().map(|m| m.sleep), Some(false), "standing, no bed: the Wait menu");
+        close(&mut app);
+
+        app.world_mut().write_message(OpenWait { bed: Some(0x0017_6ACE), ..Default::default() });
+        app.update();
+        assert_eq!(app.world().resource::<WaitMenu>().0.as_ref().map(|m| m.sleep), Some(true), "a bed activated: the Sleep menu");
+        assert_eq!(*app.world().resource::<PlayerSeat>(), PlayerSeat::default(), "the player stays standing");
+        let stats = app.world().resource::<WaitStats>();
+        assert_eq!((stats.opened, stats.as_sleep), (2, 1));
+    }
+
+    /// #8957: a hostile within fHostileActorExteriorDistance (3000) outdoors or
+    /// fHostileActorInteriorDistance (2000) indoors refuses Wait; one beyond does not; a
+    /// value set for the setting this run is followed.
+    #[test]
+    fn the_hostile_distances_are_3000_outdoors_and_2000_indoors() {
+        let player = FormId::PLAYER_REF;
+        let fighter = FormId(0x301);
+        let verdict = |indoors: bool, at: f32, set: Option<f32>| {
+            let (mut script, mut sim) = crate::menu::classic_dialogue_tests::classic_merchant_world();
+            script.rt.as_mut().unwrap().game.start_combat(fighter, player);
+            if let Some(v) = set {
+                let name = if indoors { "fHostileActorInteriorDistance" } else { "fHostileActorExteriorDistance" };
+                sim.world.change_setting(name, fnv_sim::settings::Setting::Float(v)).unwrap();
+            }
+            let distance = fnv_game::rest::hostile_distance(&sim.world, indoors);
+            let actors = [(fighter.0, [at, 0.0, 0.0])];
+            let no = refusal(false, None, script.rt.as_mut(), &mut sim, false, false, Some([0.0; 3]), indoors, &actors, distance, false);
+            (distance, no.map(|(why, _)| why))
+        };
+        assert_eq!(verdict(false, 2500.0, None), (3000.0, Some(Refusal::HostilesNear)));
+        assert_eq!(verdict(false, 3100.0, None), (3000.0, None));
+        assert_eq!(verdict(true, 1500.0, None), (2000.0, Some(Refusal::HostilesNear)));
+        assert_eq!(verdict(true, 2100.0, None), (2000.0, None));
+        // A plugin's or a script's value wins over the default.
+        assert_eq!(verdict(false, 2500.0, Some(2048.0)), (2048.0, None));
+        assert_eq!(verdict(true, 2100.0, Some(4000.0)), (4000.0, Some(Refusal::HostilesNear)));
+        // Fast travel asks about the same actors (`actors_within`, travel.rs).
+        let living = [(1, [2500.0, 0.0, 0.0]), (2, [0.0, 3100.0, 0.0]), (3, [1500.0, 0.0, 0.0]), (4, [0.0, 0.0, 2100.0])];
+        assert_eq!(actors_within(&living, [0.0; 3], 3000.0), vec![1, 3, 4]);
+        assert_eq!(actors_within(&living, [0.0; 3], 2000.0), vec![3]);
+        // A negative setting matches no one, not the actors within its absolute value.
+        assert!(actors_within(&living, [0.0; 3], -3000.0).is_empty());
     }
 
     #[test]

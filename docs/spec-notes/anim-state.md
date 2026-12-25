@@ -114,7 +114,7 @@ the player in god mode, one weapon each, every game loop; private outputs
 Its argument is an ActionIndex, 1 to 10; the list is a wiki template the export lacks
 [documented: page IsPlayerActionActive, "{{:ActionIndex}}"; GetLastPlayerAction includes
 the same missing template]. No other source in the private references lists it
-(searched 2026-10-18: the GECK wiki export, the Fallout wiki pages). The captures above answer 2 (a throw) and confirm 9; the rest read 0. Known from the page's text:
+(searched 2026-10-18: the GECK wiki export). The captures above answer 2 (a throw) and confirm 9; the rest read 0. Known from the page's text:
 9 is PLAYER_ACTION_IRON_SIGHTS and does not return true while the player is in combat; 8
 returns 1 while the player stands on a table or chair (the page's example); firing a weapon
 is an action that stays active about two game minutes, its index not given. Both shipped

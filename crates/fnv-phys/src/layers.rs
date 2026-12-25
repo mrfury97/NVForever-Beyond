@@ -199,15 +199,19 @@ pub fn melee_ignores() -> LayerSet {
     s
 }
 
-/// Layers a shot passes: what a melee swing passes ([`melee_ignores`]) and the plain
+/// Layers a shot passes: what a melee swing passes ([`melee_ignores`]), the plain
 /// Transparent layer, which "nothing can pass through except projectiles" [documented:
-/// GECK wiki "Collision layer", TRANSPARENT; issue #2340]. The Transparent Small layers
-/// are not here: only a projectile flagged "Pass Through Small Transparent" passes them,
-/// and fnv-combat's trace decides that per projectile [documented: same page,
-/// TRANSPARENT SMALL].
+/// GECK wiki "Collision layer", TRANSPARENT; issue #2340], and Transparent Small: the 9mm,
+/// 10mm and laser pistols shoot through a barbed wire wall's wire without the projectile
+/// flag the same page asks for [observed: capture `p50g_ncrcf_shots_9781`, #9781]. That
+/// other meshes on the layer and thrown or slow projectiles do the same is a [hypothesis].
+/// Transparent Small Anim is not here: only a projectile flagged "Pass Through Small
+/// Transparent" passes it, and fnv-combat's trace decides that per projectile
+/// [hypothesis: the page's TRANSPARENT SMALL, not tried in the original for this layer].
 pub fn shot_ignores() -> LayerSet {
     let mut s = melee_ignores();
     s.insert(TRANSPARENT);
+    s.insert(TRANSPARENT_SMALL);
     s
 }
 
@@ -224,21 +228,24 @@ mod tests {
     }
 
     #[test]
-    fn shots_pass_transparent_but_not_transparent_small() {
+    fn shots_pass_transparent_and_transparent_small_but_not_the_animated_one() {
         // Transparent (3) stops actors and lets every projectile through (#2340).
         assert!(shot_ignores().contains(TRANSPARENT) && !character_ignores().contains(TRANSPARENT));
-        // The small-transparent layers stay in the ray: the projectile's flag decides.
-        assert!(!shot_ignores().contains(TRANSPARENT_SMALL) && !shot_ignores().contains(TRANSPARENT_SMALL_ANIM));
+        // Transparent Small (26) too, whatever the projectile's flag (#9781).
+        assert!(shot_ignores().contains(TRANSPARENT_SMALL) && !character_ignores().contains(TRANSPARENT_SMALL));
+        // The animated one (28) stays in the ray: the projectile's flag decides.
+        assert!(!shot_ignores().contains(TRANSPARENT_SMALL_ANIM));
     }
 
     #[test]
     fn melee_stops_on_transparent_that_shots_pass() {
         // A blow passes what it passed before #2340 (the character's layers and invisible
-        // walls) and nothing more: the Transparent layer stops it.
+        // walls) and nothing more: the transparent layers stop it.
         assert!(!melee_ignores().contains(TRANSPARENT) && shot_ignores().contains(TRANSPARENT));
         assert!(melee_ignores().contains(INVISIBLE_WALL));
         assert!(character_ignores().layers().iter().all(|&l| melee_ignores().contains(l)));
-        assert_eq!(shot_ignores().layers().len(), melee_ignores().layers().len() + 1);
+        assert!(!melee_ignores().contains(TRANSPARENT_SMALL) && shot_ignores().contains(TRANSPARENT_SMALL));
+        assert_eq!(shot_ignores().layers().len(), melee_ignores().layers().len() + 2);
     }
 
     #[test]

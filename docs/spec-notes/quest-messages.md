@@ -3,9 +3,10 @@
 **The words** (`quest_messages::label`): the original's labels are its program's own
 text, not in the data files. "Quest added" and, for a map marker found, "You have
 discovered" are the original's, seen on its screen [observed: docs/spec-notes/screen-strings-observed.md, #5566].
-"Quest done" and "Quest failed" stay NVForever's own [design, #2984] until the original's
-are seen in the running game: the only picture of "Quest completed" below is a web
-capture.
+"Quest completed" over the quest's name is the original's too, seen on its screen in
+capture o40 [observed: docs/spec-notes/screen-strings-observed.md, `o40b_quest.018.a_done_02`,
+#7613]. "Quest failed" stays NVForever's own [design, #2984] until the original's is seen
+in the running game.
 
 Tags as in `nif.md`: `[documented]` cites a page or file, `[observed]` says what was
 looked at, `[hypothesis]` is a reading that nothing has confirmed yet. `[design]` marks

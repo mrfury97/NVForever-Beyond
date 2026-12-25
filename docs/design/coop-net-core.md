@@ -74,7 +74,7 @@ ID), without allocating a slot. Full and banned remain separate outcomes.
 ## Off by default
 
 - The Co-op switch (`nvf_play::lobby::CoopSwitch`) is a row of the settings page, `coop`
-  (Gameplay, Co-op), so it is kept in the settings file; it is off in a new home.
+  (the Co-op tab), so it is kept in the settings file; it is off in a new home.
 - While it is off:
   - the main menu hides Join Lobby (it takes no room in the column);
   - the pause menu hides its Co-op entry;
@@ -151,3 +151,26 @@ All of it is sans-IO and tested on its own:
 - Co-op writes through `fnv_install::guard_write` first, in the home (`fnv_install::EngineHome`):
   the switch is kept by the settings page with the other rows, and a later part writes the
   lobby's code for the host to copy.
+
+## Optional join diagnostics (`#7719` optional feature `8016`) [design]
+
+- `engine/nvf-coop/features/join_diag.wire` (`8016 1 optional`) carries optional pre-join
+  version and active plugin load-order diagnostics over kind 32 extension datagrams (`<= 1024` bytes)
+  without bumping `FAMILY` (`256`) or breaking compatibility with older peers that omit feature `8016`.
+- **When both peers negotiate feature `8016`:** after `Msg::Welcome`, the host streams paged
+  `DiagPacket::ProfilePage` packets holding its `nvf_build::describe()` version string,
+  lossless FNV-1a 64-bit `load_order_hash`, truncation flag, and ordered plugin list (`<= 512`
+  aggregate plugin ceiling with strict per-page header consistency); the guest validates build
+  compatibility (`Build::plays_with`) and case-insensitive load order (authoritative lossless
+  hash when wire display names exceed 128 bytes or counts are capped, plus duplicate-aware
+  `diff_load_order`) before accepting `Event::Welcomed`, sending `Msg::Bye` and emitting
+  `Event::JoinRejected(JoinError)` on mismatch. Alongside `Msg::Incompatible`, a host whose
+  peer offered feature `8016` may also send an admission-proved `DiagPacket::HostBuild` packet so
+  protocol or required-feature refusals display the host's build version.
+- **Online fallback:** `nvf-signal`'s `CreateLobby` and `LobbyInfo` carry an optional
+  `#[serde(default)] plugins: Vec<String>` list alongside `load_order_hash`; when a matchmaking
+  server or host omits `plugins`, the guest falls back to comparing `load_order_hash`.
+- **Modal popup (`engine/nvforever/src/coop/error_dialog.rs`):** failed joins keep
+  `Joining::Failed(summary)` and `#6312`'s in-world notification intact while opening a
+  dismissible Bevy UI dialog (`FormOver` / `FORM_Z`) showing missing/extra/out-of-order plugins
+  (capped at `DIFF_CAP = 8` per section), exact host/guest builds, and actionable connection hints.

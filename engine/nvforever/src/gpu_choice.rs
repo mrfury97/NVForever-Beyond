@@ -17,8 +17,16 @@
 //! name (`gpu::find`) and handed to Bevy (the vendored `WgpuSettings::adapter_choice`,
 //! engine/vendor/README.md). The DLSS loader then pins nothing: the player's choice stands, as
 //! with `WGPU_ADAPTER_NAME` (dlss/win.rs). When the chosen GPU is gone (taken out, its driver
-//! off, or unable to show the window) the log says so in one line and the run starts on Auto;
-//! the saved choice is kept for a start where it is back.
+//! off, or unable to show the window) the log says so in one line, with what the player can
+//! do ([`MISSING_HINT`]), and the run starts on Auto; the saved choice is kept for a start
+//! where it is back.
+//!
+//! **Switchable graphics** (#9135): on a laptop the driver decides per program whether the
+//! discrete GPU is used, and one kept on the integrated GPU may not see the discrete one at
+//! all, so the row could not find it. `nvforever.exe` exports `NvOptimusEnablement` and
+//! `AmdPowerXpressRequestHighPerformance` as 1 (src/bin/nvforever.rs, build.rs), the drivers'
+//! requests for the discrete GPU (NVIDIA's documented, AMD's a hypothesis), as the launcher
+//! does (#7986).
 //!
 //! **`WGPU_ADAPTER_NAME`**, when set, wins over the row: Bevy reads it before anything else
 //! [documented: vendor/bevy_render/src/renderer/mod.rs, `initialize_renderer`].
@@ -90,10 +98,22 @@ pub fn decide(choice: &Choice, listed: &[(Gpu, bool)]) -> (Option<usize>, String
         Choice::Auto => (None, format!("gpu: Auto, the renderer picks (GPUs that can draw: {names})")),
         Choice::Gpu(want) => match gpu::find(choice, &gpus) {
             Some(at) => (Some(hardware[at]), format!("gpu: the renderer is asked for {} (the GPU row chose {})", gpus[at].describe(), want.describe())),
-            None => (None, format!("gpu: the chosen GPU {} is not among the GPUs that can draw ({names}); starting on Auto, the choice is kept", want.describe())),
+            None => (None, format!("gpu: the chosen GPU {} is not among the GPUs that can draw ({names}); starting on Auto, the choice is kept. {MISSING_HINT}", want.describe())),
         },
     }
 }
+
+/// What the player can do when the chosen GPU is not listed (#9135), after the fallback line.
+/// On a laptop with switchable graphics the driver can hide the discrete GPU from a program it
+/// keeps on the integrated one [hypothesis: player report R-82Q3PKF3, an RTX 3050 Laptop GPU
+/// absent from the game's Vulkan list while the launcher listed it]; nvforever.exe asks for it
+/// itself (`NvOptimusEnablement`, src/bin/nvforever.rs), and where that is not enough the
+/// system's own per-program setting decides [design: the wording].
+#[cfg(windows)]
+pub const MISSING_HINT: &str = "If that GPU is in this computer, set nvforever.exe to High performance in Windows Settings > System > Display > Graphics (or the NVIDIA Control Panel's preferred graphics processor) and start again";
+/// As above, off Windows: the driver is the usual cause [design].
+#[cfg(not(windows))]
+pub const MISSING_HINT: &str = "If that GPU is in this computer, check that its Vulkan driver is installed and start again";
 
 /// The row's value: the next start's choice (module notes).
 #[derive(Resource, Default)]
@@ -190,7 +210,11 @@ mod tests {
     fn a_gpu_that_is_gone_falls_back_to_auto_with_a_line() {
         let (pick, line) = decide(&Choice::Gpu(rtx()), &[(igpu(), false)]);
         assert_eq!(pick, None);
-        assert_eq!(line, "gpu: the chosen GPU NVIDIA GeForce RTX 4070 (10de:2786) is not among the GPUs that can draw (Intel(R) UHD Graphics 770 (8086:4680)); starting on Auto, the choice is kept");
+        assert_eq!(line, format!("gpu: the chosen GPU NVIDIA GeForce RTX 4070 (10de:2786) is not among the GPUs that can draw (Intel(R) UHD Graphics 770 (8086:4680)); starting on Auto, the choice is kept. {MISSING_HINT}"));
+        // The line tells the player what to do (#9135).
+        assert!(MISSING_HINT.contains("start again"), "{MISSING_HINT}");
+        #[cfg(windows)]
+        assert!(MISSING_HINT.contains("nvforever.exe") && MISSING_HINT.contains("High performance"), "{MISSING_HINT}");
         // A software renderer is never the chosen GPU.
         let (pick, _) = decide(&Choice::Gpu(cpu()), &[(cpu(), true), (igpu(), false)]);
         assert_eq!(pick, None);

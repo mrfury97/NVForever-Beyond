@@ -32,6 +32,7 @@ fn every_pair_of_form_ids_is_named_for_the_remap() {
     assert_eq!(pair_field("    pub said: Vec<(FormId, FormId)>,"), None, "list entries go whole");
     let mut files = Vec::new();
     sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../fnv-extender/src"), &mut files);
     sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../fnv-sim/src"), &mut files);
     assert!(files.len() > 50, "the sources were found");
     let mut found = 0;

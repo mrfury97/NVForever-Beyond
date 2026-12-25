@@ -1,0 +1,13 @@
+[[scenario]]
+name = "talking-eyes"
+source = "docs/spec-notes/lipsync.md §5.3 (design, #8645): while an NPC says a line or listens in a conversation its eyes keep moving, jumping over the player's face and now and then looking away"
+note = "Chet's conversation of talk-gestures-menu (4 responses); --no-voice keeps each line's timing"
+areas = ["lip", "dialogue"]
+paths = ["engine/nvforever/src/lips.rs", "engine/nvforever/src/dialogue_look.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "10:GSChetRef=leave", NVF_PLAY_TEST_TALK_DELAY = "4" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 40
+expect = [
+  { re = 'lip summary: (?P<n>\d+) responses animated', range = [3, 60], label = "Chet's responses animated" },
+  { re = 'face idle summary: .* glances \((?P<n>\d+) while talking', range = [5, 2000], label = "the eyes jumped while Chet talked and listened" },
+]

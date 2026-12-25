@@ -90,6 +90,12 @@ pub fn remove_spell(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> 
     let r = ctx.subject_or_player();
     let s = a.form(0)?;
     g.sync_actor_effects(r);
+    take_spell(g, ctx, r, s);
+    Ok(Value::Num(if g.data.sig(g.unclone(s)) == Some(*b"SPEL") { 1.0 } else { 0.0 }))
+}
+
+/// Take spell `s` out of `r`'s spell list and end its effects, but a worn item's.
+fn take_spell(g: &mut Game, ctx: &Ctx, r: FormId, s: FormId) {
     if r == FormId::PLAYER_REF && g.story_counts(ctx) && g.extra.get(&r).is_some_and(|x| x.spells.contains(&s)) {
         g.coop_story.record_spell(s, false);
         tracing::info!("co-op story: {} took spell {} from the player", ctx.unit, g.data.name(s));
@@ -100,7 +106,6 @@ pub fn remove_spell(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> 
     }
     g.note_removed_base_spell(r, s);
     g.dispel(r, ctx.inst, |e| e.source == s && e.worn.is_none());
-    Ok(Value::Num(if g.data.sig(g.unclone(s)) == Some(*b"SPEL") { 1.0 } else { 0.0 }))
 }
 
 /// `ref.CastImmediateOnSelf spell`: the spell's effects apply to the caller at once,
@@ -132,12 +137,21 @@ pub fn cast_immediate_on_self(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
 /// see [`Game::dispel`] for a script dispelling its own effect. An ability's end too,
 /// for as long as the actor stays loaded, and a worn item's enchantment's until the item
 /// is equipped again [observed: capture abilities-1, Victor's SecuritronDT (DT 20 to 0)
-/// and the gambler hat's enchantment (Perception 6 to 5)]; an addiction's do not
-/// [hypothesis].
+/// and the gambler hat's enchantment (Perception 6 to 5)].
+///
+/// An addiction (a spell of type Addiction) goes as RemoveSpell takes it, out of the spell
+/// list too, so its withdrawal does not come back [hypothesis: Tale of Two Wastelands'
+/// doctors cure with nothing but a Dispel of each addiction in a form list (observed in
+/// its script's source, #9321), so the original must end one; observer check
+/// 9321-dispel-an-addiction]. Other permanent effects stay [hypothesis].
 pub fn dispel(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
     let s = a.form(0)?;
     g.sync_actor_effects(r);
+    if g.spell_type(s) == Some(crate::aid::SPELL_ADDICTION) {
+        take_spell(g, ctx, r, s);
+        return none();
+    }
     let ability = g.effects.iter().any(|e| e.target == r && e.source == s && g.is_ability_effect(e));
     let worn: Vec<_> = g.effects.iter().filter(|e| e.target == r && e.source == s).filter_map(|e| e.worn).collect();
     if ability || !worn.is_empty() {
@@ -162,7 +176,8 @@ pub fn dispel(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
         .filter(|e| e.target == r && e.source == s && (!e.permanent || e.worn.is_some() || g.is_ability_effect(e)))
         .map(|e| e.id)
         .collect();
-    g.dispel(r, ctx.inst, |e| drop_ids.contains(&e.id));
+    g.settle_named_aid_dispel(r, s, &drop_ids);
+    g.finish_dispel_selection(&drop_ids, ctx.inst);
     none()
 }
 

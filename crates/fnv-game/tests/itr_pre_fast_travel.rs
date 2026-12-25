@@ -1,3 +1,4 @@
+use fnv_extender::traits::*;
 use crate::jip_fast_travel_event::{fixture, game, LINKED_MARKER, WRLD};
 use fnv_sim::FormId;
 

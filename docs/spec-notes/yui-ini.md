@@ -12,7 +12,7 @@ gating detail beyond what those INI files say is explicitly marked `[design]`
 ## VFS discovery, layering, and vanilla-unchanged gate
 
 (`crates/fnv-game/src/yui_ini.rs`, wired into `crates/fnv-game/src/ysi_filename.rs`,
-`crates/fnv-game/src/nvse_small.rs`, `crates/fnv-game/src/ui_loading.rs`,
+`crates/fnv-extender/src/nvse_small.rs`, `crates/fnv-game/src/ui_loading.rs`,
 `engine/nvf-play/src/menu.rs`, `engine/nvf-play/src/menu/model.rs`,
 `engine/nvf-play/src/hotkeys.rs`, `engine/nvf-play/src/cursor.rs`,
 `engine/nvf-play/src/tiles/item_mod_menu.rs`, and

@@ -24,7 +24,7 @@ impl Game<'_> {
         let prev = self.senses.crosshair_ref;
         let changed = now != prev;
         if let Some(r) = now.filter(|_| changed) {
-            self.jg8_crosshair(r);
+            (crate::ext_calls::EXTENDER.jg8_crosshair)(self, r);
         }
         self.senses.crosshair_ref = now;
         self.sync_pc_target();

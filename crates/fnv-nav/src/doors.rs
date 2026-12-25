@@ -55,6 +55,21 @@ impl InPlaceDoor {
         })
     }
 
+    /// The door's line as a footprint ([`InPlaceDoor::footprint`]'s corners): the bounds'
+    /// whole width, [`LINE_HALF_THICKNESS`] either side of the model's origin on their thin
+    /// axis (kept within the bounds) [design, #6065: where the closed leaf stands is not in
+    /// the records; a deep frame's bounds lie mostly to one side of the origin, e.g.
+    /// `DLC04MDoorBig01`, x -16..111, whose middle falls 47 units into the next room].
+    pub fn line_footprint(&self) -> [[f32; 2]; 4] {
+        let k = self.thin_axis();
+        let (mut lo, mut hi) = self.bounds;
+        let mid = 0.0f32.clamp(lo[k], hi[k]);
+        let half = LINE_HALF_THICKNESS / if self.scale > 0.0 { self.scale } else { 1.0 };
+        lo[k] = mid - half;
+        hi[k] = mid + half;
+        InPlaceDoor { bounds: (lo, hi), ..self.clone() }.footprint()
+    }
+
     /// Index (0: model x, 1: model y) of the bounds' thin horizontal axis: the door's
     /// normal; the other is its width.
     fn thin_axis(&self) -> usize {
@@ -201,6 +216,11 @@ impl InPlaceDoor {
 /// ([`InPlaceDoor::swing`]): an actor waiting there is clear of it whichever way it opens.
 pub const STOP_MARGIN: f32 = 24.0;
 
+/// Half the thickness of a door's line ([`InPlaceDoor::line_footprint`]), game units: a
+/// sliver, so a triangle that only touches the line at a corner still counts [engine
+/// choice, #6065].
+pub const LINE_HALF_THICKNESS: f32 = 1.0;
+
 /// Every placed DOOR reference without XTEL whose base has bounds, in the space of its
 /// cell (deleted references left out). Which of them can actually open (their model has
 /// "Open" and "Close" sequences) is for the caller to say: fnv-nav does not read models.
@@ -242,11 +262,17 @@ pub fn in_place_doors(lo: &LoadOrder, schema: &Schema, ix: &WorldIndex) -> Vec<I
     out
 }
 
-/// Whether triangle `t` (corners) and the door's footprint overlap seen from above
-/// (separating axes of both), and its heights meet the door's (a navmesh lies at most a
-/// little below a door's base [engine choice: 64 units]).
+/// Whether triangle `t` (corners) meets the door's line seen from above (separating axes
+/// of both), and its heights meet the door's (a navmesh lies at most a little below a
+/// door's base [engine choice: 64 units]). The line runs the bounds' whole width through
+/// the model's origin ([`InPlaceDoor::line_footprint`]): a way through the
+/// doorway crosses it, so the triangles it meets are the ones a closed door closes
+/// [design, #6065: the whole footprint reaches up to the door's width off its line on a
+/// deep frame, e.g. Point Lookout's `DLC04MDoorBig01`, OBND x -16..111; its corner then
+/// took in a fan of a neighbouring room's floor triangles round one vertex and shut a
+/// wave of the mansion fight in a 2-triangle pocket].
 fn overlaps(d: &InPlaceDoor, t: [[f32; 3]; 3]) -> bool {
-    box_overlaps(d.footprint(), d.z_range(), t, 64.0, 0.0)
+    box_overlaps(d.line_footprint(), d.z_range(), t, 64.0, 0.0)
 }
 
 /// Whether triangle `t` (corners) and a box's footprint `f` overlap seen from above
@@ -287,11 +313,14 @@ impl NavGraph {
         for d in doors {
             let (lo, hi) = d.bounds;
             let reach = d.scale.max(0.0) * (0..3).map(|k| lo[k].abs().max(hi[k].abs())).fold(0.0, f32::max) * 1.5;
-            let tris: Vec<u32> = self
-                .triangles_near(d.space, d.position[0], d.position[1], reach)
-                .into_iter()
-                .filter(|&t| self.usable(t) && overlaps(&d, self.corners(t)))
-                .collect();
+            let near: Vec<u32> = self.triangles_near(d.space, d.position[0], d.position[1], reach).into_iter().filter(|&t| self.usable(t)).collect();
+            let mut tris: Vec<u32> = near.iter().copied().filter(|&t| overlaps(&d, self.corners(t))).collect();
+            // A door whose line meets no triangle stands where its whole bounds do, as
+            // before #6065 [design: 12 of FalloutNV.esm's 1,043, mostly where only a corner of the
+            // bounds touches the navmesh, or the navmesh stops short of the leaf's line].
+            if tris.is_empty() {
+                tris = near.into_iter().filter(|&t| box_overlaps(d.footprint(), d.z_range(), self.corners(t), 64.0, 0.0)).collect();
+            }
             if tris.is_empty() {
                 continue;
             }

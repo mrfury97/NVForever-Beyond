@@ -117,7 +117,7 @@ impl WorldFixture {
                     kind: ItemKind::Misc,
                     value: Some(12),
                     weight: Some(2.0),
-                    money: None,
+                    money: None, auto_worth: None,
                     slots: None,
                     projectile: None,
                     health: None,
@@ -218,7 +218,7 @@ impl WorldFixture {
     pub(super) fn game(&self) -> Game<'_> {
         let mut world = World::new(&self.forms, &self.placed, SimConfig::default());
         world.get(FormId(PLAYER)).unwrap().cell = Some(CELL);
-        Game::new(&self.data, world, GameConfig::default())
+        fnv_extender::new_game(&self.data, world, GameConfig::default())
     }
 }
 

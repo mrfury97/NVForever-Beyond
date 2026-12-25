@@ -1,0 +1,53 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "Headless TTW Megaton Treatment freeform: learn about Leo Stahl's Jet habit from Doc Church and cure his addiction (DialogueMegaton)",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "actor_value", "of": "player", "av": "Medicine", "value": 65},
+    {"kind": "actor_value", "of": "player", "av": "Speech", "value": 100},
+    {"kind": "actor_value", "of": "player", "av": "Charisma", "value": 10}
+  ],
+  "actions": [
+    {"op": "note", "text": "Talk to DocChurchRef in Megaton Clinic (MegTownRumors -> MegDocChurchPersuade3) to set DialogueMegaton.LeoDrugProblemKnown = 1, then confront LeoStahlRef (MegLeoDrugProblem -> MegLeoDrugProblem1 -> MegLeoDrugProblem1a -> MegLeoDrugProblem1a1 -> MegLeoDrugProblem1a1a) to cure him and obtain LeoStahlDrugsVendorKey."},
+    {"op": "move_player", "to": "DocChurchRef"},
+    {"op": "talk", "actor": "DocChurchRef", "label": "doc church rumors"},
+    {"op": "choose", "topic": "MegTownRumors"},
+    {"op": "choose", "topic": "MegDocChurchPersuade3"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "get_quest", "quest": "DialogueMegaton", "fields": ["var.LeoDrugProblemKnown"], "label": "milestone: Leo drug problem known"},
+    {"op": "move_player", "to": "LeoStahlRef"},
+    {"op": "talk", "actor": "LeoStahlRef", "label": "confront & cure Leo Stahl"},
+    {"op": "choose", "topic": "MegLeoDrugProblem"},
+    {"op": "choose", "topic": "MegLeoDrugProblem1"},
+    {"op": "choose", "topic": "MegLeoDrugProblem1a"},
+    {"op": "choose", "topic": "MegLeoDrugProblem1a1"},
+    {"op": "choose", "topic": "MegLeoDrugProblem1a1a"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "get_quest", "quest": "DialogueMegaton", "fields": ["var.LeoDrugProblemKnown", "var.LeoDrugProblemCured"], "label": "final: Leo cured"},
+    {"op": "get_item_count", "of": "player", "item": "LeoStahlDrugsVendorKey", "label": "final: stash key received"}
+  ]
+}

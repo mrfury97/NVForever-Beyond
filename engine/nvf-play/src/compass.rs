@@ -34,7 +34,8 @@
 //!   player's place that starts the way to it through the fewest load doors, avoiding
 //!   locked ones unless the target ignores locks (`fnv_game::quest_targets::DoorGraph`)
 //!   [hypothesis: the shortest way; the GECK wiki says the marker "will attempt to avoid
-//!   locked doors if possible"] (docs/spec-notes/hud.md §11). The original's compass
+//!   locked doors if possible"] (docs/spec-notes/hud.md §11), on the door as it is drawn
+//!   where its reference's origin lies off the doorway ([`door_stand`], #9314). The original's compass
 //!   shows no distance: its icon file sets `_Distance` and nothing reads it [documented:
 //!   `menus/prefabs/compassicon.xml`].
 //! - **The player's marker**: the custom map marker (Place Marker, SetCustomMapMarker;
@@ -56,6 +57,7 @@
 //!   and in whole units, they stepped while the player turned or the actors walked,
 //!   where the original's glide, the owner's play of 2026-10-29].
 
+use fnv_extender::traits::*;
 use crate::hud::{CompassMarks, CompassTicks, COMPASS_HEADING, STRIP};
 use fnv_game::quest_targets::{DoorGraph, Place as QuestPlace};
 use crate::interface::{amber, at, bc_supported, texture, u};
@@ -163,7 +165,7 @@ pub fn offset(heading: f32, from: [f32; 2], to: [f32; 2]) -> f32 {
 
 /// One of eight directions (0 front, 1 front right … 4 back … 7 front left) for a mark
 /// `x` compass units right of the heading point (GetNearestCompassHostileDirection,
-/// `fnv_game::nvse_jg9`) [hypothesis: eight equal sectors about the heading].
+/// `fnv_extender::nvse_jg9`) [hypothesis: eight equal sectors about the heading].
 pub fn direction_of(x: f32) -> u8 {
     let degrees = x * 360.0 / STRIP.x;
     ((degrees / 45.0).round() as i32).rem_euclid(8) as u8
@@ -547,8 +549,8 @@ fn gather(
                     continue;
                 }
                 let fighting = g.awareness.get(r).and_then(|a| a.combat_target()).is_some_and(|(t, _)| t == FormId::PLAYER_REF);
-                // On a co-op guest, the host's word too (`Game::coop_hostile`, empty outside co-op).
-                let hostile = fighting || g.coop_hostile.contains(&r) || g.would_attack(r, FormId::PLAYER_REF);
+                // On a co-op guest, the host's verdict (`Game::would_attack_player_in_view`).
+                let hostile = fighting || g.would_attack_player_in_view(r);
                 if hostile {
                     let x = offset(heading, here, [at[0], at[1]]);
                     let unseen = ["Invisibility", "Chameleon"].iter().filter_map(|n| fnv_game::functions::av_by_name(n)).any(|c| fnv_game::functions::actor_value_capped(g, r, c) > 0.0);
@@ -658,10 +660,15 @@ fn gather(
     // many of those are in the compass's window now.
     let (mut placed, mut shown) = (0, 0);
     if let (Some(loc), Some(st)) = (location.as_deref(), markers.as_deref()) {
-        quest_door_cache.sync_serial((sim.world.lock_serial(), sim.world.presence_serial()));
+        // The doors that were destroyed (`SetDestroyed`): no way leads through them, and a
+        // door destroyed or restored moves the marker (the cache forgets its routes).
+        let destroyed = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.destroyed_refs()).unwrap_or_default();
+        // The models' bounds, by base form: a mark through a door stands on what is drawn.
+        let bounds = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game.data.object_bounds);
+        quest_door_cache.sync_serial((sim.world.lock_serial(), sim.world.presence_serial(), destroyed_stamp(&destroyed)));
         for c in st.marked_targets() {
             let graph = graph.get_or_insert_with(|| DoorGraph::build(sim.refs));
-            let Some((pos, door)) = quest_mark_at(&sim, loc, graph, &mut quest_door_cache.routes, c.target, c.ignores_locks) else { continue };
+            let Some((pos, door)) = quest_mark_at(&sim, bounds, &destroyed, loc, graph, &mut quest_door_cache.routes, c.target, c.at, c.ignores_locks) else { continue };
             let itself = door.is_none();
             // The player's tweak: quest targets past this far are left off [design: docs/design/tweaks.md].
             if quest_reach > 0.0 && (pos[0] - feet[0]).hypot(pos[1] - feet[1]) > quest_reach {
@@ -686,7 +693,7 @@ fn gather(
                 shown += 1;
             }
             // A target that walks is followed by its body; a door stays.
-            let body = (itself && bodies.contains_key(&c.target.0)).then_some(c.target.0);
+            let body = (itself && c.at.is_none() && bodies.contains_key(&c.target.0)).then_some(c.target.0);
             let rise = if quest_height { rise_of(pos[2] - feet[2]) } else { 0 };
             found_near.push(Near { mark: Mark::Quest, at: [pos[0], pos[1]], body, rise });
         }
@@ -705,7 +712,7 @@ fn gather(
                         fnv_codemod::phase2c1::ObjectiveTarget::RefTarget(raw_ref) => {
                             let resolved = p2c.as_deref().map(|b| b.resolve_world_ref(raw_ref)).unwrap_or(raw_ref);
                             let graph = graph.get_or_insert_with(|| DoorGraph::build(sim.refs));
-                            quest_mark_at(&sim, loc, graph, &mut quest_door_cache.routes, FormId(resolved), false)
+                            quest_mark_at(&sim, bounds, &destroyed, loc, graph, &mut quest_door_cache.routes, FormId(resolved), None, false)
                                 .map(|(p, door)| (p, door.is_none().then_some(resolved).filter(|id| bodies.contains_key(id))))
                         }
                     };
@@ -814,17 +821,17 @@ fn place_moved(logged: &mut PlacesLogged, key: (u32, i32, usize), door: Option<F
     moved
 }
 
-/// Cached `DoorGraph::first_door` routes invalidated strictly by `World::lock_serial` and
-/// `World::presence_serial` so 10 Hz `compass::gather` polls in interiors do not re-run
+/// Cached `DoorGraph::first_door` routes invalidated strictly by `World::lock_serial`,
+/// `World::presence_serial` and the set of destroyed references ([`destroyed_stamp`]) so 10 Hz `compass::gather` polls in interiors do not re-run
 /// whole-world door BFS every 100 ms when no door lock or presence changed [design].
 #[derive(Default)]
 struct QuestDoorCache {
-    serial: (u64, u64),
+    serial: (u64, u64, u64),
     routes: std::collections::HashMap<(QuestPlace, QuestPlace, bool), Option<FormId>>,
 }
 
 impl QuestDoorCache {
-    fn sync_serial(&mut self, serial: (u64, u64)) {
+    fn sync_serial(&mut self, serial: (u64, u64, u64)) {
         if self.serial != serial {
             self.serial = serial;
             self.routes.clear();
@@ -832,27 +839,34 @@ impl QuestDoorCache {
     }
 }
 
+/// A number that changes when the set of destroyed references does (their count and an
+/// order-free mix of their numbers).
+fn destroyed_stamp(destroyed: &std::collections::HashSet<FormId>) -> u64 {
+    destroyed.iter().fold(destroyed.len() as u64, |acc, r| acc ^ u64::from(r.0).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+}
+
 /// Where the compass marks quest target `target` for a player at `loc` (see the module
 /// notes): the target itself in the player's cell or worldspace, else the door of the
 /// player's place that starts the way to it (`fnv_game::quest_targets::DoorGraph`);
 /// `None` when no way through doors is known. With the door, or `None` for the target
-/// itself.
+/// itself. The door's mark stands where [`door_stand`] says.
+#[allow(clippy::too_many_arguments)]
 fn quest_mark_at(
     sim: &SimState,
+    bounds: Option<&std::collections::HashMap<FormId, [i16; 6]>>,
+    destroyed: &std::collections::HashSet<FormId>,
     loc: &Location,
     graph: &DoorGraph,
     routes: &mut std::collections::HashMap<(QuestPlace, QuestPlace, bool), Option<FormId>>,
     target: FormId,
+    at: Option<(FormId, [f32; 3])>,
     ignores_locks: bool,
 ) -> Option<([f32; 3], Option<FormId>)> {
     let refs = sim.refs;
-    let (cell, pos) = match sim.world.peek(target) {
-        Some(s) => (s.cell?, s.pos),
-        None => {
-            let p = refs.get(target)?;
-            (p.cell?, p.pos)
-        }
-    };
+    let (cell, pos) = at.or_else(|| match sim.world.peek(target) {
+        Some(s) => Some((s.cell?, s.pos)),
+        None => refs.get(target).and_then(|p| Some((p.cell?, p.pos))),
+    })?;
     let here = match loc.interior {
         Some(c) => QuestPlace::Interior(FormId(c)),
         None => QuestPlace::World(FormId(loc.world)),
@@ -863,8 +877,48 @@ fn quest_mark_at(
     }
     let door = (*routes
         .entry((here, there, ignores_locks))
-        .or_insert_with(|| graph.first_door(&sim.world, here, there, ignores_locks)))?;
-    sim.world.peek(door).map(|s| s.pos).or_else(|| refs.get(door).map(|d| d.pos)).map(|p| (p, Some(door)))
+        .or_insert_with(|| graph.first_door(&sim.world, destroyed, here, there, ignores_locks)))?;
+    Some((door_stand(sim, bounds, door)?, Some(door)))
+}
+
+/// Where door `door` is marked now, moved, turned and scaled as the world has it: the
+/// compass's and the Pip-Boy maps' quest marks alike. On the middle of its bounds
+/// ([`door_mark`]) when that is nearer the spot the way back through it sets the player
+/// down on than its reference's origin is, else at the origin, also when no door leads back
+/// [design; hypothesis: that this spot tells best which of the two is the doorway]. The
+/// origin of some doors lies far off the door drawn (#9314), and the middle of others'
+/// bounds as far off the doorway: one leaf of a double gate, an opening animation's reach,
+/// an invisible door. Judged as the door was placed, which the spot belongs to, so a door
+/// a script moves keeps the answer.
+pub(crate) fn door_stand(sim: &SimState, bounds: Option<&std::collections::HashMap<FormId, [i16; 6]>>, door: FormId) -> Option<[f32; 3]> {
+    let (now, placed) = (sim.world.peek(door), sim.refs.get(door));
+    let (base, pos, rot) = now.map(|s| (s.base, s.pos, s.rot)).or_else(|| placed.map(|d| (d.base, d.pos, d.rot)))?;
+    let scale = now.and_then(|s| s.scale).or_else(|| placed.and_then(|d| d.scale)).unwrap_or(1.0);
+    let b = bounds.and_then(|b| b.get(&base));
+    let on_bounds = placed.is_some_and(|d| {
+        let back = d.teleport.and_then(|t| sim.refs.get(t.door)).and_then(|p| p.teleport).filter(|t| t.door == door);
+        back.is_some_and(|spot| {
+            let off = |at: [f32; 3]| (at[0] - spot.pos[0]).hypot(at[1] - spot.pos[1]);
+            off(door_mark(d.pos, d.rot, d.scale.unwrap_or(1.0), b)) < off(d.pos)
+        })
+    });
+    Some(if on_bounds { door_mark(pos, rot, scale, b) } else { pos })
+}
+
+/// A quest mark on a door's bounds ([`door_stand`]): across the ground on the middle of the
+/// bounds (OBND) as placed, turned and scaled, at the height of their lowest point; at the
+/// reference's own place without bounds [design; hypothesis: that the original marks the
+/// door that is seen and not its origin]. The lowest point is where an
+/// upright door's origin is, so the height tweak sees what it saw.
+fn door_mark(pos: [f32; 3], rot: [f32; 3], scale: f32, bounds: Option<&[i16; 6]>) -> [f32; 3] {
+    let Some(b) = bounds.filter(|b| (0..3).all(|i| b[i] <= b[i + 3]) && **b != [0; 6]) else { return pos };
+    let place = crate::moved::ref_affine(pos, rot, scale);
+    let b = b.map(f32::from);
+    let middle = place.transform_point3(Vec3::new(b[0] + b[3], b[1] + b[4], b[2] + b[5]) * 0.5);
+    let lowest = (0..8)
+        .map(|k| place.transform_point3(Vec3::from_array([0, 1, 2].map(|i| b[i + 3 * (k >> i & 1)]))).z)
+        .fold(f32::INFINITY, f32::min);
+    [middle.x, middle.y, lowest]
 }
 
 struct Art {
@@ -1093,7 +1147,7 @@ fn draw(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// #3467: an actor with a moving body is looked at whatever its cell; one without a
     /// body only when its cell is loaded.
     #[test]
@@ -1170,7 +1224,7 @@ mod tests {
         assert!(marks(&behind, 0.0, [0.0, 0.0], &none).is_empty());
         assert_eq!(c[1].1, a[1].1);
         // The quest target behind the player is held at the band's left end (T12e).
-        assert!(c.iter().any(|m| *m == (Mark::Quest, -COMPASS_VISIBLE)));
+        assert!(c.contains(&(Mark::Quest, -COMPASS_VISIBLE)));
         // A mark's node keeps the fraction.
         assert_eq!(mark_left(Mark::Place, 0.25, false, false), COMPASS_HEADING + 0.25 - 2.0);
     }
@@ -1308,20 +1362,123 @@ mod tests {
         }
     }
 
+    /// A simulation of one worldspace and an interior behind load door 0x10 of it, placed at
+    /// `pos`, turned `rot` and scaled `scale`; the target 0x30 stands in the interior.
+    pub(crate) fn sim_with_a_door(pos: [f32; 3], rot: [f32; 3], scale: Option<f32>, landing: [f32; 3]) -> SimState {
+        use fnv_sim::refs::Teleport;
+        use fnv_sim::{refs::PlacedRef, FormStore, RefTable, SimConfig, World};
+        let (outside, inside) = (FormId(0x20), FormId(0x21));
+        let placed = |id: u32, cell: FormId, to: Option<u32>| PlacedRef {
+            id: FormId(id), sig: *b"REFR", edid: None, base: FormId(0x100), cell: Some(cell), stored_in: Some(cell),
+            plugin: 0, flags: 0, in_persistent_group: false, pos: [0.0; 3], rot: [0.0; 3], scale: None, count: None, ammo: None,
+            health: None, owner: None, lock: None,
+            teleport: to.map(|d| Teleport { door: FormId(d), pos: [0.0; 3], rot: [0.0; 3], no_alarm: false }),
+            enable_parent: None, linked: None, patrol_idle: None, patrol_topic: None, merchant_container: None, marker_reputation: None,
+            open_by_default: false, primitive: None, activate_parents: Vec::new(), parent_activate_only: false, ignored_by_sandbox: false, prompt: None, radiation: None,
+            radius: None, encounter_zone: None, level_modifier: None, map_marker: None, radio: None,
+        };
+        let mut table = RefTable::default();
+        table.cell_world.insert(outside, FormId(0x40));
+        for r in [PlacedRef { pos, rot, scale, ..placed(0x10, outside, Some(0x11)) }, PlacedRef { teleport: Some(Teleport { door: FormId(0x10), pos: landing, rot: [0.0; 3], no_alarm: false }), ..placed(0x11, inside, None) }, placed(0x30, inside, None)] {
+            table.refs.insert(r.id, r);
+        }
+        let forms: &'static FormStore = Box::leak(Box::default());
+        let refs: &'static RefTable = Box::leak(Box::new(table));
+        SimState { forms, refs, world: World::new(forms, refs, SimConfig::default()) }
+    }
+
+    /// The mark of the target behind that door, whose model's bounds are `bounds`.
+    fn mark_through_the_door(sim: &SimState, bounds: Option<[i16; 6]>) -> [f32; 3] {
+        let bounds: std::collections::HashMap<_, _> = bounds.map(|b| (FormId(0x100), b)).into_iter().collect();
+        let loc = Location { world: 0x40, interior: None };
+        let (pos, door) = quest_mark_at(sim, Some(&bounds), &Default::default(), &loc, &DoorGraph::build(sim.refs), &mut Default::default(), FormId(0x30), None, false).unwrap();
+        assert_eq!(door, Some(FormId(0x10)));
+        pos
+    }
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        (0..3).all(|i| (a[i] - b[i]).abs() < 0.01)
+    }
+
+    /// #9314: a door whose model lies away from its reference's origin is marked where it is
+    /// drawn, its placement's turn and scale included, and where a script put it since.
+    #[test]
+    fn a_mark_through_a_door_stands_on_the_door_drawn() {
+        use std::f32::consts::FRAC_PI_2;
+        // The model's middle is 800 units along its own +y.
+        let offset = Some([-100, 780, 0, 100, 820, 250]);
+        let at = [1000.0, 4000.0, 64.0];
+        // The way back sets the player down before the door drawn.
+        let mark = |rot, scale, landing| mark_through_the_door(&sim_with_a_door(at, rot, scale, landing), offset);
+        assert!(close(mark([0.0; 3], None, [1000.0, 4700.0, 64.0]), [1000.0, 4800.0, 64.0]));
+        // A placement's turn is clockwise seen from above: +y goes to +x.
+        assert!(close(mark([0.0, 0.0, FRAC_PI_2], None, [1700.0, 4000.0, 64.0]), [1800.0, 4000.0, 64.0]));
+        assert!(close(mark([0.0, 0.0, FRAC_PI_2], Some(0.5), [1300.0, 4000.0, 64.0]), [1400.0, 4000.0, 64.0]));
+        // Moved and scaled by a script.
+        let mut sim = sim_with_a_door(at, [0.0; 3], Some(0.5), [1000.0, 4300.0, 64.0]);
+        {
+            let s = sim.world.get(FormId(0x10)).unwrap();
+            (s.pos, s.scale) = ([0.0, 0.0, 10.0], Some(2.0));
+        }
+        assert!(close(mark_through_the_door(&sim, offset), [0.0, 1600.0, 10.0]));
+    }
+
+    /// #9314: a door whose bounds' middle is further from where the way back sets the player
+    /// down than its origin is (a gate's opening reach) keeps its mark at the origin, as does
+    /// one no door leads back to.
+    #[test]
+    fn a_door_whose_bounds_reach_away_from_the_doorway_is_marked_at_its_origin() {
+        let (at, reach) = ([1000.0, 4000.0, 64.0], Some([-100, 780, 0, 100, 820, 250]));
+        let landing = [1000.0, 3850.0, 64.0];
+        assert_eq!(mark_through_the_door(&sim_with_a_door(at, [0.0; 3], None, landing), reach), at);
+        // Moved by a script to beside the spot: still judged as it was placed.
+        let mut sim = sim_with_a_door(at, [0.0; 3], None, landing);
+        sim.world.get(FormId(0x10)).unwrap().pos = [1000.0, 3050.0, 64.0];
+        assert_eq!(mark_through_the_door(&sim, reach), [1000.0, 3050.0, 64.0]);
+        // No way back: 0x30 leads nowhere.
+        let bounds: std::collections::HashMap<_, _> = reach.map(|b| (FormId(0x100), b)).into_iter().collect();
+        assert_eq!(door_stand(&sim, Some(&bounds), FormId(0x30)), Some([0.0; 3]));
+    }
+
+    /// An ordinary door's mark moves by half its width at most and keeps its height, and a
+    /// door without bounds (none, or all zero) is marked at its reference as before.
+    #[test]
+    fn an_ordinary_doors_mark_barely_moves() {
+        let at = [1000.0, 4000.0, 64.0];
+        let spot = crate::moved::ref_affine(at, [0.0, 0.0, 1.0], 1.0).transform_point3(Vec3::new(48.0, 80.0, 0.0)).to_array();
+        let sim = sim_with_a_door(at, [0.0, 0.0, 1.0], None, spot);
+        let hinged = mark_through_the_door(&sim, Some([0, -6, 0, 96, 6, 160]));
+        assert!(((hinged[0] - at[0]).hypot(hinged[1] - at[1]) - 48.0).abs() < 0.01, "{hinged:?}");
+        assert!((hinged[2] - at[2]).abs() < 0.01);
+        assert!(close(mark_through_the_door(&sim, Some([-48, -6, 0, 48, 6, 160])), at));
+        assert_eq!(mark_through_the_door(&sim, None), at);
+        assert_eq!(mark_through_the_door(&sim, Some([0; 6])), at);
+    }
+
     #[test]
     fn quest_door_cache_preserves_routes_within_serial_and_clears_on_lock_or_presence_change() {
         let mut cache = QuestDoorCache::default();
         let key = (QuestPlace::Interior(FormId(0x10)), QuestPlace::World(FormId(0x20)), false);
-        cache.sync_serial((1, 1));
+        cache.sync_serial((1, 1, 0));
         cache.routes.insert(key, Some(FormId(0x30)));
-        cache.sync_serial((1, 1));
+        cache.sync_serial((1, 1, 0));
         assert_eq!(cache.routes.get(&key), Some(&Some(FormId(0x30))));
         // Lock serial bump clears cached routes.
-        cache.sync_serial((2, 1));
+        cache.sync_serial((2, 1, 0));
         assert!(cache.routes.is_empty());
         cache.routes.insert(key, None);
         // Presence serial bump clears cached routes too.
-        cache.sync_serial((2, 2));
+        cache.sync_serial((2, 2, 0));
+        assert!(cache.routes.is_empty());
+        // A door destroyed or restored clears them as well.
+        cache.routes.insert(key, Some(FormId(0x30)));
+        let one: std::collections::HashSet<FormId> = [FormId(0x133881)].into_iter().collect();
+        cache.sync_serial((2, 2, destroyed_stamp(&one)));
+        assert!(cache.routes.is_empty());
+        cache.routes.insert(key, Some(FormId(0x30)));
+        cache.sync_serial((2, 2, destroyed_stamp(&one)));
+        assert_eq!(cache.routes.len(), 1);
+        cache.sync_serial((2, 2, destroyed_stamp(&Default::default())));
         assert!(cache.routes.is_empty());
     }
 }

@@ -16,6 +16,7 @@ use crate::light_shadows::{ShadowSource, SourceKind};
 use crate::lights::{LightMotion, MovingLight};
 use crate::nif_mirror::OnActor;
 use crate::player_body::ArmsShade;
+use crate::place_layers::{PlaceSlots, Slot};
 use crate::limbs::ActorRig;
 use crate::rooms::{RoomHidden, Rooms};
 use crate::solid_cores::SolidCore;
@@ -77,6 +78,9 @@ pub(crate) struct Census {
     /// have no box; and those that meet it but are smaller than its smallest.
     pub outside: usize,
     pub clutter: usize,
+    /// A window's alone: solid shapes whose transform is no number, left out (where they are
+    /// cannot be told, so neither can whether they are in its box; #8341). An interior's refuses.
+    pub unplaced: usize,
 }
 
 /// A box of Bevy's world space (game units, y up), its faces in it.
@@ -147,6 +151,28 @@ impl WindowScope {
     }
 }
 
+/// What a shape whose transform is no number does to a pass ([`unplaced`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unplaced {
+    /// A source sampled alone: passed over, as ever.
+    Skip,
+    /// A window's solid shape: left out and counted. One such shape anywhere in the loaded cells
+    /// (two cells off, out of the box) would else refuse the whole window for its retry (#8341).
+    LeftOut,
+    /// An interior's solid shape: the scene refused, as its room is all in.
+    Refuse,
+}
+
+/// [`Unplaced`] of a shape whose transform is no number, by its pass (a window's or not) and
+/// whether it is a source sampled alone.
+pub(crate) fn unplaced(window: bool, sample_only: bool) -> Unplaced {
+    match (sample_only, window) {
+        (true, _) => Unplaced::Skip,
+        (false, true) => Unplaced::LeftOut,
+        (false, false) => Unplaced::Refuse,
+    }
+}
+
 /// A placed blend as drawn in this frame. Its mesh and image IDs resolve the source-only pack.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TranslucentWatch {
@@ -205,6 +231,8 @@ pub(crate) struct Capture<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     light: Lighting<'w, 's>,
     rooms: Option<Res<'w, Rooms>>,
+    /// The current place's layer slot (seamless doors, #5771): an interior's shapes are drawn there.
+    slots: Option<Res<'w, PlaceSlots>>,
     meshes: Res<'w, Assets<Mesh>>,
     materials: Res<'w, Assets<NifMaterial>>,
     images: Res<'w, Assets<Image>>,
@@ -686,7 +714,7 @@ impl Capture<'_, '_> {
             if !scale.is_finite() { return Ok(()); }
             let visible = shown.get() && (room_hidden || layers.is_none_or(|l| l.intersects(&world)));
             let active = visible && scale > 0.0 && positive_emission(m);
-            kept.insert(entity.to_bits(), TranslucentWatch { entity, reference, scale, active, clip: up.clip, mesh: mesh.0.id(), transform: rows(place),
+            kept.insert((!active, entity.to_bits()), TranslucentWatch { entity, reference, scale, active, clip: up.clip, mesh: mesh.0.id(), transform: rows(place),
                 material: material_numbers(m), images: [m.base.base_color_texture.as_ref().map(Handle::id), m.base.emissive_texture.as_ref().map(Handle::id)] });
             if kept.len() > MAX_WATCHED_BLENDS {
                 if let Some((_, row)) = kept.pop_last().filter(|(_, row)| row.active) {
@@ -776,7 +804,15 @@ impl Capture<'_, '_> {
         // Extra live arrays for translucent emission must not exhaust the ordinary capture allowance.
         let mut blend_live_bytes = 0usize;
         let mut ordinary_live = HashSet::new();
-        let world = RenderLayers::layer(0);
+        // An interior's shapes are drawn on its place's layer slot: after a seamless door (#5771)
+        // that is B or C, never A (place_layers.rs). A window is the exterior's: always slot A.
+        let slot = match scope {
+            Scope::Interior(_) => self.slots.as_deref().map_or(Slot::A, |s| s.current),
+            Scope::Window(_) => Slot::A,
+        };
+        let world = RenderLayers::layer(slot.place());
+        // A shape with no layers of its own is drawn on layer 0 alone (slot A's place layer).
+        let unlayered = RenderLayers::default();
         for (entity, mesh, mat, at, shown, layers, (skinned, room_hidden, overlay, core, fixture)) in &self.shapes {
             census.candidates += 1;
             if census.candidates > limits.candidates {
@@ -788,7 +824,7 @@ impl Capture<'_, '_> {
                 continue;
             }
             // A room-culled shape is moved to another layer by the view: it is the room's all the same.
-            if !(room_hidden || layers.is_none_or(|l| l.intersects(&world))) || !shown.get() {
+            if !(room_hidden || layers.unwrap_or(&unlayered).intersects(&world)) || !shown.get() {
                 census.unseen += 1;
                 continue;
             }
@@ -822,8 +858,14 @@ impl Capture<'_, '_> {
             };
             let place = at.affine();
             if !place.is_finite() {
-                if sample_only { continue; }
-                return Err(format!("reference {reference:#010x}: a transform that is no number"));
+                match unplaced(matches!(scope, Scope::Window(_)), sample_only) {
+                    Unplaced::Skip => continue,
+                    Unplaced::LeftOut => {
+                        census.unplaced += 1;
+                        continue;
+                    }
+                    Unplaced::Refuse => return Err(format!("reference {reference:#010x}: a transform that is no number")),
+                }
             }
             // A window's box and clutter, before anything of the shape is kept: its mesh's own box
             // (kept once it is gone to the GPU), else the entity's.

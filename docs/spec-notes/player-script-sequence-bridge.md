@@ -10,14 +10,14 @@ announce a validated bridge or accept the wider issue.
 ## 1. Current portable boundary
 
 [observed: portable source at 19c0f08a]
-[nvse_anim.rs](../../crates/fnv-game/src/nvse_anim.rs) records script-played paths
+[nvse_anim.rs](../../crates/fnv-extender/src/nvse_anim.rs) records script-played paths
 in `AnimPaths::played`, keyed by actor. ActivateAnim and PlayAnimationPath share
 that bookkeeping path; adding a name can affect script getters without drawing
 that sequence. Its module note explicitly leaves script-sequence playback to a
 later engine slice.
 
 [observed: portable source at 19c0f08a]
-[nvse_knvse.rs](../../crates/fnv-game/src/nvse_knvse.rs) maintains clocks, weights,
+[nvse_knvse.rs](../../crates/fnv-extender/src/nvse_knvse.rs) maintains clocks, weights,
 offsets and sequence metadata. Its transition helpers write the legacy maps.
 The current [player body](../../engine/nvforever/src/player_body.rs) and
 [animation blending](../../engine/nvf-assets/src/anim_blend.rs) provide rendering

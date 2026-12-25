@@ -7,6 +7,7 @@
 //! in `bevy_pbr::lighting`) with the game's, and [`spawn_light`] sets intensities in
 //! display units.
 
+use fnv_extender::traits::*;
 use bevy::prelude::*;
 use bevy::shader::Shader;
 use fnv_world::lighting::{light_data, light_flags, placed_light_radius, ref_xrds};
@@ -30,9 +31,11 @@ pub(crate) use self::display_shader::{
     FIRST_PERSON_FLASHLIGHT_DIFFUSE, FIRST_PERSON_FLASHLIGHT_SPECULAR, FRESNEL_EDIT,
     GAME_ATTENUATION, PHYSICAL_ATTENUATION, SPECULAR_EDITS,
 };
-pub(crate) use self::display_shader::{display_patched, physical_patched};
 pub use self::display_shader::unix_lines;
-pub(crate) mod reflection_gate;
+#[cfg(test)]
+pub(crate) mod hook_resolve;
+#[cfg(test)]
+pub(crate) mod hook_text;
 
 /// A light colour of a world view as display values (bytes / 255, or a model's stored
 /// colour): handed to Bevy unconverted, for the display-value sum (`display_shader`).
@@ -326,8 +329,60 @@ struct FunctionsShader {
     patched: bool,
 }
 
-/// Once bevy_pbr's `pbr_functions` has loaded, put the display-value sum into
-/// `apply_pbr_lighting`. Pipelines that already use it are rebuilt.
+/// The run's choices that decide which of the vendored `pbr_functions.wesl` hooks act
+/// (engine/vendor/README.md, bevy_pbr "Light loop hooks"; #6219).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PbrFunctionsRun {
+    /// Physical lighting (`nvf_assets::authored::physical_pbr`), else the display-value sum
+    /// with the reflection gate.
+    pub physical: bool,
+    /// Subsurface scattering (`nvf_assets::authored::sss_enabled`, sss.rs).
+    pub sss: bool,
+    /// The RT lamp shadows' hard arm (rt_shadows.rs); its hook edits the display-value lamp
+    /// loop, so it is not made under Physical lighting.
+    pub rt_hard: bool,
+    /// Physical lighting in a run whose world camera gets the reflection cube (#5367): the
+    /// reflection pairing.
+    pub pairing: bool,
+}
+
+/// The shader defs that turn on `run`'s hooks in the vendored `pbr_functions.wesl`: set on
+/// that shader, they reach every shader that imports it (Bevy's shader cache takes an
+/// imported shader's own defs into the composition). `NVF_LIGHTS_DISPLAY` holds the
+/// display-value sum, the ambient occlusion's and the bounce light's display-value hooks and
+/// the reflection gate; `NVF_LIGHTS_PHYSICAL` the physical light loop and the same two hooks
+/// for it. The sun visibility's hook is in the file for both.
+pub(crate) fn pbr_functions_defs(run: PbrFunctionsRun) -> Vec<&'static str> {
+    let mut defs = vec![if run.physical { "NVF_LIGHTS_PHYSICAL" } else { "NVF_LIGHTS_DISPLAY" }];
+    if run.sss {
+        defs.push("NVF_LIGHTS_SSS");
+    }
+    if run.rt_hard && !run.physical {
+        defs.push("NVF_LIGHTS_RT_SHADOWS");
+    }
+    if run.pairing && run.physical {
+        defs.push("NVF_LIGHTS_PAIRING");
+    }
+    defs
+}
+
+/// `shader` with `run`'s hooks turned on ([`pbr_functions_defs`]); any def of its own kept.
+pub(crate) fn with_pbr_functions_defs(shader: &Shader, run: PbrFunctionsRun) -> Shader {
+    let mut out = shader.clone();
+    for def in pbr_functions_defs(run) {
+        if !out.shader_defs.iter().any(|d| matches!(d, bevy::shader::ShaderDefVal::Bool(name, _) if name == def)) {
+            out.shader_defs.push(bevy::shader::ShaderDefVal::Bool(def.into(), true));
+        }
+    }
+    out
+}
+
+/// Once bevy_pbr's `pbr_functions` has loaded, turn on the run's hooks in it: the
+/// display-value sum or Physical lighting's light loop, and with them the sun visibility's,
+/// the ambient occlusion's, subsurface scattering's, the bounce light's and the RT lamp
+/// shadows' hooks and the reflection gate or pairing, each acting only under its own shader
+/// def. They are written in the vendored file (#6219); until then six text patchers made
+/// them here in turn. Pipelines that already use it are rebuilt.
 fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Assets<Shader>>) {
     if state.patched {
         return;
@@ -336,146 +391,26 @@ fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Ass
     state.patched = true;
     let physical = nvf_assets::authored::physical_pbr();
     // Display-value lighting gates the environment map behind `NVF_PBR_REFLECT` so only authored
-    // materials read the reflection cube. Under Physical lighting (#5367), `PhysicalIblPlugin`
-    // always puts the sky's diffuse light on `EnvironmentMapLight.diffuse_map`, and in a run
-    // whose world camera gets the reflection cube (main.rs fixes `reflection_cube::enabled`
-    // under Physical lighting only where the mount has authored sets) it pairs the cube's
-    // specular onto `specular_map`. Then the pairing goes in (reflection_gate.rs
-    // `PHYSICAL_PAIR_EDITS`): every surface keeps the sky's diffuse light, authored materials
-    // alone read the cube's specular, and every other surface takes the sky's linear diffuse
-    // cube along its reflection. Without the cube the sky's light reaches every surface as it
-    // is (graphics-enhanced.md §3.25).
-    let gate_shader = !physical;
+    // materials read the reflection cube. Under Physical lighting (#5367), environment_light.rs
+    // always puts the sky's diffuse light (`PhysicalIblPlugin`'s) on
+    // `EnvironmentMapLight.diffuse_map`, and in a run whose world camera gets the reflection
+    // cube (main.rs fixes `reflection_cube::enabled` under Physical lighting only where the
+    // mount has authored sets) it pairs the cube's specular onto `specular_map`. Then the
+    // pairing acts (`NVF_LIGHTS_PAIRING`): every surface keeps the sky's diffuse light,
+    // authored materials alone read the cube's specular, and every other surface takes the
+    // sky's linear diffuse cube along its reflection. Without the cube the sky's light reaches
+    // every surface as it is (graphics-enhanced.md §3.25).
     let pairing = physical && nvf_assets::reflection_cube::enabled();
     let report_gate = !physical || pairing;
-    let bevy::shader::Source::Wesl(source) = &shader.source else {
-        error!("{PBR_FUNCTIONS}: not WESL; surfaces keep Bevy's linear lighting sum");
-        crate::ssao_lighting::set_hook_state(crate::ssao_lighting::HookState::Failed);
-        crate::bend_shadows::set_hook_state(crate::bend_shadows::HookState::Failed);
-        crate::rtgi_volume::set_hook_state(crate::rtgi_volume::HookState::Failed);
-        if report_gate {
-            reflection_gate_failed();
-        }
-        return;
-    };
-    let source = unix_lines(source);
-    let Some(patched) = (if physical { physical_patched(&source) } else { display_patched(&source) }) else {
-        error!("{PBR_FUNCTIONS}: apply_pbr_lighting not as expected (Bevy changed?); surfaces keep Bevy's linear lighting sum");
-        crate::ssao_lighting::set_hook_state(crate::ssao_lighting::HookState::Failed);
-        crate::bend_shadows::set_hook_state(crate::bend_shadows::HookState::Failed);
-        crate::rtgi_volume::set_hook_state(crate::rtgi_volume::HookState::Failed);
-        if report_gate {
-            reflection_gate_failed();
-        }
-        return;
-    };
-    // The sun visibility's hook goes into the same function, after these edits; it acts
-    // only under its shader def (sun_visibility.rs).
-    let patched = match crate::sun_visibility::hook_patched(&patched) {
-        Some(hooked) => hooked,
-        None => {
-            error!("{PBR_FUNCTIONS}: the sun visibility hook's anchors not found (Bevy changed?); clouds and terrain do not shade the sun");
-            patched
-        }
-    };
-    // The ambient occlusion's hook goes in after the sun's; it too acts only under its
-    // shader def (ssao_lighting.rs).
-    // Under physical PBR the light loop is another text, with its own hook (#3828's split
-    // part 2, #4287): the sky visibility and the sun's contact shadow as well.
-    let hooked = if physical { crate::ssao_lighting::physical_hook_patched(&patched) } else { crate::ssao_lighting::hook_patched(&patched) };
-    let (patched, ao_hooked) = match hooked {
-        Some(hooked) => (hooked, true),
-        None => {
-            error!("{PBR_FUNCTIONS}: the ambient occlusion hook's anchors not found (Bevy changed?); the occlusion stays on the picture");
-            crate::ssao_lighting::set_hook_state(crate::ssao_lighting::HookState::Failed);
-            (patched, false)
-        }
-    };
-    // Bend Studio screen-space shadows (bend_shadows.rs): acts only under NVF_BEND_SHADOWS.
-    let (patched, bend_hooked) = match crate::bend_shadows::hook_patched(&patched, physical) {
-        Some(hooked) => (hooked, true),
-        None => {
-            error!("{PBR_FUNCTIONS}: Bend screen-space shadows hook anchors not found; screen-space shadows stay off");
-            crate::bend_shadows::set_hook_state(crate::bend_shadows::HookState::Failed);
-            (patched, false)
-        }
-    };
-    // Subsurface scattering (part 6 of #3828's split, sss.rs): skin, eyes, hair and outfits,
-    // before the bounce light's hook; it acts only under its shader defs.
-    let patched = if nvf_assets::authored::sss_enabled() {
-        match crate::sss::hook_patched(&patched, physical) {
-            Some(hooked) => {
-                info!("lights: subsurface scattering hook installed");
-                hooked
-            }
-            None => {
-                error!("{PBR_FUNCTIONS}: subsurface scattering hook's anchors not found (Bevy changed?); skin keeps the physical lighting alone");
-                patched
-            }
-        }
-    } else {
-        patched
-    };
-    // The bounce light's hook goes in after the ambient occlusion's, whose names it uses; it
-    // too acts only under its shader def (rtgi_volume.rs).
-    // Under physical PBR its own hook goes into the lines that add the room's ambient diffuse
-    // light (rtgi_volume/hook.rs `PHYSICAL_HOOK_EDITS`: the sky's diffuse cube and the flat
-    // ambient where there is no cube), which need no occlusion names. Under Physical lighting
-    // no reflection gate goes in (#5367): the sky's diffuse light stays on every surface, and the
-    // pairing below edits only the specular line, which the hook does not touch. Nothing goes in
-    // between them there (the RT lamp shadows' hook is not made under physical PBR, below).
-    let hooked = if physical { crate::rtgi_volume::physical_hook_patched(&patched) } else { crate::rtgi_volume::hook_patched(&patched) };
-    let (patched, rtgi_hooked) = match hooked {
-        Some(hooked) => (hooked, true),
-        None => {
-            let which = if physical { "physical " } else { "" };
-            error!("{PBR_FUNCTIONS}: the {which}RTGI volume hook's anchors not found (Bevy or an earlier patch changed?); no view gets a bounce light volume");
-            crate::rtgi_volume::set_hook_state(crate::rtgi_volume::HookState::Failed);
-            (patched, false)
-        }
-    };
-    // The RT lamp shadows' hook (rt_shadows/hook.rs) after the bounce light's, only in a run with
-    // their aid's hard arm: nothing of it otherwise. It acts only under its shader def.
-    // Under physical PBR it is not made: its anchors are in the display-value lamp loop.
     let rt_hard = crate::rt_shadows::arm() == crate::rt_shadows::Arm::Hard;
     if rt_hard && physical {
         info!("RT lamp shadows: not under physical PBR yet (their hook edits the display-value lamp loop)");
         crate::rt_shadows::set_shadows_hook_state(crate::rt_shadows::ShadowsHookState::Failed);
     }
-    let (patched, rt_hooked) = if rt_hard && !physical {
-        match crate::rt_shadows::hook::hook_patched(&patched) {
-            Some(hooked) => (hooked, true),
-            None => {
-                error!("{PBR_FUNCTIONS}: the RT lamp shadows hook's anchors not found (Bevy or an earlier patch changed?); no view gets RT shadows");
-                crate::rt_shadows::set_shadows_hook_state(crate::rt_shadows::ShadowsHookState::Failed);
-                (patched, false)
-            }
-        }
-    } else {
-        (patched, false)
-    };
-    // The reflection gate last (lights/reflection_gate.rs): in display-value mode, the view's
-    // environment map light reaches only fragments that opt in. Under physical PBR (#5367),
-    // the diffuse light stays ungated and the pairing keeps the cube's specular to the
-    // fragments that opt in; without a cube in the run nothing is edited.
-    let (patched, gated) = if pairing {
-        match reflection_gate::physical_pair_patched(&patched) {
-            Some(paired) => (paired, true),
-            None => (patched, false),
-        }
-    } else if !gate_shader {
-        (patched, true)
-    } else {
-        match reflection_gate::gate_patched(&patched) {
-            Some(gated) => (gated, true),
-            None => (patched, false),
-        }
-    };
-    let patched = crate::fog::with_source(shader, patched);
-    // Nothing is published as installed unless the patched shader is in place: a gate
-    // reported installed over Bevy's ungated text would hand the cube to every lit shader.
-    if let Err(e) = shaders.insert(&state.handle, patched) {
-        error!("{PBR_FUNCTIONS}: the patched shader could not be stored ({e:?}); surfaces keep Bevy's lighting sum");
+    let sss = nvf_assets::authored::sss_enabled();
+    let rt_hooked = rt_hard && !physical;
+    let failed = |why: &str| {
+        error!("{PBR_FUNCTIONS}: {why}; surfaces keep Bevy's lighting sum");
         crate::ssao_lighting::set_hook_state(crate::ssao_lighting::HookState::Failed);
         crate::bend_shadows::set_hook_state(crate::bend_shadows::HookState::Failed);
         crate::rtgi_volume::set_hook_state(crate::rtgi_volume::HookState::Failed);
@@ -485,6 +420,18 @@ fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Ass
         if report_gate {
             reflection_gate_failed();
         }
+    };
+    // The hooks are in the vendored WESL: a source of another kind is not that file.
+    if !matches!(shader.source, bevy::shader::Source::Wesl(_)) {
+        failed("not WESL");
+        return;
+    }
+    let run = PbrFunctionsRun { physical, sss, rt_hard, pairing };
+    let hooked = with_pbr_functions_defs(shader, run);
+    // Nothing is published as installed unless the shader with its defs is in place: a gate
+    // reported installed over an ungated shader would hand the cube to every lit shader.
+    if let Err(e) = shaders.insert(&state.handle, hooked) {
+        failed(&format!("the shader with the run's hooks could not be stored ({e:?})"));
         return;
     }
     if physical {
@@ -492,37 +439,30 @@ fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Ass
     } else {
         info!("lights: display-value lighting sum installed");
     }
-    if ao_hooked {
-        crate::ssao_lighting::set_hook_state(crate::ssao_lighting::HookState::Installed);
-        info!("lights: ambient occlusion hook installed");
+    crate::ssao_lighting::set_hook_state(crate::ssao_lighting::HookState::Installed);
+    info!("lights: ambient occlusion hook installed");
+    if sss {
+        info!("lights: subsurface scattering hook installed");
     }
-    if bend_hooked {
-        crate::bend_shadows::set_hook_state(crate::bend_shadows::HookState::Installed);
-        info!("lights: Bend screen-space shadows hook installed");
+    crate::bend_shadows::set_hook_state(crate::bend_shadows::HookState::Installed);
+    info!("lights: Bend screen-space shadows hook installed");
+    crate::rtgi_volume::set_hook_state(crate::rtgi_volume::HookState::Installed);
+    if physical {
+        info!("lights: physical RTGI volume hook installed without the reflection gate (the sky's diffuse cube and the flat ambient take the volume's bounce; the reflection pairing, where made, edits only the specular)");
+    } else {
+        info!("lights: RTGI volume hook installed");
     }
-    if rtgi_hooked {
-        crate::rtgi_volume::set_hook_state(crate::rtgi_volume::HookState::Installed);
-        if physical {
-            info!("lights: physical RTGI volume hook installed without the reflection gate (the sky's diffuse cube and the flat ambient take the volume's bounce; the reflection pairing, where made, edits only the specular)");
-        } else {
-            info!("lights: RTGI volume hook installed");
-        }
-    }
-    // Only now that the patched shader is stored (rt_shadows.rs: the hard arm's views wait for it).
+    // Only now that the shader is stored (rt_shadows.rs: the hard arm's views wait for it).
     if rt_hooked {
         crate::rt_shadows::set_shadows_hook_state(crate::rt_shadows::ShadowsHookState::Installed);
         info!("lights: RT lamp shadows hook installed");
     }
     if report_gate {
-        if gated {
-            nvf_assets::reflection_cube::set_gate_state(nvf_assets::reflection_cube::GateState::Installed);
-            if gate_shader {
-                info!("lights: reflection gate installed (the environment map light reaches opted-in fragments only)");
-            } else {
-                info!("lights: physical PBR reflection pairing installed (the sky's diffuse light on every surface; the cube's specular on opted-in fragments only, the sky's diffuse cube along the reflection on the rest)");
-            }
+        nvf_assets::reflection_cube::set_gate_state(nvf_assets::reflection_cube::GateState::Installed);
+        if physical {
+            info!("lights: physical PBR reflection pairing installed (the sky's diffuse light on every surface; the cube's specular on opted-in fragments only, the sky's diffuse cube along the reflection on the rest)");
         } else {
-            reflection_gate_failed();
+            info!("lights: reflection gate installed (the environment map light reaches opted-in fragments only)");
         }
     }
 }
@@ -532,7 +472,7 @@ fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Ass
 /// lit shader.
 fn reflection_gate_failed() {
     nvf_assets::reflection_cube::set_gate_state(nvf_assets::reflection_cube::GateState::Failed);
-    error!("{PBR_FUNCTIONS}: the reflection gate's anchors not found (Bevy changed?); reflections on authored materials stay off (no cube is attached)");
+    error!("{PBR_FUNCTIONS}: the reflection gate is not in place; reflections on authored materials stay off (no cube is attached)");
 }
 
 /// How a light's brightness moves by itself: LIGH DATA flags 3 "Flicker", 6 "Flicker
@@ -1297,11 +1237,11 @@ mod tests {
         assert!(patched.contains("let Fa = fresnel(F0, LdotH);"));
     }
 
+    /// The display-value sum's hooks in the vendored file (#6219), in Bevy's order: the lamps'
+    /// display values in the point, spot and directional loops, then the sum before the total.
     #[test]
-    fn display_sum_patch_goes_in_order() {
-        // The anchors as bevy_pbr 0.20.1 has them, in its order, with stand-in text between.
-        let source = "head\n@if(!PREPASS_FRAGMENT)\nfn apply_pbr_lighting(\n    in: pbr_types::PbrInput,\n) -> vec4<f32> {\n    lighting_input.diffuse_color = diffuse_color;\n        direct_light += light_contrib * shadow;\n        direct_light += light_contrib * shadow;\n        direct_light += light_contrib * shadow;\n        indirect_light += ambient::ambient_light(in.world_position, in.N, in.V, NdotV, diffuse_color, F0, perceptual_roughness, diffuse_occlusion);\n    // Total light\n    tail\n";
-        let out = display_patched(source).expect("all anchors found");
+    fn display_sum_hooks_go_in_order() {
+        let out = hook_text::display();
         let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} missing"));
         assert!(at("nvf_point_display(light_id") < at("nvf_spot_display(light_id"));
         assert!(at("nvf_spot_display(light_id") < at("nvf_directional_display(i,"));
@@ -1313,11 +1253,19 @@ mod tests {
         assert!(at("fn nvf_linear_to_display(") < at("fn nvf_display_to_linear(") && at("fn nvf_display_to_linear(") < at("fn apply_pbr_lighting("));
         assert!(!out.contains("pow(nvf_sum"));
         assert_eq!(out.matches("fn apply_pbr_lighting(").count(), 1);
-        assert!(out.starts_with("head\n") && out.ends_with("tail\n"));
-        // A missing anchor (Bevy changed) leaves the source alone.
-        assert!(display_patched(&source.replace("    // Total light\n", "")).is_none());
-        // Windows line ends (a checkout with core.autocrlf, issue #946) still patch.
-        assert!(display_patched(&unix_lines(&source.replace('\n', "\r\n"))).is_some());
+        assert_eq!(out.matches("fn nvf_apply_pbr_lighting(").count(), 1);
+        // The physical loop is not in the display-value text.
+        assert!(!out.contains("// nvf_physical_point") && !out.contains("fn nvf_specular_ao("));
+    }
+
+    /// `lighting_patched`'s copy of the sRGB decode (`DISPLAY_TO_LINEAR_FN`, for
+    /// pbr_lighting.wesl) is the vendored `pbr_functions.wesl`'s own, word for word.
+    #[test]
+    fn the_decode_in_pbr_lighting_is_pbr_functions_own() {
+        let vendored = hook_text::vendored();
+        let decode = display_shader::DISPLAY_TO_LINEAR_FN;
+        let body = &decode[decode.find("fn nvf_display_to_linear(").expect("the function")..];
+        assert!(vendored.contains(body), "the vendored file's nvf_display_to_linear differs from DISPLAY_TO_LINEAR_FN");
     }
 
     /// The bounce light's physical source (nvf_rtgi light.rs, nvf-rtgi-live kernel.wgsl `lamp_physical`;
@@ -1364,7 +1312,7 @@ mod tests {
     }
 
     #[test]
-    fn physical_pbr_patches_vendored_shaders_and_preserves_sun_hooks() {
+    fn physical_pbr_patches_vendored_shaders_and_hooks_pbr_functions() {
         let lighting_src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/bevy_pbr/src/render/pbr_lighting.wesl")).expect("vendored pbr_lighting.wesl");
         let physical_lighting = lighting_patched(&lighting_src, true).expect("physical lighting_patched succeeds");
         assert!(physical_lighting.contains("fn Fd_OrenNayar("));
@@ -1390,69 +1338,58 @@ mod tests {
         assert!(display_lighting.contains("let F = select(fresnel(F0, LdotH), F0,"));
         assert_eq!(display_lighting.matches("Fd_Burley(input, &derived_input)").count(), 2);
 
-        let functions_src = unix_lines(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/bevy_pbr/src/render/pbr_functions.wesl")).expect("vendored pbr_functions.wesl"));
-        let physical_functions = physical_patched(&functions_src).expect("physical_patched succeeds");
-        assert!(physical_functions.contains("fn nvf_apply_pbr_lighting("));
-        assert!(physical_functions.contains("fn nvf_specular_ao("));
-        assert!(physical_functions.contains("// nvf_physical_ibl_diff_ao"));
-        assert!(physical_functions.contains("let nvf_ambient_lin = "));
-        assert!(!physical_functions.contains("nvf_point_display"));
-        assert!(!physical_functions.contains("fn nvf_srgb_to_linear_hdr(") && !physical_functions.contains("fn nvf_display_to_linear("), "no copy of the decode");
-        assert!(physical_functions.contains("lighting::nvf_srgb_to_linear_hdr("));
+        // pbr_functions under Physical lighting (its hooks in the vendored file, #6219).
+        let physical = hook_text::physical();
+        assert!(physical.contains("fn nvf_apply_pbr_lighting("));
+        assert!(physical.contains("fn nvf_specular_ao("));
+        assert!(physical.contains("// nvf_physical_ibl_diff_ao"));
+        assert!(physical.contains("let nvf_ambient_lin = "));
+        assert!(!physical.contains("nvf_point_display"));
+        assert!(!physical.contains("fn nvf_srgb_to_linear_hdr(") && !physical.contains("fn nvf_display_to_linear("), "no copy of the decode");
+        assert!(physical.contains("lighting::nvf_srgb_to_linear_hdr("));
         // The fog's `scattering` argument carries the desert haze's share (haze.rs, fog.rs
         // `GAME_FOG`): physical lighting writes nothing into it, or a view toward the sun with
         // the haze off is veiled in fog colour at every distance.
-        assert_eq!(physical_functions.matches("scattering = ").count(), functions_src.matches("scattering = ").count(), "apply_fog's scattering left alone");
-        let sun_patched = crate::sun_visibility::hook_patched(&physical_functions).expect("sun_visibility hook applies after physical_patched");
-        // The ambient occlusion's physical hook (#4287) after the sun's; not the display one.
-        assert!(crate::ssao_lighting::hook_patched(&sun_patched).is_none(), "the display-value hook finds no display sum");
-        let ao = crate::ssao_lighting::physical_hook_patched(&sun_patched).expect("the physical ambient occlusion hook applies");
+        assert_eq!(physical.matches("scattering = ").count(), hook_text::display().matches("scattering = ").count(), "apply_fog's scattering left alone");
+        // The ambient occlusion's physical hook (#4287); not the display one.
         for name in ["nvf_physical_occlusion(", "DIRECTIONAL_LIGHT_FLAGS_NVF_PRIMARY_KEY_BIT", "shadow *= nvf_sun_contact;", "nvf_specular_ao(NdotV, nvf_ao_ambient * nvf_ibl_sky_factor, roughness)", "nvf_ao_shadowed"] {
-            assert!(ao.contains(name), "{name}");
+            assert!(physical.contains(name), "{name}");
         }
-        assert!(!ao.contains("if (i == 0u && nvf_display)"), "#6217: contact shadow uses explicit primary key flag, never index 0");
+        assert!(!physical.contains("if (i == 0u && nvf_display)"), "#6217: contact shadow uses explicit primary key flag, never index 0");
         // Linear light: the lamps, the sky's light and the fallback ambient take the plain
         // multi-bounce fit, never the display-value sum's decoded one (#5169).
-        assert_eq!(ao.matches("nvf_ao_multibounce_linear(").count(), 3, "the lamps, nvf_ibl_diff_ao, nvf_ambient_lin");
-        assert!(!ao.contains("nvf_ao_multibounce_display"), "no display-value fit under Physical lighting");
+        assert_eq!(physical.matches("nvf_ao_multibounce_linear(").count(), 3, "the lamps, nvf_ibl_diff_ao, nvf_ambient_lin");
+        assert!(!physical.contains("nvf_ao_multibounce_display"), "no display-value fit under Physical lighting");
         // #6215: ALCS lamps can return a negative shadow weight (SHADOW_STRENGTH = 1.1);
         // Physical linear light clamps every point/spot contribution to >= 0.
-        assert!(!physical_functions.contains("direct_light += light_contrib * shadow; // nvf_physical_"));
-        assert!(!physical_functions.contains("direct_light += nvf_fp_contrib * shadow; // nvf_physical_"));
-        assert!(!ao.contains("direct_light += light_contrib * shadow * select("));
-        assert_eq!(ao.matches("direct_light += light_contrib * max(shadow, 0.0)").count(), 4, "point+spot non-AO and AO paths");
-        assert_eq!(ao.matches("direct_light += nvf_fp_contrib * max(shadow, 0.0)").count(), 2, "first-person point+spot paths");
-        // Under physical lighting (#5367) the display-value gate never applies; the pairing
-        // does, after the physical hooks.
-        assert!(reflection_gate::gate_patched(&ao).is_none(), "display-mode reflection gate does not rewrite physical hooks");
-        assert!(reflection_gate::physical_pair_patched(&ao).is_some(), "the reflection pairing applies after the physical hooks");
+        assert!(!physical.contains("direct_light += light_contrib * shadow; // nvf_physical_"));
+        assert!(!physical.contains("direct_light += nvf_fp_contrib * shadow; // nvf_physical_"));
+        assert!(!physical.contains("direct_light += light_contrib * shadow * select("));
+        assert_eq!(physical.matches("direct_light += light_contrib * max(shadow, 0.0)").count(), 4, "point+spot non-AO and AO paths");
+        assert_eq!(physical.matches("direct_light += nvf_fp_contrib * max(shadow, 0.0)").count(), 2, "first-person point+spot paths");
+        // Under physical lighting (#5367) the display-value gate never applies: the cube's
+        // specular is Bevy's unless the pairing is on.
+        assert!(!physical.contains("    if specular_occlusion > 0.0 {\n"), "no display-value gate");
+        assert!(!physical.contains("nvf_reads_cube"), "no pairing without the cube");
+        assert!(physical.contains("        indirect_light += environment_light.specular * nvf_ibl_spec_ao;\n"));
     }
 
     /// Physical lighting with the reflection cube on the world camera (#5367): the pairing
-    /// after the physical light loop and its hooks (the sun's, the ambient occlusion's, with
-    /// and without the subsurface scattering hook, lights.rs's order) leaves the sky's diffuse
+    /// (`NVF_LIGHTS_PAIRING`), with and without subsurface scattering, leaves the sky's diffuse
     /// light on every fragment, reads the cube's specular only in an opted-in fragment with a
     /// weight above 0, and gives every other fragment the sky's diffuse cube along its
     /// reflection. The display-value gate never applies to the physical loop.
     #[test]
     fn physical_pairing_keeps_the_cube_to_authored_fragments() {
-        use reflection_gate::{gate_patched, physical_pair_patched, ungated_blocks, PHYSICAL_PAIR_EDITS};
-        let functions_src = unix_lines(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/bevy_pbr/src/render/pbr_functions.wesl")).expect("vendored pbr_functions.wesl"));
-        let physical = crate::sun_visibility::hook_patched(&physical_patched(&functions_src).expect("physical_patched succeeds")).expect("sun hook");
-        let ao = crate::ssao_lighting::physical_hook_patched(&physical).expect("the physical ambient occlusion hook applies");
-        let with_sss = crate::sss::hook_patched(&ao, true).expect("the physical sss hook applies");
-        for input in [physical, ao, with_sss] {
-            assert!(crate::sun_visibility::tests::balanced(&input));
-            assert!(!ungated_blocks(&input).is_empty(), "physical loop retains full ENVIRONMENT_MAP IBL");
-            assert!(gate_patched(&input).is_none(), "display-mode reflection gate does not rewrite physical loop");
-            let paired = physical_pair_patched(&input).expect("the pairing's anchor matches");
+        for sss in [false, true] {
+            let paired = hook_text::hooked(PbrFunctionsRun { physical: true, sss, rt_hard: false, pairing: true });
             assert!(crate::sun_visibility::tests::balanced(&paired));
             let body = &paired[paired.find("fn nvf_apply_pbr_lighting(").expect("the physical light loop")..];
             let body = &body[..body.find("\nfn ").unwrap_or(body.len())];
-            // The sky's diffuse light: once, before the pairing and outside it. With the
-            // subsurface scattering hook the line stays under `@if(!NVF_SKIN_SSS)` beside the
-            // skin's and the outfit's lines (sss/hook.rs `ENV_DIFFUSE_SKIN_TEXT`), so it is not
-            // followed by the specular block there.
+            assert!(!body.contains("    if specular_occlusion > 0.0 {\n"), "no display-value gate");
+            // The sky's diffuse light: once, before the pairing and outside it. With
+            // subsurface scattering the line stays under `@if(!NVF_SKIN_SSS)` beside the
+            // skin's and the outfit's lines.
             let diffuse = "    indirect_light += environment_light.diffuse * nvf_ibl_diff_ao;\n";
             assert_eq!(body.matches(diffuse).count(), 1, "the sky's diffuse light, once");
             assert!(body.find(diffuse) < body.find("        var nvf_reads_cube = false;\n"), "the diffuse light before the pairing");
@@ -1464,36 +1401,23 @@ mod tests {
             assert_eq!(body.matches("// nvf_physical_sky_specular").count(), 1);
             assert_eq!(body.matches("nvf_sky_layer.N = R;").count(), 1);
             assert_eq!(body.matches("environment_map::compute_radiances(").count(), 1);
-            // Applied twice it refuses: never doubled.
-            assert!(physical_pair_patched(&paired).is_none());
-            // Undo: the replacement back to its anchor gives the input.
-            let mut undone = paired.clone();
-            for (anchor, text) in PHYSICAL_PAIR_EDITS {
-                let at = undone.find(text).expect("the replacement present");
-                undone.replace_range(at..at + text.len(), anchor);
-            }
-            assert_eq!(undone, input);
         }
     }
 
     /// Under physical PBR the bounce light's hook is the ungated one (no reflection gate goes in
-    /// there since #5367) and the reflection pairing still goes in after it: the pairing edits
-    /// only the specular line, which the hook leaves alone. The text before it is the game's: the
-    /// physical light loop, the sun's hook and the ambient occlusion's.
+    /// there since #5367), and the pairing edits only the specular line, leaving the hook's: the
+    /// sky's diffuse light and the flat ambient take the volume's bounce with the pairing or
+    /// without it.
     #[test]
     fn the_physical_hook_and_the_pairing_go_in_together() {
-        use crate::rtgi_volume::hook::{PHYSICAL_DIFFUSE_LINE_HOOKED, PHYSICAL_FLAT_LINE_HOOKED};
-        let functions_src = unix_lines(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/bevy_pbr/src/render/pbr_functions.wesl")).expect("vendored pbr_functions.wesl"));
-        let sun = crate::sun_visibility::hook_patched(&physical_patched(&functions_src).expect("physical_patched")).expect("the sun's hook");
-        let pre = crate::ssao_lighting::physical_hook_patched(&sun).expect("the ambient occlusion's physical hook");
-        let hooked = crate::rtgi_volume::physical_hook_patched(&pre).expect("the physical hook");
-        assert!(hooked.contains(PHYSICAL_DIFFUSE_LINE_HOOKED) && hooked.contains(PHYSICAL_FLAT_LINE_HOOKED), "the cube's line and the flat ambient hooked");
-        let paired = reflection_gate::physical_pair_patched(&hooked).expect("the pairing after the hook");
-        assert_eq!(Some(paired.clone()), crate::rtgi_volume::physical_hook_patched(&reflection_gate::physical_pair_patched(&pre).expect("the pairing alone")), "the same text in either order");
-        assert!(paired.contains(PHYSICAL_DIFFUSE_LINE_HOOKED) && paired.contains(PHYSICAL_FLAT_LINE_HOOKED), "the pairing leaves the hook's lines");
-        assert!(reflection_gate::gate_patched(&hooked).is_none(), "the display-value gate does not fit the physical loop");
-        assert_eq!(crate::rtgi_volume::physical_hook_patched("fn x() {}
-"), None, "a text the hook does not fit");
+        let cube = "    @if(NVF_RTGI_VOLUME)\n    indirect_light += nvf_rtgi_physical(environment_light.diffuse, diffuse_color, nvf_ibl_diff_ao,";
+        let flat = "@if(NVF_RTGI_VOLUME)\n            indirect_light = indirect_light * nvf_w.x + nvf_rtgi_physical(diffuse_color * nvf_ambient_lin * nvf_w.x";
+        for pairing in [false, true] {
+            let text = hook_text::hooked(PbrFunctionsRun { physical: true, sss: false, rt_hard: false, pairing });
+            assert_eq!(text.matches(cube).count(), 1, "the cube's line hooked (pairing {pairing})");
+            assert_eq!(text.matches(flat).count(), 1, "the flat ambient hooked (pairing {pairing})");
+            assert_eq!(text.contains("nvf_reads_cube"), pairing);
+        }
     }
 
     /// CPU white-furnace check for EON (`Fd_OrenNayar` without dielectric coupling):
@@ -1986,7 +1910,7 @@ mod tests {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
             let json = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
             let data = Box::leak(Box::new(fnv_game::GameData::build(world.lo, world.schema, fnv_script::FunctionTable::load(&path).unwrap(), &json, sim.refs)));
-            let game = fnv_game::Game::new(data, World::new(sim.forms, sim.refs, SimConfig::default()), Default::default());
+            let game = fnv_extender::new_game(data, World::new(sim.forms, sim.refs, SimConfig::default()), Default::default());
             app.insert_resource(LightGame(game)).init_resource::<Time>();
         }
 
@@ -2251,24 +2175,13 @@ mod tests {
         }
     }
 
-    /// The vendored `pbr_functions` with every edit lights.rs makes before the gate.
-    fn chain_before_gate() -> String {
-        let path = format!("{}/../vendor/bevy_pbr/src/render/pbr_functions.wesl", env!("CARGO_MANIFEST_DIR"));
-        let source = unix_lines(&std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}")));
-        let display = display_patched(&source).expect("display patch applies");
-        let sun = crate::sun_visibility::hook_patched(&display).expect("sun hook applies");
-        let ao = crate::ssao_lighting::hook::hook_patched(&sun).expect("ambient occlusion hook applies");
-        let bend = crate::bend_shadows::hook_patched(&ao, false).expect("bend shadows hook applies");
-        crate::rtgi_volume::hook_patched(&bend).expect("RTGI volume hook applies")
-    }
-
-    /// The installer itself: the whole chain in its order stored and the bounce light's hook
-    /// (#3009) reported installed; with its anchor doubled (which fails no other edit), or
-    /// without the display sum, reported failed and not in the text. Run in a process of its
-    /// own, as it sets the process-wide states of three hooks.
+    /// The installer itself: the vendored file stored with the run's defs and the bounce
+    /// light's hook (#3009) reported installed; a source that is not WESL (not that file)
+    /// reported failed and left as it was. Run in a process of its own, as it sets the
+    /// process-wide states of three hooks.
     #[test]
     fn the_installer_reports_the_rtgi_hook() {
-        use crate::rtgi_volume::{hook::IMPORT_LINE, hook_state, HookState};
+        use crate::rtgi_volume::{hook_state, HookState};
         const CHILD: &str = "NVF_TEST_RTGI_INSTALLER_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -2280,67 +2193,97 @@ mod tests {
             assert!(output.status.success() && text.contains("1 passed"), "{text}\n{}", String::from_utf8_lossy(&output.stderr));
             return;
         }
-        let good = std::fs::read_to_string(format!("{}/../vendor/bevy_pbr/src/render/pbr_functions.wesl", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let doubled = unix_lines(&good).replacen(IMPORT_LINE, &IMPORT_LINE.repeat(2), 1);
+        let good = hook_text::vendored();
+        let run = PbrFunctionsRun {
+            physical: nvf_assets::authored::physical_pbr(),
+            sss: nvf_assets::authored::sss_enabled(),
+            rt_hard: crate::rt_shadows::arm() == crate::rt_shadows::Arm::Hard,
+            pairing: nvf_assets::authored::physical_pbr() && nvf_assets::reflection_cube::enabled(),
+        };
+        let defs = |shader: &Shader| -> Vec<String> {
+            shader.shader_defs.iter().filter_map(|d| match d {
+                bevy::shader::ShaderDefVal::Bool(name, true) => Some(name.to_string()),
+                _ => None,
+            }).collect()
+        };
         assert_eq!(hook_state(), HookState::Pending);
-        for (source, installed) in [(&good, true), (&doubled, false), (&good, true), (&String::new(), false), (&good, true)] {
+        for (wesl, installed) in [(true, true), (false, false), (true, true)] {
             let mut world = World::new();
             let mut shaders = Assets::<Shader>::default();
-            let handle = shaders.add(Shader::from_wesl(source.clone(), PBR_FUNCTIONS));
+            let shader = if wesl { Shader::from_wesl(good.clone(), PBR_FUNCTIONS) } else { Shader::from_wgsl(good.clone(), PBR_FUNCTIONS) };
+            let handle = shaders.add(shader);
             world.insert_resource(shaders);
             world.insert_resource(FunctionsShader { handle: handle.clone(), patched: false });
             world.run_system_cached(patch_display_sum).unwrap();
-            let bevy::shader::Source::Wesl(text) = &world.resource::<Assets<Shader>>().get(&handle).unwrap().source else { panic!("WESL") };
+            let stored = world.resource::<Assets<Shader>>().get(&handle).unwrap();
+            let text = match &stored.source {
+                bevy::shader::Source::Wesl(text) | bevy::shader::Source::Wgsl(text) => text,
+                _ => panic!("the source kind changed"),
+            };
+            assert_eq!(*text, good, "the text is the vendored file's either way");
             if installed {
-                assert_eq!(*text, reflection_gate::gate_patched(&chain_before_gate()).unwrap());
+                assert_eq!(defs(stored), pbr_functions_defs(run), "the run's defs on the shader");
             } else {
-                assert!(!text.contains("NVF_RTGI_VOLUME"));
+                assert!(defs(stored).is_empty(), "no defs on a source that is not the file");
             }
             assert_eq!(hook_state(), if installed { HookState::Installed } else { HookState::Failed });
         }
     }
 
-    /// The gate applies after the other edits, leaves no plain `@if(ENVIRONMENT_MAP)` block
-    /// (only the module's import), puts both blocks under the opt-in, keeps the braces
-    /// balanced, and removing exactly its added text gives the input back.
+    /// The defs each run sets: one of the two light loops, and the hooks that run has.
     #[test]
-    fn reflection_gate_applies_after_the_other_edits_and_gates_both_blocks() {
-        use reflection_gate::{gate_patched, ungated_blocks, GATE_EDITS};
-        let input = chain_before_gate();
-        assert_eq!(ungated_blocks(&input).len(), 2, "Bevy's two environment blocks, before the gate");
-        let gated = gate_patched(&input).expect("the gate's anchors match");
-        assert!(ungated_blocks(&gated).is_empty());
-        assert_eq!(gated.matches(&format!("@if(ENVIRONMENT_MAP && {}) {{", nvf_assets::reflection_cube::REFLECT_DEF)).count(), 2, "the def the NIF pipelines set");
-        assert_eq!(gated.matches("    if specular_occlusion > 0.0 {\n").count(), 2, "both cube lookups skipped at weight 0, the reflection and the transmitted light");
-        assert_eq!(gated.matches("    var transmitted_environment_light: environment_map::EnvironmentMapLight;\n").count(), 1);
-        assert!(crate::sun_visibility::tests::balanced(&gated));
-        // Undo: each replacement back to its anchor, in order, gives the input.
-        let mut undone = gated.clone();
-        for (anchor, text) in GATE_EDITS {
-            let at = undone.find(text).expect("each replacement present once");
-            undone.replace_range(at..at + text.len(), anchor);
-        }
-        assert_eq!(undone, input);
-        // Applied twice it refuses (its anchors are gone): never doubled.
-        assert!(gate_patched(&gated).is_none());
+    fn each_run_sets_its_defs() {
+        let run = |physical, sss, rt_hard, pairing| pbr_functions_defs(PbrFunctionsRun { physical, sss, rt_hard, pairing });
+        assert_eq!(run(false, false, false, false), ["NVF_LIGHTS_DISPLAY"]);
+        assert_eq!(run(false, true, true, false), ["NVF_LIGHTS_DISPLAY", "NVF_LIGHTS_SSS", "NVF_LIGHTS_RT_SHADOWS"]);
+        // The pairing is Physical lighting's alone, the RT shadows' hook the display sum's.
+        assert_eq!(run(false, false, false, true), ["NVF_LIGHTS_DISPLAY"]);
+        assert_eq!(run(true, false, true, false), ["NVF_LIGHTS_PHYSICAL"]);
+        assert_eq!(run(true, true, false, true), ["NVF_LIGHTS_PHYSICAL", "NVF_LIGHTS_SSS", "NVF_LIGHTS_PAIRING"]);
+        // A def the shader already has is not added twice.
+        let shader = Shader::from_wesl(String::new(), PBR_FUNCTIONS);
+        let once = with_pbr_functions_defs(&shader, PbrFunctionsRun { physical: false, sss: true, rt_hard: false, pairing: false });
+        let twice = with_pbr_functions_defs(&once, PbrFunctionsRun { physical: false, sss: true, rt_hard: false, pairing: false });
+        assert_eq!(twice.shader_defs.len(), 2);
     }
 
-    /// A source with an extra plain environment block (a later Bevy's) is refused.
+    /// The `@if(ENVIRONMENT_MAP)` blocks of `apply_pbr_lighting`, past the environment map
+    /// module's import, that are not under `NVF_PBR_REFLECT`.
+    fn ungated_blocks(source: &str) -> Vec<usize> {
+        const PLAIN: &str = "@if(ENVIRONMENT_MAP)";
+        source.match_indices(PLAIN).map(|(at, _)| at).filter(|&at| !source[at + PLAIN.len()..].starts_with(" import ")).collect()
+    }
+
+    /// The display-value sum's reflection gate: no plain `@if(ENVIRONMENT_MAP)` block is left
+    /// (only the module's import), both blocks are under the opt-in, each skips its cube lookup
+    /// at weight 0, and the braces balance; in every display-value run (#6219: the gate is
+    /// `NVF_LIGHTS_DISPLAY`'s).
     #[test]
-    fn reflection_gate_refuses_a_source_with_another_ungated_block() {
-        let input = chain_before_gate().replace("// Total light\n", "// Total light\n@if(ENVIRONMENT_MAP) {\n}\n");
-        assert!(reflection_gate::gate_patched(&input).is_none());
+    fn the_reflection_gate_gates_both_blocks() {
+        // The vendored file's one plain block is the physical loop's own (its flat ambient
+        // under `@if(NVF_LIGHTS_PHYSICAL)`); every display-value one names the opt-in.
+        assert_eq!(ungated_blocks(&hook_text::vendored()).len(), 1, "the vendored file names its runs in each block's condition");
+        for sss in [false, true] {
+            for rt_hard in [false, true] {
+                let gated = hook_text::hooked(PbrFunctionsRun { physical: false, sss, rt_hard, pairing: false });
+                assert!(ungated_blocks(&gated).is_empty());
+                assert_eq!(gated.matches(&format!("@if(ENVIRONMENT_MAP && {}) {{", nvf_assets::reflection_cube::REFLECT_DEF)).count(), 2, "the def the NIF pipelines set");
+                assert_eq!(gated.matches("    if specular_occlusion > 0.0 {\n").count(), 2, "both cube lookups skipped at weight 0, the reflection and the transmitted light");
+                assert_eq!(gated.matches("    var transmitted_environment_light: environment_map::EnvironmentMapLight;\n").count(), 1);
+                assert!(crate::sun_visibility::tests::balanced(&gated));
+            }
+        }
+        // Physical lighting keeps both blocks for every surface (the sky's light).
+        assert_eq!(hook_text::physical().matches("\n@if(ENVIRONMENT_MAP) {").count(), 2);
     }
 
     /// Issue #3121: on `FIRST_PERSON_DEPTH` shapes only, the player's flashlight (the light
     /// with the lightmapped-diffuse flag cleared, spot or point, with shadows or without:
-    /// #3280) takes the diffuse and specular scales in `lights/display_shader.rs`, matching
-    /// the Rust constants, while `!FIRST_PERSON_DEPTH` keeps full strength and the full
-    /// shader-patch chain stays balanced.
+    /// #3280) takes the diffuse and specular scales written in the vendored file, matching
+    /// the Rust constants, while `!FIRST_PERSON_DEPTH` keeps full strength.
     #[test]
-    fn first_person_flashlight_patch_scales_the_flashlight_only() {
-        let chained = reflection_gate::gate_patched(&chain_before_gate())
-            .expect("full pbr_functions patch chain applies");
+    fn first_person_flashlight_hook_scales_the_flashlight_only() {
+        let chained = hook_text::display();
         assert!(crate::sun_visibility::tests::balanced(&chained));
         let diffuse_lit = format!(
             "let nvf_fp_scale = select(1.0, {:.2}, nvf_is_flashlight(light_id));",
@@ -2373,7 +2316,7 @@ mod tests {
         );
         assert_eq!(
             // (`max(shadow, 0.0)`: a held lamp's shadow may be under 0, which only the display
-            // sum takes; lights/display_shader.rs `DISPLAY_EDITS`.)
+            // sum takes.)
             chained.matches("@if(!FIRST_PERSON_DEPTH)
         direct_light += light_contrib * max(shadow, 0.0);").count(),
             2,

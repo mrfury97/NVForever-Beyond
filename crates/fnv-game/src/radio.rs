@@ -13,6 +13,10 @@
 //!   (activators, furniture), as scripts can activate a radio on the first frame, before
 //!   the engine could say which references are receivers; the engine reads the counts of
 //!   its receivers ([`Game::radio_on`]).
+//! - **Saves** keep which receivers are switched ([`Game::switched_receivers`]). A radio
+//!   that "starts on" switches itself once in its life, so without them it would be
+//!   silent for good after a load (#8284). A save that does not say has the receivers on
+//!   whose start-on script has run ([`Game::restore_receivers`]) [design].
 //! - **A station broadcasts** when SetBroadcastState last said so, else as its base's
 //!   Continuous Broadcast flag says [documented: GECK wiki Radio Stations, "the default
 //!   state … is set using the Continuous Broadcast checkbox"; hypothesis for which
@@ -52,11 +56,15 @@
 
 use crate::dialogue::Says;
 use crate::functions::{base_of, none, yes, Args, Ctx};
-use crate::game::{Game, RunCtx};
+use crate::game::{Game, GameSnapshot, InstKey, RunCtx};
+use fnv_script::ir::Stmt;
 use fnv_script::vm::{ArgValue, Value};
 use fnv_sim::FormId;
 use rand_core::RngCore;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// `Activate`.
+const ACTIVATE: u16 = 0x100D;
 
 /// The topic radio programmes start from [documented: GECK wiki Radio Tab].
 pub const RADIO_HELLO: &str = "RadioHello";
@@ -106,6 +114,51 @@ impl Game<'_> {
     /// receiver that starts on (the engine's rule) is off then.
     pub fn radio_on(&self, r: FormId) -> bool {
         self.radio.activations.get(&r).is_some_and(|n| n % 2 == 1)
+    }
+
+    /// The receivers switched from the state they start in, for the save.
+    pub(crate) fn switched_receivers(&self) -> BTreeSet<FormId> {
+        self.radio.activations.iter().filter(|(r, n)| *n % 2 == 1 && self.is_receiver(**r)).map(|(r, _)| *r).collect()
+    }
+
+    /// Put back which receivers are switched. A save that does not say ([`GameSnapshot::
+    /// radios_switched`]): those whose script activates in its OnLoad block and has run (a
+    /// variable of it is set) are on, as their script left them. What the player switched
+    /// by hand is not known then [design].
+    pub(crate) fn restore_receivers(&mut self, s: &GameSnapshot) {
+        let on: Vec<FormId> = match &s.radios_switched {
+            Some(on) => on.iter().copied().collect(),
+            None => self
+                .instances
+                .iter()
+                .filter_map(|(key, inst)| {
+                    let InstKey::Ref { reference } = key else { return None };
+                    let ran = inst.vars.values().any(|v| v.truthy());
+                    (ran && self.is_receiver(*reference) && inst.script.is_some_and(|c| self.starts_radio(c))).then_some(*reference)
+                })
+                .collect(),
+        };
+        if s.radios_switched.is_none() && !on.is_empty() {
+            tracing::info!("load: the save does not say which radios are on: {} that start on are (#8284)", on.len());
+        }
+        self.radio.activations = on.into_iter().map(|r| (r, 1)).collect();
+    }
+
+    /// Whether `r` is a placed receiver: its base names a radio station.
+    fn is_receiver(&self, r: FormId) -> bool {
+        base_of(self, r).is_some_and(|b| self.data.radio_receivers.contains(&b))
+    }
+
+    /// Whether the script `script` activates something in its OnLoad block, as the
+    /// receivers' "start on" scripts do with themselves [observed: radio.md §4].
+    fn starts_radio(&self, script: FormId) -> bool {
+        let mut found = false;
+        if let Some(u) = self.data.script(script) {
+            u.program.walk_event(crate::game::event::ON_LOAD, &mut |s| {
+                found |= matches!(s, Stmt::Call { call } if call.opcode == ACTIVATE);
+            });
+        }
+        found
     }
 
     /// How many times the receiver `r` was switched on or off.

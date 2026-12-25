@@ -118,6 +118,8 @@ pub struct StreamPace {
     filled: usize,
     /// Nanoseconds of streaming work reported since the last [`StreamPace::frame`].
     spent: AtomicU64,
+    /// The same of the frame before, behind a loading screen too.
+    last_spent: Duration,
     frames: u64,
     scaled: u64,
     scale_sum: f64,
@@ -137,7 +139,7 @@ impl Default for StreamPace {
 
 impl StreamPace {
     pub fn new(mode: Mode) -> Self {
-        Self { mode, scale: 1.0, share: FRAME_SHARE, allowance: None, held_back: AtomicBool::new(false), capped: 0, own: [0.0; WINDOW], raw: [0.0; WINDOW], next: 0, filled: 0, spent: AtomicU64::new(0), frames: 0, scaled: 0, scale_sum: 0.0, least: 1.0 }
+        Self { mode, scale: 1.0, share: FRAME_SHARE, allowance: None, held_back: AtomicBool::new(false), capped: 0, own: [0.0; WINDOW], raw: [0.0; WINDOW], next: 0, filled: 0, spent: AtomicU64::new(0), last_spent: Duration::ZERO, frames: 0, scaled: 0, scale_sum: 0.0, least: 1.0 }
     }
 
     /// What is left of the frame's shared allowance (`None`: there is none).
@@ -178,6 +180,11 @@ impl StreamPace {
         self.spent.fetch_add(time.as_nanos().min(u128::from(u64::MAX)) as u64, Ordering::Relaxed);
     }
 
+    /// The streaming work the jobs reported in the frame before.
+    pub fn last_spent(&self) -> Duration {
+        self.last_spent
+    }
+
     /// Reports the time from now until the returned value is dropped.
     pub fn spending(&self) -> Spending<'_> {
         Spending { pace: self, since: std::time::Instant::now() }
@@ -186,7 +193,8 @@ impl StreamPace {
     /// The frame before took `frame` seconds; `held` while a loading screen is up (budgets
     /// do not apply there, and its frames say nothing of the frame rate).
     pub fn frame(&mut self, frame: f32, held: bool) {
-        let spent = Duration::from_nanos(self.spent.swap(0, Ordering::Relaxed)).as_secs_f32();
+        self.last_spent = Duration::from_nanos(self.spent.swap(0, Ordering::Relaxed));
+        let spent = self.last_spent.as_secs_f32();
         if held {
             // Behind a loading screen the jobs get their whole budgets, not the gameplay
             // frames' scale and allowance from before it; the median is kept for after.

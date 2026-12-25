@@ -19,6 +19,9 @@ An expectation is written in the scenario file as a string or as a table:
 - `after = "regex"` with `text` or `re`: only the lines after the first line matching it
   count. An expectation (and an `order` step) is missing when that line never comes; a
   forbidden line before it is no failure, and with no such line nothing is forbidden.
+- `until = "regex"` with `text` or `re`: only the lines before the first line matching it
+  (starting after `after` when both are set, else from the start of the log) count. When
+  no line matches `until`, the window runs to the end of the log.
 - `{ json = "a.b.*.c" }` (tool scenarios, whose output is JSON): the values at that path
   in each JSON document of the log (`*` every element, `?field=value` the elements whose
   field has that value, `#` the length of a list or object, a key with dots in it taken
@@ -130,6 +133,7 @@ class Expect:
     gap: tuple["Expect", "Expect"] | None = None
     known_failing: str | dict[str, str] | None = None
     after: re.Pattern | None = None
+    until: re.Pattern | None = None
     json_path: list[str] | None = None
     schema: str | None = None
     equals: object = None
@@ -142,7 +146,7 @@ class Expect:
         if not isinstance(item, dict):
             raise ScenarioError(f"{where}: expectation must be a string or a table, got {item!r}")
         known = {"text", "re", "count", "min", "max", "range", "all", "gap", "known_failing", "label",
-                 "json", "schema", "equals", "null", "above", "after"}
+                 "json", "schema", "equals", "null", "above", "after", "until"}
         extra = set(item) - known
         if extra:
             raise ScenarioError(f"{where}: unknown expectation keys {sorted(extra)}")
@@ -196,6 +200,13 @@ class Expect:
                 e.after = re.compile(item["after"])
             except re.error as err:
                 raise ScenarioError(f"{where}: bad after regex {item['after']!r}: {err}") from err
+        if "until" in item:
+            if "gap" in item or "json" in item:
+                raise ScenarioError(f"{where}: until needs text or re")
+            try:
+                e.until = re.compile(item["until"])
+            except re.error as err:
+                raise ScenarioError(f"{where}: bad until regex {item['until']!r}: {err}") from err
         return e
 
     def known_reason(self, platform: str | None = None) -> str | None:
@@ -208,6 +219,18 @@ class Expect:
         if self.after is None:
             return 0
         return next((i + 1 for i, ln in enumerate(lines) if self.after.search(ln)), None)
+
+    def window(self, lines: list[str]) -> tuple[int, int] | None:
+        """Half-open `[start, end)` line slice bounded by `after` and `until`; `None` when
+        `after` is set and never matches. When `until` is set and never matches after
+        `start`, `end` is `len(lines)`."""
+        start = self.since(lines)
+        if start is None:
+            return None
+        if self.until is None:
+            return (start, len(lines))
+        end = next((i for i in range(start, len(lines)) if self.until.search(lines[i])), len(lines))
+        return (start, end)
 
     def json_values(self, docs: list) -> list:
         out = []
@@ -243,9 +266,10 @@ class Expect:
         v = self.value(m)
         return v is not None and self.range[0] <= v <= self.range[1]
 
-    def first(self, lines: list[str], start: int = 0) -> int | None:
-        """Index of the first line at or after `start` that satisfies this expectation."""
-        for i in range(start, len(lines)):
+    def first(self, lines: list[str], start: int = 0, end: int | None = None) -> int | None:
+        """Index of the first line in `[start, end)` that satisfies this expectation."""
+        stop = len(lines) if end is None else end
+        for i in range(start, stop):
             m = self.pattern.search(lines[i])
             if m and self.in_range(m):
                 return i
@@ -278,14 +302,15 @@ def walk(node, path: list[str]) -> list:
     return []
 
 
-_DOCS: dict[int, list] = {}
+# The last log read and its documents. The log itself is kept, not its id(): a list freed
+# after one launch was judged can leave its id to the next launch's (#7896).
+_DOCS: list = []
 
 
 def json_docs(lines: list[str]) -> list:
     """Every JSON object in the log (tool output; other lines are skipped)."""
-    key = id(lines)
-    if key in _DOCS:
-        return _DOCS[key]
+    if _DOCS and _DOCS[0] is lines:
+        return _DOCS[1]
     text, dec, i, out = "\n".join(lines), json.JSONDecoder(), 0, []
     while (j := text.find("{", i)) >= 0:
         try:
@@ -293,8 +318,7 @@ def json_docs(lines: list[str]) -> list:
             out.append(obj)
         except ValueError:
             i = j + 1
-    _DOCS.clear()
-    _DOCS[key] = out
+    _DOCS[:] = [lines, out]
     return out
 
 
@@ -355,12 +379,13 @@ def check_one(e: Expect, lines: list[str], platform: str | None = None) -> Outco
         ok = e.range[0] <= gap <= e.range[1]
         return Outcome(ok, e.known_reason(platform), "gap", e.label, f"{gap:.2f} s apart, want {e.range[0]:g}–{e.range[1]:g}",
                        [] if ok else [short(lines[a]), short(lines[b])])
-    start = e.since(lines)
-    if start is None:
+    span = e.window(lines)
+    if span is None:
         return Outcome(False, e.known_reason(platform), "missing", e.label, f"no line matched after = {e.after.pattern!r}")
-    hits = [(i, m) for i, ln in enumerate(lines) if i >= start and (m := e.pattern.search(ln))]
+    start, end = span
+    hits = [(i, m) for i in range(start, end) if (m := e.pattern.search(lines[i]))]
     if e.above is not None:
-        others = [(i, m) for i, ln in enumerate(lines) if i >= start and (m := e.above.search(ln))]
+        others = [(i, m) for i in range(start, end) if (m := e.above.search(lines[i]))]
         if not hits or len(hits) != len(others):
             return Outcome(False, e.known_reason(platform), "above", e.label,
                            f"re matched {len(hits)} lines; above matched {len(others)} lines; want equal nonzero counts")
@@ -400,7 +425,8 @@ def check_order(seq: list[Expect], lines: list[str], platform: str | None = None
     out = []
     at = 0
     for k, e in enumerate(seq):
-        i = None if (start := e.since(lines)) is None else e.first(lines, max(at, start))
+        span = e.window(lines)
+        i = None if span is None else e.first(lines, max(at, span[0]), span[1])
         if i is None:
             anywhere = e.first(lines, 0)
             detail = "" if anywhere is None else f"found only before the previous step (line {anywhere + 1})"
@@ -417,8 +443,8 @@ def check_order(seq: list[Expect], lines: list[str], platform: str | None = None
 def check_forbid(e: Expect, lines: list[str], platform: str | None = None) -> Outcome:
     if e.pattern is None:
         raise ScenarioError(f"forbid needs text or re: {e.label!r}")
-    start = e.since(lines)
-    for ln in lines[start:] if start is not None else []:
+    span = e.window(lines)
+    for ln in lines[span[0]:span[1]] if span is not None else []:
         m = e.pattern.search(ln)
         if m and e.in_range(m):
             return Outcome(False, e.known_reason(platform), "unexpected", e.label, "", [short(ln)])

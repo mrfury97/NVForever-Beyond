@@ -124,6 +124,16 @@ def _engine_conditions(header):
 
 def scenario_failures(args, result, lines):
     """A successful process exit alone does not establish scenario coverage."""
+    if args.test == "scene":
+        # A scene must have logged its frames: a launch that ended before the sample ran
+        # measured nothing for the comparison.
+        return [] if result.get("frames") else ["scene logged no frame summary"]
+    if args.test == "soak" and getattr(args, "duration", None):
+        # A fixed-duration soak: the game clock must have run for the requested seconds.
+        ran = result.get("duration_seconds")
+        if ran is None or ran < args.duration * 0.98:
+            return [f"soak ran {ran if ran is not None else 'no'} reported seconds of {args.duration:g} requested"]
+        return []
     if args.test in ("tour", "soak"):
         return ([] if result.get("laps_done") == args.laps else
                 [f"scenario completed {result.get('laps_done', 0)} of {args.laps} requested laps"])

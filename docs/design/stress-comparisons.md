@@ -1,11 +1,15 @@
 # Reproducible stress comparisons
 
-[design] The Python harness implements repeated baseline/candidate comparisons for `tour`, `battle`
-and `soak` (`tools/stress/stress/cli.py`, `comparison.py`). Every launch retains its ordinary results,
-provenance, raw log and early schema-1 capture. The parent report lists per-run measurements,
-exclusions, medians, ranges and variation. Issue #1277 remains partly complete: a stationary scene
-interface, continuous player movement and a fixed-duration long-session memory case remain pending.
-No `scene` subcommand or `tools/stress/scenes.toml` exists.
+[design] The Python harness implements repeated baseline/candidate comparisons for `tour`, `battle`,
+`soak` and `scene` (`tools/stress/stress/cli.py`, `comparison.py`). Every launch retains its ordinary
+results, provenance, raw log and early schema-1 capture. The parent report lists per-run measurements,
+exclusions, medians, ranges and variation. A scene is an existing scenario of the profile campaign
+(`tools/profile/campaign.toml`), so stationary REPCONN and town/settings cases, interiors, crowds,
+moving scenes and the campaign's battle scenes run through the same comparison as the base tests and
+are defined once; there is no separate `tools/stress/scenes.toml`. A tour walks or runs its route
+holding the movement keys (`--move walk|run`, a `move` line in the route) for continuous player
+movement, and a soak runs for a fixed game-clock duration (`--duration SECONDS`) with a fitted memory
+trend over its samples. See the coverage table below for what each case establishes.
 
 ## Runnable sequence
 
@@ -37,14 +41,56 @@ one process at a time and gives every launch a fresh home. Do not pass `--no-loc
 machine. Each child gets unique telemetry run/scenario tokens (`comparison.py:run`). Keep builds
 and other games off the machine while measuring.
 
-[design] `run tour`, `run battle` and `run soak` still accept one `--exe`, an optional caller
+[design] A stationary scene comparison names a campaign scenario and needs no fnvtool:
+
+```powershell
+python tools/stress compare scene --scene repconn-rocket-lab --exe-base $baseExe --exe-candidate $candidateExe --base-label baseline --candidate-label candidate --data $dataPath --ini $settingsPath --name ('scene-repconn-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) --repetitions 3 --order ABBA --warmup 1
+```
+
+`--scene` takes any scenario of `tools/profile/campaign.toml` that plays in the game (`goodsprings-noon`,
+`repconn-rocket-lab`, `novac-morning`, `walk-repconn`, `battle-10`, ...; `tools/profile/campaign.toml`).
+The free-camera scenes (`play = false`: `fly-mojave`, `fly-strip`) are refused because the stress launcher
+always passes `--play`. A battle scene from the campaign gets the same placement and battle aids the
+campaign gives it, and the comparison still requires its frame summary in the log. `--seconds` overrides
+the scenario's own run length.
+
+[design] A continuous movement comparison walks or runs the route instead of stepping the player along
+it:
+
+```powershell
+python tools/stress compare tour --towns Goodsprings Primm --laps 1 --move walk --step 1024 --dwell 1 --every 5 --fnvtool <fnvtool> --exe-base $baseExe --exe-candidate $candidateExe --data $dataPath --ini $settingsPath --name ('walk-tour-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) --repetitions 3 --order ABBA --warmup 1
+```
+
+The engine faces the next point, holds forward (Shift held for `walk`, not for `run`) and counts the
+point reached within 200 units; a point not reached in 90 s (a wall, a closed door) is put on the
+player and the tour goes on, so the run always ends (`engine/nvf-play/src/stress.rs:walk_tour`).
+`move` stays in a sliced route; a lane is walked at walk or run pace, not at the teleporting tour's
+dwell, which is why the launcher's time limit is sized by pace. Walking only covers ground the player
+can actually walk: waypoints generated at a `--step` wider than the walkable ground (a Goodsprings
+route with 1024-unit steps) are each timed out and put on the player, while a 548-unit straight
+route on open ground completed its lap in 6.1 s. Author walked routes along the ground and check the
+log for `not reached in 90 s` lines before comparing them.
+
+[design] A fixed-duration soak runs until the engine's `--run-seconds` ends it, so the game clock
+reports the duration actually run:
+
+```powershell
+python tools/stress compare soak --towns Goodsprings Primm --duration 900 --step 1024 --dwell 1 --every 5 --event-every 20 --fnvtool <fnvtool> --exe-base $baseExe --exe-candidate $candidateExe --data $dataPath --ini $settingsPath --name ('soak-duration-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) --repetitions 3 --order ABBA --warmup 1
+```
+
+`--duration` replaces `--laps`; the run plans as many laps as the duration can hold and the tour
+never ends the run itself. `--run-seconds` counts gameplay time (from the loading screen coming
+down), so startup and loading are not part of the requested duration. `scenario_failures` requires
+the engine's reported finished seconds to be at least 98% of the request.
+
+[design] `run tour`, `run battle`, `run soak` and `run scene` still accept one `--exe`, an optional caller
 `--build-label`, and `--repetitions N`; their original coarse aggregate uses mean/min/max of eligible
 per-run whole-run metrics (`cli.py:comparison_index`). This does not request frame telemetry.
 
 ## Coverage and measurement windows
 
 [design] The following are supported scenario configurations, not claims of runtime validation
-(`cli.py:configure_test`, `tour.py:run`, `battle.py:run`, `soak.py:run`).
+(`cli.py:configure_test`, `tour.py:run`, `battle.py:run`, `soak.py:run`, `scene.py:run`).
 
 | Case | Current coverage and limits |
 |---|---|
@@ -52,13 +98,13 @@ per-run whole-run metrics (`cli.py:comparison_index`). This does not request fra
 | Larger combat | Use the same sequence with `--per-side 25` and a fresh name. Creation costs remain visible in the complete gameplay capture; the settled window is not explicitly anchored to placement. |
 | Town traversal | `compare tour` accepts `--towns Goodsprings Primm --laps 2 --step 1024 --dwell 1 --every 5` and the same comparison/common options. Supply `--fnvtool` with an absolute fnvtool path. The materialized route is hashed per launch and compared across measured launches. |
 | Dusk traversal | `compare tour` additionally accepts `--hour 19`. The requested hour is recorded; effective weather and clock state are unknown. |
-| Long memory exercise | `compare soak` accepts `--towns Goodsprings Primm --laps 10 --step 1024 --dwell 1 --every 5 --event-every 20` and requires fnvtool. It retains memory samples, matched-waypoint growth and lap-end leak reports in each child. This is a lap-count exercise, not a guaranteed session duration. Inspect `elapsed_seconds`, `laps_done`, `samples.csv` and memory CSVs before claiming a long-session result. |
-| Continuous player movement | Pending. The tour steps by relocation when streaming is ready (`engine/nvf-play/src/stress.rs:tour`); it does not hold movement controls. It cannot establish continuous-walk frame distributions. |
-| Stationary scenes | The existing profile campaign already covers these. A dedicated repeated scene interface is pending; do not use `compare scene`. |
+| Long memory exercise | `compare soak --laps 10 ...` is a lap-count exercise; `compare soak --duration 900 ...` is a fixed-duration one: the engine's `--run-seconds` ends the run after the requested game-clock seconds and `scenario_failures` requires at least 98% of it reported. Both require fnvtool; each retains memory samples, matched-waypoint growth and lap-end leak reports in each child, and the report now carries a least-squares memory trend (first/last/change/slope over `t`) for working set, private bytes and the GPU counts where sampled (`tour.py:memory_trend`). The trend describes the run; it is not a leak verdict and is not a gate. Inspect `elapsed_seconds`, `laps_done`, `samples.csv` and memory CSVs before claiming a long-session result. |
+| Continuous player movement | `compare tour --move walk` (or `run`) writes `move walk` into the route; the engine turns toward the next point, holds forward (Shift for walk) and counts a point reached within 200 units, putting the player on a point not reached in 90 s so the run ends (`engine/nvf-play/src/stress.rs:walk_tour`). Laps complete as in the teleporting tour. It is a walked exterior route in the same streaming/travel system, not an input-device recording: doors, stairs and jumps are not crossed. |
+| Stationary scenes | `compare scene --scene <name>` runs a scenario of `tools/profile/campaign.toml` with its own args and aids (stationary: `goodsprings-noon`, `repconn-rocket-lab`, `novac-morning`; also interiors, crowds, `walk-repconn`, `battle-10`). A run is incomplete without its frame summary. Free-camera scenes (`play = false`) are refused. The campaign stays the single definition; no `scenes.toml` is added. |
 
-[design] A tour/soak comparison checks that all requested laps completed. Soak also preserves its
+[design] A tour/soak comparison checks that all requested laps completed, except a `--duration` soak,
+which is judged by the reported game-clock seconds instead. Soak also preserves its
 materialized event schedule and its outcome counts; scheduling an event does not prove it executed.
-A fixed-duration soak, fitted memory slopes and minimum long-session duration checks are pending.
 Memory remains contextual and receives no new release gate (`comparison.py:scenario_failures`,
 `soak.py:outcomes`, `tour.py:growth`, `tour.py:not_released`).
 
@@ -80,9 +126,10 @@ cold machine (`comparison.py:run`).
 [design] `tools/profile/campaign.py` and `campaign.toml` are the maintainer's ranked campaign. They
 already cover stationary, interior, combat, movement and streaming cases and rank CPU/GPU spans.
 Use that campaign to find costly scenarios; use this harness to repeat supported tour/battle/soak
-cases across two builds. Both reuse `tools/stress/stress/lib.py` for launch isolation, game locks,
-crash handling, memory and CPU sampling, and both reuse `battle.layout` for placement. This change
-does not duplicate the campaign or claim its scenarios are accepted by `compare`.
+cases across two builds, or any playing campaign scenario by name with `compare scene` (the same
+arguments and aids, without the span profile). Both reuse `tools/stress/stress/lib.py` for launch
+isolation, game locks, crash handling, memory and CPU sampling, and both reuse `battle.layout` for
+placement. The campaign stays the single definition of its scenarios.
 
 ## Capture contract and current log inputs
 
@@ -172,11 +219,12 @@ inspect the retained per-metric verdicts for improvements, regressions and mixed
 
 ## Validation
 
-[design] Synthetic fixtures in `tools/stress/tests/test_comparisons.py`, `test_metadata.py` and
-`test_stress.py` cover missing metadata, legacy coarse logs, current schema-1 captures, malformed and
-missing captures, completion uncertainty, aggregation, variation, windows, ordering and interruption.
-They contain no copied menu fixtures. The new smoke scenario checks joint log inputs; it does not
-validate JSONL or the complete repeated command sequence.
+[design] Synthetic fixtures in `tools/stress/tests/test_comparisons.py`, `test_metadata.py`,
+`test_stress.py` and `test_scene.py` cover missing metadata, legacy coarse logs, current schema-1
+captures, malformed and missing captures, completion uncertainty, aggregation, variation, windows,
+ordering and interruption, the scene loader and its refusals, the route's `move` line, the memory
+trend and the duration check. They contain no copied menu fixtures. The new smoke scenario checks
+joint log inputs; it does not validate JSONL or the complete repeated command sequence.
 
 ```powershell
 python -m unittest discover -s tools/stress/tests
@@ -186,5 +234,7 @@ python tools/smoke verify
 [design] The main session should build its baseline and candidate release executables, run the stress
 and profile Python suites, then run smoke scenarios `stress-comparison-inputs`, `frame-telemetry-frames`
 and `frame-telemetry-gpu` with its own game-data configuration. Finally run the small comparison above
-and inspect each launch's capture eligibility and placement checks. Runtime comparison, continuous
-movement and a duration-controlled long-session memory case remain unverified or pending.
+and inspect each launch's capture eligibility and placement checks. On a Linux box (Ryzen 9 7940HS,
+RX 7700S, RADV/Vulkan) with the base game's data the scene comparison, a walked route, a 30 s
+duration-controlled soak (its memory trend reported) and the stress unit tests have been run; the
+long-session (`--duration 900`) comparison and the Windows smoke scenarios were not run there.

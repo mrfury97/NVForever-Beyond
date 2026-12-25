@@ -170,11 +170,20 @@ struct Relays {
 /// nobody and gives up [design: a list sent a moment after the checks' end still counts].
 const HELPERS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The guest's local game data used to compare it with the lobby.
+#[derive(Clone, Copy, Debug)]
+pub struct GuestProfile<'a> {
+    pub load_order_hash: &'a str,
+    pub plugins: &'a [String],
+    pub edition: &'a str,
+}
+
 /// What a host sends the service when it makes its lobby.
 #[derive(Clone, Debug, Default)]
 pub struct HostInfo {
     pub name: String,
     pub load_order_hash: String,
+    pub plugins: Vec<String>,
     /// The lobby browser's listing (docs/design/coop-lobby-browser.md); None: private, no
     /// password.
     pub listing: Option<nvf_signal::wire::Listing>,
@@ -210,6 +219,7 @@ enum Side {
         remotes: Vec<Candidate>,
         agent: Option<Box<Agent>>,
         load_order_hash: String,
+        plugins: Vec<String>,
         connected: bool,
     },
 }
@@ -241,6 +251,8 @@ pub struct Online {
     relays: Relays,
     /// Keys the host banned ([`Online::ban`]).
     banned: Vec<[u8; 32]>,
+    /// Most recent structured join refusal (cleared when taken by `take_failure`).
+    last_failure: Option<crate::join_error::JoinError>,
     /// A failure was told already: the socket's close after it says nothing more.
     failed: bool,
     /// The host's lobby password (sent hashed once the code is known), and the listing last
@@ -293,6 +305,7 @@ impl Online {
             protocol: crate::net::FAMILY,
             build: nvf_build::describe().into(),
             load_order_hash: info.load_order_hash.clone(),
+            plugins: info.plugins.clone(),
             max_players: (crate::net::MAX_GUESTS + 1) as u8,
             host_key: key_hex(key),
             name: info.name.clone(),
@@ -315,9 +328,10 @@ impl Online {
 
     /// A guest joining `code`, with the lobby's password (empty: none) and this game's store
     /// edition ([`HostInfo::edition`]).
-    pub fn guest(service: &str, code: Code, name: &str, load_order_hash: &str, edition: &str, locals: Vec<SocketAddr>, password: &str) -> Self {
+    pub fn guest(service: &str, code: Code, name: &str, profile: GuestProfile<'_>, locals: Vec<SocketAddr>, password: &str) -> Self {
+        let GuestProfile { load_order_hash, plugins, edition } = profile;
         let hash = (!password.is_empty()).then(|| nvf_signal::wire::password_hash(&code, password));
-        let side = Side::Guest { name: name.into(), client: None, me: None, host_key: None, remotes: Vec::new(), agent: None, load_order_hash: load_order_hash.into(), connected: false };
+        let side = Side::Guest { name: name.into(), client: None, me: None, host_key: None, remotes: Vec::new(), agent: None, load_order_hash: load_order_hash.into(), plugins: plugins.to_vec(), connected: false };
         let mut o = Self::new(service, Some(SignalIo::lookup(service, code)), side, locals);
         o.join_hash = hash;
         o.edition = Some(edition.into());
@@ -344,7 +358,12 @@ impl Online {
         if birthday_only {
             log::info!("co-op: online: test aid: plain checks off ({BIRTHDAY_ONLY_ENV}); only the birthday punch can find a path");
         }
-        Self { service: service.into(), io, side, locals, gather: None, gathered: false, found, events: Vec::new(), reopen_at: None, portmap, no_stun: false, nat: report::Nat::Unknown, my_key: None, go_at: None, relays: Relays::default(), banned: Vec::new(), failed: false, host_password: String::new(), listing_sent: None, join_hash: None, socket_asks: Vec::new(), sends_from: Vec::new(), birthday_only, relay_behind_nat, edition: None }
+        Self { service: service.into(), io, side, locals, gather: None, gathered: false, found, events: Vec::new(), last_failure: None, reopen_at: None, portmap, no_stun: false, nat: report::Nat::Unknown, my_key: None, go_at: None, relays: Relays::default(), banned: Vec::new(), failed: false, host_password: String::new(), listing_sent: None, join_hash: None, socket_asks: Vec::new(), sends_from: Vec::new(), birthday_only, relay_behind_nat, edition: None }
+    }
+
+    /// Structured details for the latest [`OnlineEvent::Failed`], if any.
+    pub fn take_failure(&mut self) -> Option<crate::join_error::JoinError> {
+        self.last_failure.take()
     }
 
     /// A guest: the host's store edition as the lobby's info gave it, against this game's.
@@ -509,18 +528,30 @@ impl Online {
                 self.events.push(OnlineEvent::Note(format!("the service made lobby {code}")));
             }
             FromIo::LookedUp(info) => {
-                if let Side::Guest { load_order_hash, .. } = &self.side {
-                    if let Some(why) = host_refusal(&info.build, info.protocol, nvf_build::this()) {
-                        return self.fail(why);
+                if let Side::Guest { load_order_hash, plugins, .. } = &self.side {
+                    if let Some(err) = host_refusal_detailed(&info.build, info.protocol, nvf_build::this()) {
+                        return self.fail_detailed(err);
                     }
-                    if !info.load_order_hash.is_empty() && !load_order_hash.is_empty() && info.load_order_hash != *load_order_hash {
-                        return self.fail("The host runs a different load order: both games need the same plugins in the same order.".into());
+                    if !info.plugins.is_empty() && !plugins.is_empty() {
+                        let diff = crate::join_error::diff_load_order(&info.plugins, plugins);
+                        if !diff.is_empty() {
+                            return self.fail_detailed(crate::join_error::JoinError::load_order_mismatch(
+                                Some(diff),
+                                Some(info.plugins.len()),
+                                Some(plugins.len()),
+                            ));
+                        }
+                    } else if !info.load_order_hash.is_empty() && !load_order_hash.is_empty() && info.load_order_hash != *load_order_hash {
+                        return self.fail_detailed(crate::join_error::JoinError::load_order_mismatch(None, None, None));
                     }
                     if info.full {
-                        return self.fail("The host's lobby is full.".into());
+                        return self.fail_detailed(crate::join_error::JoinError::lobby_full());
                     }
                     if info.locked && self.join_hash.is_none() {
-                        return self.fail("This lobby has a password: type it on the Join screen.".into());
+                        return self.fail_detailed(crate::join_error::JoinError::auth_or_code(
+                            crate::join_error::AuthOrCodeKind::MissingPassword,
+                            "This lobby has a password: type it on the Join screen.",
+                        ));
                     }
                     self.note_edition(None, info.edition.as_deref());
                 }
@@ -560,7 +591,7 @@ impl Online {
                     self.reopen_at = Some(now + std::time::Duration::from_secs(3));
                     self.events.push(OnlineEvent::Note(format!("the service: {why}; trying again")));
                 } else {
-                    self.fail(why);
+                    self.fail_detailed(signal_error_to_join_error(why));
                 }
             }
             FromIo::Closed if self.failed => self.io = None,
@@ -570,14 +601,18 @@ impl Online {
                     Side::Host { code: Some(_), .. } => self.reopen_at = Some(now + std::time::Duration::from_secs(2)),
                     // Once on the host's link the guest needs the service only to come back.
                     Side::Guest { connected: true, .. } => {}
-                    _ => self.fail("The matchmaking service closed the connection.".into()),
+                    _ => self.fail_detailed(crate::join_error::JoinError::service_refusal("The matchmaking service closed the connection.")),
                 }
             }
         }
     }
 
-    fn fail(&mut self, why: String) {
-        self.events.push(OnlineEvent::Failed(why));
+    fn record_failed(&mut self, err: crate::join_error::JoinError) {
+        record_failure(&mut self.events, &mut self.last_failure, err);
+    }
+
+    fn fail_detailed(&mut self, err: crate::join_error::JoinError) {
+        self.record_failed(err);
         self.failed = true;
         self.io = None;
     }
@@ -669,7 +704,7 @@ impl Online {
                                 self.events.push(OnlineEvent::JoinAskOver(peer));
                             }
                         }
-                        HostEvent::Closed { reason } => self.events.push(OnlineEvent::Failed(closed_why(&reason, "The matchmaking service closed the lobby"))),
+                        HostEvent::Closed { reason } => record_failure(&mut self.events, &mut self.last_failure, crate::join_error::JoinError::service_refusal(closed_why(&reason, "The matchmaking service closed the lobby"))),
                         HostEvent::Error { error, message } if error == "too_many_public" => {
                             self.events.push(OnlineEvent::Note(format!("not listed: too many public lobbies from this network ({message}); the lobby stays private")));
                         }
@@ -720,27 +755,48 @@ impl Online {
                             *agent = Some(Box::new(a));
                         }
                         GuestEvent::Declined { reason } => {
-                            let why = match reason.as_str() {
-                                "declined" => "The host turned your request to join away.".to_string(),
-                                "no_answer" => "The host did not answer your request to join: try again, and tell them to look at their Co-op Lobby.".to_string(),
-                                "banned" => "The host banned you from this lobby.".to_string(),
-                                "bad_password" => "Wrong password for this lobby.".to_string(),
-                                _ => format!("The host's game turned this one away ({reason})."),
+                            let err = match reason.as_str() {
+                                "declined" => crate::join_error::JoinError::rejected(
+                                    crate::join_error::RejectKind::Declined,
+                                    "The host turned your request to join away.",
+                                ),
+                                "no_answer" => crate::join_error::JoinError::rejected(
+                                    crate::join_error::RejectKind::NoAnswer,
+                                    "The host did not answer your request to join: try again, and tell them to look at their Co-op Lobby.",
+                                ),
+                                "banned" => crate::join_error::JoinError::rejected(
+                                    crate::join_error::RejectKind::Banned,
+                                    "The host banned you from this lobby.",
+                                ),
+                                "bad_password" => crate::join_error::JoinError::auth_or_code(
+                                    crate::join_error::AuthOrCodeKind::WrongPassword,
+                                    "Wrong password for this lobby.",
+                                ),
+                                _ => crate::join_error::JoinError::rejected(
+                                    crate::join_error::RejectKind::Closed(reason.clone()),
+                                    format!("The host's game turned this one away ({reason})."),
+                                ),
                             };
-                            self.events.push(OnlineEvent::Failed(why));
+                            record_failure(&mut self.events, &mut self.last_failure, err);
                         }
                         GuestEvent::Closed { reason } => {
-                            self.events.push(OnlineEvent::Failed(closed_why(&reason, "The lobby closed")));
+                            record_failure(&mut self.events, &mut self.last_failure, crate::join_error::JoinError::rejected(
+                                crate::join_error::RejectKind::Closed(reason.clone()),
+                                closed_why(&reason, "The lobby closed"),
+                            ));
                         }
                         GuestEvent::Error { error, message } => {
-                            let why = match error.as_str() {
-                                "full" => "The host's lobby is full.".to_string(),
-                                "host_away" => "The host's game is reconnecting: try again in a moment.".to_string(),
-                                "rate_limited" => "Too many wrong passwords: wait a minute, then try again.".to_string(),
-                                "blocked" => crate::signal_io::BLOCKED.to_string(),
-                                _ => format!("The matchmaking service refused ({error}: {message})."),
+                            let err = match error.as_str() {
+                                "full" => crate::join_error::JoinError::lobby_full(),
+                                "host_away" => crate::join_error::JoinError::service_refusal("The host's game is reconnecting: try again in a moment."),
+                                "rate_limited" => crate::join_error::JoinError::auth_or_code(
+                                    crate::join_error::AuthOrCodeKind::PasswordRateLimited,
+                                    "Too many wrong passwords: wait a minute, then try again.",
+                                ),
+                                "blocked" => crate::join_error::JoinError::service_refusal(crate::signal_io::BLOCKED),
+                                _ => crate::join_error::JoinError::service_refusal(format!("The matchmaking service refused ({error}: {message}).")),
                             };
-                            self.events.push(OnlineEvent::Failed(why));
+                            record_failure(&mut self.events, &mut self.last_failure, err);
                         }
                         GuestEvent::Helpers { peers } => {
                             relays.helpers = peers.into_iter().filter(|p| Some(*p) != *me).collect();
@@ -868,7 +924,7 @@ impl Online {
                             }
                             Action::Failed if !crate::prefs::relay_through_others() => {
                                 let why = if self.no_stun { UDP_BLOCKED } else { "Couldn't reach the host from your network, and Co-op connection is set to Direct only (no relay through another player)." };
-                                self.events.push(OnlineEvent::Failed(why.into()));
+                                record_failure(&mut self.events, &mut self.last_failure, crate::join_error::JoinError::unreachable(why, None));
                                 done = true;
                             }
                             Action::Failed => {
@@ -1003,7 +1059,7 @@ impl Online {
                     }
                     relay::Action::GiveUp(_) if no_stun => {
                         log::info!("{}", Connect { host: false, path: report::Path::None, nat: self.nat, peer_nat, elapsed: self.go_at.map_or(std::time::Duration::ZERO, |t| now.saturating_duration_since(t)) });
-                        self.events.push(OnlineEvent::Failed(UDP_BLOCKED.into()));
+                        record_failure(&mut self.events, &mut self.last_failure, crate::join_error::JoinError::unreachable(UDP_BLOCKED, None));
                     }
                     relay::Action::GiveUp(_) if r.relayed_once => {
                         self.events.push(OnlineEvent::Note("the relay to the host is gone and no other player can relay: the session ends".into()));
@@ -1011,7 +1067,7 @@ impl Online {
                     }
                     relay::Action::GiveUp(why) => {
                         log::info!("{}", Connect { host: false, path: report::Path::None, nat: self.nat, peer_nat, elapsed: self.go_at.map_or(std::time::Duration::ZERO, |t| now.saturating_duration_since(t)) });
-                        self.events.push(OnlineEvent::Failed(give_up_text(why, host_port_open(remotes)).into()));
+                        record_failure(&mut self.events, &mut self.last_failure, crate::join_error::JoinError::unreachable(give_up_text(why, host_port_open(remotes)), None));
                     }
                 }
             }
@@ -1376,6 +1432,38 @@ fn route_addrs(v4_port: Option<u16>, v6_port: Option<u16>) -> Vec<SocketAddr> {
 /// Why a guest of build `mine` does not join a host whose lobby says build `host_build` and
 /// co-op protocol `protocol`, if it does not. Stable builds check the family here, then negotiate at join.
 /// A nightly joins only the very same nightly (docs/design/nightly-channel.md §3).
+fn record_failure(events: &mut Vec<OnlineEvent>, last: &mut Option<crate::join_error::JoinError>, err: crate::join_error::JoinError) {
+    events.push(OnlineEvent::Failed(err.summary.clone()));
+    *last = Some(err);
+}
+
+fn host_refusal_detailed(host_build: &str, protocol: u32, mine: &nvf_build::Build) -> Option<crate::join_error::JoinError> {
+    let host = nvf_build::Build::parse(host_build);
+    let my_desc = mine.describe();
+    if !mine.plays_with(&host) {
+        return Some(crate::join_error::JoinError::build_mismatch(host_build, &my_desc));
+    }
+    (protocol != crate::net::FAMILY).then(|| {
+        crate::join_error::JoinError::protocol_mismatch(
+            Some(host_build),
+            &my_desc,
+            Some(protocol),
+            crate::net::FAMILY,
+        )
+    })
+}
+
+fn signal_error_to_join_error(why: String) -> crate::join_error::JoinError {
+    if why.contains("Code not found") || why.contains("code has ended") {
+        crate::join_error::JoinError::auth_or_code(crate::join_error::AuthOrCodeKind::CodeNotFound, why)
+    } else if why.contains("Too many tries") {
+        crate::join_error::JoinError::auth_or_code(crate::join_error::AuthOrCodeKind::PasswordRateLimited, why)
+    } else {
+        crate::join_error::JoinError::service_refusal(why)
+    }
+}
+
+#[cfg(test)]
 fn host_refusal(host_build: &str, protocol: u32, mine: &nvf_build::Build) -> Option<String> {
     let host = nvf_build::Build::parse(host_build);
     if !mine.plays_with(&host) {
@@ -1403,6 +1491,21 @@ mod tests {
         assert_eq!(why, "The host runs NVForever 0.9.2, this game NVForever Nightly 10 Dec 2026 (after 0.9.2): both need the same build.");
         assert!(host_refusal("0.9.2+nightly.20261211.1", p, &nightly).is_some());
         assert!(host_refusal("0.9.2+nightly.20261210.1", p, &stable).is_some());
+    }
+
+    /// A profiler build joins only the very same profiler build [design: #8602].
+    #[test]
+    fn a_profiler_joins_only_the_same_profiler() {
+        use super::host_refusal;
+        use nvf_build::Build;
+        let p = crate::net::FAMILY;
+        let profiler = Build::parse("0.9.2+profiler.20261210.1");
+        assert_eq!(host_refusal("0.9.2+profiler.20261210.1", p, &profiler), None);
+        assert!(host_refusal("0.9.2+profiler.20261211.1", p, &profiler).is_some());
+        assert!(host_refusal("0.9.2", p, &profiler).is_some());
+        assert!(host_refusal("0.9.2+nightly.20261210.1", p, &profiler).is_some());
+        assert!(host_refusal("0.9.2+profiler.20261210.1", p, &Build::parse("0.9.2")).is_some());
+        assert!(!profiler.plays_with(&Build::parse("0.9.2+nightly.20261210.1")));
     }
 
     /// A join with no path and no relay asks the host for UPnP only when the host's port
@@ -1487,7 +1590,7 @@ mod tests {
 
     fn guest_at(me: PeerNo, at: &str, connected: bool) -> Online {
         let client = GuestClient::new("G", &"cd".repeat(32), &[]);
-        let side = Side::Guest { name: "G".into(), client: Some(client), me: Some(me), host_key: Some([7; 32]), remotes: Vec::new(), agent: None, load_order_hash: String::new(), connected };
+        let side = Side::Guest { name: "G".into(), client: Some(client), me: Some(me), host_key: Some([7; 32]), remotes: Vec::new(), agent: None, load_order_hash: String::new(), plugins: Vec::new(), connected };
         Online::new("http://127.0.0.1:1", None, side, vec![at.parse().unwrap()])
     }
 
@@ -1665,6 +1768,7 @@ mod tests {
             max_players: 6,
             full: false,
             locked: false,
+            plugins: Vec::new(),
             edition: edition.map(str::to_owned),
         };
         o.take_io(FromIo::LookedUp(info), Instant::now(), &[3; 32]);
@@ -1701,5 +1805,76 @@ mod tests {
         o.on_text(&format!(r#"{{"type":"join","peer":2,"name":"H","key":"{key}","candidates":[],"edition":""}}"#), now);
         o.on_text(&format!(r#"{{"type":"join","peer":3,"name":"I","key":"{key}","candidates":[]}}"#), now);
         assert!(!o.take_events().iter().any(|e| matches!(e, OnlineEvent::OtherEdition { .. })));
+    }
+
+    #[test]
+    fn looked_up_lobby_produces_structured_load_order_diff_and_falls_back_to_hash() {
+        use crate::join_error::JoinErrorDetail;
+        use nvf_signal::wire::LobbyInfo;
+
+        let make_guest = || {
+            let side = Side::Guest {
+                name: "G".into(),
+                client: Some(GuestClient::new("G", &"cd".repeat(32), &[])),
+                me: None,
+                host_key: None,
+                remotes: Vec::new(),
+                agent: None,
+                load_order_hash: "guest_hash".into(),
+                plugins: vec!["FalloutNV.esm".into(), "ExtraGuest.esp".into()],
+                connected: false,
+            };
+            Online::new("http://127.0.0.1:1", None, side, vec!["10.0.0.3:50003".parse().unwrap()])
+        };
+
+        let mut with_plugins = make_guest();
+        with_plugins.take_io(
+            FromIo::LookedUp(LobbyInfo {
+                protocol: crate::net::FAMILY,
+                build: nvf_build::describe().into(),
+                origin: "official".into(),
+                load_order_hash: "host_hash".into(),
+                players: 1,
+                max_players: 4,
+                full: false,
+                locked: false,
+                plugins: vec!["FalloutNV.esm".into(), "HostOnly.esm".into()],
+                edition: None,
+            }),
+            Instant::now(),
+            &[3; 32],
+        );
+        let err = with_plugins.take_failure().expect("expected detailed load-order failure");
+        match err.detail {
+            JoinErrorDetail::LoadOrderMismatch { diff: Some(diff), host_count: Some(2), guest_count: Some(2) } => {
+                assert_eq!(diff.missing, vec!["HostOnly.esm"]);
+                assert_eq!(diff.extra, vec!["ExtraGuest.esp"]);
+                assert!(diff.wrong_order.is_empty());
+            }
+            other => panic!("unexpected detail: {other:?}"),
+        }
+
+        let mut without_plugins = make_guest();
+        without_plugins.take_io(
+            FromIo::LookedUp(LobbyInfo {
+                protocol: crate::net::FAMILY,
+                build: nvf_build::describe().into(),
+                origin: "official".into(),
+                load_order_hash: "host_hash".into(),
+                players: 1,
+                max_players: 4,
+                full: false,
+                locked: false,
+                plugins: Vec::new(),
+                edition: None,
+            }),
+            Instant::now(),
+            &[3; 32],
+        );
+        let fallback = without_plugins.take_failure().expect("expected hash-fallback failure");
+        assert_eq!(
+            fallback.detail,
+            JoinErrorDetail::LoadOrderMismatch { diff: None, host_count: None, guest_count: None }
+        );
     }
 }

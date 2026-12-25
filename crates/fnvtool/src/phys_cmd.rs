@@ -831,6 +831,7 @@ impl Script {
                 "bottom_flat" => c.bottom_flat = f,
                 "step_height" => c.step_height = f,
                 "step_width" => c.step_width = f,
+                "stair_step_height" => c.stair_step_height = f,
                 "max_slope_deg" => c.max_slope_deg = f,
                 "jump_height" => c.jump_height = f,
                 "skin" => c.skin = f,
@@ -923,11 +924,11 @@ fn walk_cmd(
                 Some([vx, vy, vz]) => {
                     let f = seg.stroke.map_or(1.0, |s| s.factor(stroke_t + dt / 2.0));
                     stroke_t += dt;
-                    CharacterInput { velocity: [vx * f, vy * f], jump, vertical: vz * f, view: seg.view }
+                    CharacterInput { velocity: [vx * f, vy * f], jump, vertical: vz * f, view: seg.view, ..Default::default() }
                 }
                 None => {
                     stroke_t = 0.0;
-                    CharacterInput { velocity: seg.velocity, jump, vertical: 0.0, view: seg.view }
+                    CharacterInput { velocity: seg.velocity, jump, vertical: 0.0, view: seg.view, ..Default::default() }
                 }
             };
             let s = world.move_character(&mut c, input);

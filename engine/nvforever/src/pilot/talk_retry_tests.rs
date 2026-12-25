@@ -174,6 +174,8 @@ fn with_talk_hands(scripted: bool, goodbye: bool, test: impl FnOnce(&mut Hands<'
         activated: &mut activated,
         combat: None,
         object_hits: None,
+        hud: None,
+        next_state: None,
         dt: 0.0,
     };
     let mut pilot = Pilot::new(vec![], None, false);

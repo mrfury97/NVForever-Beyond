@@ -180,7 +180,7 @@ fn files() -> std::sync::MutexGuard<'static, ()> {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig::default())
+    fnv_extender::new_game(&f.data, world, GameConfig::default())
 }
 
 fn value(g: &mut Game, expr: &str) -> f64 {

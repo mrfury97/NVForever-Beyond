@@ -63,7 +63,9 @@ every frame, emittance colours every game minute).
 What starts a round:
 
 - a lamp or directional that comes or goes (despawned, hidden, another layer), or goes dark or
-  bright: at once;
+  bright: at once; a lamp that keeps flipping dark and bright (a light its model's loop drives) is
+  taken twice within half a second at the most, then waits out the half second (#8342, [design]: a
+  switch off and back on is still both taken at once);
 - a change of a lamp's colour, brightness, range, place or cone, or of the ambient or a directional,
   by more than a thousandth (of the brightest channel, of the range, of a unit direction) against
   the light accepted, once it has held three frames: what creeps counts once it has crept that far;

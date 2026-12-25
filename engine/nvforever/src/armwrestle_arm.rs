@@ -264,7 +264,8 @@ pub fn pin_sides(p: &Plant, top: f32, line: Vec3, open: Vec3) -> (f32, f32) {
     let wide = |a: f32| {
         (0..2).any(|k| {
             let o = (palm_and_knuckles(p, a, k).1 - line).dot(open);
-            o > OPEN_EDGE || o < -EDGE_IN
+            // A NaN offset stays inside, as it did before the range form.
+            !o.is_nan() && !(-EDGE_IN..=OPEN_EDGE).contains(&o)
         })
     };
     let way = |s: f32| {

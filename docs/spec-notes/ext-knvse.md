@@ -1,7 +1,7 @@
 # kNVSE's animation functions, second slice (2026-11-01, #1018)
 
 The 16 kNVSE functions left after the first slice (docs/design/knvse-anim.md,
-`crates/fnv-game/src/nvse_anim.rs`), built in `crates/fnv-game/src/nvse_knvse.rs`.
+`crates/fnv-extender/src/nvse_anim.rs`), built in `crates/fnv-extender/src/nvse_knvse.rs`.
 Sources: the GECK wiki export [documented: the page named], and the original game with
 kNVSE installed [observed: probe set `knvse2` of `tools/capture/jip_probes.py`, lab
 scenario `L5.ext.knvse2`; the first slice's `knvse-anim`]. No kNVSE source is read.

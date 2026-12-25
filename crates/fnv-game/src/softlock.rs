@@ -30,6 +30,10 @@
 //! one hold starts the wait again but makes no second finding for it, so a DLC's load
 //! message box answered while the controls stay off is not a second soft lock [design,
 //! #3676].
+//!
+//! One hold is also ended ([`DoorWatch`], #9468): the controls a load door's own script
+//! took as the player went through, for a greeter inside to give back, when no greeter
+//! does.
 
 use crate::game::Game;
 use crate::trace::EventKind;
@@ -43,6 +47,13 @@ pub const CONTROLS_SECS: f64 = 30.0;
 pub const DEAD_END_SECS: f64 = 5.0;
 pub const LINE_SECS: f64 = 120.0;
 pub const MENU_SECS: f64 = 5.0;
+
+/// Seconds a load door's script may hold a player somebody is fighting, with no
+/// conversation ([`DoorWatch`]) [design].
+pub const DOOR_FIGHT_SECS: f64 = 10.0;
+/// Seconds it may hold a player nobody is fighting, with no conversation, line, menu or
+/// quest stage [design].
+pub const DOOR_QUIET_SECS: f64 = 30.0;
 
 /// How many waiting actors a finding names.
 const NAMED: usize = 4;
@@ -247,7 +258,81 @@ impl Watchdog {
     }
 }
 
+/// The hold of a load door's script that nobody ends (#9468).
+///
+/// Gomorrah's and the Tops' street doors run `DisablePlayerControls` as the player goes
+/// in, and the greeter's line about weapons gives the controls back [observed: SCTX of
+/// SCPT 0x00127959 and 0x00129016, INFO 0x0012793D]. The doors ask whether the greeter
+/// is dead or his faction the player's enemy, not whether he can greet: one who is in a
+/// fight with the player for any other reason shoots at a player who cannot move, for
+/// good. The player who reported it says the original does the same; ending the hold is
+/// NVForever's own [design].
+///
+/// Two clocks run while every hold on the movement controls is a load door's own:
+/// - **a fight** ([`Game::player_in_combat`]), [`DOOR_FIGHT_SECS`]: a town's life around
+///   the player (lines, activations) does not start it again, a conversation or a quest
+///   stage does; it waits while a line that is not chatter is being said;
+/// - **quiet**, [`DOOR_QUIET_SECS`]: such a line starts it again too, so a narrated
+///   ending behind a door is never cut short.
+#[derive(Debug, Default)]
+pub struct DoorWatch {
+    fight: f64,
+    quiet: f64,
+    /// The conversations and the last stage when the clocks started.
+    scene: Option<(u32, Option<(FormId, i32)>)>,
+}
+
+impl DoorWatch {
+    /// One frame of `dt` seconds in which the game ran. The doors whose holds were ended
+    /// now, and the seconds they had lasted.
+    pub fn step(&mut self, g: &mut Game, dt: f64) -> Option<(Vec<FormId>, f64)> {
+        let scene = (g.dialogue_serial, g.softlock_seen.stage);
+        let open = g.dialogue.is_some() || g.menu.is_some() || !g.boxes.is_empty();
+        if open || g.is_dead(FormId::PLAYER_REF) || self.scene != Some(scene) || g.door_holds().is_empty() {
+            *self = DoorWatch { scene: Some(scene), ..Default::default() };
+            return None;
+        }
+        let dt = dt.max(0.0);
+        if g.speech.iter().any(|s| s.remaining > 0.0 && !g.chatter_topic(s.topic)) {
+            self.quiet = 0.0;
+        } else {
+            self.quiet += dt;
+            self.fight = if g.player_in_combat() { self.fight + dt } else { 0.0 };
+        }
+        let held = if self.fight >= DOOR_FIGHT_SECS {
+            self.fight
+        } else if self.quiet >= DOOR_QUIET_SECS {
+            self.quiet
+        } else {
+            return None;
+        };
+        *self = DoorWatch::default();
+        Some((g.release_door_holds(), held))
+    }
+}
+
 impl Game<'_> {
+    /// The load doors whose own scripts hold the movement controls
+    /// (`DisablePlayerControls`), when nothing else holds them; none otherwise.
+    fn door_holds(&self) -> Vec<FormId> {
+        let holds = || self.player.controls_holds.iter().filter(|h| h.groups[0]);
+        let doors: Vec<FormId> = holds().filter_map(|h| self.load_door_of(h)).collect();
+        if doors.len() == holds().count() { doors } else { Vec::new() }
+    }
+
+    fn load_door_of(&self, h: &crate::game::ControlHold) -> Option<FormId> {
+        let r = h.caller.as_ref()?.reference?;
+        self.world.placed.get(r).is_some_and(|p| p.teleport.is_some()).then_some(r)
+    }
+
+    /// Ends the holds of [`Game::door_holds`]; every other hold stays.
+    fn release_door_holds(&mut self) -> Vec<FormId> {
+        let doors = self.door_holds();
+        self.player.controls_holds.retain(|h| !h.caller.as_ref().and_then(|c| c.reference).is_some_and(|r| doors.contains(&r)));
+        self.player.sync_controls_from_holds(&mut self.story_locked);
+        doors
+    }
+
     /// A topic whose lines say nothing about a scene: HELLO, and the Combat and Detection
     /// topics (attack shouts, alarms, "who's there").
     pub fn chatter_topic(&self, topic: FormId) -> bool {

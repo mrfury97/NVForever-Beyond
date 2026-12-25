@@ -110,12 +110,56 @@ use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_
 use bevy::render::render_resource::{
     AddressMode, BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BufferId, CachedPipelineState, CachedRenderPipelineId, ColorTargetState,
     ColorWrites, Extent3d, FilterMode, FragmentState, Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler,
-    SamplerBindingType, SamplerDescriptor, ShaderStages, Texture, TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
-    TextureId, TextureViewId,
+    SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType, Texture, TextureDescriptor, TextureDimension, TextureFormat, TextureId, TextureSampleType, TextureUsages,
+    TextureView, TextureViewId, UniformBuffer,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::ViewTarget;
 use bevy::shader::ShaderCacheError;
+
+/// Depth-slice dither width (in froxel slices) under temporal AA / temporal upscaling
+/// [design, #8588]: unit width (+-0.5 slice) convolves C0 trilinear slice boundaries into
+/// smooth C1 gradients over TAA history without biasing mean optical depth.
+pub(crate) const AIR_DITHER_DEPTH_SLICES: f32 = 1.0;
+
+/// Near/midground lateral XY dither width (in froxel cells) under temporal AA / upscaling
+/// [design, #8588]: +-0.25 froxel cell smooths coarse grid columns (especially unfiltered
+/// local-light and ground-haze froxels) without blurring shadow shafts.
+pub(crate) const AIR_DITHER_XY_CELLS: f32 = 0.5;
+
+/// Far-distance multiplier on [`AIR_DITHER_XY_CELLS`] as depth approaches the grid's far end
+/// [design, #8588]: keeps distant mountain/cloud silhouettes crisp while smoothing near fog.
+pub(crate) const AIR_DITHER_XY_FAR_SCALE: f32 = 0.25;
+
+/// Per-view froxel lookup dither uniform (`medium_air_compose.wesl` `ComposeDither`,
+/// `@group(0) @binding(5)`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
+pub(crate) struct ComposeDitherUniform {
+    /// x: frame index modulo 64; y: depth dither width in slices; z: near XY dither width in
+    /// froxel cells; w: far XY multiplier in [0, 1].
+    pub params: Vec4,
+}
+
+impl ComposeDitherUniform {
+    pub(crate) const fn off() -> Self {
+        Self { params: Vec4::ZERO }
+    }
+
+    pub(crate) fn temporal(frame: u32) -> Self {
+        Self { params: Vec4::new((frame & 63) as f32, AIR_DITHER_DEPTH_SLICES, AIR_DITHER_XY_CELLS, AIR_DITHER_XY_FAR_SCALE) }
+    }
+}
+
+/// Whether a render-world view has an active temporal accumulator (TAA, FSR/MetalFX, DLSS, or
+/// SGSR 2) that resolves animated blue-noise froxel dithering; non-temporal modes (MSAA, FXAA,
+/// SMAA, Off, Bilinear, plain RenderScale) keep froxel lookups exact and noise-free.
+pub(crate) fn is_temporal_view(has_taa: bool, upscale: Option<crate::upscaler::prep::UpscaleSettings>) -> bool {
+    has_taa
+        || matches!(
+            upscale,
+            Some(crate::upscaler::prep::UpscaleSettings::Fsr(_) | crate::upscaler::prep::UpscaleSettings::Dlss(_) | crate::upscaler::prep::UpscaleSettings::Sgsr2(_))
+        )
+}
 
 /// The composite's layouts (single-sampled and multisampled depth), its pipelines by target
 /// format and depth sample type, and the volume's sampler; all made on first use (nothing
@@ -128,8 +172,8 @@ pub(crate) struct ComposePipelines {
     sampler: Option<Sampler>,
 }
 
-/// medium_air_compose.wesl's bindings 0-4: the picture, the depth (either sample type), the
-/// volume, its linear clamping sampler, the uniform.
+/// medium_air_compose.wesl's bindings 0-5: the picture, the depth (either sample type), the
+/// volume, its linear clamping sampler, the shared air uniform, and the per-view dither uniform.
 fn compose_layout(multisampled: bool) -> BindGroupLayoutDescriptor {
     let depth = if multisampled { texture_depth_2d_multisampled() } else { texture_depth_2d() };
     BindGroupLayoutDescriptor::new(
@@ -142,6 +186,7 @@ fn compose_layout(multisampled: bool) -> BindGroupLayoutDescriptor {
                 texture_3d(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
                 uniform_buffer::<crate::medium_air_grid::AirGpuUniform>(false),
+                uniform_buffer::<ComposeDitherUniform>(false),
             ),
         ),
     )
@@ -345,12 +390,13 @@ pub(crate) fn forget_composed(mut composed: ResMut<AirComposedViews>) {
 pub(crate) const KEPT_GROUPS: usize = 2;
 
 /// What a composite bind group was made from: the picture's view, and the part the pair's two
-/// groups share (the depth's texture, the volume's view, the uniform's buffer, multisampled depth).
+/// groups share (the depth's texture, the volume's view, the air uniform's buffer, the dither
+/// uniform's buffer, multisampled depth).
 /// The depth by its texture, not its view: bevy_core_pipeline's `prepare_prepass_textures` makes
 /// the prepass's depth views again every frame over the same cached texture, so a view's id
 /// would never match the frame before [verified against the code]. A kept group's view is of
 /// that same texture.
-type GroupKey = (TextureViewId, (TextureId, TextureViewId, BufferId, bool));
+type GroupKey = (TextureViewId, (TextureId, TextureViewId, BufferId, BufferId, bool));
 
 /// The scratch target the composite of FSR's opaque copy is drawn into, of the render size.
 struct OpaqueScratch {
@@ -362,13 +408,15 @@ struct OpaqueScratch {
 
 /// What the composite keeps between frames for one view, on its GPU side (medium_air_grid.rs
 /// `AirViewGpu`, behind a mutex: the pass reads the component): the bind groups of the current
-/// ping-pong pair and the scratch target for FSR's opaque copy. Dropped with the component (the
-/// light switched off, the view gone, the volume made again) and emptied on a frame the pass
-/// does not draw for its view or its gate (module doc).
+/// ping-pong pair, the scratch target for FSR's opaque copy, and the per-view dither uniform.
+/// Dropped with the component (the light switched off, the view gone, the volume made again)
+/// and emptied on a frame the pass does not draw for its view or its gate (module doc).
 #[derive(Default)]
 pub(crate) struct ComposeKept {
     groups: Vec<(GroupKey, BindGroup)>,
     opaque: Option<OpaqueScratch>,
+    dither: UniformBuffer<ComposeDitherUniform>,
+    dither_frame: u32,
 }
 
 impl ComposeKept {
@@ -378,6 +426,8 @@ impl ComposeKept {
             self.groups.clear();
         }
         self.opaque = None;
+        self.dither = UniformBuffer::default();
+        self.dither_frame = 0;
     }
 }
 
@@ -398,7 +448,15 @@ fn find_or_make_room<P: PartialEq, S: PartialEq, G>(kept: &mut Vec<((P, S), G)>,
 /// upscaler, those of the render rectangle; module doc), and FSR's opaque copy composed too.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn air_compose_pass(
-    view: ViewQuery<(&ViewTarget, &AirViewGpu, Option<&ViewPrepassTextures>, Option<&MainPassResolutionOverride>, Option<&crate::fsr::PreparedFsr>)>,
+    view: ViewQuery<(
+        &ViewTarget,
+        &AirViewGpu,
+        Option<&ViewPrepassTextures>,
+        Option<&MainPassResolutionOverride>,
+        Option<&crate::fsr::PreparedFsr>,
+        Has<crate::taa::TemporalAa>,
+        Option<&crate::upscaler::prep::PreparedUpscale>,
+    )>,
     (mut state, mut local_state, composed): (ResMut<AirState>, ResMut<crate::medium_air_local::AirLocalGpuState>, Option<ResMut<AirComposedViews>>),
     mut pipelines: ResMut<ComposePipelines>,
     cache: Res<PipelineCache>,
@@ -406,8 +464,9 @@ pub(crate) fn air_compose_pass(
     mut ctx: RenderContext,
 ) {
     let entity = view.entity();
-    let (target, gpu, prepass, resolution, fsr) = view.into_inner();
-    let mut kept = gpu.compose_kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (target, gpu, prepass, resolution, fsr, has_taa, prepared_upscale) = view.into_inner();
+    let mut kept_guard = gpu.compose_kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let kept = &mut *kept_guard;
     // The view draws no composite, or the light's views while its gate is closed (no flip; the
     // main world logged why): nothing is kept meanwhile. Under Physical HDR, near-field local
     // lights can open the composite even when the directional sun/moon gate is closed (night
@@ -463,15 +522,30 @@ pub(crate) fn air_compose_pass(
     };
     let volume_sampler = pipelines.sampler(&device);
     let layout = cache.get_bind_group_layout(&layouts[compose.multisampled as usize]);
+    let dither_on = !compose.multisampled && is_temporal_view(has_taa, prepared_upscale.map(|u| u.camera.settings)) && matches!(gpu.view, crate::medium_air::AirView::None);
+    if dither_on {
+        let frame = kept.dither_frame;
+        kept.dither_frame = kept.dither_frame.wrapping_add(1) & 63;
+        kept.dither.set(ComposeDitherUniform::temporal(frame));
+    } else {
+        kept.dither.set(ComposeDitherUniform::off());
+    }
+    kept.dither.write_buffer(&device, &queue);
+    let (Some(dither_binding), Some(dither_buf)) = (kept.dither.binding(), kept.dither.buffer()) else { return };
+    let dither_buf_id = dither_buf.id();
     // Under an upscaler the main pass's rectangle (the uniform's, which the shader's `uv` is
     // taken from): the render size, origin 0 (module doc).
     let rect = resolution.map(|_| gpu.uniform.get().viewport);
     let post = target.post_process_write();
-    let key = (post.source.id(), (depth_texture, gpu.volume_view.id(), uniform_buf.id(), compose.multisampled));
+    let key = (post.source.id(), (depth_texture, gpu.volume_view.id(), uniform_buf.id(), dither_buf_id, compose.multisampled));
     let group = match find_or_make_room(&mut kept.groups, &key) {
         Some(i) => kept.groups[i].1.clone(),
         None => {
-            let created = device.create_bind_group("medium_air_compose_bind_group", &layout, &BindGroupEntries::sequential((post.source, depth, &gpu.volume_view, &volume_sampler, uniform.clone())));
+            let created = device.create_bind_group(
+                "medium_air_compose_bind_group",
+                &layout,
+                &BindGroupEntries::sequential((post.source, depth, &gpu.volume_view, &volume_sampler, uniform.clone(), dither_binding.clone())),
+            );
             kept.groups.push((key, created.clone()));
             created
         }
@@ -498,11 +572,22 @@ pub(crate) fn air_compose_pass(
         }
         pass.draw(0..3, 0..1);
     }
-    // FSR's opaque copy, composed the same way (module doc); DLSS and SGSR 2 have none.
+    // FSR's opaque copy, composed the same way with the same per-frame dither uniform (module
+    // doc); DLSS and SGSR 2 have none.
     match fsr {
         Some(fsr) => {
             let viewport = gpu.uniform.get().viewport;
-            compose_opaque(ctx.command_encoder(), &device, &mut kept, fsr, viewport, (pipeline, compose.format), &layout, local_group.as_ref(), (depth, &gpu.volume_view, &volume_sampler, uniform));
+            compose_opaque(
+                ctx.command_encoder(),
+                &device,
+                &mut kept.opaque,
+                fsr,
+                viewport,
+                (pipeline, compose.format),
+                &layout,
+                local_group.as_ref(),
+                (depth, &gpu.volume_view, &volume_sampler, uniform, dither_binding),
+            );
         }
         None => kept.opaque = None,
     }
@@ -533,20 +618,26 @@ pub(crate) fn air_compose_pass(
 fn compose_opaque(
     encoder: &mut wgpu::CommandEncoder,
     device: &RenderDevice,
-    kept: &mut ComposeKept,
+    kept_opaque: &mut Option<OpaqueScratch>,
     fsr: &crate::fsr::PreparedFsr,
     viewport: Vec4,
     (pipeline, pipeline_format): (&bevy::render::render_resource::RenderPipeline, TextureFormat),
     layout: &bevy::render::render_resource::BindGroupLayout,
     local_group: Option<&BindGroup>,
-    (depth, volume, volume_sampler, uniform): (&TextureView, &TextureView, &Sampler, bevy::render::render_resource::BindingResource<'_>),
+    (depth, volume, volume_sampler, uniform, dither): (
+        &TextureView,
+        &TextureView,
+        &Sampler,
+        bevy::render::render_resource::BindingResource<'_>,
+        bevy::render::render_resource::BindingResource<'_>,
+    ),
 ) {
     let opaque = fsr.opaque();
     let (size, format) = (fsr.render_size, opaque.format());
     if format != pipeline_format || !opaque_rect_matches(viewport, size) {
         return;
     }
-    let scratch = match kept.opaque.take() {
+    let scratch = match kept_opaque.take() {
         Some(s) if s.size == size && s.format == format => s,
         _ => {
             let texture = device.create_texture(&TextureDescriptor {
@@ -564,7 +655,11 @@ fn compose_opaque(
         }
     };
     let picture = opaque.create_view(&default());
-    let group = device.create_bind_group("medium_air_compose_fsr_opaque_bind_group", layout, &BindGroupEntries::sequential((&picture, depth, volume, volume_sampler, uniform)));
+    let group = device.create_bind_group(
+        "medium_air_compose_fsr_opaque_bind_group",
+        layout,
+        &BindGroupEntries::sequential((&picture, depth, volume, volume_sampler, uniform, dither)),
+    );
     {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("medium_air_compose_fsr_opaque"),
@@ -583,7 +678,7 @@ fn compose_opaque(
         pass.draw(0..3, 0..1);
     }
     encoder.copy_texture_to_texture(scratch.texture.as_image_copy(), opaque.as_image_copy(), Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
-    kept.opaque = Some(scratch);
+    *kept_opaque = Some(scratch);
 }
 
 /// Whether the main pass's rectangle (the uniform's `viewport`: origin and size) is FSR's opaque
@@ -704,6 +799,7 @@ mod tests {
             "@group(0) @binding(2) var volume: texture_3d<f32>;",
             "@group(0) @binding(3) var volume_sampler: sampler;",
             "@group(0) @binding(4) var<uniform> air: AirUniform;",
+            "@group(0) @binding(5) var<uniform> dither: ComposeDither;",
         ] {
             assert!(source.contains(binding), "{binding}");
         }
@@ -1472,5 +1568,142 @@ mod tests {
         assert!(light_on(&crate::medium_air_grid::AirGpuUniform { light: Vec4::new(0.0, 1.0, 0.0, crate::medium_air::light_flag(true, 0.0)), ..on }));
         assert!(!light_on(&crate::medium_air_grid::AirGpuUniform { light: Vec4::new(0.0, 1.0, 0.0, 0.0), ..on }));
         assert!(!light_on(&crate::medium_air_grid::AirGpuUniform { fog_colour: Vec4::new(0.5, 0.5, 0.5, 0.0), ..on }));
+    }
+
+    /// CPU mirror of `medium_air_compose.wesl` `air_dither_ign`.
+    fn dither_ign_mirror(p: Vec2, frame: f32) -> f32 {
+        let shifted = p + Vec2::splat(5.588238 * frame);
+        (52.982_918 * (shifted.dot(Vec2::new(0.06711056, 0.00583715)).rem_euclid(1.0))).rem_euclid(1.0)
+    }
+
+    /// CPU mirror of `medium_air_compose.wesl` `air_dither_uvc`.
+    fn dither_uvc_mirror(pixel: IVec2, uv: Vec2, c: f32, grid: Vec3, dither: ComposeDitherUniform) -> Vec3 {
+        let amp_z = dither.params.y;
+        let amp_xy = dither.params.z;
+        if (amp_z <= 0.0 || amp_z.is_nan()) && (amp_xy <= 0.0 || amp_xy.is_nan()) {
+            return uv.extend(c);
+        }
+        let nz = grid.z.max(1.0);
+        let cc = c.clamp(0.0, nz);
+        let p = pixel.as_vec2();
+        let frame = dither.params.x;
+        let mut c_out = cc;
+        if amp_z > 0.0 {
+            let half_z = (0.5 * amp_z).min(cc.min(nz - cc));
+            let u_z = dither_ign_mirror(p, frame);
+            c_out = (cc + (u_z - 0.5) * 2.0 * half_z).clamp(0.0, nz);
+        }
+        let mut uv_out = uv;
+        if amp_xy > 0.0 {
+            let t = ((cc / nz - 0.5) / 0.5).clamp(0.0, 1.0);
+            let depth_t = t * t * (3.0 - 2.0 * t);
+            let xy_scale = amp_xy * (1.0 + (dither.params.w.clamp(0.0, 1.0) - 1.0) * depth_t);
+            let u_x = dither_ign_mirror(Vec2::new(p.y, p.x) + Vec2::new(17.0, 31.0), frame);
+            let u_y = dither_ign_mirror(Vec2::new(-p.x, p.y) + Vec2::new(43.0, 11.0), frame);
+            let cell = Vec2::new(1.0 / grid.x.max(1.0), 1.0 / grid.y.max(1.0));
+            let half_tex = 0.5 * cell;
+            uv_out = (uv + (Vec2::new(u_x, u_y) - Vec2::splat(0.5)) * xy_scale * cell).clamp(half_tex, Vec2::ONE - half_tex);
+        }
+        uv_out.extend(c_out)
+    }
+
+    #[test]
+    fn froxel_dither_is_enabled_only_for_temporal_views() {
+        use crate::fsr::FsrUpscaling;
+        use crate::upscaler::prep::UpscaleSettings;
+        use crate::upscaler::UpscaleQuality;
+
+        assert!(!is_temporal_view(false, None), "MSAA / FXAA / SMAA / Off stay undithered");
+        assert!(is_temporal_view(true, None), "TAA enables temporal froxel dithering");
+        assert!(is_temporal_view(false, Some(UpscaleSettings::Fsr(FsrUpscaling::default()))));
+        assert!(is_temporal_view(false, Some(UpscaleSettings::Dlss(UpscaleQuality::Quality))));
+        assert!(is_temporal_view(false, Some(UpscaleSettings::Sgsr2(UpscaleQuality::Quality))));
+        assert!(!is_temporal_view(false, Some(UpscaleSettings::Bilinear(UpscaleQuality::Quality))), "Bilinear is non-temporal");
+        assert!(!is_temporal_view(false, Some(UpscaleSettings::Scale(UVec2::new(960, 540)))), "RenderScale alone is non-temporal");
+        assert!(is_temporal_view(true, Some(UpscaleSettings::Scale(UVec2::new(960, 540)))), "RenderScale + TAA is temporal");
+    }
+
+    #[test]
+    fn froxel_dither_uvc_is_unbiased_clamped_and_depth_adaptive() {
+        assert_eq!(std::mem::size_of::<ComposeDitherUniform>(), 16);
+        let grid = Vec3::new(160.0, 88.0, 64.0);
+        let uv = Vec2::new(0.42, 0.37);
+
+        // Off mode is bit-exact identity.
+        for c in [0.0f32, 0.2, 12.5, 64.0] {
+            assert_eq!(dither_uvc_mirror(IVec2::new(17, 29), uv, c, grid, ComposeDitherUniform::off()), uv.extend(c));
+        }
+
+        // Camera boundary (c = 0) and far/sky boundary (c = nz) keep exact depth across all 64 frames.
+        for frame in 0..64 {
+            let d = ComposeDitherUniform::temporal(frame);
+            let at_cam = dither_uvc_mirror(IVec2::new(103, 55), uv, 0.0, grid, d);
+            let at_sky = dither_uvc_mirror(IVec2::new(103, 55), uv, 64.0, grid, d);
+            assert_eq!(at_cam.z, 0.0, "frame {frame}: camera boundary stays 0");
+            assert_eq!(at_sky.z, 64.0, "frame {frame}: far/sky boundary stays nz");
+            // Near camera (c = 0.2): symmetric clamp stays in [0, 0.4].
+            let near = dither_uvc_mirror(IVec2::new(103, 55), uv, 0.2, grid, d);
+            assert!((0.0..=0.4 + 1e-6).contains(&near.z), "frame {frame}: near c {}", near.z);
+        }
+
+        // Edge pixels stay inside [half_tex, 1 - half_tex] even at grid size 1x1x1.
+        for edge_uv in [Vec2::ZERO, Vec2::ONE, Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)] {
+            let out = dither_uvc_mirror(IVec2::new(5, 7), edge_uv, 0.5, Vec3::ONE, ComposeDitherUniform::temporal(3));
+            assert_eq!(out.truncate(), Vec2::splat(0.5));
+            assert!((0.0..=1.0).contains(&out.z));
+        }
+
+        // Spatial + temporal statistics: unbiased mean, tapered far XY width, and decorrelated Z/X/Y channels.
+        let mut sum_near = Vec3::ZERO;
+        let mut max_xy_near = 0.0f32;
+        let mut max_xy_far = 0.0f32;
+        let mut n = 0usize;
+        let (mut sz, mut sx, mut sy, mut szx, mut szy, mut sxy, mut sz2, mut sx2, mut sy2) = (0.0f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for frame in 0..16 {
+            let d = ComposeDitherUniform::temporal(frame);
+            for y in 0..16 {
+                for x in 0..16 {
+                    let p = IVec2::new(x * 7 + 13, y * 5 + 19);
+                    let near = dither_uvc_mirror(p, uv, 12.0, grid, d);
+                    let far = dither_uvc_mirror(p, uv, 63.0, grid, d);
+                    sum_near += near;
+                    max_xy_near = max_xy_near.max((near.truncate() - uv).abs().max_element());
+                    max_xy_far = max_xy_far.max((far.truncate() - uv).abs().max_element());
+                    let dz = (near.z - 12.0) as f64;
+                    let dx = (near.x - uv.x) as f64 * grid.x as f64;
+                    let dy = (near.y - uv.y) as f64 * grid.y as f64;
+                    sz += dz;
+                    sx += dx;
+                    sy += dy;
+                    szx += dz * dx;
+                    szy += dz * dy;
+                    sxy += dx * dy;
+                    sz2 += dz * dz;
+                    sx2 += dx * dx;
+                    sy2 += dy * dy;
+                    n += 1;
+                }
+            }
+        }
+        let mean = sum_near / n as f32;
+        assert!((mean.z - 12.0).abs() < 0.02, "unbiased depth mean: {}", mean.z);
+        assert!((mean.x - uv.x).abs() < 0.0005 && (mean.y - uv.y).abs() < 0.0005, "unbiased uv mean: {mean:?}");
+        assert!(max_xy_far < max_xy_near * 0.35, "far XY dither tapers down: near={max_xy_near}, far={max_xy_far}");
+        let nf = n as f64;
+        let corr = |ab: f64, a: f64, b: f64, a2: f64, b2: f64| {
+            let cov = ab - a * b / nf;
+            let va = a2 - a * a / nf;
+            let vb = b2 - b * b / nf;
+            cov / (va * vb).sqrt()
+        };
+        assert!(corr(szx, sz, sx, sz2, sx2).abs() < 0.05, "Z/X decorrelated");
+        assert!(corr(szy, sz, sy, sz2, sy2).abs() < 0.05, "Z/Y decorrelated");
+        assert!(corr(sxy, sx, sy, sx2, sy2).abs() < 0.05, "X/Y decorrelated");
+
+        // Shader wiring: both lighting paths dither through air_dither_uvc; debug views do not.
+        let source = COMPOSE.replace("\r\n", "\n");
+        assert!(block(&source, "fn air_relative_at_depth(").contains("air_dither_uvc("));
+        assert_eq!(block(&source, "fn air_pixel_physical_hdr(").matches("air_dither_uvc(").count(), 2);
+        assert!(!block(&source, "fn air_compose(").contains("air_dither_uvc("));
     }
 }

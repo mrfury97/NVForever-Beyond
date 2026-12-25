@@ -20,9 +20,10 @@ use super::*;
 use fnv_nav::Space;
 use std::collections::BTreeSet;
 
-/// Exterior cells simulated each way from a guest's cell (5 x 5, the script cells of
-/// `Game::cells_around`).
-const AROUND: i32 = 2;
+/// Exterior cells searched each way from a guest's cell: three cells cover the actor
+/// stream's [`super::replication::REACH`] (9000 units) even when the guest stands at the
+/// edge of its cell, before filtering by exact cell distance.
+const AROUND: i32 = 3;
 /// How often the areas' cost is logged, seconds.
 const LOG_EVERY: f32 = 10.0;
 
@@ -34,6 +35,13 @@ pub(super) struct Areas {
     last_log: f32,
     frames: u32,
     frame_secs: f32,
+    /// Seconds since the last cost line in the poses of the residents the AI moves, in the
+    /// whole of `share_npcs` (those included) and in the far fights.
+    pub(super) poses_secs: f64,
+    pub(super) share_secs: f64,
+    pub(super) far_secs: f64,
+    /// `Residents::ai_seconds` at the last cost line.
+    ai_secs: f64,
 }
 
 /// The host's side, each frame: the guests' surroundings join what it simulates.
@@ -69,11 +77,18 @@ pub(super) fn coop_areas(
                 cells.insert(FormId(c));
             }
             Place::Exterior(w) => {
+                let same_world = here == s.place && w == world.world && streamer.interior.is_none();
                 // In the host's drawn cells: simulated there already.
-                if here == s.place && w == world.world && streamer.interior.is_none() && streamer.loaded.contains_key(&centre) {
+                if same_world && streamer.loaded.contains_key(&centre) {
                     continue;
                 }
-                let around = (-AROUND..=AROUND).flat_map(|dx| (-AROUND..=AROUND).map(move |dy| (centre.0 + dx, centre.1 + dy))).collect();
+                let around: BTreeSet<_> = exterior_cells_within_reach(s.feet, super::replication::REACH)
+                    .into_iter()
+                    .filter(|c| !same_world || !streamer.loaded.contains_key(c))
+                    .collect();
+                if around.is_empty() {
+                    continue;
+                }
                 areas.push(fnv_ai::LoadedArea { space: Space::World(w), cells: around });
                 if let Some(c) = game.world.placed.world_grid.get(&FormId(w)).and_then(|g| g.get(&centre)) {
                     cells.insert(*c);
@@ -123,10 +138,48 @@ pub(super) fn coop_areas(
             if per.is_empty() { "" } else { "; " },
             per.join("; ")
         );
+        // What of it these actors cost, for a before and after (#9598).
+        let ms = |s: f64| 1000.0 * s / f64::from(a.frames.max(1));
+        let ai = residents.as_deref().map_or(0.0, |r| r.ai_seconds);
+        info!(
+            "co-op cost: per frame: residents' AI {:.3} ms, their poses {:.3} ms, NPC states {:.3} ms (poses included), far fights {:.3} ms; {} actors simulated undrawn",
+            ms((ai - a.ai_secs).max(0.0)),
+            ms(a.poses_secs),
+            ms(a.share_secs),
+            ms(a.far_secs),
+            undrawn.len()
+        );
+        (a.ai_secs, a.poses_secs, a.share_secs, a.far_secs) = (ai, 0.0, 0.0, 0.0);
         a.last_log = now;
         a.frames = 0;
         a.frame_secs = 0.0;
     }
+}
+
+/// Exterior grid cells around `feet` whose nearest horizontal point lies within `reach`
+/// game units, always including the guest's own centre cell.
+fn exterior_cells_within_reach(feet: [f32; 3], reach: f32) -> BTreeSet<(i32, i32)> {
+    let centre = fnv_world::cell_of(feet[0], feet[1]);
+    let mut cells = BTreeSet::new();
+    cells.insert(centre);
+    let r = reach.max(0.0);
+    let reach_sq = r * r;
+    for dx in -AROUND..=AROUND {
+        for dy in -AROUND..=AROUND {
+            let cx = centre.0 + dx;
+            let cy = centre.1 + dy;
+            let min_x = cx as f32 * fnv_world::CELL_SIZE;
+            let min_y = cy as f32 * fnv_world::CELL_SIZE;
+            let nx = feet[0].clamp(min_x, min_x + fnv_world::CELL_SIZE);
+            let ny = feet[1].clamp(min_y, min_y + fnv_world::CELL_SIZE);
+            let ddx = nx - feet[0];
+            let ddy = ny - feet[1];
+            if ddx * ddx + ddy * ddy <= reach_sq {
+                cells.insert((cx, cy));
+            }
+        }
+    }
+    cells
 }
 
 fn place_name(world: &WorldData, place: Place, centre: (i32, i32)) -> String {
@@ -152,4 +205,67 @@ pub(crate) fn private_mb() -> Option<u64> {
 #[cfg(not(windows))]
 pub(crate) fn private_mb() -> Option<u64> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guest_at_cell_center_includes_only_25_cells_within_reach() {
+        let half = fnv_world::CELL_SIZE * 0.5;
+        let cells = exterior_cells_within_reach([half, half, 0.0], replication::REACH);
+        assert_eq!(cells.len(), 25);
+        assert!(cells.iter().all(|&(cx, cy)| cx.abs() <= 2 && cy.abs() <= 2), "no ring-3 cells: {cells:?}");
+        for dx in -2..=2 {
+            for dy in -2..=2 {
+                assert!(cells.contains(&(dx, dy)), "missing ({dx}, {dy})");
+            }
+        }
+    }
+
+    #[test]
+    fn guest_near_east_and_northeast_edge_includes_only_nearby_ring3_strip() {
+        let s = fnv_world::CELL_SIZE;
+        // Near East edge (vertically centred): East ring-3 middle strip only, not West/North/South ring-3 or far West corners.
+        let east = exterior_cells_within_reach([s - 1.0, s * 0.5, 0.0], replication::REACH);
+        assert!(east.len() < 49, "got {} cells", east.len());
+        assert_eq!(east.len(), 26);
+        assert!(east.contains(&(3, 0)));
+        assert!(east.contains(&(3, 1)));
+        assert!(east.contains(&(3, -1)));
+        assert!(!east.contains(&(3, 2)));
+        assert!(!east.contains(&(3, -2)));
+        assert!(!east.contains(&(-3, 0)));
+        assert!(!east.contains(&(0, 3)));
+        assert!(!east.contains(&(0, -3)));
+        assert!(!east.contains(&(-2, 2)));
+        assert!(!east.contains(&(-2, -2)));
+
+        // Near North-East corner: only the adjacent (3, 0..=1) and (0..=1, 3) ring-3 strips, not opposite sides or far corners.
+        let ne = exterior_cells_within_reach([s - 1.0, s - 1.0, 0.0], replication::REACH);
+        assert!(ne.len() < 49, "got {} cells", ne.len());
+        assert_eq!(ne.len(), 24);
+        assert!(ne.contains(&(3, 0)));
+        assert!(ne.contains(&(3, 1)));
+        assert!(ne.contains(&(0, 3)));
+        assert!(ne.contains(&(1, 3)));
+        assert!(!ne.contains(&(3, 3)));
+        assert!(!ne.contains(&(3, 2)));
+        assert!(!ne.contains(&(2, 3)));
+        assert!(!ne.contains(&(3, -1)));
+        assert!(!ne.contains(&(-1, 3)));
+        assert!(!ne.contains(&(-3, 0)));
+        assert!(!ne.contains(&(0, -3)));
+        assert!(!ne.contains(&(-2, -2)));
+        assert!(!ne.contains(&(-2, 2)));
+        assert!(!ne.contains(&(2, -2)));
+    }
+
+    #[test]
+    fn guest_centre_cell_is_always_included_at_zero_reach() {
+        let cells = exterior_cells_within_reach([-70000.0, 2000.0, 100.0], 0.0);
+        let centre = fnv_world::cell_of(-70000.0, 2000.0);
+        assert_eq!(cells, BTreeSet::from([centre]));
+    }
 }

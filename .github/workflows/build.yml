@@ -15,6 +15,11 @@ name: build
 #   (NVF_CHANNEL, NVF_BUILD_ID, NVF_GIT_COMMIT; docs/design/nightly-channel.md §3). Empty
 #   is the same as unset there (crates/nvf-build: only `nightly` makes a nightly, an empty
 #   commit is left out).
+# - engine_features: Cargo features for nvforever alone (a Profiler build passes `tracy`;
+#   nvf-viewer is built without them, so bevy/trace_tracy never reaches it). Empty builds
+#   both programs as before.
+# - bundle_tracy: also build tracy-capture (tools/release/build_tracy_capture.py), check it
+#   against the glibc floor, sign it and pack it. Used by profiler.yml (#8602).
 on:
   workflow_call:
     inputs:
@@ -33,6 +38,12 @@ on:
       git_commit:
         type: string
         default: ""
+      engine_features:
+        type: string
+        default: ""
+      bundle_tracy:
+        type: boolean
+        default: false
     secrets:
       WINDOWS_CERT_PFX_BASE64:
         required: false
@@ -126,6 +137,7 @@ jobs:
         if: runner.os == 'Linux'
         run: bash .github/scripts/linux-libs.sh
       - name: Build nvforever and nvf-viewer
+        if: inputs.engine_features == ''
         run: cargo build --release --locked -p nvforever -p nvf-viewer
         working-directory: engine
         # Only builds made here may send player reports to the project's server
@@ -138,12 +150,39 @@ jobs:
           NVF_CHANNEL: ${{ inputs.channel }}
           NVF_BUILD_ID: ${{ inputs.build_id }}
           NVF_GIT_COMMIT: ${{ inputs.git_commit }}
+      # With engine_features: nvf-viewer first, without them, then nvforever with them, in a
+      # build of its own, so that a feature such as tracy is never unified into nvf-viewer.
+      # The Tracy client's crash handler is left out (its own build.rs reads
+      # TRACY_CLIENT_SYS_CXXFLAGS, tracy-client-sys 0.30.1) so the game's crash.rs keeps the
+      # process's one crash handler.
+      - name: Build nvforever with features and nvf-viewer
+        if: inputs.engine_features != ''
+        shell: bash
+        working-directory: engine
+        env:
+          ENGINE_FEATURES: ${{ inputs.engine_features }}
+          NVF_OFFICIAL_BUILD: "1"
+          NVF_BUILD_ORIGIN: ${{ github.repository }}
+          NVF_CHANNEL: ${{ inputs.channel }}
+          NVF_BUILD_ID: ${{ inputs.build_id }}
+          NVF_GIT_COMMIT: ${{ inputs.git_commit }}
+        run: |
+          case "$ENGINE_FEATURES" in
+            *tracy*) export TRACY_CLIENT_SYS_CXXFLAGS="-DTRACY_NO_CRASH_HANDLER" ;;
+          esac
+          cargo build --release --locked -p nvf-viewer
+          cargo build --release --locked -p nvforever --features "${{ inputs.engine_features }}"
+      # tracy-capture v0.14.1 with NVForever's patch, from sources checked by SHA-256.
+      - name: Build tracy-capture
+        if: inputs.bundle_tracy
+        shell: bash
+        run: python tools/release/build_tracy_capture.py --out engine/target/release
       # The notices of every third-party package the programs are built from, both
       # workspaces. Written here, where cargo and most of the packages already are, so
       # the package job needs no Rust; it travels with the programs.
       - name: Third-party notices
         shell: bash
-        run: python tools/release/third_party_licenses.py --target "${{ matrix.target }}" --out "engine/target/release/THIRD-PARTY-LICENSES.txt"
+        run: python tools/release/third_party_licenses.py --target "${{ matrix.target }}" --out "engine/target/release/THIRD-PARTY-LICENSES.txt" --nvforever-features "${{ inputs.engine_features }}" ${{ inputs.bundle_tracy && '--bundle-tracy' || '' }}
       - uses: actions/upload-artifact@v7
         with:
           name: bin-engine-${{ matrix.target }}
@@ -151,6 +190,13 @@ jobs:
             engine/target/release/nvforever${{ matrix.exe }}
             engine/target/release/nvf-viewer${{ matrix.exe }}
             engine/target/release/THIRD-PARTY-LICENSES.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        if: inputs.bundle_tracy
+        with:
+          name: bin-tracy-${{ matrix.target }}
+          path: engine/target/release/tracy-capture${{ matrix.exe }}
           if-no-files-found: error
           retention-days: 1
 
@@ -185,6 +231,11 @@ jobs:
         with:
           name: bin-engine-${{ matrix.target }}
           path: engine/target/release
+      - uses: actions/download-artifact@v8
+        if: inputs.bundle_tracy
+        with:
+          name: bin-tracy-${{ matrix.target }}
+          path: engine/target/release
 
       # The newest glibc any shipped binary asks for must not pass the floor: on an older
       # system the loader refuses the program with no window and no log. Weak references
@@ -192,10 +243,14 @@ jobs:
       - name: Linux glibc floor
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          BUNDLE_TRACY: ${{ inputs.bundle_tracy }}
         run: |
           floor=2.39
           fail=0
-          for b in target/release/fnvtool target/release/nvforever-launcher engine/target/release/nvforever engine/target/release/nvf-viewer; do
+          bins="target/release/fnvtool target/release/nvforever-launcher engine/target/release/nvforever engine/target/release/nvf-viewer"
+          if [ "$BUNDLE_TRACY" = "true" ]; then bins="$bins engine/target/release/tracy-capture"; fi
+          for b in $bins; do
             need=$(objdump -T "$b" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -1)
             echo "$b needs glibc $need (floor $floor)"
             if [ "$(printf '%s\n%s\n' "$floor" "$need" | sort -V | tail -1)" != "$floor" ]; then
@@ -219,6 +274,7 @@ jobs:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
           TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL || 'http://timestamp.digicert.com' }}
+          BUNDLE_TRACY: ${{ inputs.bundle_tracy }}
         run: |
           if (-not $env:WINDOWS_CERT_PFX_BASE64) {
             Write-Output "::notice title=Code signing skipped::WINDOWS_CERT_PFX_BASE64 is not set; the Windows programs ship unsigned."
@@ -230,6 +286,7 @@ jobs:
             "engine/target/release/nvforever.exe",
             "engine/target/release/nvf-viewer.exe"
           )
+          if ($env:BUNDLE_TRACY -eq "true") { $files += "engine/target/release/tracy-capture.exe" }
           # The newest signtool of the Windows SDKs on the runner.
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
             Where-Object { $_.Directory.Parent.Name -match '^\d+(\.\d+)+$' } |
@@ -254,6 +311,7 @@ jobs:
         shell: bash
         env:
           ARCHIVE_NAME: ${{ inputs.archive_name }}
+          BUNDLE_TRACY: ${{ inputs.bundle_tracy }}
         run: |
           name="${ARCHIVE_NAME}-${{ matrix.target }}"
           mkdir -p "dist/$name"
@@ -261,6 +319,10 @@ jobs:
           cp "target/release/nvforever-launcher${{ matrix.exe }}" "dist/$name/"
           cp "engine/target/release/nvforever${{ matrix.exe }}" "dist/$name/"
           cp "engine/target/release/nvf-viewer${{ matrix.exe }}" "dist/$name/"
+          if [ "$BUNDLE_TRACY" = "true" ]; then
+            test -f "engine/target/release/tracy-capture${{ matrix.exe }}" || { echo "::error::tracy-capture${{ matrix.exe }} is missing"; exit 1; }
+            cp "engine/target/release/tracy-capture${{ matrix.exe }}" "dist/$name/"
+          fi
           cp -r schemas "dist/$name/schemas"
           cp -r lang "dist/$name/lang"
           cp README.md LICENSE LEGAL.md tools/release/README-release.md "dist/$name/"
@@ -272,6 +334,7 @@ jobs:
           else
             cp tools/release/nvforever.sh tools/release/nvf-viewer.sh "dist/$name/"
             chmod +x "dist/$name/"*.sh "dist/$name/nvforever" "dist/$name/nvf-viewer" "dist/$name/fnvtool" "dist/$name/nvforever-launcher"
+            if [ "$BUNDLE_TRACY" = "true" ]; then chmod +x "dist/$name/tracy-capture"; fi
             tar -C dist -czf "dist/$name.tar.gz" "$name"
           fi
       - uses: actions/upload-artifact@v7

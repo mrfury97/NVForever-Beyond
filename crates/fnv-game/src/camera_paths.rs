@@ -327,8 +327,8 @@ impl Game<'_> {
                 return Some(found);
             }
             // A shot as it stands now: a script's SetCameraShotValue changes for the
-            // session, else the record's (`nvse_jg5::camera_shot`, what the kill camera plays).
-            if def.shots.iter().any(|&s| crate::nvse_jg5::camera_shot(self, s).is_some_and(|c| required.is_none_or(|a| c.action == a))) {
+            // session, else the record's (`live_reads::camera_shot`, what the kill camera plays).
+            if def.shots.iter().any(|&s| crate::live_reads::camera_shot(self, s).is_some_and(|c| required.is_none_or(|a| c.action == a))) {
                 return Some(p);
             }
         }

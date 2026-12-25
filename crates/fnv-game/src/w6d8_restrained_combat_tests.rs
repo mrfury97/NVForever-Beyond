@@ -1,5 +1,5 @@
-//! Regression tests for SetRestrained 1 blocking StartCombat
-//! (Wave 6D-8 probe `w6d8_09_set_restrained_lifestate_and_combat`).
+//! Regression tests for SetRestrained 1 (and, following #7048, SetUnconscious 1) blocking
+//! StartCombat (Wave 6D-8 probe `w6d8_09_set_restrained_lifestate_and_combat`).
 
 use crate::common::*;
 use crate::game::{Game, GameConfig, RunCtx};
@@ -57,6 +57,27 @@ fn restrained_actor_ignores_startcombat_until_unrestrained() {
 
     q(&mut g, "GuardRef.SetRestrained 0");
     assert_eq!(q(&mut g, "SetFunctionValue (GuardRef.GetLifeState)"), XVal::Num(0.0));
+    q(&mut g, "GuardRef.StartCombat Player");
+    assert_eq!(q(&mut g, "SetFunctionValue (GuardRef.IsInCombat)"), XVal::Num(1.0));
+}
+
+/// #7048: SetUnconscious 1 blocks StartCombat the way SetRestrained 1 does — an
+/// unconscious actor takes no combat target (Game::begin_combat rejects e.unconscious)
+/// — and SetUnconscious 0 lets it engage normally again. A knockout alone (out_cold but
+/// not SetUnconscious) leaves the existing rules: a knocked-out actor keeps its fight.
+#[test]
+fn unconscious_actor_ignores_startcombat_until_awake() {
+    let (data, forms, refs) = game_fixture();
+    let world = World::new(&forms, &refs, SimConfig::default());
+    let mut g = Game::new(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+
+    q(&mut g, "GuardRef.SetUnconscious 1");
+    assert_eq!(q(&mut g, "SetFunctionValue (GuardRef.GetUnconscious)"), XVal::Num(1.0));
+    q(&mut g, "GuardRef.StartCombat Player");
+    assert_eq!(q(&mut g, "SetFunctionValue (GuardRef.IsInCombat)"), XVal::Num(0.0));
+
+    q(&mut g, "GuardRef.SetUnconscious 0");
+    assert_eq!(q(&mut g, "SetFunctionValue (GuardRef.GetUnconscious)"), XVal::Num(0.0));
     q(&mut g, "GuardRef.StartCombat Player");
     assert_eq!(q(&mut g, "SetFunctionValue (GuardRef.IsInCombat)"), XVal::Num(1.0));
 }

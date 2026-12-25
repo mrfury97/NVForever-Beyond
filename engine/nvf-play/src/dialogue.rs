@@ -44,7 +44,9 @@
 //!   pick one by its place, Up / Down (W / S, the mouse wheel) move the selection, Enter,
 //!   Space or Activate pick the selected one, a click picks the one under the cursor. A
 //!   choice the actor has answered before is dimmed (`Choice::darkened`); a skill or perk
-//!   line carries its tag, and the frame of one the player falls short of is red.
+//!   line carries its tag, and the frame of one the player falls short of is red. The
+//!   entries scripts add while the list is built (ITR's AddDialogueTopicEntry) follow the
+//!   choices; chosen, one fires ITR:OnDialogueTopicSelected with its id (#9197).
 //! - **Leaving.** Tab says goodbye: it picks the offered Goodbye choice that does nothing
 //!   but leave (`Game::choice_only_leaves`: no script, nothing offered after it), never a
 //!   companion's Wait or a workbench, which carry the Goodbye flag too (#6090); when every
@@ -110,6 +112,7 @@
 //! (`NVF_PLAY_SCRIPT_TRACE`) has the same as trace events, and a `talk_input` line for
 //! each thing the player or the aid did.
 
+use fnv_extender::traits::*;
 use crate::bindings::{Control, ControlInput};
 use crate::dialogue_menu::{ChoiceRow, DialogueMenu, MenuView, TAG_GAP};
 use crate::menu::ActiveMenu;
@@ -273,8 +276,8 @@ pub fn challenge_tag(name: &str, needed: Option<f64>, have: Option<f64>) -> Stri
 
 /// The tag of a Fallout 3 style percentage speech challenge: "[Speech 75%]"
 /// [documented: GECK wiki Category:Dialogue "Speech Challenge" (percentage chance of
-/// success) and Fallout Wiki "Speech (Fallout 3)" (`[Speech 25%]`); hypothesis: rounding
-/// to the nearest whole percent and exact FNV/TTW label format not yet captured in-game].
+/// success); hypothesis: the label's form and the rounding to the nearest whole percent,
+/// observer check 9672-fallout-3-speech-challenges].
 pub fn speech_challenge_tag(name: &str, chance: f64) -> String {
     let pct = (chance.clamp(0.0, 1.0) * 100.0).round() as i64;
     format!("[{name} {pct}%]")
@@ -361,7 +364,7 @@ fn tag_of(g: &Game, c: &Challenge) -> String {
 
 fn tag_of_data(data: &GameData, c: &Challenge) -> String {
     if let Some(chance) = c.chance {
-        let name = if data.actor_value_infos.contains_key(&c.form) || data.perks.contains_key(&c.form) {
+        let name = if data.actor_value_infos.contains_key(&c.form) || data.is_perk(c.form) {
             challenge_name(data, c.form)
         } else {
             // Synthetic load orders without an AVSpeech AVIF record fall back to "Speech"
@@ -379,11 +382,24 @@ fn tag_of_data(data: &GameData, c: &Challenge) -> String {
 /// [observed: the tag read "[AVSpeech]", the AVIF's Editor ID, on Trudy's Powder Ganger
 /// check; owner's playtest list 7, item 10].
 pub(crate) fn challenge_name(data: &GameData, form: FormId) -> String {
-    let full = data.actor_value_infos.get(&form).map(|a| a.name.as_str()).or_else(|| data.perks.get(&form).map(|p| p.name.as_str()));
+    let full = data.actor_value_infos.get(&form).map(|a| a.name.as_str()).or_else(|| data.perk(form).map(|p| p.name.as_str()));
     match full {
         Some(n) if !n.is_empty() => n.to_string(),
         _ => data.name(form),
     }
+}
+
+/// The rows the menu offers: the conversation's choices, then the entries scripts added
+/// while the list was built ([`view_named`]).
+fn rows(g: &Game, conv: &fnv_game::dialogue::Conversation) -> usize {
+    conv.choices.len() + g.itr_topic_entries().len()
+}
+
+/// The id of the script's entry (ITR's AddDialogueTopicEntry) the menu's row `i` shows;
+/// `None` for one of the conversation's own choices (#9197).
+fn chosen_entry(g: &Game, i: usize) -> Option<u32> {
+    let own = g.dialogue.as_ref().map_or(0, |c| c.choices.len());
+    i.checked_sub(own).and_then(|k| g.itr_topic_entries().get(k)).map(|&(_, id)| id)
 }
 
 /// What the menu shows, in whichever view draws it.
@@ -419,6 +435,9 @@ pub(crate) fn view_named(g: &Game, speaker: String) -> Option<MenuView> {
             let short = ch.challenge.as_ref().is_some_and(|t| matches!((t.needed, t.have), (Some(n), Some(h)) if h < n));
             ChoiceRow { label: row_label(&g.shown_choice_text(ch), &fallback, tag), darkened: ch.darkened, short }
         })
+        // Scripts' own entries (ITR's AddDialogueTopicEntry) after the list's choices, as rows
+        // like theirs: chosen, they go to `Game::itr_topic_selected` ([`chosen_entry`], #9197).
+        .chain(g.itr_topic_entries().iter().map(|(prompt, _)| ChoiceRow { label: shown_text(prompt), ..default() }))
         .collect();
     // The hint stands where Tab leaves: a Goodbye choice, or a topic list (`resolve`).
     let goodbye = c.topic_list || c.choices.iter().any(|ch| ch.goodbye);
@@ -594,9 +613,9 @@ impl DialogueScreen {
     /// with no failure line takes its own row away and leaves the list (the lines said, so
     /// [`DialogueScreen::list`]) as it was; the last row's selection stood past the end and
     /// the draw before the next input framed nothing (#7553, BUG-0192) [design].
-    fn keep_in(&mut self, conv: Option<&fnv_game::dialogue::Conversation>) {
-        if let Some(c) = conv {
-            self.selected = self.selected.min(c.choices.len().saturating_sub(1));
+    fn keep_in(&mut self, g: &Game) {
+        if let Some(c) = g.dialogue.as_ref() {
+            self.selected = self.selected.min(rows(g, c).saturating_sub(1));
         }
     }
 
@@ -623,6 +642,14 @@ impl DialogueScreen {
     /// they moved it to, and not to a choice the pointer came onto.
     pub(crate) fn keyed(&self) -> u64 {
         self.keyed
+    }
+
+    /// No conversation runs. A party guest's ask still `waiting` for the host's answer
+    /// (`PartyState::opening`: the actor asked) keeps the aid's steps for it.
+    fn no_conversation(&mut self, waiting: Option<FormId>) {
+        if waiting.is_none() || self.aid.driver.as_ref().map(|d| d.actor) != waiting {
+            self.conversation_over();
+        }
     }
 
     fn conversation_over(&mut self) {
@@ -792,6 +819,7 @@ pub struct DialoguePlugin;
 
 impl Plugin for DialoguePlugin {
     fn build(&self, app: &mut App) {
+        crate::ScriptStep::Dialogue.configure(app);
         let talks = match std::env::var("NVF_PLAY_TEST_TALK") {
             Ok(v) => match parse_talks(&v) {
                 Ok(t) => {
@@ -813,7 +841,7 @@ impl Plugin for DialoguePlugin {
             // After the keys of a script's menu (a key that answers a message box is not
             // also a choice), before the frame's scripts (a choice's line starts in the
             // frame it was made).
-            .add_systems(Update, input.in_set(PlaySet::Scripts).after(crate::script_hud::menu_keys).before(crate::script::run_scripts))
+            .add_systems(Update, input.in_set(crate::ScriptStep::Dialogue).after(crate::script_hud::menu_keys).before(crate::script::run_scripts))
             .add_plugins(crate::dialogue_menu::DialogueMenuPlugin)
             .add_systems(Update, (sync_state, draw).chain().in_set(PlaySet::Ui).before(crate::dialogue_menu::DrawMenu));
     }
@@ -881,7 +909,7 @@ pub(crate) fn input(
 
     // The aid's conversations whose time has come, on the world aids' clock
     // (`crate::pause::WorldAidClock`).
-    if let Some(s) = time.0.world_secs().and_then(|w| sc.aid.due(&rt.game, w, rt.game.dialogue.is_none())) {
+    if let Some(s) = time.0.world_secs().and_then(|w| sc.aid.due(&rt.game, w, rt.game.dialogue.is_none() && rt.game.party.opening.is_none())) {
         let who = s.who.clone().unwrap_or_default();
         let r = with_world(rt, &mut sim, |rt| {
             let r = fnv_game::runner::resolve(&rt.game, &who)?;
@@ -891,6 +919,12 @@ pub(crate) fn input(
             Ok((r, ByHand::Talk(_))) => {
                 info!("test aid NVF_PLAY_TEST_TALK: the player activated {who} ({r}); {} steps answer the conversation", s.steps.len());
                 sc.aid.driver = rt.game.dialogue_actor().map(|actor| Driver { actor, steps: s.steps.into() });
+                None
+            }
+            // A party guest: nothing opens until the host answers (`fnv_game::coop_party`).
+            Ok((r, ByHand::Greeted)) if rt.game.party.opening.is_some() => {
+                info!("test aid NVF_PLAY_TEST_TALK: the player activated {who} ({r}); the host is asked, {} steps wait for its answer", s.steps.len());
+                sc.aid.driver = rt.game.party.opening.map(|(actor, _)| Driver { actor, steps: s.steps.into() });
                 None
             }
             Ok((r, ByHand::Greeted)) => {
@@ -907,7 +941,7 @@ pub(crate) fn input(
     }
 
     let Some(conv) = rt.game.dialogue.clone() else {
-        sc.conversation_over();
+        sc.no_conversation(rt.game.party.opening.map(|(actor, _)| actor));
         for n in notes {
             st.trace_note(n);
         }
@@ -1036,7 +1070,7 @@ pub(crate) fn input(
                 act = Some((Act::Skip, if asked.skip { "tile click" } else { "key or click" }));
             }
         } else if choosing {
-            let len = conv.choices.len();
+            let len = rows(&rt.game, &conv);
             let digits = [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
             let pads = [Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9];
             // The free camera has the wheel and the pointer while the right button holds it
@@ -1091,7 +1125,15 @@ pub(crate) fn input(
         }
         let (op, index, error) = with_world(rt, &mut sim, |rt| {
             rt.player_action(|g| match act {
-                Act::Choose(i) => ("choose", Some(i), g.choose(i).err()),
+                // A script's entry: its event with the id; the list stays as it is
+                // [hypothesis: ext-itr.md §7; observer check 9197-itr-script-dialogue-entries].
+                Act::Choose(i) => match chosen_entry(g, i) {
+                    Some(id) => {
+                        g.itr_topic_selected(id);
+                        ("choose_entry", Some(i), None)
+                    }
+                    None => ("choose", Some(i), g.choose(i).err()),
+                },
                 Act::Skip => ("skip", None, (!g.skip_response()).then(|| "nothing to skip".to_string())),
                 Act::BreakOff => ("break_off", None, (!g.end_dialogue()).then(|| "no conversation".to_string())),
                 Act::LeaveTopicList => ("leave", None, (!g.end_dialogue()).then(|| "no conversation".to_string())),
@@ -1106,7 +1148,7 @@ pub(crate) fn input(
             (None, _) => info!("dialogue: {op} {index:?} by {by}"),
         }
         notes.push(serde_json::json!({"kind": "talk_input", "op": op, "index": index, "by": by, "error": error}));
-        sc.keep_in(rt.game.dialogue.as_ref());
+        sc.keep_in(&rt.game);
     }
     for n in notes {
         st.trace_note(n);
@@ -1338,6 +1380,22 @@ mod tests {
         assert_eq!(resolve(Act::Choose(1), None, true), Act::Choose(1), "other acts pass through");
     }
 
+    /// A party guest's ask opens nothing until the host answers: the aid's steps wait for that
+    /// answer, and go with an ask refused or given up.
+    #[test]
+    fn the_aids_steps_wait_for_the_hosts_answer() {
+        let (asked, other) = (FormId(0x320), FormId(0x321));
+        let mut sc = DialogueScreen::default();
+        sc.aid.driver = Some(Driver { actor: asked, steps: [Step::Leave].into() });
+        sc.no_conversation(Some(asked));
+        assert_eq!(sc.aid.driver.as_ref().map(|d| d.steps.len()), Some(1));
+        sc.no_conversation(Some(other));
+        assert!(sc.aid.driver.is_none(), "steps for another actor are not kept");
+        sc.aid.driver = Some(Driver { actor: asked, steps: [Step::Leave].into() });
+        sc.no_conversation(None);
+        assert!(sc.aid.driver.is_none());
+    }
+
     #[test]
     fn talk_scripts_parse() {
         let t = parse_talks("8:EasyPeteRef=0|GREETING| \"what do you do\" |skip|leave; 0@VCG01=80:*=VCG01DocMitchellTopic000|0x00104C5B ;2@VCG01=115:placed:GSTrudy;3:SunnyREF=").unwrap();
@@ -1504,7 +1562,7 @@ mod tests {
         // Full view_named path: percentage tag shown with short = false, hidden under no_skill_tags,
         // while a New Vegas check under threshold stays short = true.
         let world = fnv_sim::World::new(&forms, &refs, fnv_sim::SimConfig::default());
-        let mut g = Game::new(&data, world, fnv_game::game::GameConfig::default());
+        let mut g = fnv_extender::new_game(&data, world, fnv_game::game::GameConfig::default());
         g.dialogue = Some(fnv_game::dialogue::Conversation {
             actor: FormId(0x10),
             through: None,

@@ -133,7 +133,7 @@ impl Acc {
     /// The mean frame (ms) since the last take; none without a frame.
     fn take_mean_ms(&self) -> Option<f32> {
         let (frames, us) = self.take();
-        (frames > 0).then(|| us as f32 / 1000.0 / frames as f32)
+        (frames > 0).then_some(us as f32 / 1000.0 / frames as f32)
     }
 
     /// Start empty for a new showing.

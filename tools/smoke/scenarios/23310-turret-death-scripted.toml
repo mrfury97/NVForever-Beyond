@@ -1,0 +1,16 @@
+[[scenario]]
+name = "turret-death-scripted"
+source = "#9129: in the original a turret killed by a script (DamageAV Health, Kill) does not set off its destruction stage: it stays standing, dead and enabled, with no explosion or debris [observed: batch o46, capture o46d_turret_death_8149, docs/handoff/observer-checks/8149-turret-death.md]"
+note = "a CrTurret01 (0x0007B235) placed at the player (GOD) in Goodsprings at 3 s, everyone in the loaded area killed with the console's killall at 10 s (a death of no hit)"
+areas = ["combat", "creatures"]
+paths = ["crates/fnv-game/src/turret_death.rs", "engine/nvf-play/src/combat/turret_death.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "2.5", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:CrTurret01:1:300:0", NVF_PLAY_TEST_CONSOLE = "10:killall;10.3:close" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'turret death: CrTurret01 0x[0-9A-F]{8} dies of no hit: its destruction stage does not go off', label = "a script's kill leaves the turret's destruction stage alone" },
+]
+forbid = [
+  { re = 'turret death: \S+ 0x[0-9A-F]{8} blows up on death', label = "no blast for a script's kill" },
+  { re = 'turret death: \S+ 0x[0-9A-F]{8} blew up', label = "not removed" },
+]

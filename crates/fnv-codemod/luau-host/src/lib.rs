@@ -11,6 +11,7 @@ mod api;
 mod api_v02;
 mod api_v03;
 mod api_v031;
+mod api_v04;
 mod payload;
 
 #[allow(
@@ -19,12 +20,12 @@ mod payload;
 )]
 mod bindings {
     wit_bindgen::generate!({
-        path: "../../nvforever-codemod/wit-v031",
+        path: "../../nvforever-codemod/wit-v04",
         inline: r#"
         package nvforever:script-host;
 
         world sandbox {
-            include nvforever:api/rust-sdk-v031@0.3.1;
+            include nvforever:api/rust-sdk-v04@0.4.0;
             export prepare-scripts: func(files: list<tuple<string, list<u8>>>) -> result<_, string>;
             export eval-repl: func(source: string) -> result<string, string>;
         }
@@ -79,6 +80,8 @@ mod bindings {
             "nvforever:api/world-sim@0.3.0": nvforever_codemod::v03::world_sim,
             "nvforever:api/events-v03@0.3.0": nvforever_codemod::v03::events_v03,
             "nvforever:api/pad-input@0.3.0": nvforever_codemod::v03::pad_input,
+            "nvforever:api/player-facing@0.3.0": nvforever_codemod::v03::player_facing,
+            "nvforever:api/visual-share@0.3.0": nvforever_codemod::v03::visual_share,
             "nvforever:api/input-camera-ext@0.3.1": nvforever_codemod::v031::input_camera_ext,
             "nvforever:api/assets@0.3.1": nvforever_codemod::v031::assets,
             "nvforever:api/world-builder-ext@0.3.1": nvforever_codemod::v031::world_builder_ext,
@@ -87,7 +90,28 @@ mod bindings {
             "nvforever:api/audio-3d-ext@0.3.1": nvforever_codemod::v031::audio_3d_ext,
             "nvforever:api/spatial-query-ext@0.3.1": nvforever_codemod::v031::spatial_query_ext,
             "nvforever:api/world-sim-ext@0.3.1": nvforever_codemod::v031::world_sim_ext,
+            "nvforever:api/actor-query@0.3.1": nvforever_codemod::v031::actor_query,
+            "nvforever:api/render-ext@0.3.1": nvforever_codemod::v031::render_ext,
             "nvforever:api/audio-live@0.3.1": nvforever_codemod::v031::audio_live,
+            "nvforever:api/motion-types@0.4.0": nvforever_codemod::v04::motion_types,
+            "nvforever:api/pose-control@0.4.0": nvforever_codemod::v04::pose_control,
+            "nvforever:api/movement-control@0.4.0": nvforever_codemod::v04::movement_control,
+            "nvforever:api/anim-assets@0.4.0": nvforever_codemod::v04::anim_assets,
+            "nvforever:api/motion-kernels@0.4.0": nvforever_codemod::v04::motion_kernels,
+            "nvforever:api/anim-events@0.4.0": nvforever_codemod::v04::anim_events,
+            "nvforever:api/physical-rig@0.4.0": nvforever_codemod::v04::physical_rig,
+            "nvforever:api/motion-debug@0.4.0": nvforever_codemod::v04::motion_debug,
+            "nvforever:api/radio-audio@0.4.0": nvforever_codemod::v04::radio_audio,
+            "nvforever:api/combat-vats@0.4.0": nvforever_codemod::v04::combat_vats,
+            "nvforever:api/camera-cinematic@0.4.0": nvforever_codemod::v04::camera_cinematic,
+            "nvforever:api/world-destruct@0.4.0": nvforever_codemod::v04::world_destruct,
+            "nvforever:api/procedural-gfx@0.4.0": nvforever_codemod::v04::procedural_gfx,
+            "nvforever:api/external-bridge@0.4.0": nvforever_codemod::v04::external_bridge,
+            "nvforever:api/world-builder-v04@0.4.0": nvforever_codemod::v04::world_builder_v04,
+            "nvforever:api/vfx-render-v04@0.4.0": nvforever_codemod::v04::vfx_render_v04,
+            "nvforever:api/anim-ik-v04@0.4.0": nvforever_codemod::v04::anim_ik_v04,
+            "nvforever:api/dialogue-v04@0.4.0": nvforever_codemod::v04::dialogue_v04,
+            "nvforever:api/events-v04@0.4.0": nvforever_codemod::v04::events_v04,
         },
     });
 }
@@ -118,22 +142,34 @@ thread_local! {
     static HOST: RefCell<Option<ScriptHost>> = const { RefCell::new(None) };
 }
 
+/// The manifest's API version as a comparable `(major, minor, patch)` tuple, so a
+/// check is "this version or newer" rather than a list a newer version falls
+/// through (#8471). Spellings are `0.1`, `0.2`, `0.3`, `0.3.1`, `0.4`.
+fn api_version_tuple() -> (u32, u32, u32) {
+    let v = nvforever_codemod::codemod::api_version();
+    let mut parts = v.split('.');
+    // A part that does not parse falls to 0; the manifest only admits API_VERSIONS, so
+    // this is a safety net, not a path a real manifest reaches (#8471 review).
+    let major = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    (major, minor, patch)
+}
+
 fn is_v02_or_newer() -> bool {
-    matches!(
-        nvforever_codemod::codemod::api_version().as_str(),
-        "0.2" | "0.3" | "0.3.1"
-    )
+    api_version_tuple() >= (0, 2, 0)
 }
 
 fn is_v03_or_newer() -> bool {
-    matches!(
-        nvforever_codemod::codemod::api_version().as_str(),
-        "0.3" | "0.3.1"
-    )
+    api_version_tuple() >= (0, 3, 0)
 }
 
-fn is_v031() -> bool {
-    nvforever_codemod::codemod::api_version() == "0.3.1"
+fn is_v031_or_newer() -> bool {
+    api_version_tuple() >= (0, 3, 1)
+}
+
+fn is_v04() -> bool {
+    nvforever_codemod::codemod::api_version() == "0.4"
 }
 
 impl ScriptHost {
@@ -147,8 +183,11 @@ impl ScriptHost {
         if is_v03_or_newer() {
             api_v03::install(&lua).map_err(|e| e.to_string())?;
         }
-        if is_v031() {
+        if is_v031_or_newer() {
             api_v031::install(&lua).map_err(|e| e.to_string())?;
+        }
+        if is_v04() {
+            api_v04::install(&lua).map_err(|e| e.to_string())?;
         }
         // Freeze standard libraries and installed API tables before compiling/running
         // untrusted mod scripts. Top-level script globals stay writable in the
@@ -251,8 +290,23 @@ impl Guest for GuestHost {
         }
     }
 
+    fn on_pipboy_input(action: String) {
+        if is_v031_or_newer() {
+            log_error(with_host(|host| {
+                host.callback("on_event", |lua| {
+                    let data = lua.create_table()?;
+                    data.set("action", action)?;
+                    Ok(mlua::MultiValue::from_vec(vec![
+                        mlua::Value::String(lua.create_string("pipboy-input")?),
+                        mlua::Value::Table(data),
+                    ]))
+                }, |_, _| Ok(()))
+            }));
+        }
+    }
+
     fn on_event_v031(event: nvforever_codemod::v031::ExtensionEvent) {
-        if is_v031() {
+        if is_v031_or_newer() {
             log_error(with_host(|host| {
                 host.callback(
                     "on_event_v031",
@@ -383,7 +437,7 @@ impl Guest for GuestHost {
     fn on_sounds_start(
         items: Vec<nvforever_codemod::v031::SoundStartItem>,
     ) -> Vec<nvforever_codemod::v031::AudioDecision> {
-        if !is_v031() || items.is_empty() {
+        if !is_v031_or_newer() || items.is_empty() {
             return items.into_iter().map(|i| i.built_in).collect();
         }
         let defaults: Vec<_> = items.iter().map(|i| i.built_in).collect();
@@ -397,7 +451,7 @@ impl Guest for GuestHost {
     }
 
     fn on_audio_tick(dt: f32) {
-        if is_v031() {
+        if is_v031_or_newer() {
             log_error(with_host(|host| {
                 host.callback(
                     "on_audio_tick",
@@ -409,7 +463,7 @@ impl Guest for GuestHost {
     }
 
     fn on_sounds_stop(ids: Vec<nvforever_codemod::v031::SoundId>) {
-        if is_v031() && !ids.is_empty() {
+        if is_v031_or_newer() && !ids.is_empty() {
             log_error(with_host(|host| {
                 host.callback(
                     "on_sounds_stop",
@@ -433,6 +487,35 @@ impl Guest for GuestHost {
             }));
         }
         HOST.set(None);
+    }
+
+    fn on_motion_prepare(
+        _dt: f32,
+        _frames: Vec<nvforever_codemod::v04::ActorFrameIn>,
+    ) -> Vec<nvforever_codemod::v04::MotionOut> {
+        Vec::new()
+    }
+
+    fn on_pose_finalize(
+        _dt: f32,
+        _posts: Vec<nvforever_codemod::v04::ActorPost>,
+    ) -> Vec<nvforever_codemod::v04::PoseOut> {
+        Vec::new()
+    }
+
+    fn on_event_v04(e: nvforever_codemod::v04::EventV04) {
+        if is_v04() {
+            log_error(with_host(|host| {
+                host.callback(
+                    "on_event_v04",
+                    move |lua| {
+                        let t = api_v04::event_v04_to_lua(lua, e)?;
+                        Ok(MultiValue::from_iter([LuaValue::Table(t)]))
+                    },
+                    |_, _| Ok(()),
+                )
+            }));
+        }
     }
 
     fn eval_repl(source: String) -> Result<String, String> {

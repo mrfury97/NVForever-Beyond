@@ -3,7 +3,7 @@
 SUP's topic and line setters, with the JohnnyGuitar and ShowOff functions that change the
 same records and ITR's SetDialogueInfoFlags, which now goes the same way: 16 names built
 (SUP 8, JohnnyGuitar 6, ShowOff 2). Code: `crates/fnv-game/src/dialogue_edits.rs` (the
-edits and how the dialogue reads them) and `crates/fnv-game/src/nvse_dialogue.rs` (the
+edits and how the dialogue reads them) and `crates/fnv-extender/src/nvse_dialogue.rs` (the
 functions). Source: the GECK wiki export [documented: the page named]; where a page leaves
 a value open the choice is tagged `[hypothesis]`. The probe set `sup2`
 (`tools/capture/jip_probes.py`, lab `L5.ext.sup2`) checks them in the original, where SUP,

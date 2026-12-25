@@ -10,7 +10,7 @@ non-VATS kill cameras) and classic VATS attack cameras (`Kind::Attack(_)`). Each
 `nvf_play::script_input::tell_player_state` (scheduled after `PlaySet::Activation` and
 before `PlaySet::Scripts`) publishes `KillCam::kill_playing()` (true only for `Kind::Kill`,
 excluding non-kill classic VATS attack cameras, and `false` when `KillCam` is absent) into
-`fnv_game::nvse_jip2::PlayerTold::kill_cam`, which `IsInKillCam` returns as `1.0` or `0.0`.
+`fnv_extender::nvse_jip2::PlayerTold::kill_cam`, which `IsInKillCam` returns as `1.0` or `0.0`.
 
 [observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-24,
 `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room staging

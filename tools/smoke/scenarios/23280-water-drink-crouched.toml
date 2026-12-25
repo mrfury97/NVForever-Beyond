@@ -1,0 +1,15 @@
+[[scenario]]
+name = "water-drink-crouched"
+source = "#8917 (docs/spec-notes/idles.md, \"A first-person idle while sneaking\"): an idle on the first-person rig that holds nothing, started while sneaking, keeps the crouch from its start to its end and leaves the sneaking as it was (player report R-CSSYCXFY: B42 Interact, Inject and Loot stood the view up and crouched it again); the drink from placeable water is the vanilla idle of that kind"
+note = "drink-sink's sink in Doc Mitchell's house (0x00103E58), crouched at 3 s, drunk from at 6 s in first person; the crouch is kept while the drink shows and is the stance's own again after it"
+areas = ["idles", "player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/idles.rs"]
+env = { NVF_PLAY_TEST_CONTROL = "3:sneak", NVF_PLAY_TEST_SCRIPT = "6:activate:0x00103E58", NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'idle: the player plays 1stPersonActWater .* on the first-person rig \(Activate\)', label = "the drink plays on the first-person rig" },
+  { re = 'player First rig: sneaking under an idle: the crouch is kept', count = 1, label = "the crouch is kept under the drink" },
+  { re = 'player First rig: the crouch is the stance.s own again', count = 1, label = "and handed back to the sneaking clips after it" },
+  { re = 'player view: driven by an idle', count = 0, label = "the drink holds neither the view nor movement" },
+]

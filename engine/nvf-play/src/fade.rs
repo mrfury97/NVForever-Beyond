@@ -748,9 +748,9 @@ mod tests {
             assert_eq!(play(&mut app, played, 0.5), own);
             assert_eq!(worn(&app), copy);
             assert_eq!(app.world().get::<Fading>(mesh).unwrap().original(), &own);
-            assert_eq!(look(&app, &own), (played * 0.5, 1.0), "its own stays opaque");
+            assert_eq!(look(&app, &own), (-played * 0.5, 1.0), "its own stays opaque (a U offset moves the lookup against it, #9072)");
             // The copy is made after this frame's rig pose (`follow_rig_materials`).
-            assert_eq!(look(&app, &copy), (played * 0.5, alpha), "at {played} s the copy moves with it");
+            assert_eq!(look(&app, &copy), (-played * 0.5, alpha), "at {played} s the copy moves with it");
         }
 
         // At its end the rig's own is drawn, and it goes on moving.
@@ -762,7 +762,7 @@ mod tests {
         assert!(app.world().resource::<Fades>().renewed.is_empty(), "counted in the done line, then dropped");
         play(&mut app, 3.5, 0.5);
         assert_eq!(worn(&app), own);
-        assert_eq!(look(&app, &own), (1.75, 1.0));
+        assert_eq!(look(&app, &own), (-1.75, 1.0));
     }
 
     /// #3919 with #3105: a retarget (SwapTexture) while a rig's own material is followed

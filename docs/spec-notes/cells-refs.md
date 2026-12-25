@@ -92,7 +92,13 @@ slab of its outside door (0x00130CFF), so the crosshair ray stopped on the build
 door could never be used [observed 2026-11-01, #1339]. When the ray's first hit cannot be
 activated, a door within 16 units behind it is the target (`pick::door_behind`) [design:
 the reach; the original's picking rule is not known]. Only doors are looked for, so items
-behind a wall stay out of reach. This may also be why the 2026-10-22 doors above were never
+behind a wall stay out of reach. And only a door inside the first hit's render box along
+the ray: the building encloses its own doorway, while boards nailed across a doorway are a
+reference of their own the ray leaves before it reaches the door, so a barricaded door is
+not offered through them (#9056, Evergreen Mills under Tale of Two Wastelands) [design;
+what the original offers there is [hypothesis], observer check
+9056-door-behind-barricade]. A first hit without a render box the ray enters (none drawn,
+or the eye inside it) promotes the door as before. This may also be why the 2026-10-22 doors above were never
 targeted; not retried.
 
 **Invisible walls do not take the crosshair.** The activation ray passes collision on
@@ -227,7 +233,8 @@ no game data was inspected for this change.
 entry distances even when that collision reference is not activatable. Before
 bounds selection, a usable DOOR collider within `DOOR_SLACK` (16 units) behind
 an unusable first collision can replace it, which also moves the bounds limit
-to that collider. Only the first different collision reference behind the face
+to that collider, provided the door's hit lies inside the first collision
+reference's render box along the ray (#9056). Only the first different collision reference behind the face
 is considered for that exception. XTEL does not bypass either limit. Therefore
 a DOOR with XTEL whose eligible bounds lie wholly behind a floor cannot be
 picked through that floor by the bounds fallback. It can still win through the
@@ -259,7 +266,7 @@ forbids toggling the ladder; individual misses or other prompts are diagnostic.
 [design, #2528] Actual feet remain logged rather than assuming z5101;
 the supplied run settled spot 3 below the deck, as recorded above.
 
-[design: `activate.rs::find_target`, `fnv-game/src/nvse_other.rs`]
+[design: `activate.rs::find_target`, `fnv-extender/src/nvse_other.rs`]
 `GetCrosshairRef` is populated from the first collision candidate before the
 16-unit exception and render-bounds choice, so it may differ from the actual
 activation target. [documented: offline GECK wiki GetCrosshairRef,
@@ -305,9 +312,23 @@ read/refusal evidence [design: evidence boundary, #2538].
 [design, #2538: `World::lock_source`, `World::lock_of` in `crates/fnv-sim/src/world.rs`]
 A DOOR reference with XTEL and no own lock uses the direct partner's lock, including
 its runtime state, level and key. All readers use that lookup: activation (hand or
-script), HUD prompt, script queries, picking, package doors, quest routes and NPC
-navigation. Read-only lookup does not materialise either reference. No extra lock
-is saved: the partner remains the source. Existing snapshots keep their format.
+script), HUD prompt, script queries, picking, package doors and quest routes. Read-only
+lookup does not materialise either reference. No extra lock is saved: the partner
+remains the source. Existing snapshots keep their format.
+
+[hypothesis, #9013] NPC navigation is the exception: path planning, the check at the
+door and the "closed by door" log line read each side's own lock only
+(`World::own_lock`), so an actor walks out through a load door with no lock of its own
+though its partner is locked. Coming in through the locked side stays closed to it, as
+before (key, ownership and the configured overrides). Evidence [observed: Fallout3.esm
+records, read for #9013]: `MechanistRef` is placed in Forge03, whose only way out,
+`ElevatorForge03to01REF` (0x0003D811), has no XLOC; its partner `ElevatorForge01to03REF`
+(0x0003D3DF) is locked, level 75, and is unlocked only by a player trigger in Forge01,
+the MS02 raid stage and a later package. MS02's battle at the start of the game expects
+him to walk out to Canterbury Commons. The partner rule made his battle package
+unreachable, the next package disabled him and the battle repeated a line forever.
+Whether the original lets actors past that way, or TTW gives the Forge03 side a lock
+of its own, is observer check 9013.
 
 [hypothesis, #2538: not tested in capture run15b_a] A key, pick or script `Unlock`
 through either side unlocks that one source lock. `Lock` on the lockless side creates
@@ -329,7 +350,8 @@ so NPC navigation refreshes its door keys; no partner lock is copied locally.
 [design: synthetic tests, #2538] `load_door_lock` tests in fnv-sim, fnv-game,
 fnv-ai and nvf-play cover refusal without movement, key/pick/script unlock, source
 identity, script key replacement without changing access or level, own-lock
-precedence, save restoration, prompts and navigation. Smoke
+precedence, save restoration, prompts and navigation (fnv-ai's
+`a_load_door_with_no_lock_of_its_own_lets_actors_out_past_its_partners_lock`, #9013). Smoke
 `repconn-load-door-lock` exercises the reported tunnel door; it was written without
 running the game.
 

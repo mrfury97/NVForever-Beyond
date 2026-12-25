@@ -666,7 +666,7 @@ impl TriggerShape {
         ]
     }
 
-    fn scale_or_one(&self) -> f32 {
+    pub(crate) fn scale_or_one(&self) -> f32 {
         if self.scale > 0.0 {
             self.scale
         } else {

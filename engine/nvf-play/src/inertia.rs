@@ -17,7 +17,8 @@
 //!   playtests of 2026-11-13: first "slow the movement inertia down", then "stopping feels
 //!   like … sliding on ice - make the stop time 2x speed of the start one".]
 //! - **Switches** (the settings page's NVF Features › Advanced Movement): the Global Toggle
-//!   over all of them ([`MovementInertia::advanced`]); under Gameplay, Movement Inertia (the
+//!   over all of them ([`MovementInertia::advanced`]) but Advanced Recoil and Weapon Inertia,
+//!   which act by their own switches alone (owner, 2026-12-23, #9744); under Gameplay, Movement Inertia (the
 //!   ground inertia here, the eased crouch, the take-off and landing dip and a hard
 //!   landing's weight), Weapon Handling (the slower draw, put-away and aim, the weapon's
 //!   weight in them), Advanced Recoil, Sprint (its shared state and contract:
@@ -33,8 +34,7 @@
 //!   to 2 was removed in the eleventh playtest.)
 //! - **Attributes** ([`MovementInertia::equip_rate`], [`MovementInertia::aim_seconds`]):
 //!   draws and put-aways play at the original's Agility rate, 0.5 + 0.1 × Agility
-//!   [documented: Fallout Wiki, Agility (Fallout: New Vegas): the draw and holster times as
-//!   the reload's, 10 ÷ (Agility + 5); docs/handoff/special-skills-audit-2026-10-23.md §2].
+//!   [hypothesis: as the reload's; observer check 9672-agility-weapon-handling-times].
 //!   With Weapon Handling, Agility counts most for light weapons and Strength most for heavy
 //!   ones ([`attribute_rate`]), and the aim takes a smaller share of the same ([`aim_rate`])
 //!   [design: the owner, 2026-11-15]. The ground speed itself is the original's: its run
@@ -261,11 +261,11 @@ pub enum Report {
 /// The player's ground velocity under inertia, and the switches (by default as shipped: the
 /// Global Toggle and Advanced Recoil on, every other part off [design: the owner, 2026-11-16]). Each
 /// switch's own field is what the settings page shows; whether it acts is its method, under
-/// the main switch.
+/// the main switch but for Advanced Recoil's.
 #[derive(Resource, Debug, Clone)]
 pub struct MovementInertia {
-    /// The Global Toggle: off, none of the switches here acts, nor Weapon Inertia and Camera
-    /// Motion (nvforever `PlayerBody`).
+    /// The Global Toggle: off, none of the switches here acts but Advanced Recoil, nor Camera
+    /// Motion (nvforever `PlayerBody`); Weapon Inertia there does not go by it (#9744).
     pub advanced: bool,
     /// Movement Inertia ([`Self::ground`]): the ground speed's springs, the eased crouch, the
     /// take-off and landing dip and a hard landing's weight.
@@ -357,9 +357,10 @@ impl MovementInertia {
         self.advanced && self.weapon_handling
     }
 
-    /// The view's kick eases in and partly settles back (Advanced Recoil).
+    /// The view's kick eases in and partly settles back (Advanced Recoil, by its own switch
+    /// alone: the Global Toggle does not reach it [owner 2026-12-23, #9744]).
     pub fn soft_recoil(&self) -> bool {
-        self.advanced && self.recoil
+        self.recoil
     }
 
     /// The Sprint control acts: its key (the player's; none by default) runs faster for AP
@@ -702,7 +703,9 @@ mod tests {
         let m = MovementInertia::all_on();
         assert!(m.ground() && m.eased_crouch() && m.landing_weight() && m.smooth_hands() && m.handles() && m.soft_recoil(), "all on by default");
         let off = MovementInertia { advanced: false, ..MovementInertia::all_on() };
-        assert!(!off.ground() && !off.eased_crouch() && !off.smooth_hands() && !off.handles() && !off.soft_recoil() && !off.landing_weight());
+        assert!(!off.ground() && !off.eased_crouch() && !off.smooth_hands() && !off.handles() && !off.landing_weight());
+        assert!(off.soft_recoil(), "Advanced Recoil acts by its own switch alone (#9744)");
+        assert!(!MovementInertia { recoil: false, ..MovementInertia::all_on() }.soft_recoil());
         assert!(off.on && off.smooth && off.recoil && off.weapon_handling, "each keeps its own choice under it");
         // Movement Inertia carries the crouch and the landings with it.
         let still = MovementInertia { on: false, ..MovementInertia::all_on() };

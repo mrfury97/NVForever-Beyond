@@ -137,7 +137,7 @@ fn fixture_of(addon: bool) -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig::default())
+    fnv_extender::new_game(&f.data, world, GameConfig::default())
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn written(g: &Game) -> GameSnapshot {
 
 fn load<'a>(f: &'a Fixture, s: &GameSnapshot) -> Game<'a> {
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    Game::restore(&f.data, world, GameConfig::default(), s).unwrap()
+    fnv_extender::restore(&f.data, world, GameConfig::default(), s).unwrap()
 }
 
 #[test]

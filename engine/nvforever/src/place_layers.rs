@@ -120,6 +120,19 @@ pub fn in_current(e: Entity, placed: Option<&PlaceLayered>, slots: &PlaceSlots, 
     }
 }
 
+/// Whether `e` is in the current place by the slot [`tag`] gives it: its [`PlaceLayered`]
+/// slot until a [`Retag`] marks it (`retag`), else its root's (none: slot A). Unlike
+/// [`in_current`], what a [`retag`] re-slotted this frame counts by its root's new slot
+/// before [`tag`] runs, so the reflection's lamps (reflection_sky.rs) do not drop out for a
+/// frame when an interior started in moves to B [design, #8334].
+pub fn in_current_by_root(e: Entity, placed: Option<&PlaceLayered>, retag: bool, slots: &PlaceSlots, parents: &Query<&ChildOf>, roots: &Query<&PlaceRoot>) -> bool {
+    let slot = match placed {
+        Some(p) if !retag => Some(p.0),
+        _ => slot_of(e, parents, roots),
+    };
+    slot.unwrap_or(Slot::A) == slots.current
+}
+
 /// Whether an entity has no layers of its own: none, or only its place's twin of the world's
 /// layer 0 (slot B or C, `placed`). Only such meshes are hidden by rooms.rs, which leaves a
 /// mesh with layers of its own alone in every slot as it did before the row.
@@ -271,16 +284,16 @@ mod tests {
 
     /// The main camera's layers (main.rs `setup`).
     fn main_camera() -> RenderLayers {
-        layers(&[0, WATER_LAYER, ARMS_LAYER, BODY_LAYER, DECAL_LAYER, crate::camera_overlay::OVERLAY_PRE_IS_LAYER, crate::volumetric_clouds::VOLUME_LAYER])
+        layers(&[0, WATER_LAYER, ARMS_LAYER, BODY_LAYER, DECAL_LAYER, crate::camera_overlay::OVERLAY_PRE_IS_LAYER, crate::volumetric_clouds::VOLUME_LAYER, crate::photo_lights::MARKER_LAYER])
     }
 
     #[test]
     fn twins_move_the_place_water_and_decal_layers_and_keep_the_rest() {
         let main = main_camera();
-        let (overlay, volume) = (crate::camera_overlay::OVERLAY_PRE_IS_LAYER, crate::volumetric_clouds::VOLUME_LAYER);
+        let (overlay, volume, markers) = (crate::camera_overlay::OVERLAY_PRE_IS_LAYER, crate::volumetric_clouds::VOLUME_LAYER, crate::photo_lights::MARKER_LAYER);
         assert_eq!(twin(Slot::A, &main), main, "slot A: as before the row");
-        assert_eq!(twin(Slot::B, &main), layers(&[5, 6, ARMS_LAYER, BODY_LAYER, 24, overlay, volume]));
-        assert_eq!(twin(Slot::C, &main), layers(&[27, 32, ARMS_LAYER, BODY_LAYER, 33, overlay, volume]));
+        assert_eq!(twin(Slot::B, &main), layers(&[5, 6, ARMS_LAYER, BODY_LAYER, 24, overlay, volume, markers]));
+        assert_eq!(twin(Slot::C, &main), layers(&[27, 32, ARMS_LAYER, BODY_LAYER, 33, overlay, volume, markers]));
         // From any slot's twins to any other's, slot A giving the plain layers back.
         for from in Slot::ALL {
             for to in Slot::ALL {

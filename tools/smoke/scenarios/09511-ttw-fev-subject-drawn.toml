@@ -1,0 +1,12 @@
+[[scenario]]
+name = "ttw-fev-subject-drawn"
+source = "#9511: a creature with no body-part models (empty NIFZ) whose skeleton file holds its skinned body is drawn from it: Vault 87's failed FEV subject (FEVSubject, CREA 0x0004C67D, MODL Creatures\\FailedFEVSubject\\FailedFEVSubject.NIF, one skinned shape) is seen in the lab (ACRE 0x0A099DC1 in Vault87a)"
+note = "TTW load order; the player stands by the operating table in Vault87a and looks down at the body. It starts on the table and slides off to the floor beside it: its stored pose is not held, as for every creature (#3408), which #9511 still has open"
+areas = ["actors", "creatures", "ttw"]
+paths = ["engine/nvforever/src/actors.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_LOOK = "5:26:-40", NVF_PLAY_TEST_SHOTS = "8:09511-fev-subject.png" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--cell", "Vault87a", "--pos", "2349,-2693,7760", "--play", "--no-voice", "--no-messages"]
+run_seconds = 9
+expect = [
+  { re = 'creature parts: FEVSubject \(0004C67D\): no body-part models; [1-9]\d* shape\(s\) drawn from its skeleton', label = "the failed FEV subject is drawn from its skeleton file" },
+]

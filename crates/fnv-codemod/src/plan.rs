@@ -10,7 +10,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const DATA_MODS: &str = "NVForever/CodeMods";
+/// Where code mods installed as game files lie under `Data`.
+pub const DATA_MODS: &str = "NVForever/CodeMods";
 pub const DEFAULT_VISUAL_BUDGET_MS: f64 = 2.0;
 
 #[derive(Debug)]
@@ -136,7 +137,7 @@ pub struct Package {
 #[derive(Debug)]
 struct VfsComponent {
     path: String,
-    root: PathBuf,
+    backing_root: PathBuf,
     root_identity: PackageIdentity,
 }
 
@@ -190,11 +191,7 @@ impl Package {
     }
 
     fn anchor(&self) -> Result<AnchoredDir> {
-        let path = self
-            .vfs_component
-            .as_ref()
-            .map_or(&self.folder, |vfs| &vfs.root);
-        let anchor = AnchoredDir::open(path)?;
+        let anchor = AnchoredDir::open(&self.folder)?;
         ensure!(
             &anchor.identity()? == self.identity.as_ref(),
             "code-mod folder was replaced after discovery"
@@ -256,7 +253,7 @@ impl Package {
         );
         if let Some(component) = &self.vfs_component {
             let vfs = vfs.context("missing discovery VFS")?;
-            let anchor = AnchoredDir::open(&component.root)?;
+            let anchor = AnchoredDir::open(&self.folder)?;
             // Reject a replaced package early. The VFS read below verifies the
             // opened member under this root independently of the saved identity.
             ensure!(
@@ -265,7 +262,7 @@ impl Package {
             );
             return Ok(vfs.read_loose_within_at_most(
                 &component.path,
-                &self.folder,
+                &component.backing_root,
                 &anchor,
                 MAX_COMPONENT_BYTES,
             )?);
@@ -378,19 +375,23 @@ pub fn discover_with_home(
                     let physical = vfs
                         .loose_path(&path)
                         .context("missing loose VFS manifest")?;
-                    let folder = std::path::absolute(
+                    let backing_root = std::path::absolute(
                         physical.parent().context("missing VFS package folder")?,
                     )?;
-                    let root = folder.canonicalize()?;
-                    let anchor = AnchoredDir::open(&root)?;
-                    let data =
-                        vfs.read_loose_within_at_most(&path, &folder, &anchor, MAX_MANIFEST_BYTES)?;
+                    let folder = backing_root.canonicalize()?;
+                    let anchor = AnchoredDir::open(&folder)?;
+                    let data = vfs.read_loose_within_at_most(
+                        &path,
+                        &backing_root,
+                        &anchor,
+                        MAX_MANIFEST_BYTES,
+                    )?;
                     let manifest = Manifest::parse(std::str::from_utf8(&data)?)?;
                     ensure!(manifest.id == *id, "manifest ID must match its folder");
                     Ok(Package {
                         vfs_component: Some(VfsComponent {
                             path: format!("{DATA_MODS}/{id}/{}", manifest.component),
-                            root,
+                            backing_root,
                             root_identity: anchor.identity()?,
                         }),
                         folder,

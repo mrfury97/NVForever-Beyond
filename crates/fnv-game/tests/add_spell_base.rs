@@ -190,7 +190,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g
 }
@@ -219,7 +219,7 @@ fn roundtrip<'a>(g: &Game<'a>) -> Game<'a> {
     let bytes = serde_json::to_vec(&g.checked_snapshot().unwrap()).unwrap();
     let snapshot: GameSnapshot = serde_json::from_slice(&bytes).unwrap();
     let world = World::restore(g.world.forms, g.world.placed, &snapshot.sim).unwrap();
-    Game::restore(g.data, world, g.cfg, &snapshot).unwrap()
+    fnv_extender::restore(g.data, world, g.cfg, &snapshot).unwrap()
 }
 
 #[test]
@@ -484,6 +484,41 @@ fn add_spell_syncs_cached_jip8_and_generic_base_spell_lists_in_same_session() {
         XVal::Num(2.0)
     );
     assert_eq!(n(&mut g, "GenericGetForm 6 TemplatedNpc 1"), f64::from(BUFF_ABILITY));
+}
+
+/// The cached lists found through their index by source take AddSpell's spell as the walk
+/// over every cached list did: given again, listed once; a RemoveBaseEffectListEffect
+/// after it rewrites the cached list without the spell, and the next AddSpell puts it
+/// back; a list cached after it takes it too.
+#[test]
+fn add_spell_again_after_a_cached_list_lost_the_spell_puts_it_back() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, "AddBaseEffectListEffect ExtraAbility SharedNpc");
+    q(&mut g, "GenericAddForm 6 TemplatedNpc ExtraAbility 0");
+
+    for _ in 0..3 {
+        q(&mut g, "RefA.AddSpell BuffAbility");
+        q(&mut g, "TmplRefA.AddSpell BuffAbility");
+    }
+    assert_eq!(n(&mut g, "GetNumActorEffects SharedNpc"), 2.0, "given three times, listed once");
+    assert_eq!(n(&mut g, "GenericGetForm 6 TemplatedNpc 1"), f64::from(BUFF_ABILITY));
+
+    q(&mut g, "RemoveBaseEffectListEffect BuffAbility SharedNpc");
+    assert_eq!(n(&mut g, "GetNumActorEffects SharedNpc"), 1.0, "the cached list lost it");
+    q(&mut g, "RefA.AddSpell BuffAbility");
+    assert_eq!(n(&mut g, "GetNumActorEffects SharedNpc"), 2.0, "the next AddSpell walks the lists again");
+    assert_eq!(n(&mut g, "GetNthActorEffect 1 SharedNpc"), f64::from(BUFF_ABILITY));
+
+    // A list cached after the pair was synced is built from the base's list, which holds
+    // the added spell; the next AddSpell finds it there and lists it no second time.
+    q(&mut g, "GenericAddForm 6 SharedNpc ExtraAbility 0");
+    q(&mut g, "RefA.AddSpell BuffAbility");
+    let XVal::Num(size) = q(&mut g, "let aSpells := GetBaseSpellListSpells SharedNpc\nSetFunctionValue (ar_Size aSpells)") else {
+        panic!("GetBaseSpellListSpells SharedNpc: no size")
+    };
+    let buffs = (0..size as i64).filter(|i| n(&mut g, &format!("GenericGetForm 6 SharedNpc {i}")) == f64::from(BUFF_ABILITY)).count();
+    assert_eq!(buffs, 1, "the cached list holds the added spell once");
 }
 
 #[test]

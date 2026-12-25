@@ -149,7 +149,7 @@ pub struct Situation {
     /// IsInCombat's answer for the player (`awareness::is_in_combat`).
     pub combat: bool,
     /// Aiming down the sights or the scope: the sights up as the engine tells it
-    /// (`nvse_jip2::PlayerTold::sights_up`), not while blocking with a melee weapon or
+    /// (`ext_state::nvse_jip2::PlayerTold::sights_up`), not while blocking with a melee weapon or
     /// while a reload holds the sights down [design: the engine's sights-up test].
     pub aiming: bool,
     pub weapon_out: bool,

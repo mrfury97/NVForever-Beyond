@@ -1,0 +1,17 @@
+[[scenario]]
+name = "ttw-jury-street-bucket"
+source = "#9037 (player report, TTW): in the Jury Street grocery (zJuryStreetGrocer) the bucket 0x0A0CC329 (MSTT Bucket01, bucket01.nif: the bucket and its handle, two dynamic bodies) was held in the air and never moved"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise; the owner's merged folder, run with --data on it). The bucket stands on a metal pot (0x0A0CC327) on a milk crate; the pot is disabled by console and the bucket, now one dynamic body, falls and goes back to sleep. On main it is held and the trace never shows it"
+areas = ["physics"]
+paths = ["engine/nvf-play/src/phys/prepare.rs"]
+data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOTO = "2:300:460:5", NVF_PLAY_TEST_LOOK = "3:70:-15", NVF_PLAY_TEST_PHYS_TRACE = "14", NVF_PLAY_TEST_CONSOLE = "6:0A0CC327.disable;6.5:close", NVF_PLAY_TEST_SHOTS = "5:jury_bucket_before.png,13:jury_bucket_after.png" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--cell", "zJuryStreetGrocer", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 14
+timeout = 900
+expect = [
+  { re = 'phys trace: 0A0CC329 body 0 at 0\.00 s: .*asleep', label = "the bucket is one dynamic body, asleep on the pot" },
+  { re = 'console: > 0A0CC327\.disable', label = "the pot under it is disabled" },
+  { re = 'phys trace: 0A0CC329 body 0 at [\d.]+ s: moved \(-?[\d.]+, -?[\d.]+, (?P<n>-[\d.]+)\)', label = "the bucket falls more than 50 units", range = [-500, -50] },
+  { re = 'test aid: screenshot .*jury_bucket_after\.png', label = "the frame after is saved" },
+]

@@ -426,6 +426,37 @@ pub struct Template {
     pub body: Vec<Node>,
 }
 
+/// [design] A template compiled once for repeated instantiation: tile shape and parsed
+/// traits are kept here so each copy clones them instead of walking and evaluating the XML
+/// again (`list::reconcile` makes a list's row tiles in one pass).
+#[derive(Clone, Debug)]
+pub struct CompiledTemplate {
+    nodes: Vec<CompiledNode>,
+}
+
+#[derive(Clone, Debug)]
+enum CompiledNode {
+    Tile { kind: String, name: String, children: Vec<CompiledNode> },
+    Template { name: String, body: Vec<Node> },
+    Trait(CompiledTrait),
+}
+
+#[derive(Clone, Debug)]
+struct CompiledTrait {
+    name: String,
+    value: Value,
+    expr: Option<Vec<Op>>,
+    built_in_label: Option<String>,
+}
+
+fn nodes_include(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Element(e) if e.is("include") => true,
+        Node::Element(e) => nodes_include(&e.children),
+        _ => false,
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct Tile {
     /// [design] Provenance of this tile, independent of later trait writes.
@@ -690,6 +721,10 @@ pub struct Ui {
     /// [design] Evaluated list entries and cumulative outcomes for this tree's lifetime.
     pub uio: crate::uio::Report,
     uio_tiles: IndexSet<TileId>,
+    /// While [`Ui::load_menu`] builds a menu: the normalized prefab paths its content
+    /// included so far, so a `Target::Menu` UIO entry naming one of them is not
+    /// included a second time (#9269).
+    menu_includes: Option<HashSet<String>>,
     /// The tiles by slot; an unloaded tile's slot holds a dead tile until it is used again.
     tiles: Vec<Tile>,
     /// Each slot's generation, one up each time its tile is unloaded.
@@ -713,6 +748,23 @@ pub struct Ui {
     /// Structural subscriptions for cross-menu source bindings [design].
     shape_watchers: IndexMap<ShapeWatch, IndexSet<(u32, u32)>>,
     expression_watches: FastPairMap<Vec<ShapeWatch>>,
+    /// A tile was unloaded since the expression index was last rebuilt: readers in other
+    /// tiles may still be listed under the gone tile's traits until they are worked out
+    /// again, entries a rebuild ([`Ui::reindex_expressions`]) would drop. While it is clear,
+    /// `dependents`, `shape_watchers` and `expression_watches` hold, as sets, exactly what a
+    /// rebuild would build, so [`Ui::remove_trait`] may redo only the entries the removal
+    /// touches [design]. That holds because every path that changes a trait's expression,
+    /// sources or structural reads calls [`Ui::forget_expression`] before and
+    /// [`Ui::index_expression`] after (loading over a trait, `drop_expression`,
+    /// `set_trait_expr`, working a trait out); a new path must do the same, or set this.
+    index_has_stale: bool,
+    /// Make [`Ui::remove_trait`] always rebuild the whole index, as before, for the tests
+    /// to compare.
+    #[cfg(test)]
+    pub(crate) always_reindex: bool,
+    /// Whole-index rebuilds so far, for the tests.
+    #[cfg(test)]
+    pub(crate) full_reindexes: usize,
     /// Roots whose shape changed since the last [`Ui::update`] [design].
     dirty_roots: IndexSet<TileId>,
     /// Root names added or unloaded since the last [`Ui::update`] [design].
@@ -1190,7 +1242,10 @@ impl Ui {
         let origin = Origin::file(src, path);
         let id = self.new_tile("menu", &name, None, origin.clone());
         self.roots.push(id);
+        self.menu_includes = Some(HashSet::new());
         self.fill(src, id, &menu.children, 0, &origin);
+        // Only the menu's own content counts: two entries may add one file to two tiles.
+        let menu_includes = self.menu_includes.take().unwrap_or_default();
         let entries: Vec<_> = self
             .uio
             .decisions
@@ -1200,6 +1255,15 @@ impl Ui {
             .map(|(i, d)| (i, d.entry.clone()))
             .collect();
         for (i, entry) in entries {
+            // [hypothesis] UIO adds a file to a menu only when the menu does not include
+            // it already: MCM's start_menu.xml includes MCM\MCM.xml itself and UIO's
+            // supported.txt lists `mcm\mcm.xml:startmenu` too, and the original builds
+            // one MCM (#9269; UIO's code not read).
+            let include = norm(&prefab_path(&entry.include));
+            if menu_includes.contains(&include) {
+                self.uio.decisions[i].reason = "already included by the menu".into();
+                continue;
+            }
             let target = match entry.tile {
                 Some(ref name) => self.descendant_named(id, name),
                 None => Some(id),
@@ -1305,6 +1369,9 @@ impl Ui {
                     continue;
                 }
                 let path = prefab_path(file);
+                if let Some(seen) = &mut self.menu_includes {
+                    seen.insert(norm(&path));
+                }
                 let included_origin = match origin {
                     Origin::File { .. } => Origin::file(src, &path),
                     other => other.clone(),
@@ -1344,7 +1411,11 @@ impl Ui {
             match n {
                 Node::Element(e) if e.is("include") && depth < MAX_INCLUDE_DEPTH => {
                     let file = e.attr("src").unwrap_or("");
-                    match self.read_doc(src, &prefab_path(file)) {
+                    let path = prefab_path(file);
+                    if let Some(seen) = &mut self.menu_includes {
+                        seen.insert(norm(&path));
+                    }
+                    match self.read_doc(src, &path) {
                         Some(doc) => out.extend(self.expand_includes(src, &doc.nodes, depth + 1)),
                         None => self.warnings.push(format!("include {file}: not found")),
                     }
@@ -1364,6 +1435,11 @@ impl Ui {
     /// how the original treats a trait written twice is not known; includes that set a
     /// trait the including file set too depend on it].
     fn put_trait(&mut self, src: &dyn Source, tile: TileId, e: &Element) {
+        let compiled = self.compile_trait(src, e);
+        self.write_compiled_trait(tile, &compiled);
+    }
+
+    fn compile_trait(&mut self, src: &dyn Source, e: &Element) -> CompiledTrait {
         let asked = RefCell::new(Vec::new());
         let string = |n: &str, explicit: bool| {
             let text = src.game_string(n);
@@ -1393,7 +1469,15 @@ impl Ui {
         for w in warns {
             self.warnings.push(format!("<{}>: {w}", e.name));
         }
-        let existing = self.tile(tile).trait_index(&e.name);
+        CompiledTrait { name: e.name.clone(), value, expr, built_in_label }
+    }
+
+    fn write_compiled_trait(&mut self, tile: TileId, compiled: &CompiledTrait) {
+        let name = &compiled.name;
+        let value = compiled.value.clone();
+        let expr = compiled.expr.clone();
+        let built_in_label = compiled.built_in_label.clone();
+        let existing = self.tile(tile).trait_index(name);
         let write_serial = self.next_write_serial();
         let slot = self.slot(tile).expect("a loaded tile");
         if let Some(k) = existing {
@@ -1407,7 +1491,7 @@ impl Ui {
                     self.gen += 1;
                     let gen = self.gen;
                     let old = &mut self.tiles[slot].traits[k];
-                    old.name = e.name.clone();
+                    old.name = name.clone();
                     old.value = Value::default();
                     old.expr = Some(ops);
                     old.changed = gen;
@@ -1425,7 +1509,7 @@ impl Ui {
                 None => {
                     let differs = value.differs(&self.tiles[slot].traits[k].value);
                     let old = &mut self.tiles[slot].traits[k];
-                    old.name = e.name.clone();
+                    old.name = name.clone();
                     old.value = value;
                     old.expr = None;
                     old.write_serial = write_serial;
@@ -1448,9 +1532,9 @@ impl Ui {
             None => {
                 self.gen += 1;
                 let gen = self.gen;
-                let key = trait_key(&e.name);
+                let key = trait_key(name);
                 let has_expr = expr.is_some();
-                let mut new = Trait::new(e.name.clone(), value, expr, gen);
+                let mut new = Trait::new(name.clone(), value, expr, gen);
                 new.write_serial = write_serial;
                 new.built_in_label = built_in_label;
                 let idx = self.tiles[slot].traits.len() as u32;
@@ -1460,7 +1544,7 @@ impl Ui {
                     self.tiles[slot].expr_traits.push(idx);
                 }
                 self.tiles[slot].traits_shape += 1;
-                if e.name.eq_ignore_ascii_case("childcount") {
+                if name.eq_ignore_ascii_case("childcount") {
                     self.tiles[slot].explicit_childcount = true;
                 }
                 self.dirty = true;
@@ -1511,6 +1595,9 @@ impl Ui {
             self.dirty_root_names.insert(root_key);
         }
         self.bump_topology(id);
+        // Readers elsewhere stay listed under the gone tiles' traits until they are worked
+        // out again; a rebuild would drop those entries.
+        self.index_has_stale = true;
         for &t in &gone {
             if !self.tile(t).expr_traits.is_empty() {
                 for k in self.tile(t).expr_traits.clone() {
@@ -2252,6 +2339,35 @@ impl Ui {
         // keep theirs. The kept sources name traits by index, and those after it move down one:
         // a second removal before the next update must find the right readers too.
         let k32 = k as u32;
+        // The expressions whose index entries the removal changes: every reader of this trait
+        // or of a later one of the tile (the sources it keeps move down one), and the tile's
+        // own expression traits from it on (their keys move down one). Every other entry stays
+        // as it is. While the index is exact (`index_has_stale`), it lists every live reader
+        // of a trait, so these are found there and redone alone; otherwise the whole index is
+        // rebuilt as before.
+        #[cfg(test)]
+        let exact = !self.index_has_stale && !self.always_reindex;
+        #[cfg(not(test))]
+        let exact = !self.index_has_stale;
+        let touched = exact.then(|| {
+            let traits = self.tiles[tile.index as usize].traits.len() as u32;
+            let mut touched = Vec::new();
+            for j in k32..traits {
+                if let Some(readers) = self.dependents.get(&(tile.index, j)) {
+                    touched.extend_from_slice(readers);
+                }
+            }
+            touched.extend(self.tiles[tile.index as usize].expr_traits.iter().filter(|&&x| x >= k32).map(|&x| (tile.index, x)));
+            touched.sort_unstable();
+            touched.dedup();
+            // An entry naming no live tile's trait means the index drifted (a path that
+            // changed an expression without forgetting and indexing it again): the whole
+            // rebuild below sets it right, as every removal did before.
+            let sound = touched.iter().all(|&(id, index)| self.tiles.get(id as usize).is_some_and(|t| t.live && (index as usize) < t.traits.len()));
+            debug_assert!(sound, "an exact index lists live readers' traits only");
+            sound.then_some(touched)
+        });
+        let touched = touched.flatten();
         self.dirty_exprs.retain_mut(|(id, index)| {
             if *id != tile.index {
                 return true;
@@ -2264,28 +2380,23 @@ impl Ui {
             }
             true
         });
-        for (id, t) in self.tiles.iter_mut().enumerate().filter(|(_, t)| t.live) {
-            for (index, tr) in t.traits.iter_mut().enumerate() {
-                let mut read = false;
-                tr.sources.retain_mut(|source| {
-                    if source.0 != tile {
-                        return true;
+        match &touched {
+            Some(touched) => {
+                // Their subscriptions go while their sources are still as indexed; no other
+                // live trait reads this tile's traits from `k` on. All at once: many readers
+                // of one source would each scan its reader list again.
+                self.forget_expressions(touched);
+                for &(id, index) in touched {
+                    self.drop_removed_source(tile, k32, id as usize, index as usize);
+                }
+            }
+            None => {
+                for id in 0..self.tiles.len() {
+                    if !self.tiles[id].live {
+                        continue;
                     }
-                    if source.1 == k32 {
-                        read = true;
-                        return false;
-                    }
-                    if source.1 > k32 {
-                        source.1 -= 1;
-                    }
-                    true
-                });
-                if read {
-                    tr.evaluated = 0;
-                    let index = index as u32;
-                    if id != tile.index as usize || index != k32 {
-                        let new_index = index - u32::from(id == tile.index as usize && index > k32);
-                        self.dirty_exprs.push((id as u32, new_index));
+                    for index in 0..self.tiles[id].traits.len() {
+                        self.drop_removed_source(tile, k32, id, index);
                     }
                 }
             }
@@ -2306,11 +2417,57 @@ impl Ui {
         if name.eq_ignore_ascii_case("childcount") {
             self.tiles[slot].explicit_childcount = false;
         }
-        self.reindex_expressions();
+        match touched {
+            Some(touched) => {
+                // Indexed again under their keys after the move, from their kept sources: the
+                // entries a rebuild would make for them. The removed trait is not indexed.
+                for (id, index) in touched {
+                    if (id, index) == (tile.index, k32) {
+                        continue;
+                    }
+                    let index = index - u32::from(id == tile.index && index > k32);
+                    // `expr_traits` stays sorted: pushed at the end, inserted and removed by
+                    // search, shifted down as a whole above.
+                    if self.tiles[id as usize].expr_traits.binary_search(&index).is_ok() {
+                        self.index_expression(self.id_at(id as usize), index);
+                    }
+                }
+            }
+            None => self.reindex_expressions(),
+        }
         self.bump_shape(tile);
         self.gen += 1;
         self.dirty = true;
         true
+    }
+
+    /// One trait's part of [`Ui::remove_trait`]: the source on trait `k` of `tile` is dropped
+    /// (the trait works its value out afresh) and those on later traits of the tile move down
+    /// one.
+    fn drop_removed_source(&mut self, tile: TileId, k32: u32, id: usize, index: usize) {
+        let tr = &mut self.tiles[id].traits[index];
+        let mut read = false;
+        tr.sources.retain_mut(|source| {
+            if source.0 != tile {
+                return true;
+            }
+            if source.1 == k32 {
+                read = true;
+                return false;
+            }
+            if source.1 > k32 {
+                source.1 -= 1;
+            }
+            true
+        });
+        if read {
+            tr.evaluated = 0;
+            let index = index as u32;
+            if id != tile.index as usize || index != k32 {
+                let new_index = index - u32::from(id == tile.index as usize && index > k32);
+                self.dirty_exprs.push((id as u32, new_index));
+            }
+        }
     }
 
     /// Whether a path names a live menu, tile or trait (`IsComponentLoaded`).
@@ -2382,18 +2539,99 @@ impl Ui {
         self.add_template_under(src, parent, template, name, origin)
     }
 
+    fn template_body(&self, parent: TileId, template: &str) -> Option<Vec<Node>> {
+        let mut look = Some(parent);
+        loop {
+            let t = look?;
+            if let Some(tp) = self.tile(t).templates.iter().find(|tp| tp.name.eq_ignore_ascii_case(template)) {
+                return Some(tp.body.clone());
+            }
+            look = self.tile(t).parent;
+        }
+    }
+
+    /// [design] Compile a template once for repeated instantiation: tile shape and parsed
+    /// traits are recorded so each copy only clones them. `None` for a missing template or
+    /// one whose body still has an unresolved include (the direct path reads its source).
+    #[track_caller]
+    pub fn compile_template_under(&mut self, src: &dyn Source, parent: TileId, template: &str) -> Option<CompiledTemplate> {
+        self.entered("compile_template_under");
+        if !self.is_live(parent) {
+            return None;
+        }
+        let body = self.template_body(parent, template)?;
+        if nodes_include(&body) {
+            return None;
+        }
+        let nodes = self.compile_nodes(src, &body)?;
+        Some(CompiledTemplate { nodes })
+    }
+
+    /// [design] Instantiate a template compiled by [`Ui::compile_template_under`].
+    #[track_caller]
+    pub fn add_compiled_template_under(&mut self, parent: TileId, template: &CompiledTemplate, name: Option<&str>, origin: Origin) -> Option<TileId> {
+        self.entered("add_compiled_template_under");
+        if !self.is_live(parent) {
+            return None;
+        }
+        let before = self.tile(parent).children.len();
+        self.fill_compiled(parent, &template.nodes, &origin, name);
+        let made = *self.tile(parent).children.get(before)?;
+        Some(made)
+    }
+
+    fn compile_nodes(&mut self, src: &dyn Source, nodes: &[Node]) -> Option<Vec<CompiledNode>> {
+        let mut out = Vec::new();
+        for n in nodes {
+            let Node::Element(e) = n else { continue };
+            if is_tile(e) {
+                let children = self.compile_nodes(src, &e.children)?;
+                out.push(CompiledNode::Tile {
+                    kind: e.name.clone(),
+                    name: e.attr("name").unwrap_or("").to_string(),
+                    children,
+                });
+            } else if e.is("template") {
+                let name = e.attr("name").unwrap_or("").to_string();
+                let body = self.expand_includes(src, &e.children, 0);
+                if nodes_include(&body) {
+                    return None;
+                }
+                out.push(CompiledNode::Template { name, body });
+            } else if e.is("include") {
+                return None;
+            } else {
+                out.push(CompiledNode::Trait(self.compile_trait(src, e)));
+            }
+        }
+        Some(out)
+    }
+
+    fn fill_compiled(&mut self, parent: TileId, nodes: &[CompiledNode], origin: &Origin, mut top_name: Option<&str>) {
+        for node in nodes {
+            match node {
+                CompiledNode::Tile { kind, name, children } => {
+                    let name = top_name.take().unwrap_or(name.as_str());
+                    let child = self.new_tile(kind, name, Some(parent), origin.clone());
+                    self.fill_compiled(child, children, origin, None);
+                }
+                CompiledNode::Template { name, body } => {
+                    let slot = self.slot(parent).expect("a loaded tile");
+                    if !self.tiles[slot].templates.iter().any(|tp| tp.name.eq_ignore_ascii_case(name) && nodes_same(&tp.body, body, true)) {
+                        self.tiles[slot].templates.push(Template { name: name.clone(), body: body.clone() });
+                        self.bump_shape(parent);
+                    }
+                }
+                CompiledNode::Trait(compiled) => self.write_compiled_trait(parent, compiled),
+            }
+        }
+    }
+
     fn add_template_under(&mut self, src: &dyn Source, parent: TileId, template: &str, name: Option<&str>, origin: Origin) -> Option<TileId> {
         if !self.is_live(parent) {
             return None;
         }
-        let mut look = Some(parent);
-        let mut body = loop {
-            let t = look?;
-            if let Some(tp) = self.tile(t).templates.iter().find(|tp| tp.name.eq_ignore_ascii_case(template)) {
-                break tp.body.clone();
-            }
-            look = self.tile(t).parent;
-        };
+        let mut body = self.template_body(parent, template)?;
         if let Some(n) = name {
             if let Some(Node::Element(first)) = body.iter_mut().find(|node| matches!(node, Node::Element(e) if is_tile(e))) {
                 if let Some((_, val)) = first.attrs.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("name")) {
@@ -2519,6 +2757,42 @@ impl Ui {
         }
     }
 
+    /// [`Ui::forget_expression`] for many expressions at once, `keys` sorted and without
+    /// repeats: each source they read has its reader list scanned once, not once per reader,
+    /// so the work stays within a log factor of a whole rebuild's however many readers share a
+    /// source.
+    /// While the index is exact a reader is listed under a source only if it reads it, so
+    /// dropping every key of `keys` from those lists drops what one call per key would.
+    fn forget_expressions(&mut self, keys: &[(u32, u32)]) {
+        debug_assert!(keys.windows(2).all(|w| w[0] < w[1]), "sorted, no repeats");
+        let mut sources: Vec<(u32, u32)> = Vec::new();
+        for &(id, index) in keys {
+            sources.extend(self.tiles[id as usize].traits[index as usize].sources.iter().map(|&(source, trait_index)| (source.index, trait_index)));
+        }
+        sources.sort_unstable();
+        sources.dedup();
+        for source_key in sources {
+            if let std::collections::hash_map::Entry::Occupied(mut entry) = self.dependents.entry(source_key) {
+                entry.get_mut().retain(|reader| keys.binary_search(reader).is_err());
+                if entry.get().is_empty() {
+                    entry.remove();
+                }
+            }
+        }
+        for &key in keys {
+            if let Some(watches) = self.expression_watches.remove(&key) {
+                for watch in watches {
+                    if let std::collections::hash_map::Entry::Occupied(mut entry) = self.shape_watchers.entry(watch) {
+                        entry.get_mut().remove(&key);
+                        if entry.get().is_empty() {
+                            entry.remove();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn index_expression(&mut self, tile: TileId, index: u32) {
         let key = (tile.index, index);
         let entry = &self.tiles[tile.index as usize];
@@ -2563,6 +2837,10 @@ impl Ui {
 
     /// Explicit trait removal compacts indices, including the indices read by other menus [design].
     fn reindex_expressions(&mut self) {
+        #[cfg(test)]
+        {
+            self.full_reindexes += 1;
+        }
         self.dependents.clear();
         self.shape_watchers.clear();
         self.expression_watches.clear();
@@ -2575,6 +2853,7 @@ impl Ui {
                 self.index_expression(tile, self.tiles[id].expr_traits[offset]);
             }
         }
+        self.index_has_stale = false;
     }
 
     fn queue_structural_changes(&mut self) {
@@ -2975,14 +3254,27 @@ impl Ui {
             //   confirms `XPAmount` omits `<alpha>`/`<brightness>` and authors `<visible>`],
             //   `visible=1` [design: matches NVForever's visible-by-default rendering for
             //   unauthored `<text>` tiles]
-            // - `<menu>`: `brightness` missing (-999 -> 0) [observed: same catalog;
+            // - `<menu>`: `alpha` and `brightness` missing (-999 -> 0) [observed: same
+            //   catalog (`HUDMainMenu` `brightness=-999`) and
+            //   `tools/capture/nvse/catalogs/image_omitted_trait_defaults.json` (2026-12-17,
+            //   closed `InventoryMenu`: `im_menu=-999,-999,0`, `im_menu_rgb=-999,-999,-999`);
             //   `fnvtool bsa extract` confirms `HUDMainMenu` omits `<brightness>` and
-            //   authors `<alpha>`/`<visible>`]; omitted `alpha` and `visible` stay at 0
-            //   (absent) until a live `<menu>` omitted-trait probe runs
+            //   authors `<alpha>`/`<visible>`]; omitted `visible` stays at 0 (absent)
+            //   until a live `<menu>` omitted-`visible` probe runs (`im_menu=-999,-999,0`)
             // - `<rect>`: `visible=1`, `alpha`/`brightness` missing (-999 -> 0)
-            //   [observed: same catalog; `fnvtool bsa extract` confirms `HitPoints`,
-            //   `XPMeter`, `RadiationMeter`, and `IM_HeadlineRect` omit all three]
-            // - `<image>`: stays at 0 (absent) until an `<image>` omitted-trait probe runs
+            //   [observed: `wave4_ui_trait_defaults.json`; `fnvtool bsa extract` confirms
+            //   `HitPoints`, `XPMeter`, `RadiationMeter`, and `IM_HeadlineRect` omit all three]
+            // - `<image>`: `alpha=255`, `brightness=255`, `visible=1` [observed: Fallout:
+            //   New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 +
+            //   JohnnyGuitarNVSE 528, 2026-12-17, GSDocMitchellHouse, FalloutNV.esm only,
+            //   isolated staging copy, read-only,
+            //   tools/capture/nvse/catalogs/image_omitted_trait_defaults.json:
+            //   `xpp=255,255,0`, `head=0,255,1`, `ddt=255,255,0`, `im_v1=255,255,1`,
+            //   `im_h1=255,255,1`, `im_rose=255,255,1`, `im_bg=255,90,1`, and RGB
+            //   `xpp_rgb=255,255,255`, `head_rgb=255,255,255`, `ddt_rgb=255,255,255`,
+            //   `im_v1_rgb=255,255,255`, `im_h1_rgb=255,255,255`, `im_rose_rgb=255,255,255`,
+            //   `im_bg_rgb=255,255,255`; `fnvtool bsa extract` on `Fallout - Misc.bsa`
+            //   confirms each queried omitted trait was unauthored in stock XML]
             // - `screen`/`strings`/`globals`: all missing (-999 -> 0) [observed: same catalog]
             // Keeps `red`/`green`/`blue` at 0 for `<systemcolor>` inheritance (#6742).
             None => {
@@ -2993,10 +3285,10 @@ impl Ui {
                 } else if ![self.screen, self.strings, self.globals].contains(&Some(t)) {
                     let kind = tile.kind.as_str();
                     let is_alpha_255 = name.eq_ignore_ascii_case("alpha")
-                        && kind.eq_ignore_ascii_case("text");
+                        && (kind.eq_ignore_ascii_case("text") || kind.eq_ignore_ascii_case("image"));
                     let is_brightness_255 = name.eq_ignore_ascii_case("brightness")
-                        && kind.eq_ignore_ascii_case("text");
-                    if kind.eq_ignore_ascii_case("image") || kind.eq_ignore_ascii_case("menu") {
+                        && (kind.eq_ignore_ascii_case("text") || kind.eq_ignore_ascii_case("image"));
+                    if kind.eq_ignore_ascii_case("menu") {
                         Value::default()
                     } else if is_alpha_255 || is_brightness_255 {
                         Value::Num(255.0)
@@ -3339,6 +3631,10 @@ fn apply(kind: OpKind, acc: Value, a: Value, me: TileId, k: usize) -> Value {
 #[cfg(test)]
 #[path = "trait_hash_and_expr_index_tests.rs"]
 mod trait_hash_and_expr_index_tests;
+
+#[cfg(test)]
+#[path = "remove_trait_index_tests.rs"]
+mod remove_trait_index_tests;
 
 #[cfg(test)]
 mod write_serial_tests {

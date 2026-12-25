@@ -1,0 +1,17 @@
+[[scenario]]
+name = "ttw-jury-plate-drum"
+source = "#9035 (player report, TTW): in the Jury Street grocery (zJuryStreetGrocer) drums carried onto the second pressure plate 0x0A0CC323 (TrapGenericPressurePlateSCRIPT) did not set it off; only the player stepping on it did"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise; the owner's merged folder, run with --data on it). The Abraxo drum 0x0A0CC31B is moved by console to 14 units over the plate and falls onto it; the plate's OnTriggerEnter runs with the drum as action reference and it activates the pitching machine. The player stands away from it"
+areas = ["traps", "scripts"]
+paths = ["engine/nvf-play/src/script_trigger.rs", "crates/fnv-phys/src/world.rs"]
+data_files = ["Fallout3.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOTO = "2:300:460:5", NVF_PLAY_TEST_CONSOLE = "6:0A0CC31B.moveto 0A0CC323 0 0 14;6.5:close" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--cell", "zJuryStreetGrocer", "--play", "--no-voice", "--no-messages"]
+run_seconds = 16
+timeout = 900
+order = [[
+  { re = 'console: > 0A0CC31B\.moveto 0A0CC323' },
+  { re = 'script: .* entered trigger .*' },
+  { re = 'combat: FireWeapon: 0x0A0CC324 fires TrapBaseball' },
+]]
+forbid = ["script: player entered trigger 0x0A0CC323"]

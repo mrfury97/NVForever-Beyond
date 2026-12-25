@@ -43,6 +43,8 @@ struct Shared {
     diagnostics_attempted: AtomicU64,
     markers_attempted: AtomicU64,
     last_t_ns: AtomicU64,
+    /// The writer thread has returned (its report made, trailer written or not).
+    ended: AtomicBool,
 }
 
 impl Shared {
@@ -229,6 +231,7 @@ impl Capture {
                 Ok(sink) => write_capture(sink, header, frames_rx, diagnostics_rx, &writer_shared, epoch, limits.bytes),
                 Err(error) => failed_start(error, &writer_shared, epoch),
             };
+            writer_shared.ended.store(true, Ordering::Release);
             let _ = done_tx.send(report);
         })?;
         Ok(Self {
@@ -249,6 +252,14 @@ impl Capture {
 
     pub fn elapsed_ns(&self) -> u64 {
         elapsed(self.epoch)
+    }
+
+    /// What a process end that skips the app's teardown uses to close this capture (#8480).
+    pub fn end_handle(&self) -> EndHandle {
+        EndHandle {
+            shared: Arc::clone(&self.shared),
+            epoch: self.epoch,
+        }
     }
 
     pub fn stop_reason(&self) -> Option<StopReason> {
@@ -477,6 +488,41 @@ impl Capture {
                 }
             }
         }
+    }
+}
+
+/// Closes a capture from any thread, without the [`Capture`] itself (#8480): the panic hook
+/// and the lost device's watchdog end the process with `_exit` (Linux) or `TerminateProcess`
+/// (Windows), so `Drop for Capture`, which owns the queues and the writer's report, never
+/// runs there, and the file would have no trailer. This stops the capture as a normal exit
+/// does (`normal_exit`, the schema's stop for a run that ends; no new value), closes it to
+/// producers and waits a bounded time for the writer, which then drains what was queued and
+/// writes the trailer as on any other close.
+#[derive(Clone)]
+pub struct EndHandle {
+    shared: Arc<Shared>,
+    epoch: Instant,
+}
+
+impl EndHandle {
+    /// Stop and close the capture, then wait at most `limit` (plus the trailer's own grace)
+    /// for the writer to end. `true` when it ended in time (a trailer written unless the
+    /// writer failed or timed out, as with any close); `false` when it was still writing.
+    /// Done at once when the capture had already been closed and its writer has ended.
+    pub fn finish_within(&self, limit: Duration) -> bool {
+        let deadline = *self.shared.deadline.get_or_init(|| Instant::now() + limit);
+        if !self.shared.closing.load(Ordering::Acquire) {
+            self.shared.stop(StopReason::NormalExit, elapsed(self.epoch));
+            self.shared.closing.store(true, Ordering::Release);
+        }
+        let until = deadline.min(Instant::now() + limit) + TRAILER_GRACE;
+        while !self.shared.ended.load(Ordering::Acquire) {
+            if Instant::now() >= until {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        true
     }
 }
 

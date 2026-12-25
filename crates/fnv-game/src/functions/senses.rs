@@ -203,9 +203,9 @@ impl Game<'_> {
         }
         if on {
             self.senses.first_person = true;
-            self.showoff_on_pov_change(true);
+            (crate::ext_calls::EXTENDER.showoff_on_pov_change)(self, true);
         } else {
-            self.showoff_on_pov_change(false);
+            (crate::ext_calls::EXTENDER.showoff_on_pov_change)(self, false);
             self.senses.first_person = false;
         }
     }
@@ -319,7 +319,8 @@ impl Game<'_> {
 /// [documented: GECK wiki IsWaterObject, "Returns 1 if the object currently being
 /// activated is Placeable Water. Used in vanilla game for drinking animation"]. Placeable
 /// water is taken as an activator with a Water Type (ACTI WNAM: the sinks, toilets and
-/// pumps the player drinks from, [`Game::drink_water`]) [hypothesis]; "being activated"
+/// pumps the player drinks from), a placed water (PWAT) or cell water drunk from
+/// ([`Game::drink_water`], #8372) [hypothesis]; "being activated"
 /// as activated within [`ACTIVATING_SECONDS`] [design]. Its one use is the condition of
 /// the idle `ActWaterSource` [observed: FalloutNV.esm].
 pub fn is_water_object(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {

@@ -1,10 +1,10 @@
 [[scenario]]
 name = "crime-expiry-legion-calm"
 source = "issue #2467: the crime-karl-flag-clears set-up with the clock moved on four game days after the murder (a script setting GameDaysPassed, as the console's `set` does): the flags the murder set (VCaesarsLegionFaction and ArmorVCaesarsLegionFaction) are cleared (0.18 game hours, observer check 203, owner's ruling on #2498), the crime is older than iCoolDownTimerSetting (3 days) so the witnesses forgive [documented: GECK wiki Category:Crime], and Karl at Red Rock does not fight (docs/spec-notes/crime-karma.md §3.7)"
-note = "as crime-karl-flag-clears, with `set GameDaysPassed to 34.5` at 20 s (the murder at about day 30.5); expiry is read at the next detection round's start"
+note = "Aurelius is put 300 units north of the player, held there and turned to them before the murder: walking his patrol he had lost sight of them by then in some runs, so nobody saw it and there was no witness to forgive (#8204). Else as crime-karl-flag-clears, with `set GameDaysPassed to 34.5` at 20 s (the murder at about day 30.5); expiry is read at the next detection round's start"
 areas = ["crime"]
 paths = ["crates/fnv-game/src/crime.rs", "crates/fnv-game/src/detection.rs", "crates/fnv-game/src/rest.rs", "crates/fnv-game/src/functions/actor.rs", "engine/nvf-play/src/crime.rs", "engine/nvforever/src/npc_combat.rs"]
-env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_FACE = "14:001364BC,30:00140E71", NVF_PLAY_TEST_SCRIPT = "18:kill:0x001364C0", NVF_PLAY_TEST_CONSOLE = "20:set GameDaysPassed to 34.5;20.3:close;22:coc 4BRRCPapasCabin;22.3:close" }
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_FACE = "14:001364BC,30:00140E71", NVF_PLAY_TEST_SCRIPT = "16:moveto:0x0012D6E2:player:0:300:0,16.1:call:0x0012D6E2:SetRestrained:1,16.2:call:0x0012D6E2:SetAngle:Z:180,18:kill:0x001364C0", NVF_PLAY_TEST_CONSOLE = "20:set GameDaysPassed to 34.5;20.3:close;22:coc 4BRRCPapasCabin;22.3:close" }
 args = ["--world", "WastelandNV", "--pos=63363,-89150,-1500", "--play", "--hour", "12", "--day", "30", "--no-voice"]
 run_seconds = 44
 order = [[

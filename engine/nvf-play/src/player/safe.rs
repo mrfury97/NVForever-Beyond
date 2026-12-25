@@ -177,10 +177,7 @@ pub fn stand(phys: &mut PhysState, at: [f32; 3], not_on: Option<u32>) -> Option<
     let p = params(phys);
     let f = filter(phys);
     let up = p.height / 2.0;
-    let hit = {
-        phys.world.update_queries();
-        phys.world.queries().ray([at[0], at[1], at[2] + up], [0.0, 0.0, -1.0], up + 4.0 * p.height, &f)?
-    };
+    let hit = phys.world.queries_no_hitvol().ray([at[0], at[1], at[2] + up], [0.0, 0.0, -1.0], up + 4.0 * p.height, &f)?;
     if matches!(hit.owner, Owner::Ref { form_id, .. } if Some(form_id) == not_on) {
         return None;
     }
@@ -192,7 +189,7 @@ pub fn stand(phys: &mut PhysState, at: [f32; 3], not_on: Option<u32>) -> Option<
     let lift = 2.0 * p.skin;
     let capsule = Shape::Capsule { a: [0.0, 0.0, p.radius + lift], b: [0.0, 0.0, p.height - p.radius], radius: p.radius };
     let at = Iso { translation: feet, ..Iso::IDENTITY };
-    let blocked = phys.world.queries().overlap(&capsule, &at, &f).map_or(true, |o| !o.is_empty());
+    let blocked = phys.world.queries_no_hitvol().overlap(&capsule, &at, &f).map_or(true, |o| !o.is_empty());
     (!blocked).then_some(feet)
 }
 
@@ -221,7 +218,7 @@ pub fn reach_spot(phys: &mut PhysState, eye_height: f32, target: u32, target_pos
                 continue;
             }
             let dir = [(p[0] - eye[0]) / d, (p[1] - eye[1]) / d, (p[2] - eye[2]) / d];
-            match phys.world.queries().ray(eye, dir, reach, &f) {
+            match phys.world.queries_no_hitvol().ray(eye, dir, reach, &f) {
                 Some(hit) if matches!(hit.owner, Owner::Ref { form_id, .. } if form_id == target) => {
                     let (heading, pitch) = aim(eye, hit.point);
                     return Some((feet, heading, pitch));
@@ -251,7 +248,7 @@ pub fn reach_spot(phys: &mut PhysState, eye_height: f32, target: u32, target_pos
                     continue;
                 }
                 let dir = [(p[0] - eye[0]) / d, (p[1] - eye[1]) / d, (p[2] - eye[2]) / d];
-                match phys.world.queries().ray(eye, dir, reach, &f) {
+                match phys.world.queries_no_hitvol().ray(eye, dir, reach, &f) {
                     Some(hit) if matches!(hit.owner, Owner::Ref { form_id, .. } if form_id == target) => {
                         let (heading, pitch) = aim(eye, hit.point);
                         return Some((feet, heading, pitch));

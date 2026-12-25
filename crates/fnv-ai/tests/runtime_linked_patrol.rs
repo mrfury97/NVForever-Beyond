@@ -5,7 +5,7 @@
 use fnv_ai::goal::{resolve, Goal};
 use fnv_esm::raw::{write_subrecords, Subrecord};
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::game::{Game, GameConfig, RunCtx};
+use fnv_game::game::{GameConfig, RunCtx};
 use fnv_game::GameData;
 use fnv_nav::NavGraph;
 use fnv_script::vm::XVal;
@@ -142,7 +142,7 @@ fn runtime_set_linked_reference_resolves_patrol_route_and_follow_for_placed_and_
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut g = Game::new(&data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, world, GameConfig::default());
     g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(CELL));
     g.player_entered(Some(FormId(CELL)));
 

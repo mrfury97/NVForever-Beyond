@@ -225,7 +225,9 @@ pub(super) enum GuestCall<'a> {
     Event(events::Event),
     EventV02(super::v02::events_v02::EventV02),
     EventV03(super::v03::events_v03::EventV03),
+    PipboyInput(String),
     EventV031(super::v031::events_v031::ExtensionEvent),
+    EventV04(super::v04::events_v04::EventV04),
     PreDamage(super::v02::combat_pipeline::PreDamageEvent),
     DialogueChoice(super::v02::dialogue_audio::DialogueChoiceEvent),
     Hook(hooks::Hook, Vec<u8>),
@@ -285,8 +287,18 @@ impl GuestCall<'_> {
                     f.call_async(&mut tier.store, (event,)).await?;
                 }
             }
+            Self::PipboyInput(action) => {
+                if let Some(f) = tier.on_pipboy_input {
+                    f.call_async(&mut tier.store, (action,)).await?;
+                }
+            }
             Self::EventV031(event) => {
                 if let Some(f) = tier.on_event_v031 {
+                    f.call_async(&mut tier.store, (event,)).await?;
+                }
+            }
+            Self::EventV04(event) => {
+                if let Some(f) = tier.on_event_v04 {
                     f.call_async(&mut tier.store, (event,)).await?;
                 }
             }

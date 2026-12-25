@@ -3,6 +3,7 @@
 //! pause menu ask, live explosions, the shot switches, fast travel, AP costs and
 //! RemoveAllItemsShowOff's flags.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -139,7 +140,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -250,7 +251,7 @@ fn s(g: &mut Game, body: &str) -> String {
 
 #[test]
 fn calculated_item_value_includes_weapon_mods_and_live_barter_multipliers() {
-    use fnv_game::nvse_jip12::BarterView;
+    use fnv_extender::nvse_jip12::BarterView;
     use fnv_sim::inventory::Extra;
 
     let f = fixture();
@@ -343,6 +344,7 @@ fn calculated_item_value_includes_weapon_mods_and_live_barter_multipliers() {
         bought: Vec::new(),
         sold: Vec::new(),
         mult: [1.4, 0.5],
+        plain_mult: [1.5, 0.4],
     }));
     // Player selling: 326.497 * 0.5 = 163.249 -> 163.
     assert_eq!(on(&mut g, player_rifle, "GetCalculatedItemValue 1"), 163.0);
@@ -529,4 +531,42 @@ fn to_ansi_char_queries_injected_os_keyboard_layout_and_sanitizes_edges() {
     assert_eq!(s(&mut g, "string_var t\nlet t := ToANSIChar 99 1\nSetFunctionValue t"), "");
     assert_eq!(s(&mut g, "string_var t\nlet t := ToANSIChar 0 1\nSetFunctionValue t"), "");
     assert_eq!(s(&mut g, "string_var t\nlet t := ToANSIChar 256 1\nSetFunctionValue t"), "");
+}
+
+/// One111's value vector (type 1) stands in for the condition formula in
+/// GetCalculatedItemValue; the attached mods still add their full values; with the vector
+/// deleted the formula is back (ext-one111.md §3.1) [hypothesis].
+#[test]
+fn calculated_item_value_reads_the_one111_value_vector_at_the_condition() {
+    use fnv_sim::inventory::Extra;
+
+    let f = fixture();
+    let mut g = game(&f);
+    g.world.inventory_mut(FormId::PLAYER_REF).unwrap().add_extra(FormId(RIFLE), 1, Extra { condition: Some(0.5), mods: 0, ..Extra::default() });
+    let rifle = match q(&mut g, "array_var a\nlet a := player.GetInvRefsForItem TestRifle\nSetFunctionValue a[0]") {
+        XVal::Ref(r) => FormId(r),
+        v => panic!("expected a ref: {v:?}"),
+    };
+    let on = |g: &mut Game, expr: &str| {
+        let ctx = RunCtx { self_ref: Some(rifle), ..RunCtx::default() };
+        match g.run_query(&format!("Begin Function {{ }}\nSetFunctionValue ({expr})\nEnd\n"), ctx).unwrap() {
+            XVal::Num(x) => x,
+            v => panic!("{expr}: {v:?}"),
+        }
+    };
+    // 50% of 75 by the formula: 75 · 0.0316 · 5^1.5 = 26.5 -> 26.
+    assert_eq!(on(&mut g, "GetCalculatedItemValue"), 26.0);
+    // Half worth at 0, twice at 1: 1.25 at half condition -> 93.75.
+    assert_eq!(n(&mut g, "SetWeapAdditionalVectorValue TestRifle 1 0 0.5"), 1.0);
+    assert_eq!(n(&mut g, "SetWeapAdditionalVectorValue TestRifle 1 1 2"), 1.0);
+    assert_eq!(on(&mut g, "GetCalculatedItemValue"), 94.0);
+    // The mods add their IMOD values (75 + 125 + 100) on top, as without a vector.
+    assert_eq!(on(&mut g, "SetWeaponRefModFlags 7"), 1.0);
+    assert_eq!(on(&mut g, "GetCalculatedItemValue"), 394.0);
+    assert_eq!(on(&mut g, "SetWeaponRefModFlags 0"), 1.0);
+    // Another type's vector does not change the value.
+    assert_eq!(n(&mut g, "DeleteWeapAdditionalVectorValue TestRifle 1 0"), 1.0);
+    assert_eq!(n(&mut g, "DeleteWeapAdditionalVectorValue TestRifle 1 1"), 1.0);
+    assert_eq!(n(&mut g, "SetWeapAdditionalVectorValue TestRifle 0 1 3"), 1.0);
+    assert_eq!(on(&mut g, "GetCalculatedItemValue"), 26.0);
 }

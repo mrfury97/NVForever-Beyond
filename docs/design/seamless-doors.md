@@ -5,7 +5,9 @@ side of the door the player stands at is loaded ahead; E on that door then cuts 
 to it, and E on a door whose far side is not in yet turns the screen black until it is.
 Doors whose far side cannot be loaded ahead (worldspace gates, teleports within a
 worldspace) and doors a script activates travel as before, behind plain black instead of
-the loading screen.
+the loading screen. The NVF Features row Door transition (§5) can put a short fade under
+every such crossing, and in its third value open the door a little first; its default
+keeps the cut as it was. [design, #8227]
 
 Nothing here describes the original game, which shows a loading screen at its doors
 [observed by playing: docs/spec-notes/loading-screens.md §4a]. Every rule below is
@@ -21,9 +23,17 @@ NVForever's own design and is tagged `[design, #5771]`; counts from the masters'
 - The doors that opened onto the live room beyond (the door swinging, the room drawn
   through the doorway, walking, shooting and seeing through it) are dropped: too many
   bugs. Using a door takes the player to the other side with no loading screen instead:
-  at once when the far side is loaded, else after a short black held until it is, then
-  the black clears. No door animation, no walk-through, no view through the doorway.
-  [owner 2026-12-05]
+  at once under Instant when the far side is loaded, else after a short black held until
+  it is (or a short fade under Fade/Fade, door opens a little, §5), then the black
+  clears. No walk-through and no view through the doorway. A small cosmetic
+  opening of the door itself is allowed as the Door transition row's third value (§5).
+  [owner 2026-12-05; narrowed by the 2026-12-15 decision below, #8227]
+- Video comments asked for a short fade instead of the immediate snap, and for the door
+  opening a little before going through. The owner asked for both on 2026-12-15: "the
+  door doesn't need to fully open, just a little". The Door transition row's Fade and
+  Fade, door opens a little values are that cosmetic opening; it is never the live room
+  beyond, and never touches the door's open state, collision or simulation (§5).
+  [owner 2026-12-15, #8227]
 - Every door: exterior↔interior, interior↔interior, worldspace gates, teleports within a
   worldspace, and a script's Activate of a door. Fast travel, a script's MoveTo and save
   loads keep their loading screens. A door whose far side is not ready holds plain black
@@ -152,18 +162,27 @@ teleport leads to a third door: REPCONMainDoor 0x00087A6B and 0x000CAEB5. [obser
 
 ## 5. Activation
 
+Set `NVF_DOOR_PREWARM=0` before launch to keep the original door pipeline behaviour
+[design, #8317]. This leaves the Seamless doors setting alone. The game makes this
+choice once when building the schedules. Restart after changing it.
+On macOS, iOS and iPadOS (`apple_metal`), the game keeps the original path even with
+`NVF_DOOR_PREWARM=1` because Metal can block the render thread while creating pipelines.
+Other platforms enable the optimization by default in play mode.
+
 E on a load door, with the row on and no co-op session, goes one of three ways [design,
-#5771]:
+#5771]. Cut and Held still say whether the far side was ready at E (`SwapMode`); the
+Door transition row below decides whether either fades [design, #8227]:
 
 - **Cut**: the door's far side is staged and ready, and it is a place drawn as the current
   place before in this run (`Staged::seen`), so its meshes' pipelines are made. Its teleport
   is deferred (the simulation does not move the player); the swap goes out in the next
   frame's physics pass, before that frame is drawn: the first frame drawn after the press
-  shows the place entered, with no fade. The camera moves with the player, and every
+  shows the place entered, with no fade under Instant (the default) [design, #5771;
+  #8227]. The camera moves with the player, and every
   temporal history (TAA, upscalers, motion) is cut (`SwapCount`). The player stands at the
   door's XTEL with its heading, the pitch kept; the game then completes the arrival
   (`Game::complete_door_crossing`: the door's arrival, the cell entered, teammates and
-  followers brought along).
+  followers brought along, and pursuing fighters noted to follow after a delay, #5580).
 - **Held**: the door loads ahead (§3) but its far side is not ready (nothing staged,
   another door staged, or still loading), or it is a place never drawn in this run. Its
   teleport is deferred too; its far side is staged at once, replacing anything else staged.
@@ -178,17 +197,75 @@ E on a load door, with the row on and no co-op session, goes one of three ways [
   2026-12-06: 1,640 ms against 1,460 ms with the row off]), the game is held while the
   destination loads, and the black clears over `FADE_IN`.
 
+The **Door transition** row (`seamless-door-transition`, label "Door transition", NVF
+Features › World Interaction, right after Seamless doors) chooses how a Cut or Held
+crossing is shown; it does not change Behind black travel, co-op (which keeps its
+loading screens) or fast travel. It is greyed, not hidden, while Seamless doors is
+off. Three values, a list; the first, Instant, is the default, so nothing changes unless
+the player picks another; the seamless-door scenarios keep their meaning [owner
+2026-12-15, #8234: the row allowed on NVF Features, default Instant]:
+
+- **Instant**: exactly as above. A cut swaps in the next frame with no black; a held
+  black uses `FADE_OUT`/`FADE_IN` as today. [design, #8227]
+- **Fade**: every crossing, a ready Cut too, fades, and the black is up and gone in the
+  time the crossing needs, no longer [owner 2026-12-20: the fade covers the loading only,
+  and a ready door's is quick, not a set time]. Before the swap the screen takes the
+  blacker of two straight lines (`fade::faded_black`): one from 0 at E to full over
+  `FADE_OUT` (0.18 s), as a held black's, and one from the moment the far side is ready
+  (`Crossing.ready_at`: at E for a door staged ahead) to full over `FADE_QUICK`
+  (0.10 s). The swap goes out at the first frame with the screen full black
+  (`fade::earliest_swap`: `FADE_QUICK` after the far side is ready at the latest, and
+  never later than `FADE_OUT` after E) and the far side ready: a door staged ahead in
+  0.10 s, a Held crossing when its far side is in. The black stays full from the swap
+  until the place entered is drawn (below), then clears over `fade::clear_secs`: the
+  time the place took to be drawn after the swap, at least `FADE_QUICK` and at most
+  `FADE_IN` (0.25 s). A place drawn at once clears in 0.10 s; one that compiled shaders
+  for seconds, in 0.25 s. [design, #8227]
+- **Fade, door opens a little**: as Fade, and the door used stands ajar first. The door
+  opens over `AJAR_SECS` (0.45 s, smoothstep: `fade::ajar_progress`) with the screen
+  still clear, and the black starts no earlier than `AJAR_FADE_FROM` (0.35 s), so the
+  door is seen opening before the screen goes dark [owner 2026-12-15: the fade came
+  before the door could be seen to open]. From there the screen rises over
+  `AJAR_FADE_SECS` (0.30 s) while the far side is not ready; ready, it is full
+  `FADE_QUICK` after `AJAR_FADE_FROM` at the latest, at 0.45 s, as the door is open its
+  little way. The swap goes out then at the earliest and the far side ready; then as
+  Fade. [design, #8227]
+
+The ajar pose is cosmetic only [design, #8227]: every load door with bounds swings as
+one piece about the vertical edge of its opening (`Crossing.link.near`), outward, toward
+the side the player stands on, by `LEAF_ANGLE` (0.07 rad, about 4°) at full progress; at
+progress p, p × `LEAF_ANGLE` (nvforever `doors.rs`, `AjarLeaf`). It does not depend on
+the model: a door with or without an "Open" sequence moves the same way, and no node of
+it is posed. Outward because the far side is not drawn: an inward crack showed black
+through the gap and the leaf clipping its frame [owner 2026-12-15]. It never touches
+the door's open state, its collision bodies, the simulation, `nvf_play::doors::Doors`,
+its locks or its sounds, and the door is closed again from the swap on. The hinge is the
+frame edge away from the door's handle, found in its model as the slice across its width
+where it is thickest (a knob or lever stands out of the leaf: nvf-assets
+`PreparedModel::handle`); a model with no clear handle hinges on the edge nearest its
+origin (an animated door's origin is at its hinge) [design, #8227; the owner, 2026-12-15:
+doors opened from their handle side].
+
 While a black holds (from E, or from a cut found not drawn, until the black starts to
 clear: `Crossing::holds_world`) the game is held as behind a loading screen: its clock
 stands still (`pause::freeze_picture`), the scripts and the AI wait (`Game::loading`), no
 conversation or greeting starts and nobody fights (`seamless::world_runs`, nvforever's
 `npc_combat::fight` and `use_weapon::shoot`). The crossing's own clock (the fades, the
 hold, the staging) is real time, as the loading screen's, so it goes on. [owner
-2026-12-06, #5771: hostiles shot the player during the fade]
+2026-12-06, #5771: hostiles shot the player during the fade] A faded crossing holds
+the game the same way, like a held black, from E until the black starts to clear
+(`Crossing::black()`/`holds_world()` under Fade/FadeAjar), and the player's controls
+are held as today. [design, #8227]
+
+While an unseen interior is staged, `door_prewarm.rs` requests the material, depth and
+shadow pipelines its meshes will need [design, #8317]. It uses the player's view with
+the indoor layout and gives late uploads up to eight attempts once the place is ready.
+It draws nothing and leaves `seen` and the wait below alone. With prewarming disabled
+the game installs no request system.
 
 After the swap the place entered must be drawn before it is seen [design, #5771; the owner,
 2026-12-05: "sometimes when loading inside a building or walking out, everything is still
-grey"]. A place never drawn in this run has its meshes' pipelines made as it first shows,
+grey"]. A place never drawn in this run can still need pipelines as it first shows,
 and until then the view keeps the clear colour [observed 2026-12-05: 47 pipelines asked as
 the Prospector Saloon first showed after a cut, the view a flat grey for over a second; 86
 out of the General Store, the ground missing for 2.5 s]. Drawn means what a loading screen
@@ -202,9 +279,10 @@ whole under it, and every mesh is drawn unculled meanwhile, as under a loading s
 out not drawn after all (`LATE_BLACK_FROM` pipelines or more compiling, or cells to draw)
 puts the black up at once, full, and clears it the same way. Fewer pipelines are a few
 meshes' variants and the cut ends with them [observed 2026-12-05: a cut back into Primm,
-drawn before, asked for 2 blended variants while its frames were drawn whole]. A cut drawn
-at once ends there; outdoors the cells beyond those drawn ahead stream in at once after it,
-budgeted and fading in, as around the player walking.
+drawn before, asked for 2 blended variants while its frames were drawn whole]. An Instant
+cut drawn at once ends there (a faded crossing's black stays full until the place is
+drawn, then clears over `FADE_IN`); outdoors the cells beyond those drawn ahead stream in
+at once after it, budgeted and fading in, as around the player walking. [design, #8227]
 
 A door a script activates (its own OnActivate block's `Activate`, a script's `Activate`
 on a door with the player as the actor) has already moved the player in the simulation and
@@ -246,13 +324,18 @@ and showed a rock face]
 | `NEARER` / `DWELL` | 0.75 / 0.5 s | seamless::stage |
 | `RAY_SLACK` | 64 | seamless::stage |
 | `FADE_OUT` / `FADE_IN` | 0.18 s / 0.25 s | seamless::fade |
+| `FADE_QUICK` | 0.10 s | seamless::fade |
+| `AJAR_SECS` | 0.45 s | seamless::fade |
+| `AJAR_FADE_FROM` / `AJAR_FADE_SECS` | 0.35 s / 0.30 s | seamless::fade |
+| `LEAF_ANGLE` | 0.07 rad (about 4°) | nvforever doors.rs |
 | `WATCH_SECS` | 15 s | seamless::fade |
 | `COUNT_LAG` | 3 render frames | seamless::fade |
 | `LATE_BLACK_FROM` | 8 pipelines | seamless::fade |
 | `FADE_Z` | 199 (under the loading screen's 200) | seamless::fade |
 | `MENU_FADE_Z` | 99 (under every menu, over the HUD) | seamless::fade |
 
-All [design, #5771].
+All [design, #5771]; `AJAR_SECS`, `AJAR_FADE_FROM`, `AJAR_FADE_SECS` and `LEAF_ANGLE` are
+[design, #8227], and `FADE_QUICK` is [design, #8227; owner 2026-12-20].
 
 ## 7. Log
 
@@ -267,12 +350,21 @@ All [design, #5771].
   door 0x… after <s> s, waiting for <what>`; `seamless: crossed 0x… into <dest> (<Cut|Held>,
   <n> frames and <s> s from E)`; `seamless: the cut through 0x… shows <dest> not drawn yet:
   black until it is (…)`.
+- `seamless: door 0x… opens a little` (nvforever, once per crossing as the door starts
+  to open under Fade, door opens a little). The `cuts to`, `holds black into` and
+  `crossed … (<Cut|Held>, …)` lines keep their text under every Door transition value:
+  Cut/Held still says whether the far side was ready at E. [design, #8227]
 - One line as each crossing's place is drawn: `seamless: 0x… into <dest>: cut, drawn at
   once (<n> frames after E)` (`… drawn at once but for pipelines <p> compiling …` with a few
   left), `…: cut, then black <ms> ms for pipelines <p> compiling, cells
   <c> streaming`, or `…: faded (<why>), black <ms> ms: <ms> ms to the swap, then <ms> ms for
   pipelines <p> compiling, cells <c> streaming` (the most of each waited for; `with nothing
-  to wait for` when none).
+  to wait for` when none). Any crossing that faded uses the faded form, so a faded cut
+  logs `…: faded (staged, ready and drawn before), black <ms> ms: <ms> ms to the swap,
+  then …`; under Fade and Fade, door opens a little the line goes on `, the black up over
+  <ms> ms and down over <ms> ms`: how long the black took by the rule
+  (`fade::earliest_swap`, `fade::clear_secs`), not by the clock. [design, #8227; owner
+  2026-12-20]
 - `seamless: door 0x… travels behind black (<why>)`; `seamless: door 0x…, activated by a
   script, crosses into <dest> (<Cut|Held>, <why>)`; `seamless: door 0x…, activated by a
   script, travels behind black`; `seamless: behind black for <destination>`;
@@ -326,8 +418,21 @@ All [design, #5771].
 - Two exteriors are never live at once, and only one place is staged at a time. [owner
   2026-12-04]
 - Co-op sessions keep the loading screens. [owner 2026-12-04]
+- A load door without bounds (a DOOR record with no OBND whose model has none) gets
+  the fade with no door motion under Fade, door opens a little. [design, #8227]
+- A door whose model shows no clear handle (no slice clearly thicker than the leaf)
+  and whose origin is at the leaf's middle can hinge on the wrong edge: the crack then
+  opens at the handle side. [design, #8227]
+- Doors already drawn when the Door transition row is switched to Fade, door opens a
+  little swing once their cell streams again; until then they stand as drawn.
+  [design, #8227]
+- Fade adds `FADE_QUICK` (0.10 s) before the swap and `FADE_QUICK` to `FADE_IN` after
+  the place is drawn of every ready crossing; Fade, door opens a little 0.45 s before the
+  swap (its door opening) and the same after. That is the least a fade can be, no longer
+  a set 0.18 s and 0.25 s. Instant keeps the zero. [owner 2026-12-20; design, #8227]
 - The smoke scenarios `seamless-door-*` and `seamless-gate-*` check it in game, from the
   log and from frames of the black and the cuts. They bound a held black by the rule (the
-  swap no sooner than `FADE_OUT`) and by what it logs it waited for, not by wall time,
-  which other games running beside them stretch (`tools/smoke/scenarios/`). [design,
-  #5771]
+  swap no sooner than `FADE_OUT`), a faded crossing by the rule's times in its line (the
+  black up over `FADE_QUICK` for a far side ready at E, the swap no sooner) and each by
+  what it logs it waited for, not by wall time, which other games running beside them
+  stretch (`tools/smoke/scenarios/`). [design, #5771, #8227]

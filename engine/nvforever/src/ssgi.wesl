@@ -171,7 +171,10 @@ fn emitter_light(t: vec2<f32>) -> vec3<f32> {
     if abs(s.a - SCREEN_MARK) < 0.05 {
         return vec3(0.0);
     }
-    let safe_l = select(vec3(0.0), max(s.rgb, vec3(0.0)), s.rgb == s.rgb);
+    // NaN and negative channels give no light; a channel that overflowed the half-float target
+    // (+Inf) is the brightest emitter there is, so it is held at the largest finite half, not dropped:
+    // dropping one channel of (Inf, g, b) would turn a saturated red emitter cyan [design, #8340].
+    let safe_l = select(vec3(0.0), min(s.rgb, vec3(65504.0)), s.rgb >= vec3(0.0));
     let lum = dot(safe_l, vec3(0.2126, 0.7152, 0.0722));
     return safe_l / (1.0 + 0.30 * lum);
 }

@@ -24,7 +24,7 @@ use objc2_metal::{
 };
 use parking_lot::{Condvar, Mutex, RwLock};
 
-use super::{adapter::MAX_BUFFERS, conv, PassthroughShader, ShaderModuleSource};
+use super::{adapter::MAX_BUFFERS, conv, PassthroughShader, ShaderLibrary, ShaderModuleSource};
 use crate::{auxil::map_naga_stage, DropCallback, DropGuard, TlasInstance};
 
 type DeviceResult<T> = Result<T, crate::DeviceError>;
@@ -168,7 +168,11 @@ impl super::Device {
         naga_stage: naga::ShaderStage,
     ) -> Result<CompiledShader, crate::PipelineError> {
         match stage.module.source {
-            ShaderModuleSource::Naga(ref naga_shader) => {
+            ShaderModuleSource::Naga {
+                shader: ref naga_shader,
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                ref libraries,
+            } => {
                 let stage_bit = map_naga_stage(naga_stage);
                 let (module, module_info) = naga::back::pipeline_constants::process_overrides(
                     &naga_shader.module,
@@ -269,20 +273,11 @@ impl super::Device {
                     &source
                 );
 
-                let options = MTLCompileOptions::new();
-                options.setLanguageVersion(self.shared.private_caps.msl_version);
-
-                // https://developer.apple.com/documentation/metal/mtlcompileoptions/preserveinvariance
-                if available!(macos = 11.0, ios = 13.0, tvos = 14.0, visionos = 1.0) {
-                    options.setPreserveInvariance(true);
-                }
-
                 let library = self
-                    .shared
-                    .device
-                    .newLibraryWithSource_options_error(
-                        &NSString::from_str(&source),
-                        Some(&options),
+                    .load_shader_library(
+                        &source,
+                        #[cfg(any(target_os = "macos", target_os = "ios"))]
+                        libraries,
                     )
                     .map_err(|err| {
                         log::debug!("Naga generated shader:\n{source}");
@@ -398,6 +393,67 @@ impl super::Device {
                 })
             }
         }
+    }
+
+    fn load_shader_library(
+        &self,
+        source: &str,
+        #[cfg(any(target_os = "macos", target_os = "ios"))] libraries: &super::ShaderLibraries,
+    ) -> Result<ShaderLibrary, Retained<NSError>> {
+        let compile = || {
+            let options = MTLCompileOptions::new();
+            options.setLanguageVersion(self.shared.private_caps.msl_version);
+
+            // https://developer.apple.com/documentation/metal/mtlcompileoptions/preserveinvariance
+            if available!(macos = 11.0, ios = 13.0, tvos = 14.0, visionos = 1.0) {
+                options.setPreserveInvariance(true);
+            }
+
+            // The SDK calls this `Default`: optimize for execution speed, not code size.
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            if available!(macos = 13.0, ios = 16.0) {
+                options.setOptimizationLevel(objc2_metal::MTLLibraryOptimizationLevel::Default);
+            }
+
+            self.shared
+                .device
+                .newLibraryWithSource_options_error(&NSString::from_str(source), Some(&options))
+        };
+
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            // NVForever: the complete generated source includes the entry point, bindings,
+            // overrides and vertex pulling. Render state alone does not affect the library.
+            // Retain only a bounded number of variants, for the shader module's lifetime.
+            const MAX_LIBRARIES_PER_MODULE: usize = 16;
+            let slot = {
+                let mut libraries = libraries.lock();
+                if let Some(slot) = libraries.get(source) {
+                    Some(slot.clone())
+                } else if libraries.len() < MAX_LIBRARIES_PER_MODULE {
+                    let slot = Arc::new(Mutex::new(None));
+                    libraries.insert(source.to_owned(), slot.clone());
+                    Some(slot)
+                } else {
+                    None
+                }
+            };
+            if let Some(slot) = slot {
+                // Only wait on compilation of this exact source, not the rest of the module.
+                let mut library = slot.lock();
+                if let Some(library) = library.as_ref() {
+                    log::trace!(target: "wgpu_hal::metal::shader_cache", "reused Metal shader library");
+                    return Ok(library.clone());
+                }
+                let compiled = compile()?;
+                *library = Some(compiled.clone());
+                log::trace!(target: "wgpu_hal::metal::shader_cache", "compiled Metal shader library");
+                return Ok(compiled);
+            }
+            log::trace!(target: "wgpu_hal::metal::shader_cache", "compiled uncached Metal shader library");
+        }
+
+        compile()
     }
 
     fn set_buffers_mutability(
@@ -1274,7 +1330,11 @@ impl crate::Device for super::Device {
 
         match shader {
             crate::ShaderInput::Naga(naga) => Ok(super::ShaderModule {
-                source: ShaderModuleSource::Naga(naga),
+                source: ShaderModuleSource::Naga {
+                    shader: naga,
+                    #[cfg(any(target_os = "macos", target_os = "ios"))]
+                    libraries: Default::default(),
+                },
                 runtime_checks: desc.runtime_checks,
             }),
             crate::ShaderInput::MetalLib {

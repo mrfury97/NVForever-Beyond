@@ -1,0 +1,82 @@
+<!-- [design] A stand-in for MCM's window, written for the smoke scenarios in the shape
+     docs/spec-notes/mcm.md describes: its five first children in MCM's order (options,
+     slider, list, trigger, mod list), the traits its scripts and a mod's page use, and one
+     row every 40 units. Two sources are written without brackets, as Vanilla UI Plus writes
+     them (issue 2298). No file of MCM's is copied. -->
+<rect name="MCM"> <locus>1</locus>
+    <visible>0</visible>
+    <x>240</x> <y>160</y> <width>800</width> <height>400</height>
+    <_Menu>0</_Menu> <_UnClick>1</_UnClick>
+    <_ActiveMod>0</_ActiveMod> <_ActiveOption>0</_ActiveOption>
+    <_Reset>0</_Reset> <_Value>0</_Value> <_NewValue>0</_NewValue>
+    <_AltInput> <copy src="globals" trait="_Has360Controller"/> </_AltInput>
+    <rect name="MCM_Options"> <locus>1</locus>
+        <x>300</x> <y>0</y> <width>500</width> <height>400</height>
+        <hotrect name="Option1"> <locus>1</locus>
+            <_titleY>4</_titleY> <_enable>0</_enable> <_type>0</_type> <_value>0</_value>
+            <visible> <copy src="me()" trait="_enable"/> </visible>
+            <target> <copy src="me()" trait="_enable"/> </target>
+            <clicked>0</clicked>
+            <x>0</x> <y>40</y> <width>500</width> <height>36</height>
+            <text name="title">
+                <x>0</x> <y> <copy src="parent" trait="_titleY"/> </y> <width>300</width> <height>30</height> <font>7</font> <string></string>
+            </text>
+            <rect name="value"> <locus>1</locus>
+                <x>320</x> <y>0</y> <width>100</width> <height>36</height>
+                <text name="text"> <width>100</width> <height>30</height> <font>7</font> <string></string> </text>
+            </rect>
+        </hotrect>
+        <hotrect name="Option2"> <locus>1</locus>
+            <_titleY>6</_titleY> <_enable>0</_enable> <_type>0</_type> <_value>0</_value>
+            <visible> <copy src="me()" trait="_enable"/> </visible>
+            <target> <copy src="me()" trait="_enable"/> </target>
+            <clicked>0</clicked>
+            <x>0</x> <y>80</y> <width>500</width> <height>36</height>
+            <text name="title">
+                <x>0</x> <y> <copy src="parent" trait="_titleY"/> </y> <width>300</width> <height>30</height> <font>7</font> <string></string>
+            </text>
+            <rect name="value"> <locus>1</locus>
+                <x>320</x> <y>0</y> <width>100</width> <height>36</height>
+                <text name="text"> <width>100</width> <height>30</height> <font>7</font> <string></string> </text>
+            </rect>
+        </hotrect>
+    </rect>
+    <rect name="MCM_Scale"/>
+    <rect name="MCM_List"/>
+    <hotrect name="MCM_Trigger">
+        <visible>0</visible>
+        <_clicked>
+            <copy src="me()" trait="clicked"/>
+            <sub src="parent()" trait="_UnClick"/>
+            <max>0</max>
+            <min>1</min>
+        </_clicked>
+    </hotrect>
+    <rect name="MCM_ModList"> <locus>1</locus>
+        <x>0</x> <y>0</y> <width>280</width> <height>400</height>
+        <hotrect name="Mod1"> <locus>1</locus>
+            <_enable>0</_enable> <_modIndex>0</_modIndex> <_modIndex2>0</_modIndex2>
+            <visible> <copy src="me()" trait="_enable"/> </visible>
+            <target> <copy src="me()" trait="_enable"/> </target>
+            <clicked>0</clicked>
+            <x>0</x> <y>40</y> <width>280</width> <height>36</height>
+            <text name="text"> <width>280</width> <height>36</height> <font>7</font> <string></string> </text>
+        </hotrect>
+        <hotrect name="Mod2"> <locus>1</locus>
+            <_enable>0</_enable> <_modIndex>0</_modIndex> <_modIndex2>0</_modIndex2>
+            <visible> <copy src="me()" trait="_enable"/> </visible>
+            <target> <copy src="me()" trait="_enable"/> </target>
+            <clicked>0</clicked>
+            <x>0</x> <y>80</y> <width>280</width> <height>36</height>
+            <text name="text"> <width>280</width> <height>36</height> <font>7</font> <string></string> </text>
+        </hotrect>
+        <hotrect name="Mod3"> <locus>1</locus>
+            <_enable>0</_enable> <_modIndex>0</_modIndex> <_modIndex2>0</_modIndex2>
+            <visible> <copy src="me()" trait="_enable"/> </visible>
+            <target> <copy src="me()" trait="_enable"/> </target>
+            <clicked>0</clicked>
+            <x>0</x> <y>120</y> <width>280</width> <height>36</height>
+            <text name="text"> <width>280</width> <height>36</height> <font>7</font> <string></string> </text>
+        </hotrect>
+    </rect>
+</rect>

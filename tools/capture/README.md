@@ -481,7 +481,16 @@ compares the folder listing; any change is listed under `saves_changed` and in t
 problems, and the exit code is 3. It never restores anything into the Saves folder: that
 is the owner's to do. Avoid jobs that reach scripted autosaves. The default console lines
 for loading and quitting (`load <save>`, `qqq`) worked on the owner's install
-(xnvse-capture.md §6); `--menu-console` / `--quit-console` change them. The read-only
+(xnvse-capture.md §6); `--menu-console` / `--quit-console` change them. `--launcher` starts
+the game through a mod manager (Mod Organizer 2: `--launcher=<MO2>/ModOrganizer.exe
+--launcher=-p --launcher=<profile> --launcher=run --launcher=<game>/nvse_loader.exe`, with
+the profile's saves folder as `--saves-dir`), and `--save` may be left out when
+`--menu-console` lines load a game. A job starts only after a save has loaded: `coc <cell>`
+alone brings up a world but no job runs, and `save` in the same list wrote no file [observed:
+2026-12-24]. Tried with a Tale of Two Wastelands profile that day: started that way, a copy of a
+save made without it loaded and its job ran (Fallout3.esm at index 10, TaleOfTwoWastelands.esm at
+16); `coc Vault87a` from there ended the game, cause not found. Such captures need a save made
+with it. The read-only
 trial, to check a new setup:
 ```
 python tools/capture/capture_run.py --game "<FNV folder>" --save nvftest tools/capture/jobs/aa_auto_trial.steps.json
@@ -515,6 +524,39 @@ it refuses to run unless JIP is installed. Data from it is used only as the A/B 
 ```
 python tools/capture/observe_compare.py --base vanilla.timeline.1.json vanilla.timeline.2.json --with jip.timeline.1.json jip.timeline.2.json --text
 ```
+
+**The same campaign in NVForever (`observe_ours.py`, #8759):** NVForever runs the
+session jobs unchanged, through the plugin's own job runner, and writes the same lines
+(`docs/spec-notes/ai-observer.md` §16: what is and is not the same). One game launch a
+session, started from the campaign's save as an original `.fos`:
+```
+python tools/capture/observe_ours.py plan tools/capture/observe/silver_rush_intro.campaign.json
+python tools/capture/observe_ours.py run tools/capture/observe/silver_rush_intro.campaign.json --exe <engine target>/release/nvforever.exe --data "<Data>" --save "<Saves>/nvfstrip.fos" --out C:/fnv-private/capture/ours --timeline C:/fnv-private/capture/observe/silver_rush_intro.ours.timeline.json
+python tools/capture/observe_compare.py --base original.timeline.1.json original.timeline.2.json --with silver_rush_intro.ours.timeline.json --text
+```
+`--base` takes two or more runs of the original, so that what differs between the
+original's own runs is not counted against ours. The output stays private, as the
+original's. `observe_fixture.py` writes the small session job the engine's own test runs
+(`crates/fnv-game/tests/observe_job.rs`); `tests/test_observe_fixture.py` holds the
+committed copy to it.
+
+**A state made by script, the same in both games (`state_job.py`, #8767):** a state
+file (`fnv.state/1`, examples in `states/`) names a base save and what to set on top of
+it (quest stages, globals, items, actor values, references enabled or moved, any
+statements). One job is written from it: reads, the statements, the reads again. It runs
+unchanged in the original and in NVForever, and the original writes the save itself when
+the state names `save_as` (we never write a `.fos`; `docs/spec-notes/ai-observer.md` §17).
+```
+python tools/capture/state_job.py plan tools/capture/states/silver_rush_before.state.json --data "<Data>" --game "<FNV folder>"
+python tools/capture/state_job.py job  <state> --data "<Data>" -o state_x.steps.json
+python tools/capture/capture_run.py state_x.steps.json --game "<FNV folder>" --save <base> --quit-console "save <save_as>" --quit-console qqq
+python tools/capture/state_job.py ours <state> --exe <nvforever> --data "<Data>" --save "<Saves>/<base>.fos" -o C:/fnv-private/capture/ours
+python tools/capture/state_job.py compare <state> --data "<Data>" --original <capture out>/state_x.<time>.jsonl --ours C:/fnv-private/capture/ours/state_x.ours.jsonl --text
+python tools/capture/observe_ours.py run <campaign> ... --save "<Saves>/<base>.fos" --prepare <state>
+```
+`compare` exits 1 when the games disagree on a read. A value the original does not reach
+is reported as "not set by script", not as our difference. A save is written only when
+the state names `save_as`; the base save is never overwritten.
 
 **Damage per hit, both games side by side (`damage_parity.py`, issue #3163):** one matrix,
 `observe/damage_parity.matrix.json` (weapons with their ammunition, target actor records,
@@ -567,7 +609,8 @@ python tools/capture/damage_parity.py rule <dir>/nvforever.rows.json
 
 Self-tests: `cargo test --release` in `nvf_capture` (32-bit; step runner, automatic mode,
 observe step, layouts), `tests/test_capture_steps.py`, `tests/test_capture_run.py`,
-`tests/test_observe.py`, `tests/test_observe_compare.py` and `tests/test_damage_parity.py`.
+`tests/test_observe.py`, `tests/test_observe_compare.py`, `tests/test_observe_ours.py`,
+`tests/test_observe_fixture.py`, `tests/test_state_job.py` and `tests/test_damage_parity.py`.
 
 **Jobs by hand (plugin version 8):** a script may be given in a short form (just the
 expression, condition or statements; forms named once per job and used as `@name`), which

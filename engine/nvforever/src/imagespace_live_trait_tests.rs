@@ -387,7 +387,7 @@ fn checked_restore_does_not_inherit_old_edits_and_source_load_reset_restores_bas
             let (forms, refs) = (sim.forms, sim.refs);
             with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
                 let saved = rt.game.checked_snapshot().unwrap();
-                rt.game = fnv_game::Game::restore(
+                rt.game = fnv_extender::restore(
                     rt.game.data,
                     World::new(forms, refs, SimConfig::default()),
                     fnv_game::GameConfig::default(),

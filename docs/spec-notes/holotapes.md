@@ -105,7 +105,7 @@ ESM gap audit row 14 (docs/handoff/esm-gap-audit-2026-10-21.md). Code:
 ## 5. The extender's note functions (#984)
 
 JIP's GetNoteRead and JohnnyGuitar's note getters and setters, in
-`crates/fnv-game/src/nvse_notes.rs` [documented: each page]:
+`crates/fnv-extender/src/nvse_notes.rs` [documented: each page]:
 
 | Function | NVForever |
 |---|---|
@@ -116,7 +116,7 @@ JIP's GetNoteRead and JohnnyGuitar's note getters and setters, in
 | GetNoteQuestList `note` | an array of the ONAM quests, in record order [hypothesis: one ONAM per quest] |
 | SetNoteType, SetNoteSound, SetNoteSpeaker, SetNoteTopic, SetNoteImage | change the note for the session; 1 for a note, 0 otherwise [hypothesis: "int" on each page]. SetNoteType takes 0-3 in DATA's order [hypothesis: its page lists 1 Image, 2 Text, the reverse of GetNoteType's; not probed]. SetNoteSound and SetNoteSpeaker are type-gated on the shared SNAM field (`SetNoteSound` acts only on Type 0 Sound notes and `SetNoteSpeaker` only on Type 3 Voice notes, returning `0` without mutating `SNAM` on mismatched types; `[observed]` above in `w6d9_18_notes_add_remove_itemcount_read_and_fields` / `w6d9p2_18_note_sound_speaker_types`). A Voice note played afterwards plays the new speaker and topic; a tape playing ends with the end script of the line it began with [hypothesis] |
 | AddNoteQuest, RemoveNoteQuest `note quest` | the session's quest list; requires a `NOTE` and a `QUST` (returns `0` otherwise); `AddNoteQuest` appends without deduplication, and `RemoveNoteQuest` removes all matching entries and returns `1` for any valid `(NOTE, QUST)` pair even when absent [observed: 2026-11-25, Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JohnnyGuitarNVSE 528, 10 official base masters, GSDocMitchellHouse (0x00103DF9), isolated clean-room staging (read-only PrintToConsole; zero writes to game install or Saves), committed catalog `tools/capture/nvse/catalogs/wave6d9_dialogue_quests_containers_barter.json`, `w6d9_19_note_quest_list_add_remove_dedup`: `PROBE|w6d9_19_note_quest_list_add_remove_dedup|n0=0|add1(r=1,n=1)|add2(r=1,n=2)|abad=0|rm1(r=1,n=0)|rm2=1|rbad=0` and `w6d9p3_19_note_quest_nonquest_check`: `PROBE|w6d9p3_19_note_quest_nonquest_check|n0=0|addStim(r=0,n=0)|rmStim(r=0,n=0)`; no DLL, PDB, or third-party source consulted] |
-| GetNoteRead `note` | whether the note was read: saved, set when its page is shown in the Pip-Boy (DATA, Notes), again each time it comes up after the player leaves the notes or closes the Pip-Boy [documented: "read in the Pip-Boy"; hypothesis: shown counts as read] |
+| GetNoteRead `note` | whether the note was read: saved, set when it is picked in the Pip-Boy (DATA, Notes) or the keys or the controller move onto it, not by the pointer over it (pipboy.md §5.3, #9600), again each time it comes up after the player leaves the notes or closes the Pip-Boy [documented: "read in the Pip-Boy"; hypothesis: the flag is the row's grey] |
 | SetNoteRead `note isRead [serialize]` | with `serialize` 1 the saved flag, otherwise a change for the session over it [documented: "the change will persist in the save" with 1] |
 
 The setters' edits are not saved [hypothesis: the pages do not say; JohnnyGuitar marks

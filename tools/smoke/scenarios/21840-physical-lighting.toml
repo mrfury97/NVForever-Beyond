@@ -1,8 +1,8 @@
 [[scenario]]
 name = "physical-lighting"
-source = "[design, #3827 part 5, #5131] docs/design/graphics-enhanced.md §3.25 (engine/nvforever/src/lights.rs `physical_patched`, physical_ibl.rs, fog.rs, eye_adapt.rs, reflection_sky.rs `run_switch`): with --graphics-only physical-pbr at Goodsprings at noon, the run's switch is on, the physical light loop is installed and the sky's image-based light is made (Reflections on authored materials is on by default, but without an authored set in the mount no reflection cube takes the view's environment map), without a pipeline or rendering error. Whether the look is right is checked in pictures by hand"
+source = "[design, #3827 part 5, #5131] docs/design/graphics-enhanced.md §3.25 (engine/nvforever/src/lights.rs `PbrFunctionsRun`, `NVF_LIGHTS_PHYSICAL` in vendored pbr_functions.wesl, physical_ibl.rs, fog.rs, eye_adapt.rs, reflection_sky.rs `run_switch`): with --graphics-only physical-pbr at Goodsprings at noon, the run's switch is on, the physical light loop is installed and the sky's image-based light is made (Reflections on authored materials is on by default, but without an authored set in the mount no reflection cube takes the view's environment map), without a pipeline or rendering error. Whether the look is right is checked in pictures by hand"
 areas = ["renderer", "graphics"]
-paths = ["engine/nvforever/src/physical_ibl.rs", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/nvforever/src/lights/reflection_gate.rs", "engine/nvforever/src/reflection_sky.rs", "engine/nvforever/src/fog.rs", "engine/nvforever/src/eye_adapt.rs"]
+paths = ["engine/nvforever/src/physical_ibl.rs", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/vendor/bevy_pbr/src/render/pbr_functions.wesl", "engine/nvforever/src/reflection_sky.rs", "engine/nvforever/src/fog.rs", "engine/nvforever/src/eye_adapt.rs", "engine/nvforever/src/environment_light.rs"]
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "physical-pbr"]
 env = { NVFOREVER_HOME = "physical-lighting-home" }
 run_seconds = 20

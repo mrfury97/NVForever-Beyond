@@ -27,8 +27,8 @@
 //! - **The answer**: the server's reference (`R-…`) is shown; a refusal or no answer says why and keeps the form to try again.
 //!
 //! The screenshot is taken the way a save takes its picture (`nvf_play::save`): the
-//! interface hidden for the frame. Bevy's own font draws the form [our choice: the text is
-//! the player's own, in any script].
+//! interface hidden for the frame. The menus' sharp font draws the form, and Chinese and
+//! Korean letters come from the interface's fallback fonts (`form_font`).
 //!
 //! Test aid `NVF_PLAY_TEST_REPORT_FORM=<description>[|save][|contact=<name>][|category=<id>]`:
 //! once the form is open, it is filled so and sent.
@@ -42,9 +42,11 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use fnv_install::reports::Reports;
 use fnv_install::EngineHome;
+use fnv_util::words::{tr, trf};
 use nvf_play::interface::{amber, font_units, u};
 use nvf_play::pause::{FormOver, FormTextInput, Paused, ReportEntry};
 use nvf_play::ui_pointer::{Button as UiButton, PointerState};
+use nvf_play::vector_font::FallbackText;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -214,15 +216,15 @@ impl Form {
     fn label(&self, t: Tick) -> String {
         let kb = |n: usize| size_text(n);
         match t {
-            Tick::Session if self.parts.summary.is_none() => format!("Where you are: the world snapshot (your character, quests, people nearby) ({})", kb(self.size(t))),
-            Tick::Session => format!("This session so far: its summary and the world snapshot ({})", kb(self.size(t))),
-            Tick::Log => format!("The game's log: the last {} lines and the last minute's events ({})", self.parts.log_lines, kb(self.size(t))),
+            Tick::Session if self.parts.summary.is_none() => trf("Where you are: the world snapshot (your character, quests, people nearby) ({size})", &[("size", &kb(self.size(t)))]),
+            Tick::Session => trf("This session so far: its summary and the world snapshot ({size})", &[("size", &kb(self.size(t)))]),
+            Tick::Log => trf("The game's log: the last {lines} lines and the last minute's events ({size})", &[("lines", &self.parts.log_lines), ("size", &kb(self.size(t)))]),
             Tick::Screenshot => {
                 let (w, h) = self.parts.shot_size;
-                format!("A screenshot of the game before this form opened, {w}x{h} ({})", kb(self.size(t)))
+                trf("A screenshot of the game before this form opened, {w}x{h} ({size})", &[("w", &w), ("h", &h), ("size", &kb(self.size(t)))])
             }
-            Tick::Save => "A save of the game as it is now (written for this report; it holds your character's name)".to_string(),
-            Tick::Contact => "Your GitHub name, so we can reply on an issue".to_string(),
+            Tick::Save => tr("A save of the game as it is now (written for this report; it holds your character's name)").to_string(),
+            Tick::Contact => tr("Your GitHub name, so we can reply on an issue").to_string(),
         }
     }
 }
@@ -354,6 +356,7 @@ fn shoot(
     if shot.is_none() && frame.0.saturating_sub(asked) <= SHOT_WAIT_FRAMES {
         return;
     }
+    let _inside = nvf_play::waits::REPORT_FORM.enter();
     let mut parts = Gathered::default();
     if let Some(img) = shot {
         match picture(&img) {
@@ -429,33 +432,46 @@ fn last_lines(text: &str, n: usize) -> (&str, usize) {
 }
 
 /// The screenshot as a PNG at most [`SHOT_WIDTH`] wide, its size, and a thumbnail (RGBA).
+/// HDR output's fp16 window (and a 10-bit one) is brought to 8-bit sRGB first (#8616).
 #[allow(clippy::type_complexity)]
 fn picture(img: &Image) -> Option<(Vec<u8>, (u32, u32), Option<(u32, u32, Vec<u8>)>)> {
-    use bevy::render::render_resource::TextureFormat;
-    let bgra = match img.texture_descriptor.format {
-        TextureFormat::Bgra8Unorm | TextureFormat::Bgra8UnormSrgb => true,
-        TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb => false,
-        _ => return None,
-    };
-    let px = img.data.as_ref()?;
-    let mut max_w = SHOT_WIDTH;
-    let (png, w, h) = loop {
-        let (w, h, rgb) = scaled_rgb(img.width(), img.height(), px, bgra, max_w)?;
-        let png = encode_png(&rgb, w, h)?;
-        if png.len() <= MAX_SHOT || w <= THUMB_WIDTH {
-            break (png, w, h);
-        }
-        max_w = w / 2;
-    };
-    let thumb = scaled_rgb(img.width(), img.height(), px, bgra, THUMB_WIDTH).map(|(tw, th, t)| (tw, th, t.as_chunks::<3>().0.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()));
-    Some((png, (w, h), thumb))
+    picture_of(img.data.as_ref()?, img.width(), img.height(), img.texture_descriptor.format, nvf_play::window_shot::HdrScale::now())
 }
 
-/// `px` (`w`×`h`, 4 bytes a pixel, BGRA when `bgra`) as RGB, shrunk by a whole factor (the
-/// mean of each block) to at most `max_w` wide.
-fn scaled_rgb(w: u32, h: u32, px: &[u8], bgra: bool, max_w: u32) -> Option<(u32, u32, Vec<u8>)> {
+/// [`picture`] of `px` (`w`×`h` pixels of `format`), with the window blit's HDR scale `hdr`.
+#[allow(clippy::type_complexity)]
+fn picture_of(
+    px: &[u8],
+    w: u32,
+    h: u32,
+    format: bevy::render::render_resource::TextureFormat,
+    hdr: nvf_play::window_shot::HdrScale,
+) -> Option<(Vec<u8>, (u32, u32), Option<(u32, u32, Vec<u8>)>)> {
+    let rgb = match nvf_play::window_shot::rgb8(px, w, h, format, hdr) {
+        Ok(rgb) => rgb,
+        Err(e) => {
+            warn!("report form: screenshot {w}x{h} {format:?}: {e}");
+            return None;
+        }
+    };
+    let mut max_w = SHOT_WIDTH;
+    let (png, sw, sh) = loop {
+        let (sw, sh, small) = scaled_rgb(w, h, &rgb, max_w)?;
+        let png = encode_png(&small, sw, sh)?;
+        if png.len() <= MAX_SHOT || sw <= THUMB_WIDTH {
+            break (png, sw, sh);
+        }
+        max_w = sw / 2;
+    };
+    let thumb = scaled_rgb(w, h, &rgb, THUMB_WIDTH).map(|(tw, th, t)| (tw, th, t.as_chunks::<3>().0.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()));
+    Some((png, (sw, sh), thumb))
+}
+
+/// `rgb` (`w`×`h`, tight RGB) shrunk by a whole factor (the mean of each block) to at most
+/// `max_w` wide.
+fn scaled_rgb(w: u32, h: u32, rgb: &[u8], max_w: u32) -> Option<(u32, u32, Vec<u8>)> {
     let (w, h) = (w as usize, h as usize);
-    if w == 0 || h == 0 || px.len() < w * h * 4 {
+    if w == 0 || h == 0 || rgb.len() < w * h * 3 {
         return None;
     }
     let f = w.div_ceil(max_w.max(1) as usize).max(1);
@@ -470,11 +486,10 @@ fn scaled_rgb(w: u32, h: u32, px: &[u8], bgra: bool, max_w: u32) -> Option<(u32,
             for dy in 0..f {
                 let row = (y * f + dy) * w;
                 for dx in 0..f {
-                    let i = (row + x * f + dx) * 4;
-                    let (r, b) = if bgra { (px[i + 2], px[i]) } else { (px[i], px[i + 2]) };
-                    sum[0] += u32::from(r);
-                    sum[1] += u32::from(px[i + 1]);
-                    sum[2] += u32::from(b);
+                    let i = (row + x * f + dx) * 3;
+                    for (c, s) in sum.iter_mut().enumerate() {
+                        *s += u32::from(rgb[i + c]);
+                    }
                 }
             }
             let n = (f * f) as u32;
@@ -502,6 +517,9 @@ fn keys((mut typed, switching): (MessageReader<KeyboardInput>, Option<Res<nvf_pl
     let events: Vec<KeyboardInput> = typed.read().filter(|k| k.state.is_pressed() && switching.as_ref().is_none_or(|s| s.allows(k))).cloned().collect();
     let ctrl = held.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let other_mods = held.any_pressed([KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
+    // AltGr types letters (`@` on a Spanish keyboard, `Ñ` on US-International); Windows
+    // reports it as the right Alt with a left Ctrl held (#9028).
+    let alt_gr = held.pressed(KeyCode::AltRight) && !held.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight]);
     for k in events {
         match (&form.phase, &k.logical_key) {
             (Phase::Open | Phase::Sent, Key::Escape) => {
@@ -542,7 +560,7 @@ fn keys((mut typed, switching): (MessageReader<KeyboardInput>, Option<Res<nvf_pl
                     form.dirty = true;
                 }
             }
-            (Phase::Open, _) if !ctrl && !other_mods => {
+            (Phase::Open, _) if alt_gr || (!ctrl && !other_mods) => {
                 let Some(t) = k.text.as_deref().filter(|t| !t.is_empty() && t.chars().all(|c| !c.is_control())) else { continue };
                 let (text, caret, cap) = form.field();
                 if caret::insert(text, caret, t, cap) {
@@ -632,7 +650,7 @@ fn close(form: &mut Form, commands: &mut Commands) {
 fn send(form: &mut Form, saves: &mut MessageWriter<nvf_play::save::SaveRequest>, now: f64) {
     form.dirty = true;
     if form.description.trim().is_empty() {
-        form.status = "Write what went wrong first.".into();
+        form.status = tr("Write what went wrong first.").into();
         return;
     }
     if let Err(why) = &form.endpoint.0 {
@@ -647,23 +665,25 @@ fn send(form: &mut Form, saves: &mut MessageWriter<nvf_play::save::SaveRequest>,
             let stamp = crate::crash::stamp(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
             let path = dir.join(format!("report-{stamp}-{}.{}", std::process::id(), fnv_save::EXTENSION));
             saves.write(nvf_play::save::SaveRequest { name: path.to_string_lossy().into_owned(), kind: fnv_save::SaveKind::Manual });
-            form.status = "Writing the save...".into();
+            form.status = tr("Writing the save...").into();
             form.phase = Phase::Saving(path, now);
             return;
         }
-        form.status = "The save could not be written; sending without it.".into();
+        form.status = tr("The save could not be written; sending without it.").into();
     }
     start_sending(form);
 }
 
-/// The form's fields that say which nightly `build` is, as the session summary does: the
+/// The form's fields that say which nightly or profiler build `build` is, as the session summary does: the
 /// bare build id (`20261210.1`), left out when the nightly was built without one; nothing
 /// at all on a stable build.
 fn build_fields(build: &nvf_build::Build) -> Vec<(&'static str, String)> {
-    let Some(id) = &build.nightly else { return Vec::new() };
-    let mut fields = vec![("channel", "nightly".to_string())];
-    if !id.is_empty() {
-        fields.push(("build_id", id.clone()));
+    if build.channel == nvf_build::Channel::Stable {
+        return Vec::new();
+    }
+    let mut fields = vec![("channel", build.channel.as_str().to_string())];
+    if let Some(id) = build.id.as_deref().filter(|i| !i.is_empty()) {
+        fields.push(("build_id", id.to_string()));
     }
     fields
 }
@@ -718,7 +738,7 @@ fn start_sending(form: &mut Form) {
         if fields.iter().any(|(n, _)| *n == "contact") { ", contact" } else { "" },
         if names.is_empty() { String::new() } else { format!(", {}", names.join(", ")) }
     );
-    form.status = "Sending...".into();
+    form.status = tr("Sending...").into();
     form.phase = Phase::Sending;
     let out = form.result.clone();
     *out.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -730,24 +750,24 @@ fn start_sending(form: &mut Form) {
         *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(answer_of(answer));
     });
     if spawned.is_err() {
-        *form.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err("could not start sending".into()));
+        *form.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(tr("Could not start sending.").into()));
     }
 }
 
 /// The server's answer to a hand report: its reference, or what to tell the player (§5.1).
 fn answer_of(answer: Option<(u16, Vec<u8>)>) -> Result<String, String> {
-    let Some((status, body)) = answer else { return Err("No answer from the server (offline?). Try again later.".into()) };
+    let Some((status, body)) = answer else { return Err(tr("No answer from the server (offline?). Try again later.").into()) };
     let text = String::from_utf8_lossy(&body);
     match status {
         200..=299 => serde_json::from_slice::<serde_json::Value>(&body)
             .ok()
             .and_then(|v| v.get("ref").and_then(|r| r.as_str()).map(str::to_string))
-            .ok_or_else(|| format!("The server took it but sent no reference ({status})")),
-        413 => Err("Too large for the server: untick the save or the screenshot.".into()),
-        429 => Err("The server takes 5 reports a day from one PC. Try again tomorrow.".into()),
-        503 => Err("Reports are switched off on the server for now.".into()),
-        403 => Err("This build can no longer send reports; update NVForever.".into()),
-        _ => Err(format!("The server refused it ({status}): {}", text.chars().take(200).collect::<String>())),
+            .ok_or_else(|| trf("The server took it but sent no reference ({status})", &[("status", &status)])),
+        413 => Err(tr("Too large for the server: untick the save or the screenshot.").into()),
+        429 => Err(tr("This PC has sent as many reports today as the server takes. Try again tomorrow.").into()),
+        503 => Err(tr("Reports are switched off on the server for now.").into()),
+        403 => Err(tr("This build can no longer send reports; update NVForever.").into()),
+        _ => Err(trf("The server refused it ({status}): {answer}", &[("status", &status), ("answer", &text.chars().take(200).collect::<String>())])),
     }
 }
 
@@ -774,13 +794,13 @@ fn progress(mut form: ResMut<Form>, mut done: MessageReader<nvf_play::save::Save
                     }
                     Ok(b) => {
                         warn!("report form: the save is {} (over {}); sent without it", size_text(b.len()), size_text(MAX_SAVE));
-                        form.status = "The save is too large to send; sending without it.".into();
+                        form.status = tr("The save is too large to send; sending without it.").into();
                     }
                     Err(e) => warn!("report form: the save could not be read: {e}"),
                 },
                 Some(Err(e)) => {
                     warn!("report form: no save for the report: {e}");
-                    form.status = format!("No save ({e}); sending without it.");
+                    form.status = trf("No save ({why}); sending without it.", &[("why", &e)]);
                 }
                 None => warn!("report form: the save did not come within {SAVE_WAIT_SECS} s; sent without it"),
             }
@@ -793,7 +813,7 @@ fn progress(mut form: ResMut<Form>, mut done: MessageReader<nvf_play::save::Save
             match r {
                 Ok(reference) => {
                     info!("report form: sent, reference {reference}");
-                    form.status = format!("Sent. Thank you! Your reference is {reference}; quote it if you open an issue.");
+                    form.status = trf("Sent. Thank you! Your reference is {reference}; quote it if you open an issue.", &[("reference", &reference)]);
                     form.phase = Phase::Sent;
                 }
                 Err(why) => {
@@ -812,13 +832,25 @@ const PANEL_WIDTH: f32 = 1000.0;
 const TEXT: f32 = 17.0;
 
 fn text_bundle(s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
-    (Text::new(s), TextFont { font_size: font_units(size), ..default() }, TextColor(color))
+    (Text::new(s), form_font(size), TextColor(color), FallbackText)
+}
+
+/// The form's letters: the menus' sharp font (`nvf_play::vector_font`; Latin with its
+/// accented letters, and Cyrillic), in every language. Bevy's own font has only the 95
+/// ASCII letters [observed: bevy_text 0.20.1 `FiraMono-subset.ttf`, its `cmap`], so a typed
+/// `ñ`, `é` or `ß` was kept but not drawn (#9028). The sharp font has no Chinese or Korean
+/// letters: every text of the form is a [`FallbackText`], which adds a font that has (#9748).
+fn form_font(size: f32) -> TextFont {
+    TextFont { font_size: font_units(size), ..default() }.with_font(nvf_play::vector_font::FONT_HANDLE)
 }
 
 /// Draw the form again when it changed.
-fn draw(mut commands: Commands, mut form: ResMut<Form>, roots: Query<Entity, With<FormRoot>>) {
+fn draw(mut commands: Commands, mut form: ResMut<Form>, roots: Query<Entity, With<FormRoot>>, fonts: Option<ResMut<Assets<bevy::text::Font>>>) {
     if !std::mem::take(&mut form.dirty) {
         return;
+    }
+    if let Some(mut fonts) = fonts {
+        nvf_play::vector_font::ensure_font(&mut fonts);
     }
     for e in &roots {
         commands.entity(e).despawn();
@@ -840,8 +872,8 @@ fn draw(mut commands: Commands, mut form: ResMut<Form>, roots: Query<Entity, Wit
             ..default()
         };
         root.spawn((panel, nvf_play::pause::form_panel(), BorderColor::all(dim))).with_children(|p| {
-            p.spawn(text_bundle("Send a report", TEXT * 1.6, bright));
-            p.spawn(text_bundle("What went wrong? What did you do, what happened, and what did you expect?", TEXT, dim));
+            p.spawn(text_bundle(tr("Send a report"), TEXT * 1.6, bright));
+            p.spawn(text_bundle(tr("What went wrong? What did you do, what happened, and what did you expect?"), TEXT, dim));
             // The description.
             let focused = open && !f.on_contact;
             let shown = caret::window(&f.description, f.description_caret, SHOWN_BEFORE, SHOWN);
@@ -853,14 +885,14 @@ fn draw(mut commands: Commands, mut form: ResMut<Form>, roots: Query<Entity, Wit
             ))
             .with_children(|d| {
                 if f.description.is_empty() && !focused {
-                    d.spawn((text_bundle("Click here and type", TEXT, faint), Node { width: Val::Percent(100.0), ..default() }));
+                    d.spawn((text_bundle(tr("Click here and type"), TEXT, faint), Node { width: Val::Percent(100.0), ..default() }));
                 } else {
                     field_text(d, Node { width: Val::Percent(100.0), ..default() }, shown, focused, bright);
                 }
             });
             // The category.
             p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: u(10.0), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-                r.spawn(text_bundle("Category:", TEXT, dim));
+                r.spawn(text_bundle(tr("Category:"), TEXT, dim));
                 for (i, (_, name)) in CATEGORIES.iter().enumerate() {
                     let chosen = i == f.category;
                     r.spawn((
@@ -871,7 +903,7 @@ fn draw(mut commands: Commands, mut form: ResMut<Form>, roots: Query<Entity, Wit
                         BackgroundColor(if chosen { amber(40.0) } else { Color::NONE }),
                     ))
                     .with_children(|b| {
-                        b.spawn(text_bundle(*name, TEXT, if chosen { bright } else { dim }));
+                        b.spawn(text_bundle(tr(name), TEXT, if chosen { bright } else { dim }));
                     });
                 }
             });
@@ -905,11 +937,15 @@ fn draw(mut commands: Commands, mut form: ResMut<Form>, roots: Query<Entity, Wit
                 });
             }
             p.spawn(text_bundle(
-                "Sending this is your consent for this report only; it does not turn reports on. The report is kept private and used only to fix bugs.",
+                tr("Sending this is your consent for this report only; it does not turn reports on. The report is kept private and used only to fix bugs."),
                 TEXT * 0.85,
                 dim,
             ));
-            let total = format!("To send: about {}{}", size_text(f.total()), if f.ticked(Tick::Save) && f.save.is_none() { " and the save" } else { "" });
+            let total = if f.ticked(Tick::Save) && f.save.is_none() {
+                trf("To send: about {size} and the save", &[("size", &size_text(f.total()))])
+            } else {
+                trf("To send: about {size}", &[("size", &size_text(f.total()))])
+            };
             p.spawn(text_bundle(total, TEXT, dim));
             if let Err(why) = &f.endpoint.0 {
                 p.spawn(text_bundle(why.clone(), TEXT, bright));
@@ -932,12 +968,12 @@ fn draw(mut commands: Commands, mut form: ResMut<Form>, roots: Query<Entity, Wit
                     });
                 };
                 match f.phase {
-                    Phase::Sent => button(FormAct::Close, "Close  Esc", true),
+                    Phase::Sent => button(FormAct::Close, &trf("Close  {key}", &[("key", &"Esc")]), true),
                     Phase::Open => {
-                        button(FormAct::Send, "Send  Ctrl+Enter", f.endpoint.0.is_ok() && !f.description.trim().is_empty());
-                        button(FormAct::Close, &format!("Cancel  {}", nvf_play::pad::hint_name(&[KeyCode::Escape], nvf_play::pad::PAUSE_AT)), true);
+                        button(FormAct::Send, &trf("Send  {key}", &[("key", &"Ctrl+Enter")]), f.endpoint.0.is_ok() && !f.description.trim().is_empty());
+                        button(FormAct::Close, &trf("Cancel  {key}", &[("key", &nvf_play::pad::hint_name(&[KeyCode::Escape], nvf_play::pad::PAUSE_AT))]), true);
                     }
-                    _ => button(FormAct::Close, "Sending...", false),
+                    _ => button(FormAct::Close, tr("Sending..."), false),
                 }
             });
         });
@@ -956,14 +992,14 @@ fn field_text(p: &mut ChildSpawnerCommands, node: Node, (before, under, after): 
         p.spawn((text_bundle(format!("{before}{under}{after}"), TEXT, color), node));
         return;
     }
-    let font = TextFont { font_size: font_units(TEXT), ..default() };
+    let font = form_font(TEXT);
     let under = if under.is_empty() || under == "\n" { format!(" {under}") } else { under };
     let mut chars = under.chars();
     let lit = chars.next().map(String::from).unwrap_or_default();
     let rest: String = chars.collect();
     p.spawn((text_bundle(before, TEXT, color), node)).with_children(|t| {
-        t.spawn((TextSpan::new(lit), font.clone(), TextColor(Color::BLACK), bevy::text::TextBackgroundColor(color)));
-        t.spawn((TextSpan::new(format!("{rest}{after}")), font, TextColor(color)));
+        t.spawn((TextSpan::new(lit), font.clone(), TextColor(Color::BLACK), bevy::text::TextBackgroundColor(color), FallbackText));
+        t.spawn((TextSpan::new(format!("{rest}{after}")), font, TextColor(color), FallbackText));
     });
 }
 
@@ -1077,6 +1113,8 @@ mod caret {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::render::render_resource::TextureFormat;
+    use nvf_play::window_shot::HdrScale;
 
     #[test]
     fn a_nightly_report_sends_the_bare_build_id() {
@@ -1087,6 +1125,8 @@ mod tests {
         // A nightly built without an id says it is one and sends no id.
         let bare = nvf_build::Build::from_vars("0.9.2", Some("nightly"), None);
         assert_eq!(build_fields(&bare), vec![("channel", "nightly".to_string())]);
+        let profiler = nvf_build::Build::from_vars("0.9.2", Some("profiler"), Some("20261210.1"));
+        assert_eq!(build_fields(&profiler), vec![("channel", "profiler".to_string()), ("build_id", "20261210.1".to_string())]);
     }
 
     #[test]
@@ -1142,16 +1182,62 @@ mod tests {
     fn a_screenshot_is_shrunk_by_whole_blocks_and_swapped_to_rgb() {
         // 4x2 BGRA: blue pixels.
         let px: Vec<u8> = (0..8).flat_map(|_| [255, 0, 0, 255]).collect();
-        let (w, h, rgb) = scaled_rgb(4, 2, &px, true, 2).unwrap();
+        let rgb = nvf_play::window_shot::rgb8(&px, 4, 2, TextureFormat::Bgra8UnormSrgb, HdrScale::default()).unwrap();
+        let (w, h, rgb) = scaled_rgb(4, 2, &rgb, 2).unwrap();
         assert_eq!((w, h), (2, 1));
         assert_eq!(rgb, vec![0, 0, 255, 0, 0, 255]);
         assert!(encode_png(&rgb, w, h).is_some_and(|p| p.starts_with(b"\x89PNG")));
     }
 
+    /// The PNG's pixels, decoded.
+    fn png_rgb(png: &[u8]) -> (u32, u32, Vec<u8>) {
+        let mut r = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
+        let mut buf = vec![0; r.output_buffer_size().unwrap()];
+        let info = r.next_frame(&mut buf).unwrap();
+        buf.truncate(info.buffer_size());
+        (info.width, info.height, buf)
+    }
+
+    /// HDR output on (#8616): the window is fp16 scRGB, the picture's white scaled to the
+    /// HUD's 200 nits (x2.5) and its 0..1 decoded with gamma 2.2; the report still gets a
+    /// PNG, and it shows the SDR picture (made-up pixels).
+    #[test]
+    fn an_hdr_fp16_window_gives_a_screenshot() {
+        let hdr = HdrScale { scale: 2.5, gamma22: true };
+        let f16 = |v: f32| -> [u8; 2] {
+            // Exact binary16 of the made-up values below (normal, 10-bit fraction).
+            let b = v.to_bits();
+            ((((b >> 23) & 0xFF) as u16 + 15 - 127) << 10 | ((b >> 13) & 0x3FF) as u16).to_le_bytes()
+        };
+        // White (1.0 x 2.5) and mid-grey (0.5^2.2 x 2.5, rounded to binary16) side by side, 2x1.
+        let px: Vec<u8> = [[2.5, 2.5, 2.5, 1.0], [0.5441, 0.5441, 0.5441, 1.0]].iter().flat_map(|p| p.iter().flat_map(|&c| f16(c))).collect();
+        let (png, size, thumb) = picture_of(&px, 2, 1, TextureFormat::Rgba16Float, hdr).expect("a picture");
+        assert_eq!(size, (2, 1));
+        let (_, _, rgb) = png_rgb(&png);
+        assert_eq!(&rgb[..3], &[255, 255, 255]);
+        assert!(rgb[3..].iter().all(|&c| c.abs_diff(128) <= 1), "{rgb:?}");
+        assert!(thumb.is_some());
+    }
+
+    /// A 10-bit window (`Rgb10a2Unorm`) gives a PNG too.
+    #[test]
+    fn a_ten_bit_window_gives_a_screenshot() {
+        let word = |r: u32, g: u32, b: u32| (r | (g << 10) | (b << 20) | (3 << 30)).to_le_bytes();
+        let px: Vec<u8> = [word(1023, 0, 0), word(0, 1023, 512)].concat();
+        let (png, size, _) = picture_of(&px, 2, 1, TextureFormat::Rgb10a2Unorm, HdrScale::default()).expect("a picture");
+        assert_eq!(size, (2, 1));
+        assert_eq!(png_rgb(&png).2, vec![255, 0, 0, 0, 255, 128]);
+    }
+
+    #[test]
+    fn an_unreadable_format_goes_without() {
+        assert!(picture_of(&[0; 4], 1, 1, TextureFormat::R32Float, HdrScale::default()).is_none());
+    }
+
     #[test]
     fn the_server_answer_becomes_a_reference_or_a_reason() {
         assert_eq!(answer_of(Some((202, br#"{"id":"x","ref":"R-K7Q2M9TB"}"#.to_vec()))), Ok("R-K7Q2M9TB".to_string()));
-        assert!(answer_of(Some((429, Vec::new()))).unwrap_err().contains("5 reports a day"));
+        assert!(answer_of(Some((429, Vec::new()))).unwrap_err().contains("as many reports today"));
         assert!(answer_of(Some((413, Vec::new()))).unwrap_err().contains("untick"));
         assert!(answer_of(None).unwrap_err().contains("No answer"));
         assert!(answer_of(Some((400, b"description required".to_vec()))).unwrap_err().contains("description required"));
@@ -1170,11 +1256,16 @@ mod tests {
 
     /// Run `keys` with these presses (Ctrl held when `ctrl`) on the form.
     fn press(form: Form, keys_down: &[(Key, Option<&str>)], ctrl: bool) -> Form {
+        press_holding(form, keys_down, if ctrl { &[KeyCode::ControlLeft] } else { &[] })
+    }
+
+    /// Run `keys` with these presses, `held` held, on the form.
+    fn press_holding(form: Form, keys_down: &[(Key, Option<&str>)], held: &[KeyCode]) -> Form {
         use bevy::input::ButtonState;
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).init_resource::<ButtonInput<KeyCode>>().add_message::<KeyboardInput>().insert_resource(form).add_message::<nvf_play::save::SaveRequest>().add_systems(Update, keys);
-        if ctrl {
-            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ControlLeft);
+        for k in held {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(*k);
         }
         for (key, text) in keys_down {
             app.world_mut().write_message(KeyboardInput { key_code: KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified), logical_key: key.clone(), state: ButtonState::Pressed, text: text.map(Into::into), repeat: false, window: Entity::PLACEHOLDER });
@@ -1185,6 +1276,38 @@ mod tests {
 
     fn typed(s: &str) -> (Key, Option<&str>) {
         (Key::Character(s.into()), Some(s))
+    }
+
+    #[test]
+    fn alt_gr_types_and_ctrl_alone_does_not() {
+        // AltGr is the right Alt with a left Ctrl on Windows (#9028).
+        let f = Form { phase: Phase::Open, ..default() };
+        let f = press_holding(f, &[typed("Ñ"), typed("@")], &[KeyCode::ControlLeft, KeyCode::AltRight]);
+        assert_eq!(f.description, "Ñ@");
+        let f = press_holding(f, &[typed("x")], &[KeyCode::ControlLeft]);
+        assert_eq!(f.description, "Ñ@");
+        let f = press_holding(f, &[typed("ñ")], &[]);
+        assert_eq!(f.description, "Ñ@ñ");
+    }
+
+    #[test]
+    fn the_form_draws_in_a_font_with_accented_letters() {
+        assert_eq!(form_font(TEXT).font, bevy::text::FontSource::Handle(nvf_play::vector_font::FONT_HANDLE));
+    }
+
+    #[test]
+    fn every_text_of_the_form_takes_the_chinese_and_korean_fallback() {
+        // #9748: the sharp font has none of their letters.
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Form { phase: Phase::Open, description: "한글 中文".into(), ticks: [true; 5], dirty: true, ..default() })
+            .add_systems(Update, draw);
+        app.update();
+        let world = app.world_mut();
+        let texts = world.query_filtered::<(), Or<(With<Text>, With<TextSpan>)>>().iter(world).count();
+        let marked = world.query_filtered::<(), (With<FallbackText>, With<TextFont>)>().iter(world).count();
+        assert!(texts > 10);
+        assert_eq!(marked, texts);
     }
 
     #[test]

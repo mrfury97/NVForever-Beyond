@@ -25,10 +25,15 @@
 //! pointer moves it and a click enters. The cursor follows the pointer at once, but its
 //! hover sound (`UiEvent::Focus`) is asked for at most once every [`HOVER_SOUND_GAP`] of
 //! real time (a sound whose file is still being read can start later); the moves in
-//! between are silent and their sounds are dropped, not played later (#2216) [design]. A key's move always sounds. In the menu Up / Down choose, Enter or E
+//! between are silent and their sounds are dropped, not played later (#2216) [design]. A key's move
+//! is not held here; `crate::ui_sounds` holds every menu's hover sound, keys' too, to the same
+//! gap (#8383) [design]. In the menu Up / Down choose, Enter or E
 //! (or a click) takes the item. Tab or Backspace go back: from a note to the list, from a
 //! sub menu to its parent, else out of the terminal; Esc leaves at once. [hypothesis: the
-//! original's PC keys beyond Tab are not captured]
+//! original's PC keys beyond Tab are not captured] An open note names its way back at the
+//! right of the bottom line ([`back_hint`]: "[Tab] Back", "[B] Back" with a controller),
+//! since a player who did not know it left notes by closing the terminal (#8728) [design;
+//! observer check 8728].
 //!
 //! A terminal whose model has "Open" and "Close" sequences (the wall terminal
 //! `Terminals\Terminal01.NIF`: the keyboard slides out, then the screen; its "Open" is
@@ -85,8 +90,10 @@ pub const LOCKED_SECONDS: f32 = 1.5;
 
 /// The pointer's hover sound in the hacking game is asked for at most this often (real time):
 /// the hover record's file is a click 66.6 ms long (issue #2216), so this is that rounded
-/// up, whatever the frame rate [design]. Keys and the menu's rows are not held to it.
-pub const HOVER_SOUND_GAP: Duration = Duration::from_millis(70);
+/// up, whatever the frame rate [design]. The menus' own gap, one constant for both
+/// ([`crate::ui_sounds::HOVER_SOUND_GAP`], #8383): this one only decides which pointer
+/// moves the hacking screen asks a sound for (and counts the rest).
+pub const HOVER_SOUND_GAP: Duration = crate::ui_sounds::HOVER_SOUND_GAP;
 
 /// The game's word list [observed: `Fallout - Misc.bsa`].
 pub const DICTIONARY: &str = "menus\\falloutdict.txt";
@@ -142,16 +149,90 @@ pub struct OpenTerminal {
     pub reference: u32,
 }
 
-/// The picture the screen is drawn into, one pixel to a unit of the interface: the
-/// canvas is its top left [`screen::CANVAS`] (as the Pip-Boy's, `crate::pipboy`).
+/// The picture the screen is drawn into, one logical unit to a unit of the interface: the
+/// canvas is its top left [`screen::CANVAS`] (as the Pip-Boy's, `crate::pipboy`). Its
+/// physical pixel size scales up to match the projected glass pixels (`scale * TARGET`)
+/// while [`ImageRenderTarget::scale_factor`] keeps all layout and UV coordinates in
+/// logical [`TARGET`] / [`screen::TEXTURE_UNITS`] units [design].
 #[derive(Resource)]
 pub struct TerminalImage {
     pub image: Handle<Image>,
     pub camera: Entity,
+    /// Physical-to-logical pixel scale factor (`>= 1.0`, quantized to 1/8).
+    pub scale: f32,
 }
 
-/// The picture's size, pixels.
+impl TerminalImage {
+    /// The render target the screen camera draws into at its current raster scale.
+    pub fn target(&self) -> ImageRenderTarget {
+        ImageRenderTarget { handle: self.image.clone(), scale_factor: self.scale }
+    }
+
+    /// Backing pixel dimensions of `image`.
+    pub fn pixel_size(&self) -> UVec2 {
+        target_size_for_scale(self.scale)
+    }
+}
+
+/// The picture's logical size, interface units (and minimum physical size, pixels).
 pub const TARGET: UVec2 = UVec2::new(1280, 960);
+
+/// [design] Upper bound on the terminal screen raster scale factor (`3.0x` = `3840x2880`
+/// BGRA8, ~42.2 MB), matching `crate::pipboy::MAX_SCALE` to bound VRAM on 5K/8K displays
+/// while rendering 1440p (`1.5x` = `1920x1440`) and 4K (`2.25x` = `2880x2160`) at 1:1
+/// projected glass pixel density.
+pub const MAX_SCALE: f32 = 3.0;
+
+/// [design] Quantize scale to eighths so `TARGET * scale` (`160 * k` by `120 * k`) is
+/// always an exact integer pair and small window-drag changes do not thrash allocations.
+const SCALE_STEP: f32 = 8.0;
+
+/// Clamp and quantize a requested physical-to-logical scale factor into `[1.0, MAX_SCALE]`.
+pub fn target_scale_for_pixels(desired_scale: f32) -> f32 {
+    if !desired_scale.is_finite() || desired_scale <= 1.0 {
+        return 1.0;
+    }
+    ((desired_scale.clamp(1.0, MAX_SCALE) * SCALE_STEP).round() / SCALE_STEP).clamp(1.0, MAX_SCALE)
+}
+
+/// Backing pixel dimensions for a quantized `scale` factor.
+pub fn target_size_for_scale(scale: f32) -> UVec2 {
+    let scale = target_scale_for_pixels(scale);
+    UVec2::new((TARGET.x as f32 * scale).round() as u32, (TARGET.y as f32 * scale).round() as u32)
+}
+
+/// Scale factor derived from the primary window's physical height (or `1.0` when
+/// unavailable or `<= TARGET.y`, preserving headless/smoke parity).
+pub fn window_target_scale(window: Option<&Window>) -> f32 {
+    let Some(w) = window else { return 1.0 };
+    let h = w.physical_height();
+    if h == 0 {
+        return 1.0;
+    }
+    target_scale_for_pixels(h as f32 / TARGET.y as f32)
+}
+
+/// Projected physical-to-logical pixel scale reported by the 3D monitor renderer
+/// (`nvforever/src/terminal_view.rs`) for the active terminal glass at `viewport`
+/// physical pixels. Cached across terminal close/fade so reopening at an unchanged
+/// viewport reuses the retained raster without falling back to `window_target_scale`.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
+pub struct ProjectedGlassScale {
+    pub scale: Option<f32>,
+    pub viewport: Option<UVec2>,
+}
+
+impl ProjectedGlassScale {
+    /// Construct a cached projected scale entry for `viewport` physical pixels.
+    pub fn for_viewport(viewport: UVec2, scale: f32) -> Self {
+        Self { scale: Some(target_scale_for_pixels(scale)), viewport: Some(viewport) }
+    }
+
+    /// Cached projected scale when `viewport` matches `window_px`.
+    pub fn scale_for_viewport(&self, window_px: UVec2) -> Option<f32> {
+        self.viewport.filter(|&vp| vp == window_px).and(self.scale)
+    }
+}
 
 /// The monitor as the engine draws it (nvforever `terminal_view.rs`): a picture the size
 /// of the window, clear where the model is not.
@@ -509,6 +590,7 @@ impl Plugin for TerminalPlugin {
             .init_resource::<TerminalStats>()
             .init_resource::<Words>()
             .init_resource::<TerminalPointer>()
+            .init_resource::<ProjectedGlassScale>()
             .init_resource::<PowerAid>()
             .init_resource::<MenuRows>()
             .init_resource::<TerminalOpening>()
@@ -525,6 +607,7 @@ impl Plugin for TerminalPlugin {
                     run_aid.run_if(|a: Res<TerminalAid>| !a.steps.is_empty()),
                     follow_open,
                     open,
+                    image_scale,
                     backdrop.run_if(in_state(PlayState::Menu)),
                     touch::input.run_if(in_state(PlayState::Menu)),
                     (keys, mouse, apply, leave_for_barter, timers).chain().run_if(in_state(PlayState::Menu)),
@@ -543,6 +626,19 @@ impl Plugin for TerminalPlugin {
     }
 }
 
+/// Register only the terminal raster-target setup and dynamic scaling systems so render-view
+/// tests can exercise `TerminalImage` + `TerminalViewPlugin` without a full `SimState` world.
+pub fn register_raster_target(app: &mut App) {
+    app.init_resource::<TerminalScreen>()
+        .init_resource::<TerminalPointer>()
+        .init_resource::<ProjectedGlassScale>()
+        .init_resource::<PowerAid>()
+        .init_resource::<touch::Settings>()
+        .add_message::<TerminalInput>()
+        .add_systems(Startup, setup_image)
+        .add_systems(Update, image_scale.in_set(PlaySet::Ui));
+}
+
 fn read_words(data: Option<Res<GameData>>, mut words: ResMut<Words>) {
     let text = data.as_deref().and_then(|d| d.read(DICTIONARY));
     match text {
@@ -556,12 +652,16 @@ fn read_words(data: Option<Res<GameData>>, mut words: ResMut<Words>) {
     }
 }
 
-fn setup_image(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let size = Extent3d { width: TARGET.x, height: TARGET.y, ..default() };
+fn make_target_image(size: UVec2) -> Image {
+    let extent = Extent3d { width: size.x, height: size.y, ..default() };
     let [r, g, b, _] = screen::screen_color().to_srgba().to_u8_array();
-    let mut image = Image::new_fill(size, TextureDimension::D2, &[b, g, r, 255], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
+    let mut image = Image::new_fill(extent, TextureDimension::D2, &[b, g, r, 255], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
     image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
-    let image = images.add(image);
+    image
+}
+
+fn setup_image(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let image = images.add(make_target_image(TARGET));
     let camera = commands
         .spawn((
             Name::new("Terminal screen camera"),
@@ -571,7 +671,59 @@ fn setup_image(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             RenderTarget::Image(ImageRenderTarget::from(image.clone())),
         ))
         .id();
-    commands.insert_resource(TerminalImage { image, camera });
+    commands.insert_resource(TerminalImage { image, camera, scale: 1.0 });
+}
+
+/// Match the open terminal's raster to the projected physical glass pixels.
+/// Retain the last scale and cached projected viewport scale through fade-out and
+/// while closed so reopening at the same resolution reuses the backing texture
+/// immediately on Frame 0 without an intermediate fallback allocation.
+fn image_scale(
+    screen: Res<TerminalScreen>,
+    projected: Option<Res<ProjectedGlassScale>>,
+    touch: Res<touch::Settings>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    image: Option<ResMut<TerminalImage>>,
+    mut images: ResMut<Assets<Image>>,
+    mut cameras: Query<(&mut RenderTarget, &mut Camera)>,
+) {
+    let Some(mut image) = image else { return };
+    if screen.0.is_none() {
+        return;
+    }
+    let window = windows.single().ok();
+    let window_px = window.map_or(UVec2::new(1280, 720), |w| {
+        UVec2::new(w.physical_width().max(1), w.physical_height().max(1))
+    });
+    let want = if !touch.enabled {
+        projected
+            .as_deref()
+            .and_then(|p| p.scale_for_viewport(window_px))
+            .map_or_else(|| window_target_scale(window), target_scale_for_pixels)
+    } else {
+        window_target_scale(window)
+    };
+    if want == image.scale {
+        return;
+    }
+    let size = target_size_for_scale(want);
+    // Allocate a new Image handle instead of resizing in-place: NifMaterial bindless
+    // slabs and non-bindless bind groups retain the previous TextureView across an
+    // in-place Image::resize under the same AssetId. Swapping to a new AssetId ensures
+    // `terminal_view::show` updates the glass material and Bevy retries material
+    // preparation until the new GpuImage is uploaded on every backend.
+    image.image = images.add(make_target_image(size));
+    image.scale = want;
+    if let Ok((mut target, mut cam)) = cameras.get_mut(image.camera) {
+        *target = RenderTarget::Image(image.target());
+        // Sync target_info immediately because Bevy's CameraPlugin schedules camera_system
+        // before AssetEventSystems and would otherwise keep stale scale_factor for one frame.
+        cam.computed.target_info = Some(bevy::camera::RenderTargetInfo {
+            physical_size: size,
+            scale_factor: want,
+        });
+    }
+    info!("terminal: raster target {}x{} (scale {want:.3})", size.x, size.y);
 }
 
 /// What lies under the screen while a terminal is open: the world darkened, and over it
@@ -600,19 +752,20 @@ fn backdrop(
     }
     // The flat picture until the monitor is drawn (the engine draws it a frame or more
     // after the terminal opens), then the monitor; `None` once closed.
-    let want = open.then_some(monitor.is_none() || touch.enabled);
-    let have = roots.iter().next().map(|(_, b)| b.flat);
+    let show_flat = monitor.is_none() || touch.enabled;
+    let want = open.then_some((show_flat, if show_flat { image.scale } else { 1.0 }));
+    let have = roots.iter().next().map(|(_, b)| (b.flat, b.scale));
     if want != have {
         for (e, _) in &roots {
             commands.entity(e).despawn();
         }
         match (want, monitor.as_ref()) {
-            (Some(false), Some(m)) => screen::spawn_backdrop(&mut commands, screen::Under::Monitor(m.image.clone())),
-            (Some(_), _) => screen::spawn_backdrop(&mut commands, screen::Under::Flat(image.image.clone())),
+            (Some((false, _)), Some(m)) => screen::spawn_backdrop(&mut commands, screen::Under::Monitor(m.image.clone())),
+            (Some(_), _) => screen::spawn_backdrop(&mut commands, screen::Under::Flat(image.image.clone(), image.scale)),
             (None, _) => {}
         }
     }
-    if want != Some(true) {
+    if want.is_none_or(|(f, _)| !f) {
         if !open {
             pointer.canvas = None;
         }
@@ -862,7 +1015,7 @@ fn keys(keys: crate::pad::ActionButtons<KeyCode>, screen: Res<TerminalScreen>, m
         send(TerminalInput::Exit);
         return;
     }
-    if keys.any_just_pressed([Tab, Backspace]) {
+    if keys.any_just_pressed(back_keys(false).iter().copied()) {
         send(TerminalInput::Back);
         return;
     }
@@ -892,6 +1045,26 @@ fn keys(keys: crate::pad::ActionButtons<KeyCode>, screen: Res<TerminalScreen>, m
     if hacking && keys.any_just_pressed([ArrowRight, KeyD]) {
         send(TerminalInput::Step(1, 0));
     }
+}
+
+/// The words an open note shows for going back to the list (#8728), for the device in use:
+/// the key that goes back ("[Tab] Back"; "[Backspace] Back" while the player's tweak makes
+/// Tab close the terminal) or the controller's button for it ("[B] Back", #8304), in the
+/// bracket shape of the dialogue's Goodbye hint [design: our own words, LEGAL.md].
+pub fn back_hint(tab_closes: bool) -> String {
+    back_hint_as(tab_closes, crate::pad::labels())
+}
+
+/// The keys that go back a page from a note ([`keys`]): Tab or Backspace, Backspace alone
+/// under the tweak; the first is the one named.
+fn back_keys(tab_closes: bool) -> &'static [KeyCode] {
+    if tab_closes { &[KeyCode::Backspace] } else { &[KeyCode::Tab, KeyCode::Backspace] }
+}
+
+/// [`back_hint`] with the labels `l`.
+fn back_hint_as(tab_closes: bool, l: crate::pad::Labels) -> String {
+    let key = crate::pad::hint_name_as(back_keys(tab_closes), crate::pad::at_menu(MENU_TERMINAL), l);
+    format!("[{key}] {}", fnv_util::words::tr("Back"))
 }
 
 /// The pointer on the screen's canvas ([`TerminalPointer`]) puts the cursor on the dump
@@ -1004,7 +1177,7 @@ fn apply(
     let mut sound = |event| {
         sounds.write(UiSound { menu: UiMenu::Terminal, event });
     };
-    // RefreshTerminalMenu (`fnv_game::nvse_jg9`): the open menu's list is read again; with
+    // RefreshTerminalMenu (`fnv_extender::nvse_jg9`): the open menu's list is read again; with
     // no terminal open the request is dropped.
     if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
         if std::mem::take(&mut rt.game.other.jg9.refresh_terminal) {
@@ -1319,6 +1492,14 @@ fn view_key(s: &Session) -> String {
 /// The page last drawn and when it came up ([`page_key`], seconds).
 type PageShown = (String, f32);
 
+/// Cached [`screen::Faces`] together with the raw scanline band so resizes can re-bake
+/// scanlines at the active raster scale without reloading Font 5 or textures.
+struct TerminalFaces {
+    faces: screen::Faces,
+    scanline_band: Option<Vec<f32>>,
+    scanline_scale: f32,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw(
     mut commands: Commands,
@@ -1333,16 +1514,23 @@ fn draw(
     mut typed: Query<(&screen::Typed, &mut Node)>,
     time: Res<Time<Real>>,
     image: Option<Res<TerminalImage>>,
-    (mut rows, read): (ResMut<MenuRows>, Res<ReadEntries>),
-    mut faces: Local<Option<screen::Faces>>,
-    mut shown: Local<Option<(String, u32)>>,
+    (mut rows, read, tweaks): (ResMut<MenuRows>, Res<ReadEntries>, Option<Res<crate::tweaks::TweakSettings>>),
+    mut faces: Local<Option<TerminalFaces>>,
+    mut shown: Local<Option<(String, u32, u32)>>,
     (mut page, mut logged): (Local<Option<PageShown>>, Local<Option<String>>),
 ) {
-    // The screen is laid out in its own texture, at its size whatever the UI scale; the
-    // picture of it on the window scales (`screen::spawn_backdrop`, #1631).
+    // The screen is laid out in its own texture, at its logical size whatever the UI scale;
+    // the picture of it on the window scales (`screen::spawn_backdrop`, #1631).
     let _canvas = crate::interface::original_units();
     let grey = grey_read();
-    let key = screen.0.as_ref().map(|s| (format!("{}:{grey}", view_key(s)), crate::cjk_font::revision()));
+    let scale = image.as_ref().map_or(1.0, |i| i.scale);
+    // The way back from a note names the device in use: a change of it draws a note's page
+    // again (only a note's: no other page shows it, peer review on #8932).
+    let back = back_hint(tweaks.as_ref().is_some_and(|t| t.tab_closes_terminals));
+    let key = screen.0.as_ref().map(|s| {
+        let on_note = matches!(&s.page, Page::Menu(m) if m.note.is_some());
+        (format!("{}:{grey}:{}", view_key(s), if on_note { back.as_str() } else { "" }), crate::cjk_font::revision(), scale.to_bits())
+    });
     // A closing screen keeps its picture while it fades (`fade_out`); one opened meanwhile
     // takes its place at once.
     if !fading.is_empty() {
@@ -1380,7 +1568,15 @@ fn draw(
     *shown = key;
     rows.0 = screen::Drawn::default();
     let (Some(s), Some(rt), Some(image)) = (screen.0.as_ref(), script.as_ref().and_then(|s| s.rt.as_ref()), image) else { return };
-    let faces = faces.get_or_insert_with(|| screen::load_faces(data.as_deref(), &mut images, bc_supported(formats.as_deref())));
+    let cached = faces.get_or_insert_with(|| {
+        let (loaded, scanline_band) = screen::load_faces_at_scale(data.as_deref(), &mut images, bc_supported(formats.as_deref()), scale);
+        TerminalFaces { faces: loaded, scanline_band, scanline_scale: scale }
+    });
+    if cached.scanline_scale != scale {
+        screen::update_scanlines(&mut cached.faces, cached.scanline_band.as_deref(), &mut images, scale);
+        cached.scanline_scale = scale;
+    }
+    let faces = &cached.faces;
     // An open image note's picture (#6147): read when the page is drawn.
     let bc = bc_supported(formats.as_deref());
     let picture = match &s.page {
@@ -1399,7 +1595,7 @@ fn draw(
         }
         loaded
     });
-    rows.0 = screen::spawn(&mut commands, image.camera, faces, s, &rt.game, on, grey.then_some(&*read), typed_for, picture.as_ref());
+    rows.0 = screen::spawn(&mut commands, image.camera, faces, s, &rt.game, on, grey.then_some(&*read), typed_for, picture.as_ref(), &back);
 }
 
 /// How long the screen fades out as it closes, seconds [documented:
@@ -1537,6 +1733,23 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<TerminalStats>) {
 mod tests {
     use super::*;
     use fnv_game::hacking::{Word, ATTEMPTS, DUMP_CHARS};
+
+    /// #8728: an open note names its way back for the device in use, a key that goes back a
+    /// page and not one that closes the terminal.
+    #[test]
+    fn a_note_names_its_way_back() {
+        use crate::pad::Labels;
+        assert_eq!(back_hint_as(false, Labels::Keys), "[Tab] Back");
+        assert_eq!(back_hint_as(false, Labels::Xbox), "[B] Back", "B goes back a page (#8304)");
+        // The tweak makes Tab close the terminal: Backspace still goes back, and is named.
+        assert_eq!(back_hint_as(true, Labels::Keys), "[Backspace] Back");
+        assert_eq!(back_hint_as(true, Labels::Xbox), "[B] Back");
+        for tab_closes in [false, true] {
+            let named = back_keys(tab_closes)[0];
+            assert!(named != KeyCode::Escape && !(tab_closes && named == KeyCode::Tab), "{tab_closes}: {named:?}");
+            assert!(back_keys(false).contains(&named), "the key named goes back in `keys`");
+        }
+    }
 
     #[test]
     fn read_entries_are_kept_by_terminal_and_item() {
@@ -1721,5 +1934,243 @@ mod tests {
         assert_eq!(stats.hover_sounds, sounds);
         assert_eq!(stats.hover_points, stats.hover_sounds + stats.hover_suppressed);
         assert!(stats.hover_sounds >= 1 && stats.hover_suppressed >= 1);
+    }
+
+    #[test]
+    fn raster_target_scale_preserves_1280x960_floor_and_caps_at_vram_limit() {
+        assert_eq!(window_target_scale(None), 1.0);
+        assert_eq!(target_size_for_scale(window_target_scale(None)), UVec2::new(1280, 960));
+
+        let make_win = |phys_w: u32, phys_h: u32, dpi: f32| Window {
+            resolution: bevy::window::WindowResolution::new(phys_w, phys_h).with_scale_factor_override(dpi),
+            ..default()
+        };
+
+        // 720p and below stay at native 1280x960 (1.0x) for headless/smoke parity.
+        let win_zero = make_win(0, 0, 1.0);
+        assert_eq!(window_target_scale(Some(&win_zero)), 1.0);
+        let win_720 = make_win(1280, 720, 1.0);
+        assert_eq!(window_target_scale(Some(&win_720)), 1.0);
+        assert_eq!(target_size_for_scale(1.0), UVec2::new(1280, 960));
+
+        // 1080p -> 1.125x (1440x1080), 1440p -> 1.5x (1920x1440), 4K -> 2.25x (2880x2160).
+        let win_1080 = make_win(1920, 1080, 1.0);
+        assert_eq!(window_target_scale(Some(&win_1080)), 1.125);
+        assert_eq!(target_size_for_scale(1.125), UVec2::new(1440, 1080));
+
+        let win_1440_frac = make_win(2560, 1440, 1.25);
+        assert_eq!(window_target_scale(Some(&win_1440_frac)), 1.5);
+        assert_eq!(target_size_for_scale(1.5), UVec2::new(1920, 1440));
+
+        let win_4k = make_win(3840, 2160, 1.5);
+        assert_eq!(window_target_scale(Some(&win_4k)), 2.25);
+        assert_eq!(target_size_for_scale(2.25), UVec2::new(2880, 2160));
+
+        // 5K (3.0x exact) and 8K cap cleanly at MAX_SCALE (3.0x = 3840x2880); non-finite -> 1.0x.
+        let win_5k = make_win(5120, 2880, 1.0);
+        assert_eq!(window_target_scale(Some(&win_5k)), MAX_SCALE);
+        assert_eq!(target_size_for_scale(MAX_SCALE), UVec2::new(3840, 2880));
+        let win_8k = make_win(7680, 4320, 1.0);
+        assert_eq!(window_target_scale(Some(&win_8k)), MAX_SCALE);
+        assert_eq!(target_size_for_scale(MAX_SCALE), UVec2::new(3840, 2880));
+        assert_eq!(target_scale_for_pixels(6.0), MAX_SCALE);
+        assert_eq!(target_scale_for_pixels(f32::NAN), 1.0);
+        assert_eq!(target_scale_for_pixels(f32::INFINITY), 1.0);
+    }
+
+    #[test]
+    fn open_terminal_scales_target_for_window_and_resizes_without_steady_frame_thrash() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_resource::<TerminalScreen>()
+            .init_resource::<TerminalPointer>()
+            .init_resource::<ProjectedGlassScale>()
+            .init_resource::<touch::Settings>()
+            .add_systems(Startup, setup_image)
+            .add_systems(Update, (image_scale, backdrop).chain());
+
+        // Headless (no window): remains 1280x960 at 1.0x even with an open terminal.
+        app.world_mut().resource_mut::<TerminalScreen>().0 = Some(Session {
+            reference: FormId(1),
+            base: FormId(2),
+            page: Page::LockedOut(["Locked".into(), "Out".into()]),
+        });
+        app.update();
+        let initial_image_id = app.world().resource::<TerminalImage>().image.id();
+        {
+            let ti = app.world().resource::<TerminalImage>();
+            assert_eq!(ti.scale, 1.0);
+            assert_eq!(ti.pixel_size(), UVec2::new(1280, 960));
+            let img = app.world().resource::<Assets<Image>>().get(&ti.image).unwrap();
+            assert_eq!(img.texture_descriptor.size, Extent3d { width: 1280, height: 960, depth_or_array_layers: 1 });
+        }
+
+        // Spawn a 4K window (DPI 1.5 fractional): target swaps to a fresh 2880x2160 (2.25x)
+        // image handle and FlatScreen updates both its handle and crop.
+        let win = app
+            .world_mut()
+            .spawn((
+                Window {
+                    resolution: bevy::window::WindowResolution::new(3840, 2160).with_scale_factor_override(1.5),
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        app.update();
+        let (cam_entity, id_4k) = {
+            let ti = app.world().resource::<TerminalImage>();
+            let id_4k = ti.image.id();
+            assert_ne!(id_4k, initial_image_id, "scale change must allocate a fresh backing image handle");
+            assert_eq!(ti.scale, 2.25);
+            let img = app.world().resource::<Assets<Image>>().get(id_4k).unwrap();
+            assert_eq!(img.texture_descriptor.size, Extent3d { width: 2880, height: 2160, depth_or_array_layers: 1 });
+            let RenderTarget::Image(rt) = app.world().get::<RenderTarget>(ti.camera).unwrap() else {
+                panic!("expected Image render target");
+            };
+            assert_eq!(rt.handle.id(), id_4k);
+            assert_eq!(rt.scale_factor, 2.25);
+            let cam_entity = ti.camera;
+            let mut flat_q = app.world_mut().query_filtered::<&ImageNode, With<screen::FlatScreen>>();
+            let img_node = flat_q.single(app.world()).unwrap();
+            assert_eq!(img_node.image.id(), id_4k);
+            assert_eq!(img_node.rect, Some(Rect::new(0.0, 0.0, screen::CANVAS.x * 2.25, screen::CANVAS.y * 2.25)));
+            (cam_entity, id_4k)
+        };
+
+        // Steady frames must NOT reallocate or mark TerminalImage / RenderTarget changed,
+        // and the superseded 1.0x image is freed once dropped.
+        app.update();
+        let mut ref_q = app.world_mut().query::<Ref<RenderTarget>>();
+        assert!(!ref_q.get(app.world(), cam_entity).unwrap().is_changed(), "no steady-frame RenderTarget thrash");
+        assert!(!app.world().resource_ref::<TerminalImage>().is_changed(), "no steady-frame TerminalImage thrash");
+        assert_eq!(app.world().resource::<TerminalImage>().image.id(), id_4k);
+        assert_eq!(app.world().resource::<Assets<Image>>().len(), 1, "superseded backing image freed");
+
+        // Window resize while terminal is open (4K -> 1440p with 1.25 fractional DPI) swaps once to 1920x1440 (1.5x).
+        {
+            let res = &mut app.world_mut().get_mut::<Window>(win).unwrap().resolution;
+            res.set_scale_factor_override(Some(1.25));
+            res.set_physical_resolution(2560, 1440);
+        }
+        app.update();
+        let id_1440 = {
+            let ti = app.world().resource::<TerminalImage>();
+            let id_1440 = ti.image.id();
+            assert_ne!(id_1440, id_4k);
+            assert_eq!(ti.scale, 1.5);
+            let img = app.world().resource::<Assets<Image>>().get(id_1440).unwrap();
+            assert_eq!(img.texture_descriptor.size, Extent3d { width: 1920, height: 1440, depth_or_array_layers: 1 });
+            let mut flat_q = app.world_mut().query_filtered::<&ImageNode, With<screen::FlatScreen>>();
+            let img_node = flat_q.single(app.world()).unwrap();
+            assert_eq!(img_node.image.id(), id_1440);
+            assert_eq!(img_node.rect, Some(Rect::new(0.0, 0.0, screen::CANVAS.x * 1.5, screen::CANVAS.y * 1.5)));
+            id_1440
+        };
+        app.update();
+        assert!(!ref_q.get(app.world(), cam_entity).unwrap().is_changed(), "post-resize steady frame does not thrash");
+        assert_eq!(app.world().resource::<Assets<Image>>().len(), 1, "superseded 4K backing image freed");
+
+        // 5K+ caps cleanly at MAX_SCALE (3.0x = 3840x2880) with a fresh image handle.
+        app.world_mut()
+            .get_mut::<Window>(win)
+            .unwrap()
+            .resolution
+            .set_physical_resolution(5120, 2880);
+        app.update();
+        let id_5k = {
+            let ti = app.world().resource::<TerminalImage>();
+            let id_5k = ti.image.id();
+            assert_ne!(id_5k, id_1440);
+            assert_eq!(ti.scale, MAX_SCALE);
+            let img = app.world().resource::<Assets<Image>>().get(id_5k).unwrap();
+            assert_eq!(img.texture_descriptor.size, Extent3d { width: 3840, height: 2880, depth_or_array_layers: 1 });
+            id_5k
+        };
+
+        // Closing, finishing the fade and reopening at the same size reuse the raster handle.
+        let mut screen = app.world_mut().resource_mut::<TerminalScreen>().0.take();
+        assert!(screen.is_some());
+        let fade = app.world_mut().spawn(FadeOut { left: 1.0, total: 1.0 }).id();
+        let tick = app.world().resource_ref::<TerminalImage>().last_changed();
+        for frame in 0..3 {
+            if frame == 1 {
+                app.world_mut().despawn(fade);
+            } else if frame == 2 {
+                app.world_mut().resource_mut::<TerminalScreen>().0 = screen.take();
+            }
+            app.update();
+            let ti = app.world().resource_ref::<TerminalImage>();
+            assert_eq!(ti.last_changed(), tick);
+            assert_eq!(ti.image.id(), id_5k);
+            assert_eq!(ti.scale, MAX_SCALE);
+            let img = app.world().resource::<Assets<Image>>().get(id_5k).unwrap();
+            assert_eq!(img.texture_descriptor.size, Extent3d { width: 3840, height: 2880, depth_or_array_layers: 1 });
+        }
+        assert_eq!(app.world().resource::<Assets<Image>>().len(), 1, "single backing image retained across reopen");
+    }
+
+    #[test]
+    fn frame0_reopen_uses_cached_projected_scale_when_viewport_matches_and_falls_back_otherwise() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>();
+        register_raster_target(&mut app);
+
+        let win = app
+            .world_mut()
+            .spawn((
+                Window {
+                    resolution: bevy::window::WindowResolution::new(3840, 2160),
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        app.world_mut().resource_mut::<TerminalScreen>().0 = Some(Session {
+            reference: FormId(1),
+            base: FormId(2),
+            page: Page::LockedOut(["Cached".into(), "Scale".into()]),
+        });
+        // Cached projected scale from a previous 4K mount (`2.375x`), with MonitorView absent
+        // as on Frame 0 after close/fade.
+        *app.world_mut().resource_mut::<ProjectedGlassScale>() =
+            ProjectedGlassScale::for_viewport(UVec2::new(3840, 2160), 2.375);
+        app.update();
+
+        let id_cached = app.world().resource::<TerminalImage>().image.id();
+        assert_eq!(app.world().resource::<TerminalImage>().scale, 2.375);
+        assert_eq!(app.world().resource::<TerminalImage>().pixel_size(), UVec2::new(3040, 2280));
+
+        // Close, reopen with touch enabled -> bypasses cached projected scale for window fallback (2.25x).
+        app.world_mut().resource_mut::<TerminalScreen>().0 = None;
+        app.update();
+        app.world_mut().resource_mut::<touch::Settings>().enabled = true;
+        app.world_mut().resource_mut::<TerminalScreen>().0 = Some(Session {
+            reference: FormId(1),
+            base: FormId(2),
+            page: Page::LockedOut(["Touch".into(), "Fallback".into()]),
+        });
+        app.update();
+        let id_touch = app.world().resource::<TerminalImage>().image.id();
+        assert_ne!(id_touch, id_cached);
+        assert_eq!(app.world().resource::<TerminalImage>().scale, 2.25);
+
+        // Disable touch and resize window while closed to 1920x1080 -> viewport mismatch falls back to 1.125x.
+        app.world_mut().resource_mut::<TerminalScreen>().0 = None;
+        app.world_mut().resource_mut::<touch::Settings>().enabled = false;
+        app.world_mut()
+            .get_mut::<Window>(win)
+            .unwrap()
+            .resolution
+            .set_physical_resolution(1920, 1080);
+        app.world_mut().resource_mut::<TerminalScreen>().0 = Some(Session {
+            reference: FormId(1),
+            base: FormId(2),
+            page: Page::LockedOut(["Resized".into(), "Mismatch".into()]),
+        });
+        app.update();
+        assert_eq!(app.world().resource::<TerminalImage>().scale, 1.125);
     }
 }

@@ -447,6 +447,13 @@ pub struct Console {
     completion: Option<Completion>,
     history: Vec<String>,
     runs: VecDeque<(String, CommandOrigin)>,
+    /// Statements of a line already entered that a change of state (a `SetPos` travel)
+    /// closed the console with, held to run when it reopens (#8482). `close_on_exit`
+    /// asks the console to open again once the world is played (`open_asked`), so the
+    /// line runs to its end with no key pressed; a hand close clears them, and so does a
+    /// game load or a new game ([`Console::clear_line`]) [design: the issue's "a line
+    /// already entered runs to its end"].
+    held: VecDeque<(String, CommandOrigin)>,
     batches: usize,
     /// The history line being shown (Up/Down), counted from the newest.
     recall: Option<usize>,
@@ -488,6 +495,14 @@ impl Console {
     /// text stays in the hash; no command or output is attached to a report.
     pub fn progress(&self) -> Option<impl std::fmt::Debug + '_> {
         self.open.then_some((&self.input, self.recall, self.scroll, self.selected, &self.lines))
+    }
+
+    /// A game load or a new game begins: a line still waiting to run, or held from a
+    /// change of state, belongs to the game left behind and is dropped with it (#8482).
+    pub(crate) fn clear_line(&mut self) {
+        self.runs.clear();
+        self.held.clear();
+        self.open_asked = false;
     }
 
     fn prompt_text(&self) -> &'static str {
@@ -1242,9 +1257,12 @@ pub const SET_VEL_SECS: f32 = 0.5;
 pub fn set_vel(id: u32, axis: char, speed: f32, phys: Option<&mut crate::phys::PhysState>, knocks: Option<&mut Messages<crate::combat::Knockback>>) -> String {
     let who = FormId(id);
     let Some(p) = phys else { return "SetVel: no physics in this run".into() };
+    let Some(speed) = fnv_phys::clamp_char_axis(speed) else {
+        return "SetVel: speed must be finite".into();
+    };
     let i = match axis {
-        'X' => 0,
-        'Y' => 1,
+        'X' | 'x' => 0,
+        'Y' | 'y' => 1,
         _ => 2,
     };
     let ch = if id == FormId::PLAYER_REF.0 { p.player.as_mut() } else { p.npcs.get_mut(&id).map(|n| &mut n.ch) };
@@ -1329,6 +1347,21 @@ impl Console {
 /// `NVF_PLAY_TEST_CONSOLE`: (seconds, line), soonest first.
 #[derive(Resource, Default)]
 struct ConsoleAid(Vec<(f32, String)>);
+
+/// The console lines an observer job asked for (`crate::observe_job`, test aid
+/// `NVF_PLAY_TEST_OBSERVE`) become lines of the console aid, due now and in the job's
+/// order, each followed by `close`: the console opens, runs the line and closes, so the
+/// world goes on under the observation.
+fn feed_observe_job(mut aid: ResMut<ConsoleAid>, script: Option<ResMut<ScriptState>>) {
+    let Some(mut script) = script else { return };
+    let Some(job) = script.bypass_change_detection().observe_job.as_mut().filter(|j| !j.console_asked.is_empty()) else { return };
+    let at = aid.0.iter().take_while(|(t, _)| *t <= 0.0).count();
+    let lines: Vec<(f32, String)> = job.console_asked.drain(..).flat_map(|l| [(0.0, l), (0.0, "close".to_string())]).collect();
+    for l in &lines {
+        info!("observe job: console line {:?}", l.1);
+    }
+    aid.0.splice(at..at, lines);
+}
 
 /// The statements of a console line: split at `;` outside `"…"`, trimmed, empty ones
 /// left out.
@@ -1535,6 +1568,7 @@ impl Plugin for ConsolePlugin {
             .add_systems(
                 Update,
                 (
+                    feed_observe_job,
                     toggle,
                     (typing, search_ready, replies, script_lines, panel_pointer, click, draw, outline)
                         .chain()
@@ -1695,6 +1729,7 @@ fn toggle(
     (mut script, mut sim): (Option<ResMut<ScriptState>>, Option<ResMut<SimState>>),
     (tweaks, bindings, mouse): (Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::bindings::Bindings>>, crate::pad::ActionButtons<MouseButton>),
     (capture, live_tool): (Option<Res<crate::bindings::KeyboardCapture>>, Option<Res<crate::live_tool::LiveTool>>),
+    mut reach: crate::script::ScriptReach,
 ) {
     let keys = keys.snapshot();
     let mouse = mouse.snapshot();
@@ -1709,7 +1744,7 @@ fn toggle(
         let world = *state.get() == PlayState::Playing || (free_cam.holds_world() && *state.get() == PlayState::Menu);
         let free = world && active.0.is_none() && !loading.active();
         if free && (pressed || by_aid || c.open_asked) {
-            set_console_open(&mut c, true, script.as_deref_mut(), sim.as_deref_mut());
+            set_console_open(&mut c, true, false, script.as_deref_mut(), sim.as_deref_mut(), reach.get());
             c.open_asked = false;
             // Already `Menu` under the free camera: no change of state, which would close it.
             NextState::set_if_different(&mut *next, PlayState::Menu);
@@ -1719,28 +1754,42 @@ fn toggle(
         return;
     }
     if pressed || keys.just_pressed(KeyCode::Escape) {
-        close(&mut c, &mut next, &mut commands, &roots, (script.as_deref_mut(), sim.as_deref_mut()));
+        close(&mut c, &mut next, &mut commands, &roots, (script.as_deref_mut(), sim.as_deref_mut(), reach.get()));
     }
 }
 
-fn set_console_open(c: &mut Console, open: bool, script: Option<&mut ScriptState>, sim: Option<&mut SimState>) {
+fn set_console_open(c: &mut Console, open: bool, held: bool, script: Option<&mut ScriptState>, sim: Option<&mut SimState>, reach: Option<crate::script::WorldReach<'_>>) {
     if c.open == open {
         return;
     }
     c.open = open;
     if !open {
         c.completion = None;
-        c.runs.clear();
+        // A change of state holds what is waiting so the line runs to its end (#8482);
+        // a hand close drops it.
+        if held {
+            c.held = std::mem::take(&mut c.runs);
+        } else {
+            c.runs.clear();
+        }
         c.batches = 0;
+    } else if !c.held.is_empty() {
+        c.runs.append(&mut c.held);
     }
     let (key, event) = if open { ("itr:onconsoleopen", "ITR:OnConsoleOpen") } else { ("itr:onconsoleclose", "ITR:OnConsoleClose") };
     if let (Some(rt), Some(sim)) = (script.and_then(|s| s.rt.as_mut()).filter(|rt| rt.game.handled(key)), sim) {
-        crate::script::with_world(rt, sim, |rt| rt.game.dispatch_event(event, Vec::new(), None));
+        crate::script::with_script_world(rt, sim, reach, |rt| rt.game.dispatch_event(event, Vec::new(), None));
     }
 }
 
-fn close(c: &mut Console, next: &mut NextState<PlayState>, commands: &mut Commands, roots: &Query<Entity, With<ConsoleRoot>>, (script, sim): (Option<&mut ScriptState>, Option<&mut SimState>)) {
-    set_console_open(c, false, script, sim);
+fn close(
+    c: &mut Console,
+    next: &mut NextState<PlayState>,
+    commands: &mut Commands,
+    roots: &Query<Entity, With<ConsoleRoot>>,
+    (script, sim, reach): (Option<&mut ScriptState>, Option<&mut SimState>, Option<crate::script::WorldReach<'_>>),
+) {
+    set_console_open(c, false, false, script, sim, reach);
     c.input.clear();
     c.cursor = None;
     c.anchor = None;
@@ -1767,9 +1816,22 @@ fn script_lines(mut c: ResMut<Console>, mut script: Option<ResMut<crate::script:
     }
 }
 
-fn close_on_exit(mut c: ResMut<Console>, mut commands: Commands, roots: Query<Entity, With<ConsoleRoot>>, mut script: Option<ResMut<ScriptState>>, mut sim: Option<ResMut<SimState>>) {
+fn close_on_exit(
+    mut c: ResMut<Console>,
+    mut commands: Commands,
+    roots: Query<Entity, With<ConsoleRoot>>,
+    mut script: Option<ResMut<ScriptState>>,
+    mut sim: Option<ResMut<SimState>>,
+    mut reach: crate::script::ScriptReach,
+) {
     if c.open {
-        set_console_open(&mut c, false, script.as_deref_mut(), sim.as_deref_mut());
+        set_console_open(&mut c, false, true, script.as_deref_mut(), sim.as_deref_mut(), reach.get());
+        // A line with statements still waiting reopens the console by itself once the
+        // world is played again (`toggle`), so the line runs to its end with no key
+        // pressed; the last statement leaves `held` empty and the console stays shut.
+        if !c.held.is_empty() {
+            c.open_asked = true;
+        }
         c.anchor = None;
         c.output_sel = None;
         c.output_focused = false;
@@ -1799,9 +1861,11 @@ fn typing(
     (mut index, play, mut poker, location): (ResMut<SearchIndex>, Res<PlayWorld>, MessageWriter<crate::poker::OpenPoker>, Option<Res<crate::Location>>),
     (mut saves, mut loads, save_cfg, mut save_log): (MessageWriter<crate::save::SaveRequest>, MessageWriter<crate::save::LoadRequest>, Res<crate::save::SaveConfig>, ResMut<crate::save::SaveLog>),
     (pipboy, data, player): (Option<Res<crate::pipboy::data::DataState>>, Option<Res<nvf_assets::GameData>>, Option<Res<crate::player::Player>>),
-    (mut view, mut editor): (ResMut<crate::collision_view::CollisionView>, ResMut<crate::editor::Editor>),
+    (mut view, mut editor, mut phys): (ResMut<crate::collision_view::CollisionView>, ResMut<crate::editor::Editor>, Option<ResMut<PhysState>>),
 ) {
     let typed: Vec<_> = typed.read().collect();
+    // Where the scripts this system runs reach the world (`crate::script::with_script_world`).
+    let place = location.as_deref().map(|l| crate::script::Place { play: play.0, worldspace: l.world });
     if !c.open {
         return;
     }
@@ -1875,7 +1939,7 @@ fn typing(
         if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut())
             .filter(|rt| origin.submitted() && rt.game.handled("itr:onconsolecommand") && overlay_command(&lower, c.homes_on))
         {
-            crate::script::with_world(rt, &mut sim, |rt| {
+            crate::script::with_script_world(rt, &mut sim, crate::script::WorldReach::new(phys.as_deref_mut(), place), |rt| {
                 fnv_game::functions::console::itr_console_command(&mut rt.game, &line, c.selected.map(FormId), false);
             });
         }
@@ -2020,7 +2084,7 @@ fn typing(
                 }
             }
             "close" => {
-                close(&mut c, &mut next, &mut commands, &roots, (script.as_deref_mut(), Some(&mut sim)));
+                close(&mut c, &mut next, &mut commands, &roots, (script.as_deref_mut(), Some(&mut sim), crate::script::WorldReach::new(phys.as_deref_mut(), place)));
                 return;
             }
             // `editor save [<name>]`: the moved references into a plugin (the target when
@@ -2053,7 +2117,7 @@ fn typing(
             "editor" => {
                 editor.asked = true;
                 c.print(if editor.on { "Leaving editor mode" } else { "Editor mode: type editor in the console again to leave" });
-                close(&mut c, &mut next, &mut commands, &roots, (script.as_deref_mut(), Some(&mut sim)));
+                close(&mut c, &mut next, &mut commands, &roots, (script.as_deref_mut(), Some(&mut sim), crate::script::WorldReach::new(phys.as_deref_mut(), place)));
                 return;
             }
             // `bat <file>`: the file's lines run next, in order, as if typed.
@@ -2129,12 +2193,12 @@ fn typing(
                 Some(casino) => {
                     c.print(format!("Opening the poker table at {}", casino.title()));
                     poker.write(crate::poker::OpenPoker { casino, table: None });
-                    close(&mut c, &mut next, &mut commands, &roots, (script.as_deref_mut(), Some(&mut sim)));
+                    close(&mut c, &mut next, &mut commands, &roots, (script.as_deref_mut(), Some(&mut sim), crate::script::WorldReach::new(phys.as_deref_mut(), place)));
                     return;
                 }
                 None => c.print("poker [t|g|u|l|b]: The Tops, Gomorrah, Ultra-Luxe, Lucky 38 or a plain deck"),
             },
-            "coc" => match coc(&sim, rest) {
+            "coc" => match coc(&sim, &play.0, rest) {
                 Ok((t, name)) => {
                     c.print(format!("Travelling to {name}"));
                     travel.write(crate::loading::TravelRequest(t));
@@ -2230,6 +2294,7 @@ fn replies(
     ),
 ) {
     let Some(mut st) = script else { return };
+    let place = location.as_deref().map(|l| crate::script::Place { play: play.0, worldspace: l.world });
     if let Some(rt) = st.rt.as_mut() {
         use fnv_game::functions::toggles::Toggle;
         let state = |off: bool| if off { "off" } else { "on" };
@@ -2256,7 +2321,7 @@ fn replies(
     }
     let mut out = std::mem::take(&mut st.console_out);
     // What scripts asked of the engine through console commands (xNVSE's con_QuitGame,
-    // con_Save, … in `fnv_game::nvse_console`), taken as a console line's are.
+    // con_Save, … in `fnv_extender::nvse_console`), taken as a console line's are.
     if let Some(rt) = st.rt.as_mut().filter(|rt| !rt.game.console_requests.is_empty()) {
         out.push(ConsoleReply { requests: std::mem::take(&mut rt.game.console_requests), ..Default::default() });
     }
@@ -2283,7 +2348,7 @@ fn replies(
                 // typed into its console].
                 ConsoleRequest::CloseMenus => {
                     if c.open {
-                        close(&mut c, &mut next, &mut commands, &roots, (Some(&mut st), Some(&mut sim)));
+                        close(&mut c, &mut next, &mut commands, &roots, (Some(&mut st), Some(&mut sim), crate::script::WorldReach::new(phys.as_deref_mut(), place)));
                     }
                 }
                 ConsoleRequest::Save(name) => match fnv_save::check_manual_name(&name) {
@@ -2306,7 +2371,7 @@ fn replies(
                     Some(p) => {
                         p.0 = Some(level);
                         if c.open {
-                            close(&mut c, &mut next, &mut commands, &roots, (Some(&mut st), Some(&mut sim)));
+                            close(&mut c, &mut next, &mut commands, &roots, (Some(&mut st), Some(&mut sim), crate::script::WorldReach::new(phys.as_deref_mut(), place)));
                         }
                     }
                     None => c.print("No lockpicking in this run"),
@@ -2444,19 +2509,52 @@ pub fn describe(id: u32, d: &PlayData, sim: &SimState, rt: Option<&mut Runtime>)
     out
 }
 
-/// Where `coc <cell>` goes: the cell's COC spot (interiors and exterior cells alike). Public for test
-/// aids that travel as the console would (nvforever's rtgi live updates).
-pub fn coc(sim: &SimState, name: &str) -> Result<(Travel, String), String> {
+/// Where `coc <cell>` goes: the cell's COC spot (interiors and exterior cells alike); an
+/// exterior cell with no COCMarkerHeading, XMarker or door into it (FalloutNV's Novac,
+/// 0x0008434B [observed: `FalloutNV.esm`, #9268]) goes to its centre on the land or water
+/// there, as `cow` does ([`center_on`]; where the original puts the player then is
+/// [hypothesis]). A spot outdoors far under the land is taken up to it ([`on_the_land`],
+/// #9615). Public for test aids that travel as the console would (nvforever's rtgi live
+/// updates).
+pub fn coc(sim: &SimState, d: &PlayData, name: &str) -> Result<(Travel, String), String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("coc <cell>".into());
     }
     let refs = sim.refs;
     let cell = refs.cell_edids.get(&name.to_ascii_lowercase()).copied().or_else(|| parse_form_id(name).filter(|c| refs.by_cell.contains_key(c))).ok_or_else(|| format!("No cell named {name}"))?;
-    let spot = crate::player::safe::cell_spot(refs, cell.0).ok_or_else(|| format!("{name} has no marker or door to arrive at"))?;
     let world = refs.cell_world.get(&cell).map(|w| w.0);
-    let t = Travel { world, interior: if world.is_some() { None } else { Some(cell.0) }, feet: spot.feet, heading_deg: spot.heading.to_degrees(), pitch_deg: None };
+    let (feet, heading_deg) = match crate::player::safe::cell_spot(refs, cell.0) {
+        Some(spot) => (world.map_or(spot.feet, |w| on_the_land(d, w, spot.feet, name)), spot.heading.to_degrees()),
+        None => {
+            let centre = world.and_then(|w| {
+                let g = refs.world_grid.get(&FormId(w))?.iter().find(|(_, &c)| c == cell).map(|(&g, _)| g)?;
+                Some(grid_centre(g, surface_z(d, w, g, [CELL_CENTRE; 2])?))
+            });
+            (centre.ok_or_else(|| format!("{name} has no marker or door to arrive at"))?, 0.0)
+        }
+    };
+    let t = Travel { world, interior: if world.is_some() { None } else { Some(cell.0) }, feet, heading_deg, pitch_deg: None };
     Ok((t, name.to_string()))
+}
+
+/// `feet`, a cell's own spot in `world`, taken straight up to the land or water there when
+/// it lies so far under the land that the fall-through rule would take the player standing
+/// on it for one who fell (`crate::player::FELL_THROUGH`). A cell's first XMarker need not
+/// be a place to stand: players were put at z -26000 in Goodsprings and Mojave Outpost, and
+/// the rule lifted them to the land at the same x, y [observed: player reports, #9615; that
+/// they came by `coc` is hypothesis]. They arrive there at once instead [design; where the
+/// original puts the player then is hypothesis].
+fn on_the_land(d: &PlayData, world: u32, feet: [f32; 3], name: &str) -> [f32; 3] {
+    let g = [feet[0], feet[1]].map(|v| (v / fnv_world::CELL_SIZE).floor());
+    let local = [feet[0] - g[0] * fnv_world::CELL_SIZE, feet[1] - g[1] * fnv_world::CELL_SIZE];
+    match surface_z(d, world, (g[0] as i32, g[1] as i32), local) {
+        Some(z) if feet[2] < z - crate::player::FELL_THROUGH => {
+            info!("console: coc {name}: the cell's spot ({:.0}, {:.0}, {:.0}) is far under the land: arriving on it, z {z:.0}", feet[0], feet[1], feet[2]);
+            [feet[0], feet[1], z]
+        }
+        _ => feet,
+    }
 }
 
 /// A worldspace by Editor ID (not case sensitive) or FormID.
@@ -2482,20 +2580,29 @@ fn center_on(d: &PlayData, world: u32, x: &str, y: &str) -> Result<(Travel, Stri
     let g = (grid(x)?, grid(y)?);
     let ws = d.index.worldspaces.get(&world).ok_or_else(|| format!("No worldspace {}", FormId(world)))?;
     let name = format!("{} ({}, {})", ws.edid.clone().unwrap_or_else(|| FormId(world).to_string()), g.0, g.1);
+    let z = surface_z(d, world, g, [CELL_CENTRE; 2]).ok_or_else(|| format!("No exterior cell at {name}"))?;
+    Ok((Travel { world: Some(world), interior: None, feet: grid_centre(g, z), heading_deg: 0.0, pitch_deg: None }, name))
+}
+
+/// The height the player arrives at in `world`'s exterior cell at grid square `g`, `local`
+/// units (x, y) from its corner: the landscape there (the run's surface,
+/// `crate::smooth_terrain::spec`, as the collision has it), else the worldspace's default
+/// land height, raised to the water surface where the cell has water [hypothesis: where the
+/// original puts the player is undocumented]. None when the worldspace itself has no cell there.
+fn surface_z(d: &PlayData, world: u32, g: (i32, i32), local: [f32; 2]) -> Option<f32> {
+    let ws = d.index.worldspaces.get(&world)?;
     // Only a cell the worldspace itself has: physics stands on a worldspace's own land,
     // not its parent's (`PhysState::set_world`).
-    let cell = ws.grid.get(&g).and_then(|c| d.index.cells.get(c)).ok_or_else(|| format!("No exterior cell at {name}"))?;
+    let cell = ws.grid.get(&g).and_then(|c| d.index.cells.get(c))?;
     let land = cell.land.and_then(|_| {
         let ids = fnv_world::land_surface::land_ids(g, |n| ws.grid.get(&n).and_then(|c| d.index.cells.get(c)).and_then(|c| c.land));
-        fnv_world::land_surface::load_surface(d.lo, d.schema, &ids, crate::smooth_terrain::spec())?.height_at(CELL_CENTRE, CELL_CENTRE)
+        fnv_world::land_surface::load_surface(d.lo, d.schema, &ids, crate::smooth_terrain::spec())?.height_at(local[0], local[1])
     });
     // A cell without landscape: the worldspace's default land height.
     let land = land.or(ws.default_land_height).unwrap_or(0.0);
-    // Water over the land there: on its surface, not on the bed [hypothesis: where the
-    // original puts the player is undocumented].
+    // Water over the land there: on its surface, not on the bed.
     let water = cell.has_water().then(|| cell.water_height.or(ws.default_water_height)).flatten().filter(|w| w.abs() < 1.0e6);
-    let z = water.map_or(land, |w| land.max(w));
-    Ok((Travel { world: Some(world), interior: None, feet: grid_centre(g, z), heading_deg: 0.0, pitch_deg: None }, name))
+    Some(water.map_or(land, |w| land.max(w)))
 }
 
 /// Half a cell's width: an exterior cell's centre from its corner.
@@ -3545,6 +3652,40 @@ mod tests {
     }
 
     #[test]
+    fn set_vel_rejects_non_finite_and_clamps_finite_knockback() {
+        let mut phys = PhysState::default();
+        let mut ch = phys.world.add_character(0x14, fnv_phys::CharacterParams::default(), [0.0; 3]);
+        ch.grounded = true;
+        phys.player = Some(ch);
+        let mut knocks = Messages::<crate::combat::Knockback>::default();
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let reply = set_vel(0x14, 'X', bad, Some(&mut phys), Some(&mut knocks));
+            assert_eq!(reply, "SetVel: speed must be finite");
+            let reply_z = set_vel(0x14, 'Z', bad, Some(&mut phys), Some(&mut knocks));
+            assert_eq!(reply_z, "SetVel: speed must be finite");
+        }
+        assert!(knocks.drain().next().is_none(), "non-finite SetVel must emit no knockback");
+        assert_eq!(phys.player.as_ref().unwrap().vertical_speed, 0.0);
+        assert!(phys.player.as_ref().unwrap().grounded);
+
+        // Huge finite X push is clamped to MAX_CHAR_SPEED and retains SET_VEL_SECS knockback.
+        let reply_x = set_vel(0x14, 'X', 90_000.0, Some(&mut phys), Some(&mut knocks));
+        assert!(reply_x.contains("5000 units/s"), "{reply_x}");
+        let pushed: Vec<_> = knocks.drain().collect();
+        assert_eq!(pushed.len(), 1);
+        assert_eq!(pushed[0].dir, [1.0, 0.0]);
+        assert_eq!(pushed[0].speed, fnv_phys::MAX_CHAR_SPEED);
+        assert_eq!(pushed[0].secs, SET_VEL_SECS);
+
+        // Huge finite Z is clamped to MAX_CHAR_SPEED and lifts off ground.
+        let reply_z = set_vel(0x14, 'Z', 90_000.0, Some(&mut phys), Some(&mut knocks));
+        assert!(reply_z.contains("5000 units/s"), "{reply_z}");
+        assert_eq!(phys.player.as_ref().unwrap().vertical_speed, fnv_phys::MAX_CHAR_SPEED);
+        assert!(!phys.player.as_ref().unwrap().grounded);
+    }
+
+    #[test]
     fn batch_files_are_found_in_the_first_folder_that_has_them() {
         let base = std::env::temp_dir().join(format!("nvf-bat-{}", std::process::id()));
         let (home, game) = (base.join("home"), base.join("game"));
@@ -3635,6 +3776,106 @@ mod tests {
     fn cow_goes_to_the_middle_of_the_grid_square() {
         assert_eq!(grid_centre((0, 0), 5.0), [2048.0, 2048.0, 5.0]);
         assert_eq!(grid_centre((-17, 1), 0.0), [-17.0 * 4096.0 + 2048.0, 4096.0 + 2048.0, 0.0]);
+    }
+
+    /// #9268: an exterior cell with no COCMarkerHeading, XMarker or door into it (FalloutNV's
+    /// Novac, 0x0008434B at (5, -9) [observed: `FalloutNV.esm`]) is arrived at in its centre,
+    /// on the water surface over the land there; an interior with none of them still has
+    /// nowhere to go.
+    #[test]
+    fn coc_falls_back_to_an_exterior_cells_centre() {
+        use fnv_world::{Cell, WorldIndex, Worldspace};
+        use std::sync::LazyLock;
+
+        const WORLD: u32 = 0x000D_A726;
+        const NOVAC: u32 = 0x0008_434B;
+        const DRY: u32 = 0x0008_434C;
+        const ROOM: u32 = 0x0000_9100;
+        /// #9615: cells whose one XMarker lies far under the land, a little under it, over it.
+        const BURIED: u32 = 0x0008_434D;
+        const LOW: u32 = 0x0008_434E;
+        const HIGH: u32 = 0x0008_434F;
+        const BURIED_WET: u32 = 0x0008_4350;
+        /// An interior with a marker as deep.
+        const PIT: u32 = 0x0000_9101;
+        static SCHEMA: LazyLock<fnv_esm::Schema> = LazyLock::new(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/fnv");
+            fnv_esm::Schema::load_dir(root).unwrap()
+        });
+        static LO: LazyLock<fnv_esm::LoadOrder<'static>> = LazyLock::new(|| fnv_esm::LoadOrder::new(&[]).unwrap());
+        static INDEX: LazyLock<WorldIndex> = LazyLock::new(|| {
+            let mut ix = WorldIndex::default();
+            let grid = [((5, -9), NOVAC), ((5, -10), DRY), ((-18, 0), BURIED), ((-17, 0), LOW), ((-16, 0), HIGH), ((-15, 0), BURIED_WET)].into();
+            ix.worldspaces.insert(WORLD, Worldspace { form_id: WORLD, default_land_height: Some(-2048.0), default_water_height: Some(-100.0), grid, ..Default::default() });
+            // Water over the default land (CELL DATA bit 1), at the cell's own height.
+            ix.cells.insert(NOVAC, Cell { form_id: NOVAC, world: Some(WORLD), data_flags: 2, water_height: Some(-50.0), ..Default::default() });
+            ix.cells.insert(DRY, Cell { form_id: DRY, world: Some(WORLD), ..Default::default() });
+            for id in [BURIED, LOW, HIGH] {
+                ix.cells.insert(id, Cell { form_id: id, world: Some(WORLD), ..Default::default() });
+            }
+            ix.cells.insert(BURIED_WET, Cell { form_id: BURIED_WET, world: Some(WORLD), data_flags: 2, water_height: Some(-50.0), ..Default::default() });
+            ix.cells.insert(ROOM, Cell { form_id: ROOM, ..Default::default() });
+            ix
+        });
+        let play = crate::PlayData {
+            lo: &LO,
+            schema: &SCHEMA,
+            index: &INDEX,
+            world: WORLD,
+            interior: None,
+            eye: [0.0; 3],
+            heading_deg: 0.0,
+            pitch_deg: 0.0,
+            auto_walk: 0.0,
+            start_at_cell_spot: false,
+            packages: false,
+        };
+        let mut refs = fnv_sim::RefTable::default();
+        for (edid, cell) in [("novac", NOVAC), ("dry", DRY), ("room", ROOM), ("buried", BURIED), ("low", LOW), ("high", HIGH), ("buriedwet", BURIED_WET), ("pit", PIT)] {
+            refs.cell_edids.insert(edid.into(), FormId(cell));
+        }
+        refs.cell_world.insert(FormId(NOVAC), FormId(WORLD));
+        refs.cell_world.insert(FormId(DRY), FormId(WORLD));
+        refs.world_grid.insert(FormId(WORLD), [((5, -9), FormId(NOVAC)), ((5, -10), FormId(DRY))].into());
+        let markers = [
+            (0x9201, BURIED, [-69_798.0, 4024.0, -26_000.0]),
+            (0x9202, LOW, [-69_000.0, 4024.0, -2500.0]),
+            (0x9203, HIGH, [-65_000.0, 4024.0, 9000.0]),
+            (0x9204, BURIED_WET, [-61_000.0, 4024.0, -26_000.0]),
+            (0x9205, PIT, [1.0, 2.0, -26_000.0]),
+        ];
+        for (id, cell, pos) in markers {
+            if cell != PIT {
+                refs.cell_world.insert(FormId(cell), FormId(WORLD));
+            }
+            refs.by_cell.insert(FormId(cell), vec![FormId(id)]);
+            refs.refs.insert(FormId(id), fnv_sim::refs::PlacedRef { base: FormId(crate::player::safe::X_MARKER), cell: Some(FormId(cell)), pos, ..crate::sim::placed_ref(id) });
+        }
+        let forms: &'static fnv_sim::FormStore = Box::leak(Box::default());
+        let refs: &'static fnv_sim::RefTable = Box::leak(Box::new(refs));
+        let sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) };
+
+        let (t, name) = coc(&sim, &play, "Novac").unwrap();
+        assert_eq!(name, "Novac");
+        assert_eq!((t.world, t.interior), (Some(WORLD), None));
+        assert_eq!(t.feet, grid_centre((5, -9), -50.0));
+        assert_eq!(t.heading_deg, 0.0);
+        // No water: the worldspace's default land height.
+        assert_eq!(coc(&sim, &play, "dry").unwrap().0.feet, grid_centre((5, -10), -2048.0));
+        // The fallback is the same spot `cow` picks.
+        assert_eq!(center_on(&play, WORLD, "5", "-9").unwrap().0.feet, t.feet);
+        assert_eq!(coc(&sim, &play, "room").unwrap_err(), "room has no marker or door to arrive at");
+
+        // #9615: a marker far under the land: on the land straight above it, where the
+        // fall-through rule leaves the player alone; one near the land or over it, and one
+        // indoors, is arrived at as it stands.
+        let feet = |name: &str| coc(&sim, &play, name).unwrap().0.feet;
+        assert_eq!(feet("buried"), [-69_798.0, 4024.0, -2048.0]);
+        assert_eq!(crate::player::fall_rule(feet("buried"), Some(-2048.0), Some(feet("buried"))), crate::player::FallRule::Stay);
+        assert_eq!(feet("buriedwet"), [-61_000.0, 4024.0, -50.0], "on the water over it");
+        assert_eq!(feet("low"), [-69_000.0, 4024.0, -2500.0]);
+        assert_eq!(feet("high"), [-65_000.0, 4024.0, 9000.0]);
+        assert_eq!(feet("pit"), [1.0, 2.0, -26_000.0]);
     }
 
     #[test]
@@ -4122,7 +4363,7 @@ mod tests {
             app.update();
             let mut state = app.world_mut().resource_mut::<ScriptState>();
             let game = &mut state.rt.as_mut().unwrap().game;
-            let value = fnv_game::nvse::call(game, &RunCtx::default(), "iskeypressed", None, &[XVal::Num(f64::from(code))]).unwrap().unwrap();
+            let value = fnv_extender::nvse::call(game, &RunCtx::default(), "iskeypressed", None, &[XVal::Num(f64::from(code))]).unwrap().unwrap();
             assert_eq!(value, XVal::Num(pressed));
             assert_eq!(game.ui_tree.get_float("HUDMainMenu/_Downs"), Some(downs));
         };
@@ -4668,5 +4909,176 @@ mod tests {
 
         submit_line(&mut app, "repl off");
         assert!(!app.world().resource::<Console>().repl_mode);
+    }
+
+    /// #8482: a hand close drops the statements of a line already entered still waiting.
+    #[test]
+    fn a_hand_close_drops_the_waiting_statements() {
+        let mut c = Console { open: true, ..Default::default() };
+        c.runs.push_back(("player.setpos z 3".into(), CommandOrigin::Typed));
+        set_console_open(&mut c, false, false, None, None, None);
+        assert!(!c.open);
+        assert!(c.runs.is_empty() && c.held.is_empty(), "a hand close drops the waiting statements");
+    }
+
+    /// #8482: a game load or a new game drops a line held across a change of state, so it
+    /// cannot run against the game that comes next.
+    #[test]
+    fn a_game_load_or_new_game_drops_a_held_line() {
+        let mut c = Console { open: false, open_asked: true, ..Default::default() };
+        c.held.push_back(("player.setpos y 2".into(), CommandOrigin::Typed));
+        c.runs.push_back(("player.setpos z 3".into(), CommandOrigin::Typed));
+        c.clear_line();
+        assert!(c.held.is_empty() && c.runs.is_empty() && !c.open_asked, "the line of the old game is dropped");
+    }
+
+    /// #8482, end to end through the real systems: `player.setpos x; player.setpos y;
+    /// player.setpos z` on the player, entered as one console line, applies all three in
+    /// order. The first statement's travel changes the state (`Menu` -> `Loading`),
+    /// `close_on_exit` holds `y` and `z`, the console opens again by itself (`open_asked`)
+    /// once the loading screen is down, and the line runs to its end with no key pressed.
+    /// The travel goes through the real `set_pos` -> `Moved` -> `Travel` -> `LoadingPlugin`
+    /// pipeline; no state is set by hand after the `Console` key's own `Menu`.
+    #[test]
+    fn setpos_line_runs_to_its_end_across_the_travel_with_no_key_press() {
+        use crate::script::{run_scripts, ScriptState};
+        use crate::sim::SimState;
+        use fnv_world::{Cell, WorldIndex};
+        use std::sync::LazyLock;
+
+        const CELL: u32 = 0x9100;
+        const WORLD: u32 = 0xDA726;
+        static SCHEMA: LazyLock<fnv_esm::Schema> = LazyLock::new(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/fnv");
+            fnv_esm::Schema::load_dir(root).unwrap()
+        });
+        static LO: LazyLock<fnv_esm::LoadOrder<'static>> = LazyLock::new(|| fnv_esm::LoadOrder::new(&[]).unwrap());
+        static INDEX: LazyLock<WorldIndex> = LazyLock::new(|| {
+            let mut ix = WorldIndex::default();
+            // The player's interior cell, as `outcome::destination` reads it (`world: None`).
+            ix.cells.insert(CELL, Cell { form_id: CELL, world: None, ..Default::default() });
+            ix
+        });
+
+        let script_state = ScriptState::over_no_plugins();
+        let (forms, refs) = {
+            let rt = script_state.rt.as_ref().unwrap();
+            (rt.game.world.forms, rt.game.world.placed)
+        };
+        let sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) };
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .init_state::<PlayState>()
+            .configure_sets(Update, (PlaySet::Input, PlaySet::Physics, PlaySet::Activation, PlaySet::Scripts, PlaySet::Ui, PlaySet::Sync).chain())
+            .insert_resource(crate::PlayWorld(crate::PlayData {
+                lo: &LO,
+                schema: &SCHEMA,
+                index: &INDEX,
+                world: WORLD,
+                interior: None,
+                eye: [0.0; 3],
+                heading_deg: 0.0,
+                pitch_deg: 0.0,
+                auto_walk: 0.0,
+                start_at_cell_spot: false,
+                packages: false,
+            }))
+            .insert_resource(crate::Location { world: WORLD, interior: None })
+            .insert_resource(sim)
+            .insert_resource(script_state)
+            .init_resource::<Time>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<crate::message_menu::MessagePanel>()
+            .init_resource::<crate::pause::PlayClock>()
+            .init_resource::<crate::pause::Paused>()
+            .init_resource::<crate::pause::Page>()
+            .init_resource::<crate::tiles::mods::ModsPage>()
+            .init_resource::<crate::phys::PhysState>()
+            .init_resource::<crate::script_hud::ScriptHud>()
+            .init_resource::<crate::corner_messages::CornerMessages>()
+            .init_resource::<crate::quest_messages::QuestMessages>()
+            .insert_resource(Console { open: true, ..Default::default() })
+            .init_resource::<ConsoleAid>()
+            .init_resource::<crate::menu::ActiveMenu>()
+            .init_resource::<crate::free_cam::FreeCam>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<SearchIndex>()
+            .init_resource::<crate::save::SaveLog>()
+            .insert_resource(crate::save::SaveConfig::with_dir(None))
+            .init_resource::<crate::collision_view::CollisionView>()
+            .init_resource::<crate::editor::Editor>()
+            .init_resource::<crate::player::NoClip>()
+            .init_resource::<RenderToggles>()
+            .init_resource::<crate::location_markers::LocationMarkers>()
+            .init_resource::<ShowFirstPerson>()
+            .add_message::<KeyboardInput>()
+            .add_message::<crate::Travel>()
+            .add_message::<crate::poker::OpenPoker>()
+            .add_message::<crate::save::SaveRequest>()
+            .add_message::<crate::save::LoadRequest>()
+            .add_message::<crate::RefChanged>()
+            .add_message::<crate::fade::RefFade>()
+            .add_message::<crate::RefRepose>()
+            .add_message::<crate::OpenContainer>()
+            .add_message::<crate::ItemUsed>()
+            .add_message::<crate::furniture::UseFurniture>()
+            .add_message::<crate::terminal::OpenTerminal>()
+            .add_message::<crate::lockpick::OpenLockpick>()
+            .add_message::<crate::save::LoadRefused>()
+            .add_message::<AppExit>()
+            .add_plugins(crate::loading::LoadingPlugin)
+            .add_systems(Update, run_scripts.in_set(PlaySet::Scripts))
+            .add_systems(Update, (toggle, typing, replies).chain().in_set(PlaySet::Ui))
+            .add_systems(OnExit(PlayState::Menu), close_on_exit);
+
+        // The player stands in `CELL`; physics has that cell loaded, so the travel's
+        // screen settles at once (a headless world streams no cells).
+        {
+            app.world_mut().resource_mut::<SimState>().world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(CELL));
+            let mut phys = app.world_mut().resource_mut::<crate::phys::PhysState>();
+            phys.place_player([0.0; 3], 60.0, 1000.0);
+            phys.space = crate::phys::cells::Space::Interior(CELL);
+            phys.cells.insert(crate::phys::cells::PhysCell::Interior(CELL), crate::phys::LoadedCell::default());
+        }
+
+        // As the Console key leaves it: `Menu` with the console open. One line is typed
+        // and sent with Enter; after that no key is pressed.
+        app.world_mut().resource_mut::<NextState<PlayState>>().set(PlayState::Menu);
+        app.update();
+        let line = "player.setpos x 22010.1;player.setpos y 1834.8;player.setpos z 5632";
+        {
+            let mut c = app.world_mut().resource_mut::<Console>();
+            c.input = line.into();
+            c.cursor = Some(line.len());
+        }
+        app.world_mut().write_message(key_press(KeyCode::Enter, Key::Enter, None));
+        app.update();
+
+        let pos = |app: &App| app.world().resource::<SimState>().world.peek(FormId::PLAYER_REF).unwrap().pos;
+        let arrived = |p: [f32; 3]| (p[0] - 22010.1).abs() < 0.05 && (p[1] - 1834.8).abs() < 0.05 && (p[2] - 5632.0).abs() < 0.05;
+        let t0 = std::time::Instant::now();
+        while !arrived(pos(&app))
+            || app.world().resource::<crate::loading::Loading>().active()
+            || *app.world().resource::<State<PlayState>>().get() != PlayState::Playing
+        {
+            assert!(
+                t0.elapsed().as_secs_f64() < 30.0,
+                "the line did not finish: pos {:?}, state {:?}, console open {}",
+                pos(&app),
+                app.world().resource::<State<PlayState>>().get(),
+                app.world().resource::<Console>().open
+            );
+            app.update();
+        }
+        // Give any frame that would reopen the console time to run.
+        for _ in 0..8 {
+            app.update();
+        }
+        let c = app.world().resource::<Console>();
+        assert!(!c.open, "the console stays closed after the last statement");
+        assert!(c.runs.is_empty() && c.held.is_empty(), "nothing of the line is left waiting");
+        assert!(arrived(pos(&app)), "all three statements applied in order: {:?}", pos(&app));
     }
 }

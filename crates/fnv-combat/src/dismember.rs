@@ -245,7 +245,7 @@ pub fn takes_whole_body(data: &BodyPartData, index: usize, fate: Fate) -> bool {
 }
 
 /// The part KillActor's dismember argument names: the first severable or explodable part at
-/// that location, and its fate (explode if Explodable, else sever) [hypothesis, §5].
+/// that location, and its fate: explode if Explodable [observed: §5], else sever [hypothesis, §5].
 pub fn scripted(data: &BodyPartData, location: i32) -> Option<(usize, Fate)> {
     let (i, p) = data.parts.iter().enumerate().find(|(_, p)| p.location() == location && (p.severable() || p.explodable()))?;
     Some((i, if p.explodable() { Fate::Explode } else { Fate::Sever }))

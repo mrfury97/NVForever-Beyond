@@ -41,6 +41,11 @@ detail in the module notes of the file named.
   DLSS, see the spec notes). The folder is named after what the player turns on, not after
   Streamline. `NVF_DLSS_DIR=<absolute path>` points test runs at another folder. A missing
   folder or file leaves the stock path with one log line naming the missing files. (Spike.)
+  Without the four files beside the program, the other channel's install's `dlss` folder is
+  used when it has them (`nvf-dlss-files` `resolve_folder`, `other_install`; #8793): Stable
+  and Nightly share `NVForever.ini`, so they share the files too. A DLSS choice whose files
+  are missing is told once in the corner messages at the start
+  (`upscaler::announce_missing_files`).
 - **No updater from the folder** (`dlss/preflight.rs`). A folder that also holds an entry named
   `nvngx_update.exe` (any case) is refused before the interposer is loaded, and the folder is
   listed again just before `slInit`: Streamline would start that file, unchecked, in place of
@@ -289,9 +294,9 @@ detail in the module notes of the file named.
   (`upscaler::temporal_active`) and the saved choice comes back when Upscaler is Off. DLSS
   sharpens nothing itself: the Sharpening switch drives the separate sharpening pass with DLSS,
   as it does natively. (Step 8.)
-- **Frame generation is off with DLSS** (`frame_gen::usable`). FSR's frame generation assumes
-  FSR drew the frame; it runs only while FSR is the effective upscaler, and its row says
-  "Not with DLSS" while DLSS is ([frame-generation](frame-generation.md)). (Step 8.)
+- **Frame generation with DLSS** (`frame_gen::usable`). FSR 3.1 frame generation runs with
+  either FSR 3.1 or DLSS as the effective upscaler, reading DLSS's upscaled colour alongside the
+  shared view depth and motion ([frame-generation](frame-generation.md)).
 - **Command line** (`main.rs`, `upscaler::command_line_choice`). `--upscaler off|fsr|dlss`
   and `--upscaler-quality <quality>` sit beside the legacy `--fsr <mode>`, which keeps its
   meaning; contradicting selectors are refused (`--fsr quality --upscaler dlss`, also
@@ -312,7 +317,6 @@ detail in the module notes of the file named.
 
 - DLSS off Windows, or with `WGPU_BACKEND` leaving Vulkan out (DX12): the DLSS entries are
   dimmed ("DLSS needs Windows", "DLSS needs the Vulkan renderer"); nothing is loaded.
-- DLSS with FSR's frame generation: the frame-generation row is dimmed.
 - DLSS on more than one camera: one Streamline viewport, so the first DLSS camera only; the
   tagging API assumes one swap chain (spec notes, "Viewports and resize").
 - DLSS's Ultra Quality mode, its dynamic resolution and its own sharpness value: not used.

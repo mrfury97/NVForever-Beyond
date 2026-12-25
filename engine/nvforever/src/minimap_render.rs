@@ -23,7 +23,8 @@ use bevy::light::{SimulationLightSystems, cascade::NoDirectionalLightCascades};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::transform::TransformSystems;
-use nvf_play::tiles::modern_minimap::{rendered, request, Request};
+use bevy::window::PrimaryWindow;
+use nvf_play::tiles::modern_minimap::{placement, rendered, request, Request};
 
 /// The runtime picture's name (`nvf_play::tiles::runtime_images`).
 const IMAGE: &str = "modern_minimap";
@@ -233,12 +234,16 @@ fn waiting_for_initial_pose(centre: [f32; 3], player_pos: Option<[f32; 3]>) -> b
 }
 
 /// Render when the window asks (`request`), then write the render's centre and the
-/// picture's name to the window (`rendered`); otherwise the camera stays off.
+/// picture's name to the window (`rendered`); otherwise the camera stays off. Logs where
+/// the window is drawn and at what size whenever that changes (#5767).
+#[allow(clippy::too_many_arguments)]
 fn update(
     mut script: Option<ResMut<nvf_play::script::ScriptState>>,
     image: Option<Res<MinimapImage>>,
     runtime: Option<ResMut<nvf_play::tiles::runtime_images::RuntimeImages>>,
     mut camera: Query<(&mut Camera, &mut Transform, &mut GlobalTransform, &mut Projection), With<MinimapCamera>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut told: Local<Option<String>>,
 ) {
     let Ok((mut cam, mut t, mut gt, mut proj)) = camera.single_mut() else { return };
     let rt = script.as_deref_mut().and_then(|s| s.rt.as_mut());
@@ -246,6 +251,14 @@ fn update(
         cam.is_active = false;
         return;
     };
+    if let Ok(window) = windows.single() {
+        // Once per change of place, size or visibility, in whole units and pixels.
+        let line = placement(&rt.game.ui_tree, window.height(), nvf_play::interface::ui_scale()).map(|p| format!("{p} in a {:.0} x {:.0} window", window.width(), window.height()));
+        if line.is_some() && *told != line {
+            info!("{}", line.as_deref().unwrap_or_default());
+            *told = line;
+        }
+    }
     let Some(r) = request(&rt.game.ui_tree) else {
         cam.is_active = false;
         return;

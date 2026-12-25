@@ -7,7 +7,11 @@
 //!   explodes (frag, plasma and pulse grenades, dynamite), from the actor's inventory, one
 //!   used up per throw: unlike guns, which load rounds from nowhere (owner 2026-10-17),
 //!   a grenade thrown is gone, so a fighter carries as many throws as grenades.
-//! - **Who**: only an actor whose held weapon is the grenade. A gunman does not throw the
+//! - **Who**: only an actor whose held weapon is the grenade: a person, or one of the
+//!   Ghost People (#8449, `fnv_game::ghost_people`; no other creature, owner decision
+//!   2026-12-19). A Ghost whose weapon list holds a grenade it carries takes it up for a
+//!   far target (`fnv_game::rearm`, "Thrown at range"), drawn with its folder's `1gt`
+//!   stance. A gunman does not throw the
 //!   grenades it carries [observed: observer check 20, o13_airport 2026-11-01: Powder
 //!   Gangers carrying 4 and 5 dynamite threw none in 90 s at 426-1,595 units; one holding
 //!   its dynamite threw once at about 1,225 units, then drew a gun]. In ours a gun or a
@@ -44,7 +48,7 @@ pub const BETWEEN: (f32, f32) = (1.6, 3.6);
 /// trooper threw from 800 units, and two troopers 300 units off threw none and closed in
 /// to strike (observer check 20); the original's own floor is not pinned. It was 1.1 times
 /// the blast's radius (990 for a frag), which kept ours from the 800-unit throws].
-pub const MIN_THROW: f32 = 550.0;
+pub const MIN_THROW: f32 = fnv_game::rearm::THROW_BEYOND;
 /// No throw farther than this, game units (about 21 m) [design].
 pub const MAX_THROW: f32 = 1500.0;
 

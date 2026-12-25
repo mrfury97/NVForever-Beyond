@@ -23,7 +23,7 @@ fn container_sound_getters_share_base_reference_and_live_overrides() {
     let forms = FormStore::build(&order,&schema);
     let refs = RefTable::build(&order,&schema);
     let data = GameData::build(&order,&schema,FunctionTable::load(&path).unwrap(),&json,&refs);
-    let mut game = Game::new(&data,World::new(&forms,&refs,SimConfig::default()),GameConfig {strict:true,..Default::default()});
+    let mut game = fnv_extender::new_game(&data,World::new(&forms,&refs,SimConfig::default()),GameConfig {strict:true,..Default::default()});
     let query = |game: &mut Game<'_>, body: &str| game.run_query(&format!("ref absent\nBegin Function {{}}\n{body}\nEnd"),Default::default()).unwrap();
     assert_eq!(query(&mut game,"SetFunctionValue (GetContainerOpenSound OwnContainer)"),XVal::Ref(0x801));
     assert_eq!(query(&mut game,"SetFunctionValue (GetContainerCloseSound OwnContainer)"),XVal::Ref(0x802));

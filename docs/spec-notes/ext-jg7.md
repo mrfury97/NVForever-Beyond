@@ -3,7 +3,7 @@
 The switches and settings JohnnyGuitar gives scripts over the game's interface, music,
 saves, camera and HUD, the queued screen texts, the colour conversions into script
 variables, JohnnyGuitar.ini's patches and nvse_config.ini's heap size, in
-`crates/fnv-game/src/nvse_jg7.rs`. Sources: the GECK wiki export [documented: the page
+`crates/fnv-extender/src/nvse_jg7.rs`. Sources: the GECK wiki export [documented: the page
 named, in our own words]; the original game through probe set `jg7`
 (`tools/capture/jip_probes.py`, lab scenario `L5.ext.jg7`) [observed: "Observed
 2026-11-08" at the end]. Tests: `crates/fnv-game/tests/jg7.rs`.

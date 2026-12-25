@@ -9,9 +9,7 @@ use bevy::asset::{load_internal_asset, uuid_handle};
 use bevy::prelude::*;
 use bevy::shader::Shader;
 
-pub mod hook;
 pub mod screen;
-pub(crate) use hook::hook_patched;
 
 /// `sss.wesl`, imported by `pbr_functions` as `nvforever::sss` when `NVF_SSS=1`.
 const SHADER: Handle<Shader> = uuid_handle!("c4a7b29e-6d18-4f3a-9e85-1b37d6f2a904");
@@ -398,25 +396,12 @@ mod tests {
 
     #[test]
     fn sss_hook_resolves_for_both_lighting_modes_and_is_identity_without_defs() {
-        let pbr_functions = unix_lines(
-            &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/bevy_pbr/src/render/pbr_functions.wesl"))
-                .expect("vendored pbr_functions.wesl"),
-        );
+        use crate::lights::{hook_text, PbrFunctionsRun};
         for physical in [false, true] {
-            let base = if physical {
-                crate::lights::physical_patched(&pbr_functions).expect("physical patch applies")
-            } else {
-                crate::lights::display_patched(&pbr_functions).expect("display patch applies")
-            };
-            let sun = crate::sun_visibility::hook_patched(&base).expect("sun hook applies");
-            // Under Physical lighting the occlusion's hook comes with #4287; until then the
-            // scattering's hook goes onto the sun's, as lights.rs installs it.
-            let ao = if physical {
-                sun.clone()
-            } else {
-                crate::ssao_lighting::hook_patched(&sun).expect("AO hook applies")
-            };
-            let hooked = hook_patched(&ao, physical).expect("SSS hook applies");
+            // The vendored pbr_functions.wesl in the run without the scattering's hook and
+            // with it (`NVF_LIGHTS_SSS`, #6219).
+            let ao = hook_text::hooked(PbrFunctionsRun { physical, sss: false, rt_hard: false, pairing: false });
+            let hooked = hook_text::hooked(PbrFunctionsRun { physical, sss: true, rt_hard: false, pairing: false });
             assert!(balanced(&hooked), "physical={physical}: balanced brackets");
 
             for env_map in [false, true] {

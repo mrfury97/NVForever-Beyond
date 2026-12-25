@@ -412,3 +412,277 @@ fn picking_the_weapon_in_hand_while_a_swap_waits_calls_it_off() {
     scene.app.update();
     assert_eq!(scene.equipped(), [FIRST]);
 }
+
+/// Drinking cancels a pending weapon swap before `SwapWait::step` runs, leaving the old
+/// weapon equipped and `weapon_out` unchanged whether the holster is still running or
+/// finishes on the same frame [design, #8933].
+#[test]
+fn drinking_cancels_pending_weapon_swap_without_equipping_or_drawing() {
+    use crate::control::{FrozenState, IdleHold, Pov};
+
+    for away_at_drink in [false, true] {
+        let mut scene = Scene::new(true, true);
+        // Start a real swap from drawn FIRST to SECOND (slot 3 / Hotkey3): FIRST is put
+        // away (`weapon_out` becomes false) and the swap waits for the holster clip.
+        scene.tap(Control::Hotkey3);
+        assert!(scene.app.world().resource::<WeaponWheel>().swap_pending());
+        assert_eq!(scene.equipped(), [FIRST]);
+        assert!(!scene.control().weapon_out);
+
+        // Drinking starts either mid-holster (`away == false`) or as the holster finishes
+        // (`away == true`).
+        scene.animation(if away_at_drink {
+            WeaponAnim::default()
+        } else {
+            WeaponAnim {
+                holstering: true,
+                ..default()
+            }
+        });
+        scene.app.insert_resource(IdleHold {
+            added: None,
+            frozen: Some(FrozenState {
+                weapon_out: false,
+                lowered: false,
+                pov: Pov::First,
+                sneak: false,
+                intent_sneak: false,
+            }),
+            ..Default::default()
+        });
+        scene.app.update();
+        // Tests `if drinking && wheel.swap_pending()` cancel guard before `SwapWait::step`:
+        // - When `away_at_drink == false`, removing the guard leaves `swap_pending()` true.
+        // - When `away_at_drink == true`, removing the guard lets `SwapWait::step` finish
+        //   the swap at once, equipping SECOND and setting `weapon_out = true`.
+        assert!(
+            !scene.app.world().resource::<WeaponWheel>().swap_pending(),
+            "pending swap must be cancelled when drinking begins (away_at_drink={away_at_drink})"
+        );
+        assert_eq!(
+            scene.equipped(),
+            [FIRST],
+            "equipment stays FIRST when drinking begins (away_at_drink={away_at_drink})"
+        );
+        assert!(
+            !scene.control().weapon_out,
+            "weapon_out stays false when drinking begins (away_at_drink={away_at_drink})"
+        );
+
+        // Even once the holster clip finishes while still drinking, the cancelled swap
+        // does not equip SECOND or redraw it (also fails without the cancel guard when
+        // `away_at_drink == false`).
+        scene.animation(WeaponAnim::default());
+        scene.app.update();
+        assert_eq!(
+            scene.equipped(),
+            [FIRST],
+            "equipment stays FIRST once holster finishes while drinking (away_at_drink={away_at_drink})"
+        );
+        assert!(
+            !scene.control().weapon_out,
+            "weapon_out stays false once holster finishes while drinking (away_at_drink={away_at_drink})"
+        );
+
+        // After the drink ends, the cancelled swap still does not resume.
+        *scene.app.world_mut().resource_mut::<IdleHold>() = IdleHold::default();
+        scene.app.update();
+        assert_eq!(scene.equipped(), [FIRST]);
+        assert!(!scene.control().weapon_out);
+    }
+}
+
+/// Starting a drink while the weapon wheel is open cancels it without choosing the
+/// highlighted slot or starting a swap [design, #8933].
+#[test]
+fn drinking_closes_open_wheel_without_choosing_slot() {
+    use crate::control::{FrozenState, IdleHold, Pov};
+
+    let mut scene = Scene::new(true, true);
+    // Hold Hotkey3 (SECOND) long enough (>= HOLD = 0.25 s; ManualDuration is 50 ms) to open the wheel.
+    scene.button(Control::Hotkey3, true);
+    for _ in 0..7 {
+        scene.app.update();
+    }
+    assert!(scene.app.world().resource::<WeaponWheel>().is_open());
+
+    // Drinking begins while Hotkey3 is still held.
+    scene.app.insert_resource(IdleHold {
+        added: None,
+        frozen: Some(FrozenState {
+            weapon_out: true,
+            lowered: false,
+            pov: Pov::First,
+            sneak: false,
+            intent_sneak: false,
+        }),
+        ..Default::default()
+    });
+    scene.app.update();
+    // Tests `f.blocked` including `drinking`: without it, `stale.keep` drops `f.down[2]`
+    // to false while `f.blocked` stays false, so `WeaponWheel::step` treats the hold as
+    // released and emits `Outcome::Chose(2)` (starting a swap to SECOND, setting
+    // `weapon_out = false`, `chosen = [2]`, `cancelled = 0`).
+    assert!(
+        !scene.app.world().resource::<WeaponWheel>().is_open(),
+        "open wheel closes when drinking"
+    );
+    assert!(
+        !scene.app.world().resource::<WeaponWheel>().swap_pending(),
+        "cancelled wheel must not start a swap"
+    );
+    assert_eq!(scene.equipped(), [FIRST]);
+    assert!(
+        scene.control().weapon_out,
+        "cancelled wheel must not holster the drawn weapon"
+    );
+    let stats = scene.app.world().resource::<WheelStats>();
+    assert_eq!(stats.cancelled, 1, "wheel must close as cancelled");
+    assert!(stats.chosen.is_empty(), "wheel must not choose the picked slot");
+
+    scene.button(Control::Hotkey3, false);
+    scene.app.update();
+}
+
+/// A hotkey held while drinking stays stale after the drink ends—even if a fresh press is
+/// reported on the same control before the held key is released—and works again once
+/// released [design, #8933].
+#[test]
+fn hotkey_held_through_drink_stays_stale_until_released() {
+    use crate::bindings::Binding;
+    use crate::control::{FrozenState, IdleHold, Pov};
+    use bevy::input::{mouse::MouseButtonInput, ButtonState};
+
+    let mut scene = Scene::new(true, true);
+    // Give Ammo Swap both its key and an unused mouse button so a fresh `just_pressed` can
+    // be reported on the same control while the earlier held key stays down.
+    let key = scene
+        .app
+        .world()
+        .resource::<Bindings>()
+        .get(Control::AmmoSwap)
+        .key
+        .unwrap();
+    scene.app.world_mut().resource_mut::<Bindings>().set(
+        Control::AmmoSwap,
+        Binding {
+            key: Some(key),
+            mouse: Some(MouseButton::Back),
+        },
+    );
+
+    // Hold Ammo Swap's key while drinking.
+    scene.app.insert_resource(IdleHold {
+        added: None,
+        frozen: Some(FrozenState {
+            weapon_out: true,
+            lowered: false,
+            pov: Pov::First,
+            sneak: false,
+            intent_sneak: false,
+        }),
+        ..Default::default()
+    });
+    scene.button(Control::AmmoSwap, true);
+    scene.app.update();
+    assert!(!scene.control().ammo_swap);
+    assert_eq!(scene.app.world().resource::<WheelStats>().taps, 0);
+
+    // Drinking ends while the key stays held; report a fresh press on the same control's
+    // secondary binding while the earlier held key remains down.
+    *scene.app.world_mut().resource_mut::<IdleHold>() = IdleHold::default();
+    scene.app.world_mut().write_message(MouseButtonInput {
+        button: MouseButton::Back,
+        state: ButtonState::Pressed,
+        window: Entity::PLACEHOLDER,
+    });
+    scene.app.update();
+    // Tests `stale.keep(i, down, playing && !drinking)`: without `&& !drinking`, the key
+    // held during the drink was never marked stale, so this fresh press starts `wheel.press`.
+    assert!(
+        scene.app.world().resource::<WeaponWheel>().press.is_none(),
+        "fresh press while earlier held key stays stale must be ignored"
+    );
+
+    // Release both inputs: still no tap from the stale hold.
+    scene.button(Control::AmmoSwap, false);
+    scene.app.world_mut().write_message(MouseButtonInput {
+        button: MouseButton::Back,
+        state: ButtonState::Released,
+        window: Entity::PLACEHOLDER,
+    });
+    scene.app.update();
+    // Tests `stale.keep(i, down, playing && !drinking)`: without it, releasing the pending
+    // press fires `Outcome::Tap(AMMO_SWAP)` (setting `ammo_swap = true` and `taps = 1`).
+    assert!(
+        !scene.control().ammo_swap,
+        "releasing a hotkey held through a drink must not fire ammo swap"
+    );
+    assert_eq!(
+        scene.app.world().resource::<WheelStats>().taps,
+        0,
+        "releasing a stale hotkey must not count as a tap"
+    );
+
+    // Once released, the stale hold clears and a fresh tap works normally.
+    scene.tap(Control::AmmoSwap);
+    assert!(
+        scene.control().ammo_swap,
+        "fresh tap after release must fire ammo swap"
+    );
+    assert_eq!(scene.app.world().resource::<WheelStats>().taps, 1);
+}
+
+/// While drinking with the weapon wheel closed, a touch hotkey is discarded and not
+/// replayed after the drink ends, and a fresh touch hotkey works afterward [design, #8933].
+#[test]
+fn drinking_blocks_touch_hotkey_when_wheel_is_closed() {
+    use crate::control::{FrozenState, IdleHold, Pov};
+    use crate::hotkeys::AMMO_SWAP;
+
+    let mut scene = Scene::new(true, true);
+    assert!(
+        !scene.app.world().resource::<WeaponWheel>().holds_input(),
+        "wheel must start closed so `!wheel.holds_input()` does not mask `!f.blocked`"
+    );
+
+    scene.app.insert_resource(IdleHold {
+        added: None,
+        frozen: Some(FrozenState {
+            weapon_out: true,
+            lowered: false,
+            pov: Pov::First,
+            sneak: false,
+            intent_sneak: false,
+        }),
+        ..Default::default()
+    });
+    scene.app.world_mut().write_message(TouchHotkey(AMMO_SWAP));
+    scene.app.update();
+    // Tests `f.blocked` including `drinking` on the closed-wheel touch gate (`!f.blocked`):
+    // without `|| drinking`, `TouchHotkey(AMMO_SWAP)` is admitted and fires a tap immediately.
+    assert!(
+        !scene.control().ammo_swap,
+        "touch hotkey must be blocked while drinking with wheel closed"
+    );
+    assert_eq!(
+        scene.app.world().resource::<WheelStats>().taps,
+        0,
+        "blocked touch hotkey must not count as a tap"
+    );
+
+    // Ending the drink must not replay the discarded touch request.
+    *scene.app.world_mut().resource_mut::<IdleHold>() = IdleHold::default();
+    scene.app.update();
+    assert!(!scene.control().ammo_swap, "discarded touch hotkey must not replay");
+    assert_eq!(scene.app.world().resource::<WheelStats>().taps, 0);
+
+    // A fresh touch hotkey works once drinking has ended.
+    scene.app.world_mut().write_message(TouchHotkey(AMMO_SWAP));
+    scene.app.update();
+    assert!(
+        scene.control().ammo_swap,
+        "fresh touch hotkey must work after drinking ends"
+    );
+    assert_eq!(scene.app.world().resource::<WheelStats>().taps, 1);
+}

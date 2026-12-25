@@ -28,7 +28,9 @@ In the original, watch the courtyard for a few minutes at midday:
    throw Frag Grenades at the target, fire a gun, or do nothing? If it throws, do the
    grenades explode, and how often does it throw?
 2. Do the rifle and pistol initiates fire at their targets (bolts or tracers seen), and
-   with which weapon each?
+   with which weapon each? Do they stop after a few volleys, or go on round after round,
+   and how long is the pause between the end of one round and the next? (NVForever
+   starts the package over at the next package choice, about 10 s; use-weapon.md §5.)
 3. If the console is at hand: click FragPracticeRef and `GetEquippedObject 5` while it
    practises, to see the equipped weapon.
 

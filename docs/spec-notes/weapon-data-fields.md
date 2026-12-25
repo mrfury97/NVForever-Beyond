@@ -137,10 +137,16 @@ over the ten masters [observed: WEAP `DNAM`, `NNAM`].
   weapon's name after the number (`2hahandgrip1_plasmarifle.kf`,
   `2hrhandgrip3_combatshotgun.kf`; `1gthandgrip1`–`3` for the throwing knife, hatchet and
   spear) in both `_male` and `_1stperson` [observed: Fallout - Meshes.bsa]. Built: the
-  player's third-person body plays the weapon's grip clip over its aim (`player_body.rs`,
-  the Land Mine's own rule kept in both views). Not in first person [documented: "for 3rd
-  person"; the first-person files exist, owner review], not on NPCs (their rigs play no
-  grip layer yet).
+  player's third-person body and, since #5443, the first-person arms rig play the
+  weapon's grip clip over their aim (`player_body.rs` `grip_clip`; the Land Mine's own
+  rule for its default grip in both views). The wiki says "for 3rd person", but the arms
+  rig's folder ships the same clips, and the one first-person grip compared with the
+  original, the frag mine's `_1stperson\1lmhandgrip1.kf`, is played there (animation.md
+  §9.11) [hypothesis: the original plays every weapon's grip clip in first person;
+  observer check 5443-first-person-hand-grip]. Before #5443 the arms rig played none, so a
+  weapon with a grip of its own held its type's default left hand in first person (the
+  pre-order Grenade Rifle's left forearm across the gun at the hip, player report
+  R-HRXM65BZ). Not on NPCs (their rigs play no grip layer yet).
 - **Power Attack Animation Override** (`DNAM`, AttackCustom1Power … AttackCustom5Power on
   87 weapons: Custom3 34, Custom2 29, Custom4 12, Custom1 9, Custom5 3) [documented:
   xEdit; no GECK wiki text]. The clips `1hmattackcustom1power.kf`–`…3`, `2hm…1`–`5` and

@@ -148,6 +148,7 @@ fn set_enabled(world: &mut World, enabled: bool) {
 }
 
 pub(crate) fn install(app: &mut App) {
+    crate::ScriptStep::Dialogue.configure(app);
     crate::dialogue_split::install(app);
     crate::dialogue_device::install(app);
     crate::touch_ui_options::install(app);
@@ -167,7 +168,7 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(
             Update,
             read.before(crate::dialogue::input)
-                .in_set(crate::PlaySet::Scripts),
+                .in_set(crate::ScriptStep::Dialogue),
         )
         .add_systems(
             Update,

@@ -25,36 +25,78 @@ pub const FRAMES_QUEUED: usize = 12;
 /// The names of the system's microphones, the default one's first ("" is the default in
 /// settings; a name not listed any more falls back to it).
 pub fn input_devices() -> Vec<String> {
+    listed().into_iter().map(|(n, _)| n).collect()
+}
+
+/// The microphones the row lists, each with the name it shows: the default first, then the
+/// rest the host gives. On Linux (ALSA) only real capture devices, named briefly
+/// ([`alsa_names`], #9484).
+fn listed() -> Vec<(String, rodio::cpal::Device)> {
     let host = rodio::cpal::default_host();
-    let default = host.default_input_device().and_then(|d| device_name(&d));
-    let mut names: Vec<String> = default.iter().cloned().collect();
-    if let Ok(all) = host.input_devices() {
-        for d in all {
-            if let Some(n) = device_name(&d) {
-                if !names.contains(&n) {
-                    names.push(n);
-                }
-            }
+    let alsa = host.id().name() == "Alsa";
+    let devices: Vec<rodio::cpal::Device> = host.default_input_device().into_iter().chain(host.input_devices().into_iter().flatten()).collect();
+    // (the PCM's id on ALSA, else empty; the description's first line).
+    let raw: Vec<(String, String)> = devices
+        .iter()
+        .map(|d| d.description().map(|x| (x.driver().unwrap_or_default().to_string(), x.name().to_string())).unwrap_or_default())
+        .collect();
+    let names = if alsa { alsa_names(&raw) } else { raw.into_iter().map(|(_, line)| (!line.is_empty()).then_some(line)).collect() };
+    let mut out: Vec<(String, rodio::cpal::Device)> = Vec::new();
+    for (name, d) in names.into_iter().zip(devices) {
+        if let Some(n) = name.filter(|n| !out.iter().any(|(m, _)| m == n)) {
+            out.push((n, d));
         }
     }
-    names
+    out
+}
+
+/// The names ALSA's PCMs are listed by, `None` for one left out (#9484): ALSA lists every
+/// PCM hint, its plugins too (`null`, the rate converters, Speex DSP, upmix and downmix),
+/// each by its long description [observed: 0.10.0 Linux and Steam Deck logs, the row's fit
+/// check]. Kept [design]: `default` ("System default"), the sound servers `pipewire` and
+/// `pulse`, and each card's `sysdefault:` and `plughw:` PCMs (the card's own, with format
+/// conversion), named by the card (the description's first line up to its comma, the
+/// whole line when two share a card name).
+fn alsa_names(raw: &[(String, String)]) -> Vec<Option<String>> {
+    let mut taken: Vec<String> = Vec::new();
+    raw.iter()
+        .map(|(pcm, line)| {
+            let name = match pcm.as_str() {
+                "default" => "System default".to_string(),
+                "pipewire" => "PipeWire".to_string(),
+                "pulse" => "PulseAudio".to_string(),
+                p if p.starts_with("sysdefault:") || p.starts_with("plughw:") => {
+                    let card = line.split(',').next().unwrap_or(line).trim().to_string();
+                    if card.is_empty() {
+                        return None;
+                    }
+                    if taken.contains(&card) {
+                        line.trim().to_string()
+                    } else {
+                        card
+                    }
+                }
+                _ => return None,
+            };
+            taken.push(name.clone());
+            Some(name)
+        })
+        .collect()
 }
 
 fn device_name(d: &rodio::cpal::Device) -> Option<String> {
     d.description().ok().map(|d| d.name().to_string())
 }
 
-/// Which device a saved name opens: the one called that, else the default.
+/// Which device a saved name opens: the one listed by that name, else the default. A name
+/// no longer listed (a plugin PCM a former build listed, #9484) opens the default.
 pub fn pick_device(saved: &str) -> Option<rodio::cpal::Device> {
-    let host = rodio::cpal::default_host();
     if !saved.is_empty() {
-        if let Ok(all) = host.input_devices() {
-            if let Some(d) = all.into_iter().find(|d| device_name(d).as_deref() == Some(saved)) {
-                return Some(d);
-            }
+        if let Some((_, d)) = listed().into_iter().find(|(n, _)| n == saved) {
+            return Some(d);
         }
     }
-    host.default_input_device()
+    rodio::cpal::default_host().default_input_device()
 }
 
 /// Which of `listed` a saved name picks: its own place, or 0 (the default's) when it is
@@ -201,6 +243,39 @@ mod tests {
         assert_eq!(pick_index("", &listed), 0);
         assert_eq!(pick_index("Unplugged Thing", &listed), 0);
         assert_eq!(pick_index("x", &[]), 0);
+    }
+
+    /// #9484: ALSA's plugins are left out and the rest named briefly; the default first.
+    #[test]
+    fn alsa_lists_real_capture_devices_by_short_names() {
+        let raw: Vec<(String, String)> = [
+            ("default", "Default ALSA Output (currently PipeWire Media Server)"),
+            ("null", "Discard all samples (playback) or generate zero samples (capture)"),
+            ("lavrate", "Rate Converter Plugin Using Libav/FFmpeg Library"),
+            ("samplerate", "Rate Converter Plugin Using Samplerate Library"),
+            ("speex", "Plugin using Speex DSP (resample, agc, denoise, echo, dereverb)"),
+            ("upmix", "Plugin for channel upmix (4,6,8)"),
+            ("vdownmix", "Plugin for channel downmix (stereo) with a simple spacialization"),
+            ("pipewire", "PipeWire Sound Server"),
+            ("sysdefault:CARD=Generic", "HD-Audio Generic, ALC256 Analog"),
+            ("hw:CARD=Generic,DEV=0", "HD-Audio Generic, ALC256 Analog"),
+            ("plughw:CARD=Generic,DEV=0", "HD-Audio Generic, ALC256 Analog"),
+            ("plughw:CARD=Generic,DEV=1", "HD-Audio Generic, ALC256 Alt Analog"),
+            ("sysdefault:CARD=Mic", "USB Microphone, USB Audio"),
+            ("front:CARD=Mic,DEV=0", "USB Microphone, USB Audio"),
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .to_vec();
+        let names = alsa_names(&raw);
+        let kept: Vec<&str> = names.iter().flatten().map(String::as_str).collect();
+        assert_eq!(
+            kept,
+            ["System default", "PipeWire", "HD-Audio Generic", "HD-Audio Generic, ALC256 Analog", "HD-Audio Generic, ALC256 Alt Analog", "USB Microphone"]
+        );
+        assert!(names[1..7].iter().all(Option::is_none), "the plugins are left out: {names:?}");
+        // A name a former build saved (a plugin's description) is not listed: the default.
+        let listed: Vec<String> = kept.iter().map(|s| s.to_string()).collect();
+        assert_eq!(pick_index("Rate Converter Plugin Using Samplerate Library", &listed), 0);
     }
 
     /// The machine may have no microphone (a CI runner): listing never panics.

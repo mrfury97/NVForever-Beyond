@@ -125,7 +125,7 @@ pub(crate) fn set_yui_config(g: &mut Game<'_>, cfg: Option<crate::yui_ini::YuiCo
 /// Resolves a form's certain JSON-configured ySI tag using the session's cached
 /// configuration snapshot (returns `None` when configuration is unavailable,
 /// unmatched, ambiguous, or blocked by an unsupported predicate).
-pub(crate) fn json_tag(g: &Game<'_>, form: FormId) -> Option<String> {
+pub fn json_tag(g: &Game<'_>, form: FormId) -> Option<String> {
     let book = g.ysi_filename.book.get_or_init(Book::load).as_ref().ok()?;
     let compiled = g
         .ysi_filename
@@ -136,7 +136,7 @@ pub(crate) fn json_tag(g: &Game<'_>, form: FormId) -> Option<String> {
 
 /// Resolves the certain winning JSON icon `filename` for a ySI sorting tag using
 /// the session's cached configuration snapshot.
-pub(crate) fn json_icon_filename(g: &Game<'_>, tag: &str) -> Option<String> {
+pub fn json_icon_filename(g: &Game<'_>, tag: &str) -> Option<String> {
     json_icon_spec(g, tag).map(|(filename, _)| filename)
 }
 
@@ -148,7 +148,7 @@ pub(crate) fn json_icon_spec(g: &Game<'_>, tag: &str) -> Option<(String, Option<
 }
 
 /// Whether a valid `menus/ySI/*.json` configuration book is loaded in this session.
-pub(crate) fn has_loaded_book(g: &Game<'_>) -> bool {
+pub fn has_loaded_book(g: &Game<'_>) -> bool {
     g.ysi_filename.book.get_or_init(Book::load).is_ok()
 }
 
@@ -972,7 +972,7 @@ fn weapon_scalar_int_field(g: &Game<'_>, item: FormId, sub: &str, path: &str, va
     let Some(expected) = value.as_i64() else {
         return Match::Unknown;
     };
-    match crate::nvse::record_value(g, item, sub, path) {
+    match crate::live_reads::record_value(g, item, sub, path) {
         Some(XVal::Num(n)) if n.is_finite() => {
             if n.trunc() as i64 == expected {
                 Match::Yes
@@ -988,7 +988,7 @@ fn weapon_int_field(g: &Game<'_>, item: FormId, sub: &str, path: &str, value: &J
     if g.data.sig(item) != Some(*b"WEAP") {
         return mismatched_type(explicit_form);
     }
-    match crate::nvse::record_value(g, item, sub, path) {
+    match crate::live_reads::record_value(g, item, sub, path) {
         Some(XVal::Num(n)) if n.is_finite() => number_set(value, n.trunc() as i64),
         _ => Match::Unknown,
     }
@@ -1080,7 +1080,7 @@ fn armor_biped_match(g: &Game<'_>, item: FormId, bit: u32, value: &Json, explici
     if g.data.sig(item) != Some(*b"ARMO") {
         return mismatched_type(explicit_form);
     }
-    let mask = match crate::nvse::record_value(g, item, "BMDT", "biped_flags") {
+    let mask = match crate::live_reads::record_value(g, item, "BMDT", "biped_flags") {
         Some(XVal::Num(n)) if n.is_finite() => n.trunc() as i64 as u64,
         _ => 0,
     };

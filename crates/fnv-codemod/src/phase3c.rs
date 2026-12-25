@@ -90,6 +90,55 @@ pub struct MaterialOverrideSpec {
     pub hologram_dissolve: Option<f32>,
 }
 
+/// Last completed render frame in game coordinates. No synthetic mount fallback.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NodePose {
+    pub pos: [f32; 3],
+    pub forward: [f32; 3],
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlayerView {
+    pub camera: NodePose,
+    pub fov_deg: f32,
+    pub is_aiming: bool,
+    pub aim_blend: f32,
+    pub weapon_drawn: bool,
+    pub weapon_form: Option<u32>,
+    pub weapon_editor_id: Option<String>,
+    pub crosshair_ref: Option<u32>,
+    pub crosshair_dist: Option<f32>,
+    pub crosshair_point: Option<[f32; 3]>,
+    pub has_scope: bool,
+    pub scope_fov_deg: Option<f32>,
+    pub sighting_node: Option<NodePose>,
+}
+
+/// [design] Camera-local, visual-only offsets share the session layer quota.
+pub const VIEWMODEL_TARGET: &str = "input_camera.viewmodel";
+pub const MAX_VIEWMODEL_OFFSET: f32 = 128.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewmodelOffset {
+    pub offset: [f32; 3],
+    pub rotation_deg: [f32; 3],
+    pub blend: f32,
+}
+
+impl ViewmodelOffset {
+    pub fn validate(self) -> Result<Self, String> {
+        use crate::phase2a::{validate_range, validate_vec3_max_mag};
+        validate_vec3_max_mag(self.offset, MAX_VIEWMODEL_OFFSET, "offset")?;
+        for angle in self.rotation_deg {
+            validate_range(angle, -180.0, 180.0, "rotation-deg")?;
+        }
+        validate_range(self.blend, 0.0, 1.0, "blend")?;
+        Ok(self)
+    }
+}
+
 /// Committed Phase 3C command emitted by a guest call transaction.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase3cCommand {
@@ -121,6 +170,15 @@ pub enum Phase3cCommand {
         cam_token: HandleToken,
         rect: HudRttSpec,
     },
+    CameraShader { camera: HandleToken, shader: HandleToken },
+    CapturePipboy(bool),
+    HudHidden { element: &'static str, hidden: bool },
+    PipboyCamera(Option<HandleToken>),
+    ViewmodelOffset {
+        layer: LayerName,
+        spec: Option<ViewmodelOffset>,
+    },
+    SuppressVanillaScope(bool),
     BindRenderCameraToMesh {
         cam_token: HandleToken,
         mesh_token: HandleToken,
@@ -188,6 +246,7 @@ impl ShaderBudget {
 
 /// Host bridge for Phase 3C (`render-fx`).
 pub trait Phase3cHost: Send + Sync {
+    fn player_view(&self) -> Option<PlayerView> { None }
     fn shader_budget(&self) -> ShaderBudget { ShaderBudget::default() }
 
     fn apply_actions(&self, actions: &[Phase3cAction]);

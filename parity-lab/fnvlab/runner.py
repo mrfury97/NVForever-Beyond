@@ -21,6 +21,10 @@ from .config import LabConfig, Scenario, substitute
 
 STATUS_RANK = {"pass": 0, "fail": 1, "error": 2}
 SCORE_EPS = 1e-9
+# Comparators whose failures are independent rows: a failure the baseline did not have is
+# a row that got worse. Not `sequence` (one failure, the first divergence: it moving on
+# is progress), nor `image` and `distribution` (measures, judged by the score).
+ROW_COMPARATORS = ("keyed", "exact")
 REGRESSION_EPS = 1e-6  # baseline scores are stored rounded to 6 places
 
 
@@ -38,6 +42,7 @@ class ScenarioResult:
     stats: dict = field(default_factory=dict)
     error: str | None = None
     description: str = ""
+    comparator: str = ""        # the comparator's kind
 
     def to_json(self, reveal: bool) -> dict:
         d = {"id": self.id, "layer": self.layer, "status": self.status,
@@ -45,7 +50,7 @@ class ScenarioResult:
         if self.holdout and not reveal:
             d["redacted"] = True
             return d
-        d.update({"description": self.description, "tags": self.tags,
+        d.update({"description": self.description, "tags": self.tags, "comparator": self.comparator,
                   "duration_s": round(self.duration_s, 3), "stats": self.stats,
                   "total_failures": self.total_failures, "failures": self.failures})
         if self.error:
@@ -187,7 +192,8 @@ def run_scenario(s: Scenario, cfg: LabConfig) -> ScenarioResult:
 
     def err(msg: str) -> ScenarioResult:
         return ScenarioResult(s.id, s.layer, "error", 0.0, s.holdout, s.tags,
-                              time.monotonic() - t0, error=msg, description=s.description)
+                              time.monotonic() - t0, error=msg, description=s.description,
+                              comparator=s.comparator.get("kind", ""))
     try:
         expected = _load_oracle(s, cfg)
     except Exception as e:  # noqa: BLE001 - every failure must become a result
@@ -211,7 +217,7 @@ def run_scenario(s: Scenario, cfg: LabConfig) -> ScenarioResult:
     status = "pass" if res.total_failures == 0 and res.score >= 1.0 - SCORE_EPS else "fail"
     return ScenarioResult(s.id, s.layer, status, max(0.0, min(1.0, res.score)), s.holdout, s.tags,
                           time.monotonic() - t0, fails, res.total_failures, res.stats,
-                          description=s.description)
+                          description=s.description, comparator=s.comparator.get("kind", ""))
 
 
 def run_all(scenarios: list[Scenario], cfg: LabConfig, progress=None) -> list[ScenarioResult]:
@@ -234,7 +240,23 @@ def load_baseline(cfg: LabConfig) -> dict | None:
         return None
 
 
+def _baseline_ids(b: dict) -> set[str] | None:
+    """The failure IDs a baseline entry holds, or None when it holds none: a baseline
+    from before the row-level check, a holdout (its details are redacted from the run a
+    baseline is made from), or a scenario whose failures were not all recorded."""
+    ids = b.get("failures")
+    return set(ids) if isinstance(ids, list) else None
+
+
+def _all_recorded(r: ScenarioResult) -> bool:
+    return len(r.failures) == r.total_failures
+
+
 def find_regressions(results: list[ScenarioResult], baseline: dict | None) -> list[dict]:
+    """Scenarios that got worse: a worse status, a lower score, or (where the baseline
+    holds the scenario's failure IDs) a failure the baseline did not have, whatever the
+    score did. A probe set in which one row was fixed and another broken keeps its score;
+    the new failure is the regression (#8794)."""
     if not baseline:
         return []
     base = baseline.get("scenarios", {})
@@ -245,14 +267,94 @@ def find_regressions(results: list[ScenarioResult], baseline: dict | None) -> li
             continue
         worse_status = STATUS_RANK[r.status] > STATUS_RANK.get(b["status"], 2)
         worse_score = round(r.score, 6) < float(b["score"]) - REGRESSION_EPS
-        if worse_status or worse_score:
-            regs.append({"id": r.id, "layer": r.layer, "holdout": r.holdout,
-                         "baseline_status": b["status"], "baseline_score": b["score"],
-                         "status": r.status, "score": round(r.score, 6)})
+        known = None if r.holdout else _baseline_ids(b)
+        # Every recorded failure the baseline lacks is new, also when the run recorded
+        # only the first of many (the baseline holds all of the scenario's IDs).
+        rows = known is not None and r.comparator in ROW_COMPARATORS
+        new = [f for f in r.failures if f["id"] not in known] if rows else []
+        if worse_status or worse_score or new:
+            reg = {"id": r.id, "layer": r.layer, "holdout": r.holdout,
+                   "baseline_status": b["status"], "baseline_score": b["score"],
+                   "status": r.status, "score": round(r.score, 6)}
+            if new:
+                reg["new_failures"] = new
+            regs.append(reg)
     return regs
 
 
+def find_fixed(results: list[ScenarioResult], baseline: dict | None) -> list[dict]:
+    """Per scenario, the baseline's failure IDs the run no longer has (newly passing rows).
+    Only where both sides hold every failure of the scenario."""
+    if not baseline:
+        return []
+    base = baseline.get("scenarios", {})
+    out = []
+    for r in results:
+        b = base.get(r.id)
+        known = _baseline_ids(b) if b is not None and not r.holdout else None
+        if known is None or r.status == "error" or not _all_recorded(r):
+            continue
+        gone = sorted(known - {f["id"] for f in r.failures})
+        if gone:
+            out.append({"id": r.id, "layer": r.layer, "fixed": gone})
+    return out
+
+
+def row_level_off(results: list[ScenarioResult], baseline: dict | None) -> int:
+    """How many visible row-comparator scenarios of the run the baseline knows but holds no
+    failure IDs for: their regressions are judged by status and score alone. Other
+    comparators never have IDs in a baseline (make_baseline), so they are not counted."""
+    if not baseline:
+        return 0
+    base = baseline.get("scenarios", {})
+    return sum(1 for r in results if not r.holdout and r.comparator in ROW_COMPARATORS
+               and r.id in base and _baseline_ids(base[r.id]) is None)
+
+
+def repo_commit(root: Path) -> dict | None:
+    """The commit of the checkout the lab stands in and whether tracked files differ from
+    it: what the run judged, as far as the lab can tell (the candidates are built by
+    hand). None outside a git checkout or without git."""
+    def git(*args: str) -> str | None:
+        try:
+            p = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return p.stdout.decode("utf-8", "replace").strip() if p.returncode == 0 else None
+    sha = git("rev-parse", "HEAD")
+    if not sha:
+        return None
+    status = git("status", "--porcelain", "--untracked-files=no")
+    return {"commit": sha, "dirty": bool(status)}
+
+
+def commits_since(root: Path, old: str, new: str, most: int = 30) -> list[str] | None:
+    """`<short sha> <subject>` of the first-parent commits after `old` up to `new`, newest
+    first, at most `most`; None when git cannot say (a commit not in this checkout)."""
+    try:
+        p = subprocess.run(["git", "-C", str(root), "log", "--first-parent", "--format=%h %s", f"-{most}", f"{old}..{new}"],
+                           capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode != 0:
+        return None
+    return [ln for ln in p.stdout.decode("utf-8", "replace").splitlines() if ln.strip()]
+
+
 def make_baseline(latest: dict) -> dict:
-    return {"created_from_run": latest.get("started_at"),
-            "scenarios": {s["id"]: {"status": s["status"], "score": s["score"]}
-                          for s in latest.get("results", [])}}
+    """The baseline from a run report. A scenario's failure IDs are kept when its
+    failures are independent rows (ROW_COMPARATORS), it ran (not an error) and the run
+    recorded every one of them (not a redacted holdout, not more than the recording
+    cap), so a later run can tell a new failure from an old one."""
+    scenarios = {}
+    for s in latest.get("results", []):
+        e = {"status": s["status"], "score": s["score"]}
+        fails = s.get("failures")
+        rows = s.get("comparator") in ROW_COMPARATORS and s["status"] != "error"
+        if rows and not s.get("redacted") and isinstance(fails, list) and len(fails) == s.get("total_failures", 0):
+            e["failures"] = sorted(f["id"] for f in fails)
+        scenarios[s["id"]] = e
+    out = {"created_from_run": latest.get("started_at"), "scenarios": scenarios}
+    if latest.get("commit"):
+        out["commit"] = latest["commit"]
+    return out

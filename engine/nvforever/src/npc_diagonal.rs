@@ -1,4 +1,4 @@
-//! NPC diagonal movement (Graphics › World and Animation, `npc-diagonal-movement`, off by
+//! NPC diagonal movement (NVF Features › Visual Only, `npc-diagonal-movement`, off by
 //! default: owner decision 2026-12-08, #6536) [design; every constant an engineering choice,
 //! to be judged by eye]. An actor's locomotion plays one walk or run clip of four ways
 //! (`fnv_actor::locomotion::choose`: forward within 45° of the travel, back beyond 135°,
@@ -243,7 +243,7 @@ pub fn wanted_turn(velocity: [f32; 2], cur: Move, prev: Option<Move>, w: f32) ->
 /// moving clips' angles mixed by their weights; `None` while no clip moves.
 pub fn shown_off(velocity: [f32; 2], cur: Move, prev: Option<Move>, w: f32) -> Option<f32> {
     let (sum, weight) = mixed(velocity, cur, prev, w, |off| off);
-    (weight > 1e-3).then(|| sum / weight)
+    (weight > 1e-3).then_some(sum / weight)
 }
 
 /// `turn` one frame of `dt` game seconds on toward `target`, exponentially at

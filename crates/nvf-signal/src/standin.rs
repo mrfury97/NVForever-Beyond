@@ -264,6 +264,7 @@ impl StandIn {
             max_players: l.req.max_players,
             full: players >= l.req.max_players,
             locked: l.locked(),
+            plugins: l.req.plugins.clone(),
             edition: l.req.edition.clone(),
         };
         (200, json(&info))

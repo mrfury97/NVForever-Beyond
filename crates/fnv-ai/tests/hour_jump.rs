@@ -224,7 +224,7 @@ struct Sim<'a> {
 
 fn sim(f: &Fixture) -> Sim<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let game = Game::new(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
+    let game = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
     let mut ai = Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() });
     for a in [R_SLEEPER, R_STANDER] {
         ai.add(&game, FormId(a)).unwrap();
@@ -421,7 +421,7 @@ fn relocated_low_process_night_raider_drops_expired_must_reach_patrol_at_0800() 
     let nav = NavGraph::assemble(&[(&street_nm, Some(STREET), Some(IN_STREET)), (&hold_nm, Some(HOLDING), Some(Space::Interior(HOLDING)))]);
 
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut game = Game::new(&data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
+    let mut game = fnv_extender::new_game(&data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
     let mut ai = Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() });
     let stalker = FormId(R_STALKER);
     ai.add(&game, stalker).unwrap();
@@ -527,7 +527,7 @@ fn a_timed_package_kept_across_its_end_is_worked_again() {
     let nav = NavGraph::assemble(&[(&street_nm, Some(STREET), Some(IN_STREET))]);
 
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut game = Game::new(&data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
+    let mut game = fnv_extender::new_game(&data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
     let mut ai = Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() });
     let actor = FormId(R_ERRAND);
     ai.add(&game, actor).unwrap();

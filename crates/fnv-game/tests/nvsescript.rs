@@ -5,7 +5,7 @@ use crate::common;
 
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::game::{Game, GameConfig, RunCtx};
+use fnv_game::game::{GameConfig, RunCtx};
 use fnv_game::GameData;
 use fnv_script::vm::XVal;
 use fnv_script::FunctionTable;
@@ -35,7 +35,7 @@ fn fixture() -> Fixture {
 fn run(body: &str) -> XVal {
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     let src = format!("name Probe;\n\nfn () {{\n{body}\n}}\n");
     g.run_query(&src, RunCtx::default()).unwrap_or_else(|e| panic!("{body}: {e}"))
 }

@@ -380,6 +380,7 @@ fn respawn_gpu_main_fallbacks(
             hide,
             stats,
             crate::world::SpawnMode::Full,
+            false,
         );
     }
 }

@@ -951,6 +951,7 @@ pub(crate) fn write_system(
     mut fonts: super::draw::FontKit,
     cameras: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
     mut st: ResMut<VatsTiles>,
+    phase4b: Option<Res<crate::codemod_p4b::Phase4bBridge>>,
 ) {
     let Some(rt) = script.rt.as_mut() else {
         st.drawn = false;
@@ -994,7 +995,10 @@ pub(crate) fn write_system(
     let Some(menu) = game.ui_tree.menu(VATS_MENU) else { return };
     // (Before the parts are worked out: the screen of the style, with none yet.)
     let bare = vats.as_ref().is_some_and(|v| v.style() == crate::vats_classic::VatsStyle::DeadEye);
-    let view = vats.as_ref().and_then(|v| v.target_screen()).unwrap_or(ClassicView { bare, ..Default::default() });
+    let view = vats
+        .as_ref()
+        .and_then(|v| v.target_screen_with_codemods(phase4b.as_deref()))
+        .unwrap_or(ClassicView { bare, ..Default::default() });
     let pad = vats.as_ref().is_some_and(|v| v.pad());
     let window = files.window_size().unwrap_or((1280.0, 720.0));
     let scale = crate::interface::menu_scale();
@@ -1117,7 +1121,7 @@ mod tests {
     }
 
     fn part(name: &str, chance: f32, value: Option<u16>, selected: bool, x: f32) -> ClassicPart {
-        ClassicPart { index: 0, name: name.into(), chance, condition: Some(0.5), value, selected, point: [x, 0.0, 0.0] }
+        ClassicPart { index: 0, name: name.into(), chance, condition: Some(0.5), value, selected, point: [x, 0.0, 0.0], custom_weakpoint: None }
     }
 
     fn view() -> ClassicView {

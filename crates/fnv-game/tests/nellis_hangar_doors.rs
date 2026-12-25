@@ -27,6 +27,7 @@ const INTO_1B: [FormId; 2] = [FormId(0x001093DB), FormId(0x001093DC)];
 
 #[test]
 fn a_marker_never_leads_through_a_disabled_door() {
+    let none = std::collections::HashSet::new();
     let Some(dir) = data_dir() else { return };
     let plugins = vec![Plugin::open(dir.join("FalloutNV.esm")).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
@@ -42,12 +43,12 @@ fn a_marker_never_leads_through_a_disabled_door() {
     // there, from the hangar the player can enter nor from outdoors; the world map has no
     // door for it either.
     assert!(INTO_1B.iter().all(|&d| !world.is_enabled(d).unwrap()));
-    assert_eq!(graph.first_door(&world, inside, b29, false), None);
-    assert_eq!(graph.first_door(&world, outside, b29, false), None);
-    assert_eq!(graph.path(&world, outside, b29, false), None);
-    assert_eq!(marker_door(&world, &into_1b, false), None);
+    assert_eq!(graph.first_door(&world, &none, inside, b29, false), None);
+    assert_eq!(graph.first_door(&world, &none, outside, b29, false), None);
+    assert_eq!(graph.path(&world, &none, outside, b29, false), None);
+    assert_eq!(marker_door(&world, &none, &into_1b, false), None);
     // The hangar the player can enter is still marked through its own doors.
-    assert!(graph.first_door(&world, outside, inside, false).is_some_and(|d| INTO_1.contains(&d)));
+    assert!(graph.first_door(&world, &none, outside, inside, false).is_some_and(|d| INTO_1.contains(&d)));
     // The scripts' swap once the B-29 is up (SCPT 0x001093CB): the 1b doors are the way.
     for d in INTO_1 {
         world.set_enabled(d, false).unwrap();
@@ -55,7 +56,7 @@ fn a_marker_never_leads_through_a_disabled_door() {
     for d in INTO_1B {
         world.set_enabled(d, true).unwrap();
     }
-    assert!(graph.first_door(&world, outside, b29, false).is_some_and(|d| INTO_1B.contains(&d)));
-    assert!(marker_door(&world, &into_1b, false).is_some_and(|d| INTO_1B.contains(&d)));
-    assert_eq!(graph.first_door(&world, outside, inside, false), None);
+    assert!(graph.first_door(&world, &none, outside, b29, false).is_some_and(|d| INTO_1B.contains(&d)));
+    assert!(marker_door(&world, &none, &into_1b, false).is_some_and(|d| INTO_1B.contains(&d)));
+    assert_eq!(graph.first_door(&world, &none, outside, inside, false), None);
 }

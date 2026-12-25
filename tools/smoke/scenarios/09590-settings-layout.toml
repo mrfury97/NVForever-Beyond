@@ -8,8 +8,8 @@ env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_P
 args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
 run_seconds = 18
 expect = [
-  { text = "settings layout: tabs Gameplay, Display, Audio, Controls, Graphics, NVF Features, Tweaks, Debug", count = 1, label = "eight tabs, the original's four first" },
-  { re = 'settings layout: \d+ row\(s\) in 8 tab\(s\), 0 not in the table', label = "every registered row has its place in the table, no tab of its own" },
+  { text = "settings layout: tabs Gameplay, Display, Audio, Controls, Graphics, Co-op, NVF Features, Tweaks, Debug", count = 1, label = "nine tabs, the original's four first" },
+  { re = 'settings layout: \d+ row\(s\) in 9 tab\(s\), 0 not in the table', label = "every registered row has its place in the table, no tab of its own" },
   "settings layout: difficulty -> Gameplay > Game",
   "settings layout: autosave-travel -> Gameplay > Saving",
   "settings layout: menu-pause -> Gameplay > Dialogue",
@@ -37,12 +37,12 @@ expect = [
   "settings layout: aim-assist -> Controls > Aim Assist",
   "settings layout: grade -> Graphics > Lighting and Effects",
   "settings layout: grass -> Graphics > Detail and Distance",
-  "settings layout: sky-clock -> Graphics > World and Animation",
+  "settings layout: sky-clock -> Debug",
   "settings layout: god-mode -> Debug",
   "settings layout: terrain-wireframe -> Debug",
   { text = "pause menu: tab Tweaks; selected category", label = "the Tweaks tab opens on its Category row" },
   { re = 'pause menu: inspect: Tweaks, keys on the rows, selected category, lines 1-\d+ of \d+', label = "its group's categories under it" },
-  { re = 'pause menu: inspect: words Advanced View \| Search \| Changed \| Gameplay \| Display \| Audio \| Controls \| Graphics \| NVF Features \| Tweaks \| Debug \| ', label = "the rail's words (the Simple view's: its View line first, #7674)" },
+  { re = 'pause menu: inspect: words Advanced View \| Changed \| Gameplay \| Display \| Audio \| Controls \| Graphics \| Co-op \| NVF Features \| Tweaks \| Debug \| Search: ', label = "the rail's words (the Simple view's: its View line first, #7674; no Search line), then the search's box over the rows on a tab (#6625)" },
   { text = "pause menu: settings window of 11 lines", count = 1, label = "the window's lines worked out from the layout, once (#2377)" },
   { re = 'pause menu: settings list (\d+) wide from \d+ in a view \d+ wide, band \d+-\d+', label = "the list's width from the view, logged (#2377)" },
   "pause menu: inspect: window 11 lines, 11 drawn",

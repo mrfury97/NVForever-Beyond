@@ -13,7 +13,10 @@ use bevy_asset::{
 };
 use bevy_camera::{visibility::ViewVisibility, Camera, Camera3d};
 use bevy_color::{Color, ColorToComponents};
-use bevy_core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy_core_pipeline::{
+    core_3d::PreserveMainPassAttachments,
+    schedule::{Core3d, Core3dSystems},
+};
 use bevy_derive::{Deref, DerefMut};
 use bevy_ecs::{
     prelude::*,
@@ -190,6 +193,7 @@ impl Plugin for WireframePlugin {
                     queue_wireframes
                         .in_set(RenderSystems::QueueMeshes)
                         .after(prepare_assets::<RenderWireframeMaterial>),
+                    preserve_wireframe_main_pass_attachments.in_set(RenderSystems::PrepareResources),
                 ),
             );
     }
@@ -805,6 +809,34 @@ impl SpecializedMeshPipeline for Wireframe3dPipeline {
         }
 
         Ok(descriptor)
+    }
+}
+
+fn preserve_wireframe_main_pass_attachments(
+    mut commands: Commands,
+    mut views: Query<(
+        Entity,
+        &ExtractedView,
+        Option<&mut PreserveMainPassAttachments>,
+    )>,
+    wireframe_phases: Res<ViewBinnedRenderPhases<Wireframe3d>>,
+) {
+    for (entity, extracted_view, preserve) in &mut views {
+        let has_wireframes = wireframe_phases
+            .get(&extracted_view.retained_view_entity)
+            .is_some_and(|phase| !phase.is_empty());
+        if !has_wireframes {
+            continue;
+        }
+        if let Some(mut preserve) = preserve {
+            preserve.depth = true;
+            preserve.msaa_color = true;
+        } else {
+            commands.entity(entity).insert(PreserveMainPassAttachments {
+                depth: true,
+                msaa_color: true,
+            });
+        }
     }
 }
 

@@ -1,10 +1,10 @@
 [[scenario]]
 name = "water-drink-idle"
-source = "#2349 (docs/spec-notes/idles.md section 16): drinking from placeable water plays the idle tree's ActivateIdles > ActWaterSource idle: 1stPersonActWater on the first-person rig in first person, 3rdPersonActWater on the body in third; it holds nothing"
-note = "drink-sink's sink in Doc Mitchell's house (0x00103E58) drunk from at 6 s in first person, the view switched at 9 s, drunk from again at 12 s in third person. The view must not be driven (an activation's idle does not hold the player)"
+source = "#2349, #8582, #8933 (docs/spec-notes/idles.md section 16): drinking from placeable water plays the idle tree's ActivateIdles > ActWaterSource idle: 1stPersonActWater on the first-person rig in first person, 3rdPersonActWater on the body in third; while it plays it holds movement, look and Pip-Boy and freezes weapon, view and stance as they were, as the original does, and lets go when it ends"
+note = "drink-sink's sink in Doc Mitchell's house (0x00103E58) drunk from at 6 s in first person, the view switched at 9 s, drunk from again at 12 s in third person with W held from 12.3 s for a second and E, F, Ctrl, Tab, V and R pressed during the drink. The view is not driven by the camera node as a scripted idle's (section 4)"
 areas = ["activation", "idles"]
-paths = ["crates/fnv-game/src/idles.rs", "crates/fnv-game/src/functions/furniture.rs", "engine/nvforever/src/idles.rs"]
-env = { NVF_PLAY_TEST_SCRIPT = "6:activate:0x00103E58,12:activate:0x00103E58", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONTROL = "9:view" }
+paths = ["crates/fnv-game/src/idles.rs", "crates/fnv-game/src/functions/furniture.rs", "engine/nvforever/src/idles.rs", "engine/nvf-play/src/control.rs", "engine/nvf-play/src/vats_mode.rs"]
+env = { NVF_PLAY_TEST_SCRIPT = "6:activate:0x00103E58,12:activate:0x00103E58", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONTROL = "9:view", NVF_PLAY_TEST_KEYS = "12.3:w:1,12.6:e,12.8:f,13.0:ctrl,13.2:tab,13.3:v,13.4:r" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
 run_seconds = 18
 expect = [
@@ -12,5 +12,22 @@ expect = [
   { re = 'idle: the player plays 1stPersonActWater .* on the first-person rig \(Activate\)', label = "it plays on the first-person rig" },
   { re = 'activate idle: .* activating 0x00103E58: 3rdPersonActWater by ActivateIdles > ActWaterSource > 3rdPersonActWater', label = "third person: the third-person drinking idle" },
   { re = 'idle: the player plays 3rdPersonActWater .* on the third-person rig \(Activate\)', label = "it plays on the body" },
-  { re = 'player view: driven by an idle', count = 0, label = "the drink holds neither the view nor movement" },
+  { text = "idle: the player's drink holds controls until it ends (Activate)", count = 2, label = "each drink holds controls (#8582, #8933)" },
+  { text = "idle: the player's drink lets go of controls", count = 2, label = "and lets go when it ends" },
+  { text = "activate: ignored, the player is drinking (movement)", label = "E during the drink is the drink's to turn down, not a script's (#8933)" },
+  { text = "controls: view turned down, the player is drinking", label = "F during the drink cannot switch view (#8933)" },
+  { text = "controls: sneaking turned down, the player is drinking", label = "Ctrl during the drink cannot crouch or stand (#8933)" },
+  { text = "vats mode: turned down, the player is drinking", label = "V during the drink cannot enter VATS (#8933 review)" },
+  { text = "menu: the inventory stays shut, the player is drinking (Pip-Boy)", label = "Tab during the drink cannot open the Pip-Boy (#8933)" },
+  { text = "controls: weapon turned down, the player is drinking", label = "R during the drink cannot draw or holster (#8933)" },
+  { re = 'player view: driven by an idle', count = 0, label = "the camera node does not drive the view as a scripted idle's does" },
 ]
+forbid = [
+  { text = "activate: ignored, a script has disabled the player's controls", label = "no script holds the controls here" },
+  { text = "menu: the inventory stays shut, a script has disabled the player's controls (Pip-Boy)", label = "the Pip-Boy refusal is the drink's, not a script's (#8933)" },
+]
+order = [[
+  { re = 'idle: the player plays 3rdPersonActWater .* on the third-person rig \(Activate\)', label = "the third-person drink starts" },
+  { text = "idle: the player's drink holds controls until it ends (Activate)", label = "it holds the player" },
+  { text = "idle: the player's drink lets go of controls", label = "then lets go" },
+]]

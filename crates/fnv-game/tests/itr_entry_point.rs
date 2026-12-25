@@ -33,7 +33,7 @@ fn fixture(point: u8, test: impl FnOnce(&mut Game)) {
         point, function: ADD_VALUE, value: Some(3.0), conditions: Some(Vec::new()), ..Default::default()
     });
     data.perks.insert(PERK, PerkDef { entries: vec![PerkEntry { effect, ..Default::default() }], ..Default::default() });
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     test(&mut g);
 }
 

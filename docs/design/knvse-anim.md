@@ -22,7 +22,7 @@ original game (kNVSE 37) `[observed]`. No kNVSE source is read.
 
 ## 2. The split
 
-- **Game side (`fnv_game::nvse_anim`, slice 1, built):** what scripts asked (the
+- **Game side (`fnv_extender::nvse_anim`, slice 1, built):** what scripts asked (the
   replacement paths by actor or weapon and by view; the sequences scripts played) and
   the getters, answered from what the engine tells: the clip each actor's body plays
   (`AnimState::clip`, a path under meshes) and its movement group.
@@ -48,7 +48,7 @@ original game (kNVSE 37) `[observed]`. No kNVSE source is read.
 ## 3. The folders (2026-11-03, #1461)
 
 kNVSE's AnimGroupOverride folders (`meshes\AnimGroupOverride`, JSON files naming a form,
-a folder of KF files and a condition) are read by `fnv_game::nvse_anim_folders`
+a folder of KF files and a condition) are read by `fnv_extender::nvse_anim_folders`
 (docs/spec-notes/knvse-anim-folders.md). Each drawn actor's holding entries give files
 that come before SetActorAnimationPath's in `Game::anim_overrides`, which the engine's
 slice 2 plays; CopyAnimationsToForm copies the entries too.

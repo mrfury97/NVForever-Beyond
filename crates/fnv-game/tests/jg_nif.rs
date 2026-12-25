@@ -71,7 +71,7 @@ fn tree() -> Vec<SceneNode> {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g.scene.set_tree(P, tree());
     g
@@ -330,10 +330,11 @@ fn nif_translation_world_flag_composes_reference_and_parent_instead_of_returning
     g.scene.set_tree(P,vec![root,node("OwnedHand",Some(0),[1.0,2.0,3.0],NodeInfo::default())]);
     let sum = |world|format!("let aR := PlayerREF.GetNifBlockTranslation \"OwnedHand\" {world}\nSetFunctionValue aR[0] * 10000 + aR[1] * 100 + aR[2]");
     assert_eq!(n(&mut g,&sum(0)),10203.0);
-    assert!((n(&mut g,&sum(1))-(76.0*10000.0-188.0*100.0+336.0)).abs()<0.5,"getWorld1 must compose the owning reference and parent scale");
+    // (12, 24, 36) in the reference, drawn at Z 90 (clockwise from above): (24, -12, 36) (#9109).
+    assert!((n(&mut g,&sum(1))-(124.0*10000.0-212.0*100.0+336.0)).abs()<0.5,"getWorld1 must compose the owning reference and parent scale");
     assert_eq!(n(&mut g,"let aR := PlayerREF.GetNifBlockTranslation \"OwnedHand\"\nSetFunctionValue aR[0]*10000+aR[1]*100+aR[2]"),10203.0);
     assert_eq!(n(&mut g,"ar_Size (PlayerREF.GetNifBlockTranslation \"MissingOwnedNode\" 1)"),-1.0);
-    let axis=fnv_game::nvse::call(&mut g,&Default::default(),"getnifblocktranslation",Some(P),&[XVal::Str("OwnedHand".into()),XVal::Str("Z".into()),XVal::Num(1.0)]).unwrap().unwrap();
+    let axis=fnv_extender::nvse::call(&mut g,&Default::default(),"getnifblocktranslation",Some(P),&[XVal::Str("OwnedHand".into()),XVal::Str("Z".into()),XVal::Num(1.0)]).unwrap().unwrap();
     assert_eq!(axis,XVal::Num(336.0));
 }
 
@@ -345,8 +346,8 @@ fn camera_overlay_refs_resolve_and_accept_nif_edits() {
     // Built-in JohnnyGuitar camera overlay EditorIDs resolve to distinct valid REFRs and round-trip.
     let pre_is = q(&mut g, "SetFunctionValue (EditorIDToFormID \"JG_CameraOverlayRef_PreIS\")");
     let pre_ui = q(&mut g, "SetFunctionValue (EditorIDToFormID \"jg_cameraoverlayref_preui\")");
-    assert_eq!(pre_is, XVal::Ref(fnv_game::nvse_jg_nif::CAMERA_OVERLAY_PRE_IS.0));
-    assert_eq!(pre_ui, XVal::Ref(fnv_game::nvse_jg_nif::CAMERA_OVERLAY_PRE_UI.0));
+    assert_eq!(pre_is, XVal::Ref(fnv_extender::nvse_jg_nif::CAMERA_OVERLAY_PRE_IS.0));
+    assert_eq!(pre_ui, XVal::Ref(fnv_extender::nvse_jg_nif::CAMERA_OVERLAY_PRE_UI.0));
     assert_ne!(pre_is, pre_ui);
 
     assert_eq!(
@@ -383,13 +384,13 @@ fn camera_overlay_refs_resolve_and_accept_nif_edits() {
         edits.iter().any(|e| matches!(
             e,
             SceneEdit::Translation { r, node, v }
-                if *r == fnv_game::nvse_jg_nif::CAMERA_OVERLAY_PRE_IS && node == "OverlayNode" && *v == [0.0, 7.5, 0.0]
+                if *r == fnv_extender::nvse_jg_nif::CAMERA_OVERLAY_PRE_IS && node == "OverlayNode" && *v == [0.0, 7.5, 0.0]
         )),
         "expected Translation edit on PreIS overlay ref, got {edits:?}",
     );
 
     // Reserved range sits strictly in [CAMERA_OVERLAY_BASE, LAMBDA_BASE), disjoint from temp_item.
-    for id in [fnv_game::nvse_jg_nif::CAMERA_OVERLAY_PRE_IS, fnv_game::nvse_jg_nif::CAMERA_OVERLAY_PRE_UI] {
+    for id in [fnv_extender::nvse_jg_nif::CAMERA_OVERLAY_PRE_IS, fnv_extender::nvse_jg_nif::CAMERA_OVERLAY_PRE_UI] {
         assert!((fnv_game::game::CAMERA_OVERLAY_BASE..fnv_game::game::LAMBDA_BASE).contains(&id.0));
         assert!(g.temp_item(id).is_none());
     }
@@ -397,7 +398,7 @@ fn camera_overlay_refs_resolve_and_accept_nif_edits() {
     // A loaded plugin record occupying the same FormID wins over the synthetic fallback in
     // form_sig (IsReference / GetType) and GetEditorID.
     let mut f_loaded = fixture();
-    let slot = fnv_game::nvse_jg_nif::CAMERA_OVERLAY_PRE_IS;
+    let slot = fnv_extender::nvse_jg_nif::CAMERA_OVERLAY_PRE_IS;
     f_loaded.data.sigs.insert(slot, *b"MISC");
     f_loaded.data.edids.insert("loadedatoverlayslot".into(), slot);
     f_loaded.data.edid_of.insert(slot, "LoadedAtOverlaySlot".into());
@@ -423,8 +424,8 @@ fn camera_overlay_refs_resolve_and_accept_nif_edits() {
 fn camera_overlay_refs_support_model_has_block_and_vanilla_watch_fast_path() {
     let f = fixture();
     let mut g = game(&f);
-    let pre_is = fnv_game::nvse_jg_nif::CAMERA_OVERLAY_PRE_IS;
-    let pre_ui = fnv_game::nvse_jg_nif::CAMERA_OVERLAY_PRE_UI;
+    let pre_is = fnv_extender::nvse_jg_nif::CAMERA_OVERLAY_PRE_IS;
+    let pre_ui = fnv_extender::nvse_jg_nif::CAMERA_OVERLAY_PRE_UI;
 
     // Vanilla fast-path: neither overlay ref is watched until a script touches it.
     assert!(!g.scene.is_watched(pre_is));

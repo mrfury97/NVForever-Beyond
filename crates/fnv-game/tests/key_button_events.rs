@@ -143,7 +143,7 @@ fn fixture() -> Fixture {
 }
 
 fn new_game(f: &Fixture) -> Game<'_> {
-    Game::new(
+    fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, SimConfig::default()),
         GameConfig { strict: true, frame_seconds: 0.02, ..Default::default() },

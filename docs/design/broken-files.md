@@ -63,6 +63,13 @@ smoke scenario `broken-files` uses it in the Bison Steve lobby.
   so is every plugin that needs it (`fnv_esm::loadorder::drop_unloadable`; the strict
   `LoadOrder::new` stays for the tools). So is a plugin that cannot be read. [design:
   the original refuses to start in that case; the owner's rule is that the game goes on.]
+  The player is told in the game, whatever started it (Mod Organizer 2, Vortex, a
+  shortcut) [design, #9500]: a notice over the main menu names each plugin and the master
+  it needs, at most eight, then how many more and where the log is; a run that starts in
+  a game shows it the first time the pause menu opens. Closing it keeps the set in the
+  cache folder's `left-out-plugins.txt`, and only another set shows it again. None in
+  unattended runs, benchmarks, pilots or picture runs
+  (`engine/nvf-play/src/pause/left_out_notice.rs`, `engine/nvforever/src/left_out.rs`).
 - A folder of `Data` that cannot be read is left out with a warning (`Vfs::skipped`).
 - An archive (`.bsa`) the game would load (the game's list, `Update.bsa`, the loaded
   plugins' own) that cannot be opened, has a bad magic, version, header, folder or file

@@ -3,16 +3,19 @@
 //! properties, contacts, the ground, the requests to the engine, script-forced travel,
 //! moves, PlaceAtCell, rotations, turning and the reticle.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig, RunCtx};
-use fnv_game::nvse_jip13::{material_id, PhysBody, PhysRequest, PhysView};
+use fnv_game::nif_blocks::SceneNode;
+use fnv_extender::nvse_jip13::{material_id, PhysBody, PhysRequest, PhysView};
 use fnv_game::GameData;
 use fnv_script::vm::XVal;
 use fnv_script::FunctionTable;
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
+use fnv_world::transform::{max_diff, mul, ref_rotation, Mat3};
 use serde_json::Value as Json;
 
 const WRLD: u32 = 0x930;
@@ -76,7 +79,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(EXT));
     g.player_entered(Some(FormId(EXT)));
     g
@@ -273,10 +276,11 @@ fn moves_and_rotations() {
     q(&mut g, "BoxRef.SetAngleEx 100 100 0 4");
     let rot = g.world.get(FormId(BOX_REF)).unwrap().rot;
     assert!(rot[2].abs() < 1e-5 && rot[0].abs() < 1e-5, "faces north (+y): {rot:?}");
-    // RotateAroundPoint: a quarter about Z at the origin moves (100, 0) to (0, 100).
+    // RotateAroundPoint: a quarter about Z at the origin moves (100, 0) to (0, -100),
+    // clockwise from above as the reference itself turns (#9109).
     q(&mut g, "BoxRef.SetAngleEx 0 0 0\nBoxRef.RotateAroundPoint 0 0 0 0 0 90");
     let p = g.world.get(FormId(BOX_REF)).unwrap().pos;
-    assert!(p[0].abs() < 1e-3 && (p[1] - 100.0).abs() < 1e-3, "{p:?}");
+    assert!(p[0].abs() < 1e-3 && (p[1] + 100.0).abs() < 1e-3, "{p:?}");
     // PlaceAtCell in a worldspace: at the position, in the cell there.
     let made = n(&mut g, "PlaceAtCell TestStatic 1 TestWorld 10 20 30");
     let s = g.world.get(FormId(made as u32)).unwrap();
@@ -284,7 +288,7 @@ fn moves_and_rotations() {
     // MoveToFadeDelay: nothing until the delay is over.
     q(&mut g, "BoxRef.MoveToFadeDelay OtherRef 5");
     g.tick();
-    assert!(g.world.get(FormId(BOX_REF)).unwrap().pos[1] > 50.0, "not yet moved to OtherRef's place");
+    assert!(g.world.get(FormId(BOX_REF)).unwrap().pos[1] < -50.0, "not yet moved to OtherRef's place");
     // The reticle: no hit, nothing.
     assert_eq!(n(&mut g, "GetReticlePosAlt fX fY fZ"), 0.0);
     g.senses.reticle = Some(fnv_game::functions::senses::Reticle { start: [0.0, 0.0, 100.0], dir: [0.0, 1.0, 0.0], hit: Some(50.0), limb: None });
@@ -327,6 +331,183 @@ fn moves_and_rotations() {
     assert_eq!(g.world.get(FormId(BOX_REF)).unwrap().pos, [12.0, 34.0, 56.0]);
 }
 
+fn scene_node(name: &str, parent: Option<usize>, translation: [f32; 3], rotation: [f32; 3]) -> SceneNode {
+    SceneNode { name: name.into(), parent, translation, rotation, scale: 1.0, flags: 0, material: None, info: None }
+}
+
+/// `m` applied to `v`, moved by `at`.
+fn at_turned(m: &Mat3, v: [f32; 3], at: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|r| m[r * 3] * v[0] + m[r * 3 + 1] * v[1] + m[r * 3 + 2] * v[2] + at[r])
+}
+
+fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+    (0..3).all(|k| (a[k] - b[k]).abs() < 1e-2)
+}
+
+fn pose(g: &mut Game, r: u32) -> ([f32; 3], [f32; 3]) {
+    let s = g.world.get(FormId(r)).unwrap();
+    (s.pos, s.rot)
+}
+
+/// The node functions place a node of a turned reference where the engine draws it
+/// (`fnv_world::transform::ref_rotation`, #9109), JIP's and JohnnyGuitar's alike, and an
+/// angle taken from a node gives the reference its drawn rotation back.
+#[test]
+fn a_turned_references_nodes_are_where_they_are_drawn() {
+    let f = fixture();
+    let mut g = game(&f);
+    let node = [-18.0, 0.0, 70.0];
+    g.scene.set_tree(FormId(BOX_REF), vec![scene_node("Scene Root", None, [0.0; 3], [0.0; 3]), scene_node("Muzzle", Some(0), node, [0.0; 3])]);
+    // Heading 268 with a node 18 to the model's -X: south of the reference, by hand.
+    q(&mut g, "BoxRef.SetPos X 407\nBoxRef.SetPos Y 850\nBoxRef.SetPos Z 1\nBoxRef.SetAngleEx 0 0 268");
+    q(&mut g, "OtherRef.MoveToNode BoxRef \"Muzzle\"");
+    let (p, _) = pose(&mut g, OTHER_REF);
+    assert!(near(p, [407.628, 832.011, 71.0]), "{p:?}");
+
+    for angles in [[0.0, 0.0, 268.0], [20.0, 0.0, 0.0], [10.0, -25.0, 130.0f32]] {
+        q(&mut g, &format!("BoxRef.SetAngleEx {} {} {}", angles[0], angles[1], angles[2]));
+        let turn = ref_rotation(angles.map(f32::to_radians));
+        let (at, _) = pose(&mut g, BOX_REF);
+        let want = at_turned(&turn, node, at);
+        assert_eq!(n(&mut g, "OtherRef.MoveToNode BoxRef \"Muzzle\" 1 2 3"), 1.0);
+        let (p, _) = pose(&mut g, OTHER_REF);
+        assert!(near(p, [want[0] + 1.0, want[1] + 2.0, want[2] + 3.0]), "MoveToNode at {angles:?}: {p:?}, {want:?}");
+        for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+            let x = n(&mut g, &format!("BoxRef.GetNifBlockTranslation \"Muzzle\" {axis} 1"));
+            assert!((x - f64::from(want[k])).abs() < 1e-2, "GetNifBlockTranslation {axis} at {angles:?}: {x}, {want:?}");
+        }
+        let d = n(&mut g, &format!("BoxRef.Get3DDistanceToNiNode \"Muzzle\" {} {} {}", want[0], want[1], want[2]));
+        assert!(d < 1e-2, "Get3DDistanceToNiNode at {angles:?}: {d}");
+        // The follower takes the node's place and its drawn rotation, the reference's here.
+        q(&mut g, "OtherRef.SynchronizePosition BoxRef 1 5 \"Muzzle\"");
+        g.tick();
+        q(&mut g, "OtherRef.SynchronizePosition");
+        let (p, rot) = pose(&mut g, OTHER_REF);
+        assert!(near(p, [want[0], want[1], want[2] + 5.0]), "SynchronizePosition at {angles:?}: {p:?}, {want:?}");
+        assert!(max_diff(&ref_rotation(rot), &turn) < 1e-5, "its angles at {angles:?}: {rot:?}");
+    }
+    // A node turned in the model: the follower is drawn as the node is.
+    let bent = [30.0, 0.0, 90.0f32];
+    g.scene.set_tree(FormId(BOX_REF), vec![scene_node("Scene Root", None, [0.0; 3], [0.0; 3]), scene_node("Muzzle", Some(0), node, bent)]);
+    q(&mut g, "OtherRef.SynchronizePosition BoxRef 1 0 \"Muzzle\"");
+    g.tick();
+    let (_, boxed) = pose(&mut g, BOX_REF);
+    let (_, rot) = pose(&mut g, OTHER_REF);
+    assert!(max_diff(&ref_rotation(rot), &mul(&ref_rotation(boxed), &ref_rotation(bent.map(f32::to_radians)))) < 1e-5, "{rot:?}");
+}
+
+/// RotateAroundPoint turns the reference's place and what it is drawn with as one body;
+/// SetAngleEx's turns are about the drawn axes (2, local) and the world's (3, global).
+#[test]
+fn turns_are_of_the_drawn_reference() {
+    let f = fixture();
+    let mut g = game(&f);
+    let start = [10.0, 20.0, 30.0f32];
+    let by = [0.0, 40.0, 75.0f32];
+    let (from, turn) = (ref_rotation(start.map(f32::to_radians)), ref_rotation(by.map(f32::to_radians)));
+    q(&mut g, "BoxRef.SetAngleEx 10 20 30");
+    let (at, _) = pose(&mut g, BOX_REF);
+    q(&mut g, "BoxRef.RotateAroundPoint 7 8 9 0 40 75");
+    let (p, rot) = pose(&mut g, BOX_REF);
+    let want = at_turned(&turn, [at[0] - 7.0, at[1] - 8.0, at[2] - 9.0], [7.0, 8.0, 9.0]);
+    assert!(near(p, want), "{p:?}, {want:?}");
+    assert!(max_diff(&ref_rotation(rot), &mul(&turn, &from)) < 1e-5, "{rot:?}");
+    for (method, want) in [(2, mul(&from, &turn)), (3, mul(&turn, &from))] {
+        q(&mut g, &format!("BoxRef.SetAngleEx 10 20 30\nBoxRef.SetAngleEx 0 40 75 {method}"));
+        let (_, rot) = pose(&mut g, BOX_REF);
+        assert!(max_diff(&ref_rotation(rot), &want) < 1e-5, "method {method}: {rot:?}");
+    }
+}
+
 fn s_of(g: &mut Game, body: &str) -> String {
     s(g, body)
+}
+
+#[test]
+fn set_actor_velocity_emits_phys_request_and_rejects_non_finite() {
+    let f = fixture();
+    let mut g = game(&f);
+    let _ = g.take_phys_requests();
+    g.console_requests.clear();
+
+    q(&mut g, "NpcRef.SetActorVelocity X 250\nNpcRef.SetActorVelocity Y -125\nplayer.SetActorVelocity Z 320");
+    assert!(g.console_requests.is_empty(), "SetActorVelocity must not go through ConsoleRequest::SetVel");
+    assert_eq!(
+        g.take_phys_requests(),
+        vec![
+            PhysRequest::ActorVelocity { r: FormId(NPC_REF), velocity: [Some(250.0), None, None] },
+            PhysRequest::ActorVelocity { r: FormId(NPC_REF), velocity: [None, Some(-125.0), None] },
+            PhysRequest::ActorVelocity { r: FormId::PLAYER_REF, velocity: [None, None, Some(320.0)] },
+        ]
+    );
+
+    // NaN, +Inf, and finite f64 overflowing f32 are all rejected.
+    q(
+        &mut g,
+        "NpcRef.SetActorVelocity X ((Pow 10 400) - (Pow 10 400))\n\
+         NpcRef.SetActorVelocity Y (Pow 10 400)\n\
+         NpcRef.SetActorVelocity Z (Pow 10 40)",
+    );
+    assert!(g.take_phys_requests().is_empty(), "non-finite or f32-overflowing speeds must be ignored");
+}
+
+#[test]
+fn get_object_velocity_prefers_phys_velocity_when_not_dynamic() {
+    let f = fixture();
+    let mut g = game(&f);
+    // Stale position-diff entry vs synced physics velocity on an actor without a dynamic body.
+    g.jip2.velocity.insert(FormId(NPC_REF), ([0.0; 3], [999.0, 0.0, 0.0]));
+    g.jip2.phys_velocity.insert(FormId(NPC_REF), [30.0, 40.0, 0.0]);
+    assert!(close(n(&mut g, "NpcRef.GetObjectVelocity X"), 30.0));
+    assert!(close(n(&mut g, "NpcRef.GetObjectVelocity Y"), 40.0));
+    assert!(close(n(&mut g, "NpcRef.GetObjectVelocity"), 50.0));
+
+    // Dynamic rigid body still takes priority over phys_velocity.
+    g.set_phys_view(FormId(BOX_REF), Some(box_view()));
+    g.jip2.phys_velocity.insert(FormId(BOX_REF), [12.0, 34.0, 56.0]);
+    assert!(close(n(&mut g, "BoxRef.GetObjectVelocity X"), 70.0));
+}
+
+#[test]
+fn airborne_velocity_echo_callback_emits_actor_velocity_requests_only_in_air() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(
+        &mut g,
+        r#"SetGameMainLoopCallback ({} => (player.IsInAir) && ((player.SetActorVelocity X (player.GetActorVelocity X)) == 0) && ((player.SetActorVelocity Y (player.GetActorVelocity Y)) == 0) && ((player.AuxVarSetFlt "*_nvf_mom_air" ((player.AuxVarGetFlt "*_nvf_mom_air") + 1)) >= 0) && ((((Sqrt ((player.GetActorVelocity X) * (player.GetActorVelocity X) + (player.GetActorVelocity Y) * (player.GetActorVelocity Y))) > (player.AuxVarGetFlt "*_nvf_mom_peak")) && ((player.AuxVarSetFlt "*_nvf_mom_peak" (Sqrt ((player.GetActorVelocity X) * (player.GetActorVelocity X) + (player.GetActorVelocity Y) * (player.GetActorVelocity Y)))) >= 0)) || 1)) 1 1 1"#,
+    );
+    let _ = g.take_phys_requests();
+    g.jip2.phys_velocity.insert(FormId::PLAYER_REF, [150.0, 200.0, 120.0]);
+
+    // Grounded tick: callback short-circuits on IsInAir == 0 and emits no requests.
+    g.tick();
+    assert!(g.take_phys_requests().is_empty());
+    assert_eq!(n(&mut g, r#"player.AuxVarGetFlt "*_nvf_mom_air""#), 0.0);
+    assert_eq!(n(&mut g, r#"player.AuxVarGetFlt "*_nvf_mom_peak""#), 0.0);
+
+    // Airborne tick 1: echoes X and Y and records horizontal speed hypot(150, 200) == 250.
+    g.set_motion(FormId::PLAYER_REF, fnv_game::functions::senses::Motion { in_air: true, ..Default::default() });
+    g.tick();
+    assert_eq!(
+        g.take_phys_requests(),
+        vec![
+            PhysRequest::ActorVelocity { r: FormId::PLAYER_REF, velocity: [Some(150.0), None, None] },
+            PhysRequest::ActorVelocity { r: FormId::PLAYER_REF, velocity: [None, Some(200.0), None] },
+        ]
+    );
+    assert_eq!(n(&mut g, r#"player.AuxVarGetFlt "*_nvf_mom_air""#), 1.0);
+    assert!((n(&mut g, r#"player.AuxVarGetFlt "*_nvf_mom_peak""#) - 250.0).abs() < 1e-3);
+
+    // Airborne tick 2 with slower horizontal speed: peak stays at 250.
+    g.jip2.phys_velocity.insert(FormId::PLAYER_REF, [60.0, 80.0, -90.0]);
+    g.tick();
+    assert_eq!(
+        g.take_phys_requests(),
+        vec![
+            PhysRequest::ActorVelocity { r: FormId::PLAYER_REF, velocity: [Some(60.0), None, None] },
+            PhysRequest::ActorVelocity { r: FormId::PLAYER_REF, velocity: [None, Some(80.0), None] },
+        ]
+    );
+    assert_eq!(n(&mut g, r#"player.AuxVarGetFlt "*_nvf_mom_air""#), 2.0);
+    assert!((n(&mut g, r#"player.AuxVarGetFlt "*_nvf_mom_peak""#) - 250.0).abs() < 1e-3);
 }

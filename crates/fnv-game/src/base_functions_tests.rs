@@ -15,6 +15,12 @@ const MEMBER_A: FormId = FormId(0x301);
 const MEMBER_B: FormId = FormId(0x302);
 const OTHER_A: FormId = FormId(0x303);
 const DAYS: FormId = FormId(0x860);
+/// Races and classes (#9047): MemberA and OtherA are of the first race, MemberB and the
+/// player of the second; MemberA and the player are of the first class.
+const RACE_ONE: FormId = FormId(0x870);
+const RACE_TWO: FormId = FormId(0x871);
+const CLASS_ONE: FormId = FormId(0x880);
+const CLASS_TWO: FormId = FormId(0x881);
 
 struct Fixture {
     data: GameData,
@@ -23,8 +29,18 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let actor = |id: u32, edid: &str, faction: FormId| {
-        record(b"NPC_", 0, id, &[sub(b"EDID", z(edid)), sub(b"SNAM", [faction.0.to_le_bytes().to_vec(), vec![0; 4]].concat())])
+    let actor = |id: u32, edid: &str, faction: FormId, race: FormId, class: FormId| {
+        record(
+            b"NPC_",
+            0,
+            id,
+            &[
+                sub(b"EDID", z(edid)),
+                sub(b"SNAM", [faction.0.to_le_bytes().to_vec(), vec![0; 4]].concat()),
+                sub(b"RNAM", race.0.to_le_bytes().to_vec()),
+                sub(b"CNAM", class.0.to_le_bytes().to_vec()),
+            ],
+        )
     };
     let placed = |sig: &[u8; 4], id: u32, base: u32, edid: &str| {
         record(sig, 0, id, &[sub(b"EDID", z(edid)), sub(b"NAME", base.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])])
@@ -41,13 +57,20 @@ fn fixture() -> Fixture {
         tes4(),
         top(b"GLOB", &record(b"GLOB", 0, DAYS.0, &[sub(b"EDID", z("GameDaysPassed")), sub(b"FNAM", vec![b'f']), sub(b"FLTV", 2.0f32.to_le_bytes().to_vec())])),
         top(b"FACT", &[record(b"FACT", 0, A.0, &[sub(b"EDID", z("FirstFaction"))]), record(b"FACT", 0, B.0, &[sub(b"EDID", z("SecondFaction"))])].concat()),
+        top(b"RACE", &[record(b"RACE", 0, RACE_ONE.0, &[sub(b"EDID", z("RaceOne"))]), record(b"RACE", 0, RACE_TWO.0, &[sub(b"EDID", z("RaceTwo"))])].concat()),
+        top(b"CLAS", &[record(b"CLAS", 0, CLASS_ONE.0, &[sub(b"EDID", z("ClassOne"))]), record(b"CLAS", 0, CLASS_TWO.0, &[sub(b"EDID", z("ClassTwo"))])].concat()),
         top(
             b"NPC_",
             &[
-                record(b"NPC_", 0, FormId::PLAYER_BASE.0, &[sub(b"EDID", z("Player"))]),
-                actor(0x801, "MemberA", A),
-                actor(0x802, "MemberB", B),
-                actor(0x803, "OtherA", A),
+                record(
+                    b"NPC_",
+                    0,
+                    FormId::PLAYER_BASE.0,
+                    &[sub(b"EDID", z("Player")), sub(b"RNAM", RACE_TWO.0.to_le_bytes().to_vec()), sub(b"CNAM", CLASS_ONE.0.to_le_bytes().to_vec())],
+                ),
+                actor(0x801, "MemberA", A, RACE_ONE, CLASS_ONE),
+                actor(0x802, "MemberB", B, RACE_TWO, CLASS_TWO),
+                actor(0x803, "OtherA", A, RACE_ONE, CLASS_TWO),
             ]
             .concat(),
         ),
@@ -150,6 +173,84 @@ fn same_sex_as_pc_compares_with_the_player() {
     assert_eq!(n(&mut g, "PlayerRef.SameSexAsPC"), 1.0);
 }
 
+/// #8788: SameFactionAsPC is SameFaction with the player as the other actor.
+#[test]
+fn same_faction_as_pc_compares_with_the_players_factions() {
+    assert!(crate::functions::registry().iter().any(|(o, nm, _)| *o == 0x1085 && *nm == "SameFactionAsPC"));
+    let f = fixture();
+    let mut g = game(&f);
+    // The player is in no faction yet: none shared.
+    assert_eq!(n(&mut g, "MemberARef.SameFactionAsPC"), 0.0);
+    // The player joins FirstFaction at run time: shared with MemberA, not with MemberB.
+    run(&mut g, "PlayerRef.AddToFaction FirstFaction 0");
+    assert_eq!(n(&mut g, "MemberARef.SameFactionAsPC"), 1.0);
+    assert_eq!(n(&mut g, "MemberBRef.SameFactionAsPC"), 0.0);
+    assert_eq!(n(&mut g, "MemberARef.SameFactionAsPC"), n(&mut g, "MemberARef.SameFaction PlayerRef"));
+    assert_eq!(n(&mut g, "MemberBRef.SameFactionAsPC"), n(&mut g, "MemberBRef.SameFaction PlayerRef"));
+    // And leaves it: none shared again.
+    run(&mut g, "PlayerRef.RemoveFromFaction FirstFaction");
+    assert_eq!(n(&mut g, "MemberARef.SameFactionAsPC"), 0.0);
+    // Rank -1 is no membership, as for SameFaction.
+    run(&mut g, "PlayerRef.AddToFaction SecondFaction 0");
+    assert_eq!(n(&mut g, "MemberBRef.SameFactionAsPC"), 1.0);
+    run(&mut g, "PlayerRef.SetFactionRank SecondFaction -1");
+    assert_eq!(n(&mut g, "MemberBRef.SameFactionAsPC"), 0.0);
+}
+
+/// #9047: SameRace compares the calling actor's race with another actor's, SameRaceAsPC
+/// with the player's; on the subject and on other references, following a race change.
+#[test]
+fn same_race_and_same_race_as_pc_compare_races() {
+    for (op, name) in [(0x102B, "SameRace"), (0x1086, "SameRaceAsPC"), (0x1081, "GetPCIsClass")] {
+        assert!(crate::functions::registry().iter().any(|(o, nm, _)| *o == op && *nm == name), "{name} 0x{op:04X} not registered");
+    }
+    let f = fixture();
+    let mut g = game(&f);
+    // MemberA and OtherA share the first race, MemberB has the second.
+    assert_eq!(n(&mut g, "MemberARef.SameRace OtherARef"), 1.0);
+    assert_eq!(n(&mut g, "OtherARef.SameRace MemberARef"), 1.0);
+    assert_eq!(n(&mut g, "MemberARef.SameRace MemberBRef"), 0.0);
+    assert_eq!(n(&mut g, "MemberARef.SameRace MemberARef"), 1.0);
+    // The box is no actor: no race to share.
+    assert_eq!(n(&mut g, "MemberARef.SameRace BoxRef"), 0.0);
+    // The player has the second race, as MemberB.
+    assert_eq!(n(&mut g, "MemberBRef.SameRaceAsPC"), 1.0);
+    assert_eq!(n(&mut g, "MemberARef.SameRaceAsPC"), 0.0);
+    assert_eq!(n(&mut g, "PlayerRef.SameRaceAsPC"), 1.0);
+    for who in ["MemberARef", "MemberBRef", "OtherARef"] {
+        assert_eq!(n(&mut g, &format!("{who}.SameRaceAsPC")), n(&mut g, &format!("{who}.SameRace PlayerRef")), "{who}");
+    }
+    // The player takes MemberA's race: MemberA and OtherA now match, MemberB no more.
+    run(&mut g, "PlayerRef.MatchRace MemberARef");
+    assert_eq!(n(&mut g, "MemberARef.SameRaceAsPC"), 1.0);
+    assert_eq!(n(&mut g, "OtherARef.SameRaceAsPC"), 1.0);
+    assert_eq!(n(&mut g, "MemberBRef.SameRaceAsPC"), 0.0);
+    // An NPC's race change counts too.
+    run(&mut g, "MemberBRef.MatchRace OtherARef");
+    assert_eq!(n(&mut g, "MemberBRef.SameRace MemberARef"), 1.0);
+    assert_eq!(n(&mut g, "MemberBRef.SameRaceAsPC"), 1.0);
+}
+
+/// #9047: GetPCIsClass asks about the player's class whatever the calling reference.
+#[test]
+fn get_pc_is_class_reads_the_players_class() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(n(&mut g, "GetPCIsClass ClassOne"), 1.0);
+    assert_eq!(n(&mut g, "GetPCIsClass ClassTwo"), 0.0);
+    // On another reference it is still the player's class, not that reference's:
+    // MemberB is of the second class.
+    assert_eq!(n(&mut g, "MemberBRef.GetPCIsClass ClassOne"), 1.0);
+    assert_eq!(n(&mut g, "MemberBRef.GetPCIsClass ClassTwo"), 0.0);
+    assert_eq!(n(&mut g, "MemberBRef.GetIsClass ClassTwo"), 1.0);
+    assert_eq!(n(&mut g, "GetPCIsClass ClassOne"), n(&mut g, "PlayerRef.GetIsClass ClassOne"));
+    // The player's class changes: GetPCIsClass follows.
+    run(&mut g, "PlayerRef.SetClass ClassTwo");
+    assert_eq!(n(&mut g, "GetPCIsClass ClassTwo"), 1.0);
+    assert_eq!(n(&mut g, "MemberARef.GetPCIsClass ClassOne"), 0.0);
+    assert_eq!(n(&mut g, "MemberARef.GetIsClass ClassOne"), 1.0);
+}
+
 #[test]
 fn friend_disposition_is_towards_the_player_at_the_friend_level() {
     let f = fixture();
@@ -214,4 +315,36 @@ fn is_object_type_reads_the_references_base() {
     // `Container` is code 27, the one form type name the compiler spells.
     assert_eq!(n(&mut g, "BoxRef.GetIsObjectType Container"), 1.0);
     assert_eq!(n(&mut g, "MemberARef.GetIsObjectType Container"), 0.0);
+}
+
+/// #9047: the three answer as CTDA conditions too (index = opcode − 0x1000: SameRace 43,
+/// GetPCIsClass 129, SameRaceAsPC 134), run on the subject or on the target.
+#[test]
+fn race_and_class_functions_answer_as_conditions() {
+    use crate::cond::{Cmp, Condition, Operand, RunOn};
+    use fnv_script::vm::{ArgValue, Value};
+    let f = fixture();
+    let mut g = game(&f);
+    let c = |function: u16, run_on: RunOn, param: Option<FormId>| Condition {
+        cmp: Cmp::Eq,
+        or: false,
+        run_on,
+        function,
+        params: param.map(|p| ArgValue::Value(Value::Ref(p.0))).into_iter().collect(),
+        rhs: Operand::Value(1.0),
+    };
+    // SameRaceAsPC on the subject: MemberB has the player's race, MemberA not.
+    assert!(g.conditions_pass(&[c(134, RunOn::Subject, None)], Some(MEMBER_B), Some(MEMBER_A), "SameRaceAsPC subject"));
+    assert!(!g.conditions_pass(&[c(134, RunOn::Subject, None)], Some(MEMBER_A), Some(MEMBER_B), "SameRaceAsPC subject"));
+    // On the target instead: the other way round.
+    assert!(g.conditions_pass(&[c(134, RunOn::Target, None)], Some(MEMBER_A), Some(MEMBER_B), "SameRaceAsPC target"));
+    // SameRace with another actor as its parameter.
+    assert!(g.conditions_pass(&[c(43, RunOn::Subject, Some(OTHER_A))], Some(MEMBER_A), None, "SameRace"));
+    assert!(!g.conditions_pass(&[c(43, RunOn::Subject, Some(MEMBER_B))], Some(MEMBER_A), None, "SameRace"));
+    assert!(g.conditions_pass(&[c(43, RunOn::Target, Some(MEMBER_B))], Some(MEMBER_A), Some(FormId::PLAYER_REF), "SameRace target"));
+    // GetPCIsClass reads the player's class whatever the subject.
+    for subject in [MEMBER_A, MEMBER_B, FormId::PLAYER_REF] {
+        assert!(g.conditions_pass(&[c(129, RunOn::Subject, Some(CLASS_ONE))], Some(subject), None, "GetPCIsClass"));
+        assert!(!g.conditions_pass(&[c(129, RunOn::Subject, Some(CLASS_TWO))], Some(subject), None, "GetPCIsClass"));
+    }
 }

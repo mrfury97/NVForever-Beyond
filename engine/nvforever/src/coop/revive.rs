@@ -289,7 +289,7 @@ mod tests {
         fn world(n: i32) -> fnv_sim::World<'static> {
             let mut forms = FormStore::default();
             let item = BaseData::Item(Item {
-                kind: ItemKind::Aid, value: Some(75), money: None, weight: Some(0.0), slots: None, projectile: None,
+                kind: ItemKind::Aid, value: Some(75), money: None, auto_worth: None, weight: Some(0.0), slots: None, projectile: None,
                 health: None, non_playable: false, cant_drop: false, armor_class: default(), power_armor: false,
                 armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: true,
                 not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None,

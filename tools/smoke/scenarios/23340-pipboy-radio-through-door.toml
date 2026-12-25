@@ -1,0 +1,21 @@
+[[scenario]]
+name = "pipboy-radio-through-door"
+source = "#8039 (docs/spec-notes/radio.md §8): the Pip-Boy radio plays on through a door's loading screen: the song playing before the Prospector Saloon's door is not stopped, held or started again"
+note = "seamless-door-row-off's start and door (0x0010636F), with the Pip-Boy tuned to Mojave Music Radio by name; E once the first line has begun. The aids count from when the game is fully loaded."
+areas = ["audio", "radio", "loading"]
+paths = ["engine/nvf-play/src/radio.rs", "engine/nvf-play/src/loading.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_RADIO = "1:tune=vCountryRadio", NVF_PLAY_TEST_ACTIVATE = "8" }
+args = ["--play", "--pos=-67766,3498,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-messages", "--no-npc-packages"]
+run_seconds = 20
+order = [[
+  "radio: the Pip-Boy tuned to vCountryRadio playing ",
+  "loading screen up: … for interior",
+  "pipboy radio: vCountryRadio goes on through the loading screen",
+  "loading screen down after",
+]]
+expect = [
+  { re = 'radio: the Pip-Boy tuned to vCountryRadio playing \S+', min = 1, label = "the station plays" },
+]
+forbid = [
+  { re = 'radio: the Pip-Boy tuned to vCountryRadio playing \S+ from [1-9]', label = "a song stopped by the door and joined again part way" },
+]

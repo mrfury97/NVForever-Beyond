@@ -82,7 +82,7 @@ fn held_weapon_idle_material_tracks_scroll_in_first_and_third_person() {
         app.world().resource::<Assets<NifMaterial>>().get(handle).unwrap().base.uv_transform
     };
 
-    let expected_first = Affine2::from_translation(Vec2::new(0.0625, 0.25));
+    let expected_first = Affine2::from_translation(Vec2::new(-0.0625, 0.25));
     assert!(uv_of(&app, third_flame).abs_diff_eq(expected_first, 1e-5));
     assert!(uv_of(&app, first_flame).abs_diff_eq(expected_first, 1e-5));
     assert!(
@@ -95,7 +95,7 @@ fn held_weapon_idle_material_tracks_scroll_in_first_and_third_person() {
     app.world_mut().resource_mut::<PlayerBody>().set_weapon_materials(true, Some((clip, 1.5)));
     app.update();
 
-    let expected_second = Affine2::from_translation(Vec2::new(0.375, 0.5));
+    let expected_second = Affine2::from_translation(Vec2::new(-0.375, 0.5));
     assert!(uv_of(&app, third_flame).abs_diff_eq(expected_second, 1e-5));
     assert!(uv_of(&app, first_flame).abs_diff_eq(expected_second, 1e-5));
 

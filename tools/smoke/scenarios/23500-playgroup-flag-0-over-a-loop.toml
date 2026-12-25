@@ -1,0 +1,14 @@
+[[scenario]]
+name = "playgroup-flag-0-over-a-loop"
+source = "#8288: PlayGroup with flag 0 over a running loop starts the new group at once, as in the original [observed 2026-12-24], where ours waited for the end of the loop's pass (the pulse fields' closing clip on Liberty Prime's march)"
+note = "Goodsprings shortly before 6:00: the Prospector Saloon's lights (0x0016B5E8) loop their night group Left, and once the clock is past 6:00 their own script (0x0011B039, activators.md §6) asks for Right with flag 0, alone in its pass. No test aid asks: one did at first, at night, and the script asked for Left again after it in the same pass, which rightly won. Before #8288 the line ended in 'flag 0: after Left ends its cycle'"
+areas = ["object-anims"]
+paths = ["engine/nvforever/src/object_anims.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "5.8", "--no-voice"]
+run_seconds = 45
+order = [[
+  { re = 'playgroup:.*0x0016B5E8.* plays Left \(loop', label = "the saloon's lights loop their night group" },
+  { re = 'playgroup:.*0x0016B5E8.* plays Right \([^)]*\), flag 0', label = "after 6:00 the group asked with flag 0 starts at once" },
+]]
+forbid = [{ re = 'playgroup:.*0x0016B5E8.* flag 0: after Left', label = "it waits for the loop" }]

@@ -302,7 +302,6 @@ fn the_producer_only_records_fills_after_writing_the_current_camera_cube() {
     let previous = app.world().resource::<ReflectionSky>().last.clone();
     assert_eq!(app.world().resource::<ReflectionSky>().fills_outdoors, 1);
 
-    let inherited_light = app.world().get::<ReflectionCube>(camera).unwrap().light();
     app.world_mut().despawn(camera);
     app.world_mut().resource_mut::<SkyState>().interior = Some(default());
     settle(&mut app);
@@ -313,30 +312,20 @@ fn the_producer_only_records_fills_after_writing_the_current_camera_cube() {
 
     app.world_mut().resource_mut::<SkyState>().interior = None;
     let replacement = spawn_world_camera(&mut app);
-    app.world_mut().entity_mut(replacement).insert(inherited_light);
     settle(&mut app);
-    assert!(app.world().get::<EnvironmentMapLight>(replacement).is_none(), "an inherited light must wait for the new cube");
     let state = app.world().resource::<ReflectionSky>();
     let cube = app.world().get::<ReflectionCube>(replacement).expect("new camera gets a cube");
     assert_eq!(state.last, previous);
     assert_eq!(state.fills_outdoors, 2);
     assert_eq!(cube.generation(), 1);
     let previous_cube = cube.specular.id();
-    let old_light = cube.light();
 
-    app.world_mut().entity_mut(replacement).insert(old_light).remove::<ReflectionCube>();
+    app.world_mut().entity_mut(replacement).remove::<ReflectionCube>();
     settle(&mut app);
     let recovered = app.world().get::<ReflectionCube>(replacement).expect("lost cube is replaced");
     assert_ne!(recovered.specular.id(), previous_cube);
     assert_eq!(recovered.generation(), 1);
-    assert!(app.world().get::<EnvironmentMapLight>(replacement).is_none(), "old light must wait for the replacement upload");
     assert_eq!(app.world().resource::<ReflectionSky>().fills_outdoors, 3);
-
-    app.world_mut().entity_mut(replacement)
-        .insert(EnvironmentMapLight::default())
-        .remove::<ReflectionCube>();
-    settle(&mut app);
-    assert!(app.world().get::<EnvironmentMapLight>(replacement).is_some(), "an unrelated map stays installed");
 }
 
 #[test]
@@ -800,9 +789,9 @@ fn assert_distinct(a: &Inputs, b: &Inputs) {
 }
 
 /// A camera's fill still running when the camera is replaced never reaches the new camera:
-/// the new camera loses the light inherited from the old cube at once, not after a fill;
 /// the old fill is discarded when it finishes; the new camera gets its own fill (the cool
-/// interior's bytes, never the old camera's warm ones).
+/// interior's bytes, never the old camera's warm ones). That the new camera shows no older
+/// cube's light meanwhile is environment_light.rs's (its tests).
 #[test]
 fn a_fill_for_a_replaced_camera_is_discarded() {
     let (mut app, camera_a) = running_producer();
@@ -813,20 +802,17 @@ fn a_fill_for_a_replaced_camera_is_discarded() {
     app.update();
     let a_inputs = app.world().resource::<ReflectionSky>().last.clone().unwrap();
     assert!(a_inputs.indoors() && app.world().resource::<ReflectionSky>().queue.busy());
-    let inherited = app.world().get::<ReflectionCube>(camera_a).unwrap().light();
 
-    // B replaces A, carrying A's light, in a cool interior, so B's inputs differ from A's fill.
+    // B replaces A in a cool interior, so B's inputs differ from A's fill.
     app.world_mut().despawn(camera_a);
     let camera_b = spawn_world_camera(&mut app);
-    app.world_mut().entity_mut(camera_b).insert(inherited);
     app.world_mut().resource_mut::<SkyState>().interior = Some(cool_interior());
     app.update();
-    assert!(app.world().get::<EnvironmentMapLight>(camera_b).is_none(), "the inherited light goes when the camera changes");
     assert!(app.world().get::<ReflectionCube>(camera_b).is_none(), "A's fill is not B's");
     let b_inputs = app.world().resource::<ReflectionSky>().last.clone().unwrap();
     assert_distinct(&a_inputs, &b_inputs);
     app.update();
-    assert!(app.world().get::<EnvironmentMapLight>(camera_b).is_none() && app.world().get::<ReflectionCube>(camera_b).is_none());
+    assert!(app.world().get::<ReflectionCube>(camera_b).is_none());
 
     hold.release();
     settle(&mut app);
@@ -839,14 +825,12 @@ fn a_fill_for_a_replaced_camera_is_discarded() {
     assert!(cube.levels() != fill(&a_inputs, &DomeProfile::fallback(), false).levels.as_slice(), "never A's");
 }
 
-/// The same for a cube replaced on the same camera while its fill runs: the old cube's
-/// light goes at once, the old fill is discarded, the new cube gets only its own fill.
+/// The same for a cube replaced on the same camera while its fill runs: the old fill is
+/// discarded, the new cube gets only its own fill.
 #[test]
 fn a_fill_for_a_replaced_cube_is_discarded() {
     let (mut app, camera) = running_producer();
     settle(&mut app);
-    let old = app.world().get::<ReflectionCube>(camera).unwrap().clone();
-    app.world_mut().entity_mut(camera).insert(old.light());
     let hold = hold_fills(&mut app);
     app.world_mut().resource_mut::<SkyState>().interior = Some(warm_interior());
     app.update();
@@ -858,7 +842,6 @@ fn a_fill_for_a_replaced_cube_is_discarded() {
     app.world_mut().entity_mut(camera).insert(replacement);
     app.world_mut().resource_mut::<SkyState>().interior = Some(cool_interior());
     app.update();
-    assert!(app.world().get::<EnvironmentMapLight>(camera).is_none(), "the old cube's light goes when the cube changes");
     let new_inputs = app.world().resource::<ReflectionSky>().last.clone().unwrap();
     assert_distinct(&old_inputs, &new_inputs);
     assert_eq!(app.world().get::<ReflectionCube>(camera).unwrap().generation(), 0);
@@ -871,27 +854,6 @@ fn a_fill_for_a_replaced_cube_is_discarded() {
     assert_eq!(cube.generation(), 1, "only the new cube's own fill went in");
     assert!(cube.levels() == fill(&new_inputs, &DomeProfile::fallback(), false).levels.as_slice());
     assert!(cube.levels() != fill(&old_inputs, &DomeProfile::fallback(), false).levels.as_slice());
-}
-
-/// A camera that comes back holding the light of an older cube (not the last one filled)
-/// loses it too: any cube a fill went into counts, so `attach_lights` can attach the
-/// camera's own cube later.
-#[test]
-fn a_light_of_any_older_cube_is_removed() {
-    let (mut app, camera_a) = running_producer();
-    settle(&mut app);
-    let a_light = app.world().get::<ReflectionCube>(camera_a).unwrap().light();
-    // B takes over and gets its own cube and fill; A's cube is now the older one.
-    app.world_mut().despawn(camera_a);
-    let camera_b = spawn_world_camera(&mut app);
-    settle(&mut app);
-    assert!(app.world().get::<ReflectionCube>(camera_b).is_some());
-    // A camera comes back with A's light and no cube.
-    app.world_mut().despawn(camera_b);
-    let back = spawn_world_camera(&mut app);
-    app.world_mut().entity_mut(back).insert(a_light);
-    app.update();
-    assert!(app.world().get::<EnvironmentMapLight>(back).is_none(), "the older cube's light goes too");
 }
 
 /// Under Physical lighting sky.rs sets the directional light as a linear colour with the
@@ -1095,4 +1057,223 @@ fn without_the_scene_cube_every_near_room_keeps_its_probe() {
             assert_eq!(wanted, every_near_room(&rooms, eye), "main's list at y {y}");
         }
     }
+}
+
+/// Room probes carry `SlotAware` so `place_layers::follow` keeps them on the current place's
+/// slot, and initialize directly on Slot B or C when spawned there (#8334).
+#[test]
+fn room_probes_follow_the_current_slot_and_spawn_on_slots_b_and_c() {
+    use crate::place_layers::{follow, PlaceSlots, Slot, SlotAware};
+    use bevy::camera::visibility::RenderLayers;
+
+    let rooms = corridor_and_command_room();
+    let wanted = vec![(rooms[0].id, bevy_box(&rooms[0]))];
+    let light = command_room_light();
+    let profile = DomeProfile::fallback();
+
+    for slot in [Slot::A, Slot::B, Slot::C] {
+        let mut world = World::new();
+        world.insert_resource(ReflectionSky::default());
+        let mut schedule = Schedule::default();
+        let wanted = wanted.clone();
+        let light = light.clone();
+        let profile = profile.clone();
+        schedule.add_systems(move |mut commands: Commands, mut state: ResMut<ReflectionSky>, mut probes: Query<(Entity, &mut room_probes::RoomProbe)>| {
+            room_probes::update(&mut state, &mut commands, &mut probes, Some(&light), &wanted, None, Vec3::ZERO, &[], &profile, slot);
+        });
+        schedule.run(&mut world);
+
+        let mut q = world.query_filtered::<(Entity, Option<&RenderLayers>, Has<SlotAware>), With<room_probes::RoomProbe>>();
+        let (probe, layers, aware) = q.single(&world).expect("one room probe spawned");
+        assert!(aware, "RoomProbe carries SlotAware in {slot:?}");
+        let expected = (slot != Slot::A).then(|| RenderLayers::layer(slot.place()));
+        assert_eq!(layers.cloned(), expected, "initial RenderLayers on spawn in {slot:?}");
+
+        let mut follow_schedule = Schedule::default();
+        follow_schedule.add_systems(follow);
+        for next in [Slot::B, Slot::C, Slot::A] {
+            world.insert_resource(PlaceSlots { current: next, staged: None });
+            follow_schedule.run(&mut world);
+            assert_eq!(world.get::<RenderLayers>(probe), Some(&RenderLayers::layer(next.place())), "remapped to {next:?}");
+        }
+    }
+}
+
+/// Staged-place lamps (under a Slot B `PlaceRoot` while Slot A is current, under a Slot A
+/// `PlaceRoot` while Slot B is current, and across interior-to-interior Slot B <-> Slot C)
+/// are excluded from the gathered lamps (#8334).
+#[test]
+fn staged_place_lamps_are_excluded_from_gathered_lamps() {
+    use crate::place_layers::{tag, PlaceLayered, PlaceRoot, PlaceSlots, Slot};
+
+    let (mut app, _) = running_producer();
+    app.world_mut().resource_mut::<SkyState>().interior = Some(warm_interior());
+    app.insert_resource(PlaceSlots { current: Slot::A, staged: Some(Slot::B) });
+
+    let root_a = app.world_mut().spawn(PlaceRoot { slot: Slot::A }).id();
+    let root_b = app.world_mut().spawn(PlaceRoot { slot: Slot::B }).id();
+    let cell_a = app.world_mut().spawn(ChildOf(root_a)).id();
+    let cell_b = app.world_mut().spawn(ChildOf(root_b)).id();
+    let unit = crate::sky::light_unit();
+    let spawn_lamp = |world: &mut World, parent: Entity, pos: Vec3, rgb: [f32; 3]| {
+        world
+            .spawn((
+                crate::lights::SessionLight::test_stub(),
+                PointLight {
+                    color: crate::lights::display_color(rgb),
+                    intensity: crate::lights::lumens(2.0, unit),
+                    range: 400.0,
+                    ..default()
+                },
+                GlobalTransform::from_translation(pos),
+                InheritedVisibility::VISIBLE,
+                ChildOf(parent),
+            ))
+            .id()
+    };
+    let lamp_a = spawn_lamp(app.world_mut(), cell_a, Vec3::new(100.0, 50.0, 0.0), [1.0, 0.5, 0.2]);
+    let lamp_b = spawn_lamp(app.world_mut(), cell_b, Vec3::new(-100.0, 50.0, 0.0), [0.2, 0.6, 1.0]);
+
+    let lamp_ids = |app: &App| -> Vec<u64> {
+        match app.world().resource::<ReflectionSky>().last.as_ref() {
+            Some(Inputs::Indoors { room: Some(r), .. }) => r.lamps.iter().map(|l| l.id).collect(),
+            other => panic!("expected an interior room fill, got {other:?}"),
+        }
+    };
+
+    // Before `place_layers::tag` runs, `lamp_b` has no `PlaceLayered` yet and is excluded via
+    // its `PlaceRoot` ancestor.
+    settle(&mut app);
+    assert_eq!(lamp_ids(&app), vec![lamp_a.to_bits()], "untagged staged Slot B lamp excluded while Slot A is current");
+
+    // Once `place_layers::tag` runs, `lamp_b` carries `PlaceLayered(Slot::B)`.
+    let mut tag_schedule = Schedule::default();
+    tag_schedule.add_systems(tag);
+    tag_schedule.run(app.world_mut());
+    assert_eq!(app.world().get::<PlaceLayered>(lamp_b), Some(&PlaceLayered(Slot::B)));
+    assert_eq!(app.world().get::<PlaceLayered>(lamp_a), None);
+
+    // Switch to Slot B current with Slot A staged: only `lamp_b` enters the cube.
+    app.insert_resource(PlaceSlots { current: Slot::B, staged: Some(Slot::A) });
+    app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+    settle(&mut app);
+    assert_eq!(lamp_ids(&app), vec![lamp_b.to_bits()], "staged Slot A lamp excluded while Slot B is current");
+
+    // Switch back to Slot A current with Slot B staged: tagged `lamp_b` is excluded again.
+    app.insert_resource(PlaceSlots { current: Slot::A, staged: Some(Slot::B) });
+    app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+    settle(&mut app);
+    assert_eq!(lamp_ids(&app), vec![lamp_a.to_bits()], "tagged staged Slot B lamp excluded while Slot A is current");
+
+    // Interior-to-interior: stage a Slot C place alongside Slot B and verify exclusion both ways.
+    let root_c = app.world_mut().spawn(PlaceRoot { slot: Slot::C }).id();
+    let cell_c = app.world_mut().spawn(ChildOf(root_c)).id();
+    let lamp_c = spawn_lamp(app.world_mut(), cell_c, Vec3::new(0.0, 50.0, 100.0), [0.3, 1.0, 0.4]);
+    tag_schedule.run(app.world_mut());
+    assert_eq!(app.world().get::<PlaceLayered>(lamp_c), Some(&PlaceLayered(Slot::C)));
+
+    app.insert_resource(PlaceSlots { current: Slot::B, staged: Some(Slot::C) });
+    app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+    settle(&mut app);
+    assert_eq!(lamp_ids(&app), vec![lamp_b.to_bits()], "staged Slot C lamp excluded while Slot B is current");
+
+    app.insert_resource(PlaceSlots { current: Slot::C, staged: Some(Slot::B) });
+    app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+    settle(&mut app);
+    assert_eq!(lamp_ids(&app), vec![lamp_c.to_bits()], "staged Slot B lamp excluded while Slot C is current");
+
+    app.insert_resource(PlaceSlots { current: Slot::B, staged: Some(Slot::C) });
+    app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+    settle(&mut app);
+    assert_eq!(lamp_ids(&app), vec![lamp_b.to_bits()], "crossing back from Slot C to Slot B excludes Slot C lamp");
+}
+
+/// The frame a place is re-slotted (`place_layers::retag`: an interior started in on slot A
+/// moves to B when its exit door stages the exterior; `PlaceSlots::current` changes at once,
+/// `tag` runs only in PostUpdate): its lamps, marked `Retag` and not tagged yet, count by
+/// their root's new slot, and so does a lamp still tagged B after a retag back to A; the
+/// staged place's lamps and a released place's lamp (tagged, not marked) stay out (#8334).
+#[test]
+fn a_re_slotted_place_keeps_its_lamps_before_tag_runs() {
+    use crate::place_layers::{PlaceLayered, PlaceRoot, PlaceSlots, Retag, Slot};
+
+    let (mut app, _) = running_producer();
+    app.world_mut().resource_mut::<SkyState>().interior = Some(warm_interior());
+    app.insert_resource(PlaceSlots { current: Slot::A, staged: None });
+    let current = app.world_mut().spawn(PlaceRoot { slot: Slot::A }).id();
+    let staged = app.world_mut().spawn(PlaceRoot { slot: Slot::A }).id();
+    let cell = app.world_mut().spawn(ChildOf(current)).id();
+    let staged_cell = app.world_mut().spawn(ChildOf(staged)).id();
+    let unit = crate::sky::light_unit();
+    let spawn_lamp = |world: &mut World, parent: Entity, pos: Vec3, rgb: [f32; 3]| {
+        world
+            .spawn((
+                crate::lights::SessionLight::test_stub(),
+                PointLight {
+                    color: crate::lights::display_color(rgb),
+                    intensity: crate::lights::lumens(2.0, unit),
+                    range: 400.0,
+                    ..default()
+                },
+                GlobalTransform::from_translation(pos),
+                InheritedVisibility::VISIBLE,
+                ChildOf(parent),
+            ))
+            .id()
+    };
+    let lamp = spawn_lamp(app.world_mut(), cell, Vec3::new(100.0, 50.0, 0.0), [1.0, 0.5, 0.2]);
+    let lamp_ids = |app: &App| -> Vec<u64> {
+        match app.world().resource::<ReflectionSky>().last.as_ref() {
+            Some(Inputs::Indoors { room: Some(r), .. }) => r.lamps.iter().map(|l| l.id).collect(),
+            other => panic!("expected an interior room fill, got {other:?}"),
+        }
+    };
+    let recheck = |app: &mut App| {
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+        settle(app);
+    };
+    settle(&mut app);
+    assert_eq!(lamp_ids(&app), vec![lamp.to_bits()], "one place in slot A");
+
+    // The retag frame: the root's new slot and the marks are in, `tag` has not run; the
+    // staged exterior's lamp is under the staged root in slot A.
+    app.world_mut().entity_mut(current).insert(PlaceRoot { slot: Slot::B });
+    app.world_mut().entity_mut(lamp).insert(Retag);
+    let outside = spawn_lamp(app.world_mut(), staged_cell, Vec3::new(-100.0, 50.0, 0.0), [0.2, 0.6, 1.0]);
+    app.insert_resource(PlaceSlots { current: Slot::B, staged: Some(Slot::A) });
+    recheck(&mut app);
+    assert_eq!(lamp_ids(&app), vec![lamp.to_bits()], "the re-slotted place's untagged lamp stays, the staged exterior's is out");
+
+    // A retag back to A (a classic travel): a lamp still tagged B, marked, counts by its root.
+    app.world_mut().despawn(outside);
+    app.world_mut().entity_mut(lamp).insert((PlaceLayered(Slot::B), Retag));
+    app.world_mut().entity_mut(current).insert(PlaceRoot { slot: Slot::A });
+    app.insert_resource(PlaceSlots { current: Slot::A, staged: None });
+    recheck(&mut app);
+    assert_eq!(lamp_ids(&app), vec![lamp.to_bits()], "a stale PlaceLayered(B) under a root back in A, marked: in");
+
+    // A released place's lamp under a staged root back in A keeps its slot until marked.
+    let released = spawn_lamp(app.world_mut(), staged_cell, Vec3::new(0.0, 50.0, 100.0), [0.3, 1.0, 0.4]);
+    app.world_mut().entity_mut(released).insert(PlaceLayered(Slot::B));
+    recheck(&mut app);
+    assert_eq!(lamp_ids(&app), vec![lamp.to_bits()], "a released place's tagged, unmarked lamp: out");
+}
+
+/// #5330: the interior reflection's fog takes the same straight line as the camera's fog
+/// (fog.rs `interior_power`), not the cell's stored power.
+#[test]
+fn interior_reflection_fog_ignores_the_stored_power() {
+    let room = fnv_world::lighting::CellLighting {
+        fog_color: [80, 64, 40],
+        fog_near: 0.0,
+        fog_far: 2000.0,
+        fog_power: 0.5,
+        directional_fade: 1.0,
+        ..Default::default()
+    };
+    let mut sky = SkyState::default();
+    sky.set_interior(Some(room));
+    let light = interior_light(&sky, None, None, false).expect("an interior");
+    assert_eq!(light.fog_range, Some([0.0, 2000.0, 1.0]));
+    assert_eq!(interior_light(&sky, None, None, true).expect("an interior").fog_range, None);
 }

@@ -75,8 +75,8 @@
 //! task pools are shared with pipeline compilation), nearest cells first. The main thread
 //! takes at most [`RESULTS_PER_FRAME`] finished cells a frame (each a copy of 256 heights;
 //! that bounds the taking of results, not the frame's cost: a recentring copies the grid,
-//! a publication copies it and uploads the image, and the shadow producer then dispatches
-//! its whole map in one frame) and publishes at most once per [`PUBLISH_INTERVAL_SECS`] while cells keep arriving, and
+//! a publication writes mip 0 or dirty cell patches in place and triggers GPU max-mip
+//! generation, and the shadow producer then dispatches its whole map in one frame) and publishes at most once per [`PUBLISH_INTERVAL_SECS`] while cells keep arriving, and
 //! at once when the last pending cell is in. Every request carries a generation, bumped
 //! when the worldspace changes: results of an earlier worldspace are dropped, never shown.
 //! Fast travel inside a worldspace moves the window; cells left outside it are dropped when
@@ -87,8 +87,9 @@
 //! contents change, whose `generation` is bumped on every emptying (a worldspace change,
 //! always; an interior; switched off), so a reader can tell new heights of the same terrain
 //! from another world's even when the emptying and the next publication fall in one update,
-//! and an `Rg32Float` image of it (R = height, G = 1 valid / 0 invalid),
-//! re-uploaded when the version changes. `Rg32Float` is a core sampled format in WebGPU and
+//! and a persistent `Rg32Float` image of it (R = height, G = 1 valid / 0 invalid), whose
+//! mip 0 is updated in place via `queue.write_texture` (full or dirty cell sub-rectangles)
+//! and whose max-height mip chain is rebuilt on the GPU when the version changes. `Rg32Float` is a core sampled format in WebGPU and
 //! wgpu (sample type unfilterable float: read with `textureLoad` or a non-filtering sampler)
 //! on every backend the game runs on (Vulkan by default, DX12 by `WGPU_BACKEND`; docs/dlss.md)
 //! [documented: WebGPU texture format capabilities]. Height and validity in one texel make
@@ -101,18 +102,27 @@
 //! followed by the cells still pending and the time since the footprint was placed or moved.
 
 use crate::world::{bevy_to_game, Streamer, WorldData};
-use bevy::asset::RenderAssetUsages;
+use bevy::asset::{AssetId, RenderAssetUsages, StrongHandle};
 use bevy::image::ImageSampler;
 use bevy::light::CascadeShadowConfig;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_resource::binding_types::{texture_2d, texture_storage_2d};
+use bevy::render::render_resource::{
+    BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, CachedComputePipelineId, ComputePassDescriptor, ComputePipelineDescriptor,
+    Extent3d, Origin3d, PipelineCache, ShaderStages, StorageTextureAccess, TexelCopyBufferLayout, TextureAspect, TextureDimension, TextureFormat, TextureId,
+    TextureSampleType, TextureUsages, TextureViewDescriptor,
+};
+use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
+use bevy::render::texture::GpuImage;
+use bevy::render::{ExtractSchedule, RenderApp};
 use fnv_esm::{LoadOrder, Schema};
 use fnv_world::land::{load_land, LandParts, SIDE as LAND_SIDE, SPACING};
 use fnv_world::{cell_of, WorldIndex, CELL_SIZE};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Instant;
 
 /// World units per texel [engineering choice: two LAND vertex steps, 16 texels a cell].
@@ -140,7 +150,7 @@ pub const RESULTS_PER_FRAME: usize = 64;
 /// The most loader answers looked at in a frame, refused and empty ones included [design].
 pub const RESULTS_SCANNED_PER_FRAME: usize = 4_096;
 /// While cells keep arriving, a publication at most this often (seconds) [engineering
-/// choice; each costs a copy of the map and its image, about 3.3 MB].
+/// choice; each uploads dirty mip-0 patches, rebuilds GPU max-mips, and re-marches].
 pub const PUBLISH_INTERVAL_SECS: f32 = 0.5;
 /// Threads reading LAND [engineering choice: one, at the lowest priority].
 pub const LOADER_THREADS: usize = 1;
@@ -212,6 +222,30 @@ enum CellState {
     Loaded,
 }
 
+/// Per-cell `(min, max)` bounds for each publishable layer so [`HeightGrid::stats_for_rule`]
+/// computes `(valid_texels, min, max)` in O(`cells²`) without scanning or copying `side²` texels.
+#[derive(Clone, Copy, Debug)]
+struct CellStats {
+    land: (f32, f32),
+    objects: (f32, f32),
+    all: (f32, f32),
+}
+
+impl Default for CellStats {
+    fn default() -> CellStats {
+        CellStats { land: (0.0, 0.0), objects: (0.0, 0.0), all: (0.0, 0.0) }
+    }
+}
+
+fn slice_min_max(vals: &[f32]) -> (f32, f32) {
+    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+    for &v in vals {
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
+    if lo <= hi { (lo, hi) } else { (0.0, 0.0) }
+}
+
 /// The texel window and its contents (module notes).
 pub struct HeightGrid {
     texel: f32,
@@ -240,6 +274,12 @@ pub struct HeightGrid {
     split: Vec<bool>,
     /// Per cell: loaded with near-only statics included (`Request::near_statics`).
     near_loaded: Vec<bool>,
+    /// Per cell: `(min, max)` per layer for fast O(`cells²`) publication stats.
+    cell_stats: Vec<CellStats>,
+    /// True after placement, window shift (`move_to`), or `clear`: next publish uploads full mip 0.
+    full_dirty: bool,
+    /// Cell slots modified since the last [`HeightGrid::mark_published`] (when `!full_dirty`).
+    dirty_slots: Vec<usize>,
     /// Contents (or the origin) changed since the last [`HeightGrid::mark_published`].
     changed: bool,
     /// The window moves when the camera's cell is more than this many cells from its centre
@@ -272,6 +312,9 @@ impl HeightGrid {
             objects: Vec::new(),
             split: vec![false; cells * cells],
             near_loaded: vec![false; cells * cells],
+            cell_stats: vec![CellStats::default(); cells * cells],
+            full_dirty: true,
+            dirty_slots: Vec::new(),
             changed: false,
             recentre: RECENTRE_CELLS,
         }
@@ -374,6 +417,7 @@ impl HeightGrid {
         let mut raised = vec![false; self.cells * self.cells];
         let mut split = vec![false; self.cells * self.cells];
         let mut near_loaded = vec![false; self.cells * self.cells];
+        let mut cell_stats = vec![CellStats::default(); self.cells * self.cells];
         let mut objects = if self.objects.is_empty() { Vec::new() } else { vec![INVALID_HEIGHT; n] };
         if let Some(old) = self.origin_cell {
             let per = self.per_cell;
@@ -388,6 +432,7 @@ impl HeightGrid {
                 raised[to] = self.raised[slot];
                 split[to] = self.split[slot];
                 near_loaded[to] = self.near_loaded[slot];
+                cell_stats[to] = self.cell_stats[slot];
                 for (from, dst) in self.rows_of_slot(slot).zip(self.rows_of_slot(to)) {
                     heights[dst..dst + per].copy_from_slice(&self.heights[from..from + per]);
                     land[dst..dst + per].copy_from_slice(&self.land[from..from + per]);
@@ -401,6 +446,9 @@ impl HeightGrid {
         self.objects = objects;
         self.split = split;
         self.near_loaded = near_loaded;
+        self.cell_stats = cell_stats;
+        self.full_dirty = true;
+        self.dirty_slots.clear();
         self.origin_cell = Some(origin);
         self.heights = heights;
         self.land = land;
@@ -525,12 +573,131 @@ impl HeightGrid {
             }
             self.valid[dst..dst + per].fill(1);
         }
+        let all_mm = slice_min_max(tile);
+        let land_mm = land.map_or(all_mm, slice_min_max);
+        let objects_mm = objects.map_or(all_mm, slice_min_max);
+        self.cell_stats[slot] = CellStats { land: land_mm, objects: objects_mm, all: all_mm };
         self.state[slot] = CellState::Loaded;
         self.raised[slot] = land.is_some();
         self.split[slot] = objects.is_some();
         self.near_loaded[slot] = near_statics;
+        if !self.full_dirty {
+            self.dirty_slots.push(slot);
+        }
         self.changed = true;
         true
+    }
+
+    /// Valid texels, and the lowest and highest valid height under `rule` (0, 0 when none),
+    /// computed in O(`cells²`) from per-cell bounds without copying `side²` texels.
+    pub fn stats_for_rule(&self, rule: ObjectRule) -> (usize, f32, f32) {
+        let Some(origin) = self.origin_cell else { return (0, 0.0, 0.0) };
+        let cell_texels = self.per_cell * self.per_cell;
+        let mut valid_texels = 0usize;
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        for (slot, &st) in self.state.iter().enumerate() {
+            if !matches!(st, CellState::Loaded | CellState::Upgrading) {
+                continue;
+            }
+            // Assumes a loaded cell has no invalid texel (a tile is applied whole), where
+            // `height_stats` counts them one by one.
+            valid_texels += cell_texels;
+            let cs = self.cell_stats[slot];
+            let (clo, chi) = if !self.raised[slot] {
+                cs.all
+            } else {
+                match self.layer_of(rule, origin, slot) {
+                    Layer::Land => cs.land,
+                    Layer::Objects => cs.objects,
+                    Layer::All => cs.all,
+                }
+            };
+            lo = lo.min(clo);
+            hi = hi.max(chi);
+        }
+        if valid_texels == 0 { (0, 0.0, 0.0) } else { (valid_texels, lo, hi) }
+    }
+
+    /// The height slice to publish for `slot` under `rule`.
+    fn layer_slice(&self, rule: ObjectRule, origin: Cell, slot: usize) -> &[f32] {
+        if !self.raised[slot] {
+            return &self.heights;
+        }
+        match self.layer_of(rule, origin, slot) {
+            Layer::Land => &self.land,
+            Layer::Objects => &self.objects,
+            Layer::All => &self.heights,
+        }
+    }
+
+    /// Pack mip 0 (`Rg32Float`, `side² × 8` bytes, rows south to north) directly under `rule`
+    /// without cloning `side²` heights or building a CPU mip pyramid.
+    pub fn pack_mip0_for_rule(&self, rule: ObjectRule) -> Vec<u8> {
+        let n = self.side * self.side;
+        let mut out = vec![0u8; n * 8];
+        for (i, (&h, &v)) in self.heights.iter().zip(&self.valid).enumerate() {
+            let dst = i * 8;
+            out[dst..dst + 4].copy_from_slice(&h.to_le_bytes());
+            out[dst + 4..dst + 8].copy_from_slice(&(if v != 0 { 1.0f32 } else { 0.0 }).to_le_bytes());
+        }
+        let Some(origin) = self.origin_cell else { return out };
+        if rule == ObjectRule::default() {
+            return out;
+        }
+        let per = self.per_cell;
+        for slot in (0..self.raised.len()).filter(|&s| self.raised[s]) {
+            let from = match self.layer_of(rule, origin, slot) {
+                Layer::Land => &self.land,
+                Layer::Objects => &self.objects,
+                Layer::All => continue,
+            };
+            for row in self.rows_of_slot(slot) {
+                for k in 0..per {
+                    let dst = (row + k) * 8;
+                    out[dst..dst + 4].copy_from_slice(&from[row + k].to_le_bytes());
+                }
+            }
+        }
+        out
+    }
+
+    /// Pack one cell `slot`'s `per_cell × per_cell` mip-0 patch (`Rg32Float`, `per_cell² × 8`
+    /// bytes) under `rule` for `queue.write_texture`.
+    fn pack_cell_patch(&self, slot: usize, rule: ObjectRule) -> Option<CellPatch> {
+        let origin = self.origin_cell?;
+        let per = self.per_cell;
+        let (cx, cy) = (slot % self.cells, slot / self.cells);
+        let from = self.layer_slice(rule, origin, slot);
+        let mut data = vec![0u8; per * per * 8];
+        let mut dst = 0usize;
+        for row in self.rows_of_slot(slot) {
+            for k in 0..per {
+                data[dst..dst + 4].copy_from_slice(&from[row + k].to_le_bytes());
+                let vf = if self.valid[row + k] != 0 { 1.0f32 } else { 0.0 };
+                data[dst + 4..dst + 8].copy_from_slice(&vf.to_le_bytes());
+                dst += 8;
+            }
+        }
+        Some(CellPatch { x: (cx * per) as u32, y: (cy * per) as u32, data })
+    }
+
+    /// Deduplicated list of cell slots whose published mip-0 texels changed since the last
+    /// publication (newly loaded slots plus raised slots whose layer changed from `old_rule` to
+    /// `new_rule`).
+    fn dirty_cells_for_rule(&self, old_rule: ObjectRule, new_rule: ObjectRule) -> Vec<usize> {
+        let mut slots = self.dirty_slots.clone();
+        if old_rule != new_rule {
+            if let Some(origin) = self.origin_cell {
+                for slot in 0..self.raised.len() {
+                    if self.raised[slot] && self.layer_of(old_rule, origin, slot) != self.layer_of(new_rule, origin, slot) {
+                        slots.push(slot);
+                    }
+                }
+            }
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        slots
     }
 
     /// Valid texels, and the lowest and highest valid height (0, 0 when none).
@@ -602,6 +769,8 @@ impl HeightGrid {
 
     pub fn mark_published(&mut self) {
         self.changed = false;
+        self.full_dirty = false;
+        self.dirty_slots.clear();
     }
 
     /// Unplace the window: nothing valid, nothing pending, nothing to publish.
@@ -615,11 +784,15 @@ impl HeightGrid {
         self.objects = Vec::new();
         self.split.fill(false);
         self.near_loaded.fill(false);
+        self.cell_stats.fill(CellStats::default());
+        self.full_dirty = true;
+        self.dirty_slots.clear();
         self.changed = false;
     }
 }
 
 /// Valid texels of `heights`, and the lowest and highest valid height (0, 0 when none).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn height_stats(heights: &[f32], valid: &[u8]) -> (usize, f32, f32) {
     let mut n = 0;
     let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -780,12 +953,12 @@ pub trait HeightSource: Send + Sync {
 struct LodWorldMeta {
     /// The LOD world's name (`lod::lod_world_name`).
     name: String,
-    /// Its LOD grid origin (`lod::named_grid_origin`).
+    /// Its object blocks' grid origin (`lod::LodGrids::blocks`).
     origin: Cell,
 }
 
 /// The south-west cell of the Level-4 object LOD square holding `cell`, on the LOD grid
-/// starting at `origin` (`lod::grid_origin`; not always a multiple of 4: Freeside's is
+/// starting at `origin` (`lod::LodGrids::blocks`; not always a multiple of 4: Freeside's is
 /// (-10, -8)).
 pub fn lod_square_of(cell: Cell, origin: Cell) -> Cell {
     (crate::lod::align(cell.0, origin.0, crate::lod::LEVEL), crate::lod::align(cell.1, origin.1, crate::lod::LEVEL))
@@ -1406,7 +1579,7 @@ impl RecordSource {
         }
         let name = crate::lod::lod_world_name(self.index, world);
         let meta = (!name.is_empty()).then(|| {
-            let origin = crate::lod::named_grid_origin(game, &name);
+            let origin = crate::lod::named_lod_grids(game, &name).blocks;
             LodWorldMeta { name, origin }
         });
         cache.insert(world, meta.clone());
@@ -2122,13 +2295,15 @@ impl LoaderShared {
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SunHeightfieldWanted(pub bool);
 
-/// The last published heightfield (module notes). Empty (no heights, no image) while off,
+/// The last published heightfield (module notes). Empty (no image, `side == 0`) while off,
 /// indoors, and between a worldspace change and its first publication.
 #[derive(Resource, Default)]
 pub struct SunHeightfield {
     /// `side²` heights (world units), rows south to north; [`INVALID_HEIGHT`] where invalid.
+    /// Populated only when [`KeepHeightfieldCpu`] is on (the dump debug aid) or in tests;
+    /// empty in normal runs and always empty on [`FarSunHeightfield`].
     pub heights: Vec<f32>,
-    /// `side²`, 1 where the height is terrain, 0 where unknown.
+    /// `side²`, 1 where the height is terrain, 0 where unknown (same retention as `heights`).
     pub valid: Vec<u8>,
     /// Game x, y of texel (0, 0)'s south-west corner (Bevy x, −z).
     pub origin: Vec2,
@@ -2149,23 +2324,22 @@ pub struct SunHeightfield {
     pub min: f32,
     pub max: f32,
     pub valid_texels: usize,
-    /// The same as an [`IMAGE_FORMAT`] image, `side` × `side`, row 0 the southernmost;
-    /// uploaded again on every new version. Bevy's `GpuImage` preparation (engine/vendor
-    /// bevy_render `texture/gpu_image.rs`) writes a version of the same size and usage into
-    /// the existing texture and keeps its view, so a version is not a new texture: whatever
-    /// binds it reads the new contents through the same view, with nothing to rebuild.
+    /// Persistent [`IMAGE_FORMAT`] GPU texture (`side` × `side` with full max-height mip chain,
+    /// row 0 southernmost; `TEXTURE_BINDING | STORAGE_BINDING | COPY_DST`). Created once per
+    /// layout; each publication writes mip 0 (full or dirty cell sub-rects) in place via
+    /// `queue.write_texture` and rebuilds mips `1..=max_mip` in [`update_heightfield_mips`].
     pub image: Option<Handle<Image>>,
 }
 
 impl SunHeightfield {
     pub fn is_empty(&self) -> bool {
-        self.heights.is_empty()
+        self.side == 0
     }
 
-    /// The valid height at game (`x`, `y`), if any.
+    /// The valid height at game (`x`, `y`), if any (requires CPU `heights`/`valid` to be kept).
     #[cfg_attr(not(test), allow(dead_code))] // for the shadow-height producer (#2671 T1)
     pub fn height_at(&self, x: f32, y: f32) -> Option<f32> {
-        if self.is_empty() {
+        if self.is_empty() || self.heights.len() < self.side * self.side || self.valid.len() < self.side * self.side {
             return None;
         }
         let (fx, fy) = (((x - self.origin.x) / self.texel).floor(), ((y - self.origin.y) / self.texel).floor());
@@ -2329,28 +2503,354 @@ pub struct FarSunHeightfield(pub SunHeightfield);
 #[derive(Resource, Default)]
 pub(crate) struct FarHeightWork(Option<Work>);
 
-/// The near map published in this frame: the far map then waits a frame, so the two
-/// publications (each a copy of the grid, a max-mip pyramid built and a full image uploaded on
-/// the main thread, about 10.7 MiB each under Physical lighting) never fall in one frame, as
-/// they did on every cell the camera crossed (review of the far map, finding 6) [design].
+/// The near map published in this frame: the far map then waits a frame, so full mip-0
+/// uploads (on placement or recentring) never fall in the same frame (review of the far map,
+/// finding 6) [design].
 #[derive(Resource, Default)]
 pub(crate) struct NearPublishedThisFrame(bool);
+
+/// Whether [`SunHeightfield`] retains CPU copies of `heights` and `valid` on publication
+/// (only true when `NVF_PLAY_DEBUG_TERRAIN_SHADOW_DUMP` is set). [`FarSunHeightfield`] never
+/// keeps CPU copies.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeepHeightfieldCpu(pub bool);
+
+/// One cell-sized mip-0 sub-rectangle (`per_cell × per_cell` `Rg32Float` texels) for
+/// `queue.write_texture`.
+#[derive(Clone, Debug)]
+struct CellPatch {
+    x: u32,
+    y: u32,
+    data: Vec<u8>,
+}
+
+/// Mip-0 upload queued by [`publish`] on the main world and applied in place on the render
+/// world by [`update_heightfield_mips`] before generating mips `1..=max_mip` on the GPU.
+#[derive(Clone, Debug)]
+struct HeightUpload {
+    image: AssetId<Image>,
+    side: u32,
+    version: u64,
+    payload: UploadPayload,
+    owner: ImageOwner,
+}
+
+/// Whether the main world still holds an upload's image. It keeps no image alive itself.
+#[derive(Clone, Debug)]
+struct ImageOwner(Option<Weak<StrongHandle>>);
+
+impl ImageOwner {
+    fn of(handle: &Handle<Image>) -> Self {
+        match handle {
+            Handle::Strong(strong) => Self(Some(Arc::downgrade(strong))),
+            Handle::Uuid(..) => Self(None),
+        }
+    }
+
+    /// False once every handle is gone: the map was cleared, or published into a new image.
+    fn holds_image(&self) -> bool {
+        self.0.as_ref().is_none_or(|w| w.strong_count() > 0)
+    }
+}
+
+#[derive(Clone, Debug)]
+enum UploadPayload {
+    Full(Vec<u8>),
+    Patches { per_cell: u32, patches: Vec<CellPatch> },
+}
+
+/// Main-world -> render-world mip-0 upload queue (shared `Arc<Mutex<_>>` so uploads move once
+/// with zero `ExtractResource` cloning).
+#[derive(Resource, Clone, Default)]
+pub(crate) struct HeightfieldUploadQueue(Arc<Mutex<Vec<HeightUpload>>>);
+
+impl HeightfieldUploadQueue {
+    fn push(&self, upload: HeightUpload) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(upload);
+    }
+
+    fn drain_into(&self, dst: &mut Vec<HeightUpload>) {
+        let mut q = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        dst.append(&mut *q);
+    }
+}
+
+/// Uploads drained from [`HeightfieldUploadQueue`] during [`ExtractSchedule`] so frame `N`'s
+/// [`update_heightfield_mips`] only ever sees heightfield versions from frame `<= N` (matching
+/// `terrain_shadows::ShadowJob`'s extraction boundary under pipelined rendering).
+#[derive(Resource, Default)]
+pub(crate) struct ExtractedHeightUploads(Vec<HeightUpload>);
+
+fn extract_heightfield_uploads(uploads: Res<HeightfieldUploadQueue>, mut extracted: ResMut<ExtractedHeightUploads>) {
+    uploads.drain_into(&mut extracted.0);
+}
+
+/// Render-world readiness state: the latest heightfield `version` whose mip-0 upload AND GPU
+/// max-height mip pyramid have been recorded for each persistent heightfield `AssetId<Image>`.
+#[derive(Resource, Default)]
+pub(crate) struct HeightfieldMipState {
+    ready: HashMap<AssetId<Image>, u64>,
+    tracked: HashMap<AssetId<Image>, u64>,
+}
+
+impl HeightfieldMipState {
+    /// True when `image` has its GPU max-mip pyramid built for the exact requested `version`
+    /// (or when `image` was never managed by [`HeightfieldUploadQueue`], e.g. external/test
+    /// textures). Exact matching prevents a stale shadow job from marching against a persistent
+    /// texture that has already been overwritten in place with a newer version.
+    pub(crate) fn is_ready(&self, image: AssetId<Image>, version: u64) -> bool {
+        if version == 0 {
+            return true;
+        }
+        match self.ready.get(&image) {
+            Some(&v) => v == version,
+            None => !self.tracked.contains_key(&image),
+        }
+    }
+}
+
+/// Cached per-mip bind groups for one persistent heightfield GPU texture.
+struct MipChain {
+    texture_id: TextureId,
+    side: u32,
+    mips: u32,
+    /// `(bind_group, dispatch_groups)` for each mip step `m = 1..mips`.
+    steps: Vec<(BindGroup, u32)>,
+}
+
+/// Render-world compute pipeline and cached per-mip bind groups for GPU max-height mipmaps.
+#[derive(Resource, Default)]
+pub(crate) struct MipPipeline {
+    layout: Option<BindGroupLayoutDescriptor>,
+    id: Option<CachedComputePipelineId>,
+    pending: Vec<HeightUpload>,
+    needs_mips: HashMap<AssetId<Image>, u64>,
+    chains: HashMap<AssetId<Image>, MipChain>,
+}
+
+impl MipPipeline {
+    /// Take the uploads whose GPU image is `prepared`, in order. The others stay pending for as
+    /// long as the main world holds their image, however many frames that takes: `publish` has
+    /// already marked its grid published, so a dropped full upload would leave mip 0 empty until
+    /// the next recentre.
+    fn take_prepared(&mut self, prepared: impl Fn(AssetId<Image>) -> bool) -> Vec<HeightUpload> {
+        let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending).into_iter().partition(|u| prepared(u.image));
+        self.pending = waiting.into_iter().filter(|u| u.owner.holds_image()).collect();
+        ready
+    }
+}
+
+const MIP_WORKGROUP: u32 = 8;
+
+fn mip_layout_descriptor() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor::new(
+        "sun_heightfield_mips_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_storage_2d(IMAGE_FORMAT, StorageTextureAccess::WriteOnly),
+            ),
+        ),
+    )
+}
+
+/// Render-world system (runs in `RenderGraphSystems::Begin` before `produce_terrain_shadows`):
+/// applies pending mip-0 uploads via `queue.write_texture` into each persistent heightfield
+/// texture and dispatches `sun_heightfield_mips.wesl` to rebuild mips `1..=max_mip` on the GPU.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_heightfield_mips(
+    mut extracted: ResMut<ExtractedHeightUploads>,
+    mut mip_state: ResMut<HeightfieldMipState>,
+    mut pipe: ResMut<MipPipeline>,
+    cache: Res<PipelineCache>,
+    gpu_images: Res<RenderAssets<GpuImage>>,
+    (device, queue): (Res<RenderDevice>, Res<RenderQueue>),
+    assets: Res<AssetServer>,
+    mut ctx: RenderContext,
+) {
+    pipe.pending.append(&mut extracted.0);
+
+    // Record every seen image so `HeightfieldMipState::is_ready` holds terrain_shadows back
+    // until both its mip-0 upload and its GPU max-mip pyramid are recorded.
+    for u in &pipe.pending {
+        mip_state.tracked.entry(u.image).and_modify(|v| *v = (*v).max(u.version)).or_insert(u.version);
+    }
+
+    // If a later Full upload exists for an image, drop all earlier uploads for that same image.
+    let mut latest_full: HashMap<AssetId<Image>, usize> = HashMap::new();
+    for (idx, u) in pipe.pending.iter().enumerate() {
+        if matches!(u.payload, UploadPayload::Full(_)) {
+            latest_full.insert(u.image, idx);
+        }
+    }
+    if !latest_full.is_empty() {
+        let mut idx = 0usize;
+        pipe.pending.retain(|u| {
+            let keep = latest_full.get(&u.image).is_none_or(|&f| idx >= f);
+            idx += 1;
+            keep
+        });
+    }
+
+    // Apply mip-0 uploads whose GpuImage is prepared; the others wait for theirs.
+    for u in pipe.take_prepared(|id| gpu_images.get(id).is_some()) {
+        let Some(gpu) = gpu_images.get(u.image) else { continue };
+        if gpu.texture.width() != u.side
+            || gpu.texture.height() != u.side
+            || gpu.texture.format() != IMAGE_FORMAT
+            || !gpu.texture.usage().contains(TextureUsages::COPY_DST)
+        {
+            continue;
+        }
+        match &u.payload {
+            UploadPayload::Full(data) => {
+                if data.len() == (u.side as usize) * (u.side as usize) * 8 {
+                    let mut dst = gpu.texture.as_image_copy();
+                    dst.mip_level = 0;
+                    queue.write_texture(
+                        dst,
+                        data,
+                        TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(u.side * 8), rows_per_image: Some(u.side) },
+                        Extent3d { width: u.side, height: u.side, depth_or_array_layers: 1 },
+                    );
+                }
+            }
+            UploadPayload::Patches { per_cell, patches } => {
+                let expected = (*per_cell as usize) * (*per_cell as usize) * 8;
+                for p in patches {
+                    if p.data.len() != expected || p.x + *per_cell > u.side || p.y + *per_cell > u.side {
+                        continue;
+                    }
+                    let mut dst = gpu.texture.as_image_copy();
+                    dst.mip_level = 0;
+                    dst.origin = Origin3d { x: p.x, y: p.y, z: 0 };
+                    queue.write_texture(
+                        dst,
+                        &p.data,
+                        TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(*per_cell * 8), rows_per_image: Some(*per_cell) },
+                        Extent3d { width: *per_cell, height: *per_cell, depth_or_array_layers: 1 },
+                    );
+                }
+            }
+        }
+        pipe.needs_mips.entry(u.image).and_modify(|v| *v = (*v).max(u.version)).or_insert(u.version);
+    }
+
+    // Prune cached mip chains and readiness entries for dropped/cleared heightfield images.
+    let pipe = &mut *pipe;
+    let pending_ids = &pipe.pending;
+    let is_live = |id: &AssetId<Image>| gpu_images.get(*id).is_some() || pending_ids.iter().any(|u| u.image == *id);
+    pipe.chains.retain(|id, _| is_live(id));
+    pipe.needs_mips.retain(|id, _| is_live(id));
+    mip_state.ready.retain(|id, _| is_live(id));
+    mip_state.tracked.retain(|id, _| is_live(id));
+
+    if pipe.needs_mips.is_empty() {
+        return;
+    }
+
+    let id = match pipe.id {
+        Some(id) => id,
+        None => {
+            let layout = mip_layout_descriptor();
+            let id = cache.queue_compute_pipeline(ComputePipelineDescriptor {
+                label: Some("sun_heightfield_mips_pipeline".into()),
+                layout: vec![layout.clone()],
+                shader: assets.load("embedded://nvforever/sun_heightfield_mips.wesl"),
+                entry_point: Some("downsample".into()),
+                zero_initialize_workgroup_memory: false,
+                ..default()
+            });
+            pipe.layout = Some(layout);
+            pipe.id = Some(id);
+            id
+        }
+    };
+    let (Some(pipeline), Some(layout_desc)) = (cache.get_compute_pipeline(id), pipe.layout.as_ref()) else {
+        return;
+    };
+    let layout = cache.get_bind_group_layout(layout_desc);
+    let jobs: Vec<(AssetId<Image>, u64)> = pipe.needs_mips.drain().collect();
+    let mut dispatches: Vec<AssetId<Image>> = Vec::with_capacity(jobs.len());
+    for (asset_id, version) in jobs {
+        let Some(gpu) = gpu_images.get(asset_id) else { continue };
+        let mips = gpu.texture.mip_level_count();
+        let side = gpu.texture.width();
+        if mips <= 1 || !gpu.texture.usage().contains(TextureUsages::STORAGE_BINDING) {
+            mip_state.ready.insert(asset_id, version);
+            continue;
+        }
+        let tex_id = gpu.texture.id();
+        let needs_rebuild = pipe.chains.get(&asset_id).is_none_or(|c| c.texture_id != tex_id || c.side != side || c.mips != mips);
+        if needs_rebuild {
+            let views: Vec<_> = (0..mips)
+                .map(|level| {
+                    gpu.texture.create_view(&TextureViewDescriptor {
+                        label: Some("sun_heightfield_mip_view"),
+                        format: Some(IMAGE_FORMAT),
+                        dimension: Some(bevy::render::render_resource::TextureViewDimension::D2),
+                        usage: None,
+                        aspect: TextureAspect::All,
+                        base_mip_level: level,
+                        mip_level_count: Some(1),
+                        base_array_layer: 0,
+                        array_layer_count: Some(1),
+                    })
+                })
+                .collect();
+            let mut steps = Vec::with_capacity(mips as usize - 1);
+            for m in 1..mips {
+                let dst_side = (side >> m).max(1);
+                let group = device.create_bind_group(
+                    "sun_heightfield_mip_step",
+                    &layout,
+                    &BindGroupEntries::sequential((&views[m as usize - 1], &views[m as usize])),
+                );
+                steps.push((group, dst_side.div_ceil(MIP_WORKGROUP)));
+            }
+            pipe.chains.insert(asset_id, MipChain { texture_id: tex_id, side, mips, steps });
+        }
+        dispatches.push(asset_id);
+        mip_state.ready.insert(asset_id, version);
+    }
+    if dispatches.is_empty() {
+        return;
+    }
+    let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("sun_heightfield_mips"), timestamp_writes: None });
+    pass.set_pipeline(pipeline);
+    for asset_id in dispatches {
+        if let Some(chain) = pipe.chains.get(&asset_id) {
+            for (group, groups) in &chain.steps {
+                pass.set_bind_group(0, group, &[]);
+                pass.dispatch_workgroups(*groups, *groups, 1);
+            }
+        }
+    }
+}
 
 pub struct SunHeightfieldPlugin;
 
 impl Plugin for SunHeightfieldPlugin {
     fn build(&self, app: &mut App) {
+        bevy::asset::embedded_asset!(app, "sun_heightfield_mips.wesl");
         if nvf_play::dialogue::debug_switch(std::env::var("NVF_PLAY_DEBUG_SUN_HEIGHTFIELD").ok().as_deref()) {
             app.insert_resource(SunHeightfieldWanted(true));
         } else {
             app.init_resource::<SunHeightfieldWanted>();
         }
-        app.init_resource::<SunHeightfield>().init_resource::<HeightWork>().add_systems(
-            Update,
-            (stop_heightfield.run_if(|w: Res<SunHeightfieldWanted>| w.is_changed() && !w.0), update_heightfield.run_if(|w: Res<SunHeightfieldWanted>| w.0))
-                .chain()
-                .after(crate::world::stream),
-        );
+        let keep_cpu = std::env::var_os("NVF_PLAY_DEBUG_TERRAIN_SHADOW_DUMP").is_some_and(|v| !v.is_empty());
+        let uploads = HeightfieldUploadQueue::default();
+        app.insert_resource(KeepHeightfieldCpu(keep_cpu))
+            .insert_resource(uploads.clone())
+            .init_resource::<SunHeightfield>()
+            .init_resource::<HeightWork>()
+            .add_systems(
+                Update,
+                (stop_heightfield.run_if(|w: Res<SunHeightfieldWanted>| w.is_changed() && !w.0), update_heightfield.run_if(|w: Res<SunHeightfieldWanted>| w.0))
+                    .chain()
+                    .after(crate::world::stream),
+            );
         app.init_resource::<StaticsWanted>().init_resource::<NearPublishedThisFrame>();
         app.init_resource::<FarHeightfieldWanted>().init_resource::<FarSunHeightfield>().init_resource::<FarHeightWork>().add_systems(
             Update,
@@ -2361,6 +2861,14 @@ impl Plugin for SunHeightfieldPlugin {
                 .chain()
                 .after(update_heightfield),
         );
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
+        render_app
+            .insert_resource(uploads)
+            .init_resource::<ExtractedHeightUploads>()
+            .init_resource::<HeightfieldMipState>()
+            .init_resource::<MipPipeline>()
+            .add_systems(ExtractSchedule, extract_heightfield_uploads)
+            .add_systems(RenderGraph, update_heightfield_mips.in_set(RenderGraphSystems::Begin));
     }
 }
 
@@ -2393,6 +2901,8 @@ struct Frame<'a> {
     statics_rings: Option<i32>,
     /// Hold a due publication back this frame (the far map, after the near map published).
     hold: bool,
+    /// Retain CPU copies of `heights` and `valid` on [`SunHeightfield`] (only for `DumpAid`).
+    keep_cpu: bool,
 }
 
 /// The camera's cell and the sun's cascade reach for this frame.
@@ -2417,15 +2927,29 @@ pub(crate) fn update_heightfield(
     mut work: ResMut<HeightWork>,
     mut field: ResMut<SunHeightfield>,
     mut images: ResMut<Assets<Image>>,
-    (statics, graphics, mut published): (Option<Res<StaticsWanted>>, Option<Res<crate::graphics::Graphics>>, ResMut<NearPublishedThisFrame>),
+    (statics, graphics): (Option<Res<StaticsWanted>>, Option<Res<crate::graphics::Graphics>>),
+    (mut published, keep_cpu, uploads): (
+        ResMut<NearPublishedThisFrame>,
+        Option<Res<KeepHeightfieldCpu>>,
+        Option<Res<HeightfieldUploadQueue>>,
+    ),
 ) {
     published.0 = false;
     let (Some(world), Some(streamer)) = (world, streamer) else { return };
     let (at, reach) = frame_inputs(&streamer, &camera, &suns);
     let statics_rings = graphics.map(|g| statics_drawn_rings(g.full_detail.radius()));
-    let frame = Frame { world: &world, game: game.as_deref(), interior: streamer.interior.is_some(), at, reach, statics_rings, hold: false };
+    let frame = Frame {
+        world: &world,
+        game: game.as_deref(),
+        interior: streamer.interior.is_some(),
+        at,
+        reach,
+        statics_rings,
+        hold: false,
+        keep_cpu: keep_cpu.is_some_and(|k| k.0),
+    };
     let statics = statics.is_some_and(|s| s.0);
-    published.0 = drive(&mut work.0, &mut field, &mut images, (false, statics), &frame);
+    published.0 = drive(&mut work.0, &mut field, &mut images, uploads.as_deref(), (false, statics), &frame);
 }
 
 /// The far map's heightfield (docs/design/far-shadows.md): [`update_heightfield`]'s rules on
@@ -2440,14 +2964,14 @@ pub(crate) fn update_far_heightfield(
     mut work: ResMut<FarHeightWork>,
     mut field: ResMut<FarSunHeightfield>,
     mut images: ResMut<Assets<Image>>,
-    near: Option<ResMut<NearPublishedThisFrame>>,
+    (near, uploads): (Option<ResMut<NearPublishedThisFrame>>, Option<Res<HeightfieldUploadQueue>>),
 ) {
     // Read and cleared, so a frame without the near map's update holds nothing back.
     let hold = near.is_some_and(|mut n| std::mem::take(&mut n.0));
     let (Some(world), Some(streamer)) = (world, streamer) else { return };
     let (at, reach) = frame_inputs(&streamer, &camera, &suns);
-    let frame = Frame { world: &world, game: game.as_deref(), interior: streamer.interior.is_some(), at, reach, statics_rings: None, hold };
-    drive(&mut work.0, &mut field.0, &mut images, (true, false), &frame);
+    let frame = Frame { world: &world, game: game.as_deref(), interior: streamer.interior.is_some(), at, reach, statics_rings: None, hold, keep_cpu: false };
+    drive(&mut work.0, &mut field.0, &mut images, uploads.as_deref(), (true, false), &frame);
 }
 
 /// One heightfield's update (the near map's or the far map's, `far`; with the placed statics,
@@ -2455,7 +2979,14 @@ pub(crate) fn update_far_heightfield(
 /// loader, a worldspace change starts over, the window follows the camera, finished cells are
 /// taken and the grid is published when due (and not held back, `Frame::hold`). True when it
 /// published.
-fn drive(slot: &mut Option<Work>, field: &mut SunHeightfield, images: &mut Assets<Image>, (far, statics): (bool, bool), f: &Frame) -> bool {
+fn drive(
+    slot: &mut Option<Work>,
+    field: &mut SunHeightfield,
+    images: &mut Assets<Image>,
+    uploads: Option<&HeightfieldUploadQueue>,
+    (far, statics): (bool, bool),
+    f: &Frame,
+) -> bool {
     let tag = if far { "sun heightfield (far)" } else { "sun heightfield" };
     if slot.as_ref().is_some_and(|w| w.statics != statics) {
         // Its heights are other heights now: start over, as for another worldspace.
@@ -2520,33 +3051,65 @@ fn drive(slot: &mut Option<Work>, field: &mut SunHeightfield, images: &mut Asset
     let pending = w.tracker.grid.pending();
     let due = pending == 0 || w.last_publish.is_none_or(|t| t.elapsed().as_secs_f32() >= PUBLISH_INTERVAL_SECS);
     if (w.tracker.grid.changed() || w.tracker.grid.rule_differs(w.rule, rule)) && due && !f.hold {
-        publish(w, pending, rule, field, images);
+        publish(w, pending, rule, f.keep_cpu, field, images, uploads);
         return true;
     }
     false
 }
 
-/// Copy the grid into [`SunHeightfield`] and its image, and log it.
-fn publish(w: &mut Work, pending: usize, rule: ObjectRule, field: &mut SunHeightfield, images: &mut Assets<Image>) {
+/// Publish the grid into [`SunHeightfield`]: updates metadata in O(`cells²`), reuses the
+/// persistent `Rg32Float` GPU texture, queues a full mip-0 upload or dirty cell sub-rect
+/// patches for [`update_heightfield_mips`], and logs it.
+fn publish(
+    w: &mut Work,
+    pending: usize,
+    rule: ObjectRule,
+    keep_cpu: bool,
+    field: &mut SunHeightfield,
+    images: &mut Assets<Image>,
+    uploads: Option<&HeightfieldUploadQueue>,
+) {
     let started = Instant::now();
     let tag = w.spec.tag();
     let g = &mut w.tracker.grid;
     let Some(origin) = g.origin() else { return };
-    g.heights_rule(rule, &mut field.heights);
-    let (valid_texels, min, max) = height_stats(&field.heights, g.valid());
-    field.valid.clear();
-    field.valid.extend_from_slice(g.valid());
+    let (valid_texels, min, max) = g.stats_for_rule(rule);
+    if keep_cpu {
+        g.heights_rule(rule, &mut field.heights);
+        field.valid.clear();
+        field.valid.extend_from_slice(g.valid());
+    } else if !field.heights.is_empty() || !field.valid.is_empty() {
+        field.heights = Vec::new();
+        field.valid = Vec::new();
+    }
+    let side = g.side();
+    let mips = max_mip_level(side) + 1;
+    let recreated = field.image.is_none() || field.side != side;
+    if recreated {
+        field.image = Some(images.add(uninit_heightfield_image(side, mips)));
+    }
     field.origin = origin;
     field.texel = g.texel();
-    field.side = g.side();
+    field.side = side;
     field.min = min;
     field.max = max;
     field.valid_texels = valid_texels;
     field.version += 1;
-    let (bytes, mips) = image_bytes_with_mips(&field.heights, &field.valid, field.side);
-    // Replace the asset handle so Bevy uploads the full max-height mip pyramid cleanly via
-    // `create_texture_with_data` (reusing an existing COPY_DST GpuImage only writes mip 0).
-    field.image = Some(images.add(heightfield_image(bytes, field.side, mips)));
+    if let (Some(uploads), Some(handle)) = (uploads, field.image.as_ref()) {
+        let cells_total = g.cells() * g.cells();
+        let payload = if recreated || g.full_dirty {
+            UploadPayload::Full(g.pack_mip0_for_rule(rule))
+        } else {
+            let dirty = g.dirty_cells_for_rule(w.rule, rule);
+            if dirty.len() * 4 > cells_total {
+                UploadPayload::Full(g.pack_mip0_for_rule(rule))
+            } else {
+                let patches: Vec<CellPatch> = dirty.into_iter().filter_map(|s| g.pack_cell_patch(s, rule)).collect();
+                UploadPayload::Patches { per_cell: g.per_cell as u32, patches }
+            }
+        };
+        uploads.push(HeightUpload { image: handle.id(), side: side as u32, version: field.version, payload, owner: ImageOwner::of(handle) });
+    }
     let cells = g.cells();
     g.mark_published();
     w.rule = rule;
@@ -2608,10 +3171,11 @@ pub fn max_mip_level(side: usize) -> u32 {
     if side == 0 { 0 } else { side.trailing_zeros() }
 }
 
-/// Build the Tevs 2008 maximum-height mip pyramid on the CPU: each level `m` stores
-/// `(max_valid_height, any_valid)` over the `2^m x 2^m` footprint in `heights` [documented:
-/// Tevs, Ihrke & Seidel, "Maximum Mipmaps for Fast, Accurate, and Scalable Dynamic Height Field
-/// Rendering", I3D 2008].
+/// Build the Tevs 2008 maximum-height mip pyramid on the CPU (reference for tests and CPU
+/// shadow-height mirrors): each level `m` stores `(max_valid_height, any_valid)` over the
+/// `2^m x 2^m` footprint in `heights` [documented: Tevs, Ihrke & Seidel, "Maximum Mipmaps for
+/// Fast, Accurate, and Scalable Dynamic Height Field Rendering", I3D 2008].
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn build_max_mip_pyramid(heights: &[f32], valid: &[u8], side: usize) -> Vec<(usize, Vec<f32>, Vec<u8>)> {
     let levels = max_mip_level(side) as usize + 1;
     let mut pyramid = Vec::with_capacity(levels);
@@ -2649,18 +3213,34 @@ pub fn build_max_mip_pyramid(heights: &[f32], valid: &[u8], side: usize) -> Vec<
     pyramid
 }
 
-/// The [`IMAGE_FORMAT`] texels with full Tevs 2008 max-height mip chain packed in LayerMajor order.
-pub fn image_bytes_with_mips(heights: &[f32], valid: &[u8], side: usize) -> (Vec<u8>, u32) {
-    let pyramid = build_max_mip_pyramid(heights, valid, side);
-    let total_texels: usize = pyramid.iter().map(|(_, h, _)| h.len()).sum();
-    let mut out = Vec::with_capacity(total_texels * 8);
-    for (_, h_lvl, v_lvl) in &pyramid {
-        for (&h, &v) in h_lvl.iter().zip(v_lvl) {
-            out.extend_from_slice(&h.to_le_bytes());
-            out.extend_from_slice(&(if v != 0 { 1.0f32 } else { 0.0 }).to_le_bytes());
+/// CPU mirror of `sun_heightfield_mips.wesl` (`downsample`): reduces one `prev_side × prev_side`
+/// `(height, valid_f32)` mip level into `(prev_side / 2)²` texels.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn downsample_mip_step(prev: &[(f32, f32)], prev_side: usize) -> Vec<(f32, f32)> {
+    let dst_side = prev_side / 2;
+    let mut out = Vec::with_capacity(dst_side * dst_side);
+    for y in 0..dst_side {
+        let sy = y * 2;
+        for x in 0..dst_side {
+            let sx = x * 2;
+            let a = prev[sy * prev_side + sx];
+            let b = prev[sy * prev_side + sx + 1];
+            let c = prev[(sy + 1) * prev_side + sx];
+            let d = prev[(sy + 1) * prev_side + sx + 1];
+            let mut best = INVALID_HEIGHT;
+            let mut any = 0.0f32;
+            for (h, v) in [a, b, c, d] {
+                if v > 0.5 {
+                    if any < 0.5 || h > best {
+                        best = h;
+                    }
+                    any = 1.0;
+                }
+            }
+            out.push((best, any));
         }
     }
-    (out, pyramid.len() as u32)
+    out
 }
 
 /// The [`IMAGE_FORMAT`] texels: height, then 1.0 valid / 0.0 invalid, little-endian.
@@ -2674,9 +3254,12 @@ pub fn image_bytes(heights: &[f32], valid: &[u8]) -> Vec<u8> {
     out
 }
 
-fn heightfield_image(bytes: Vec<u8>, side: usize, mips: u32) -> Image {
+/// Uninitialized persistent `Rg32Float` GPU texture with `mips` levels (`TEXTURE_BINDING |
+/// STORAGE_BINDING | COPY_DST`): mip 0 is written in place via `queue.write_texture` and mips
+/// `1..mips` are generated on the GPU by [`update_heightfield_mips`].
+fn uninit_heightfield_image(side: usize, mips: u32) -> Image {
     let mut image = Image {
-        data: Some(bytes),
+        data: None,
         texture_descriptor: bevy::render::render_resource::TextureDescriptor {
             label: Some("nvf_sun_heightfield"),
             size: Extent3d { width: side as u32, height: side as u32, depth_or_array_layers: 1 },
@@ -2684,8 +3267,7 @@ fn heightfield_image(bytes: Vec<u8>, side: usize, mips: u32) -> Image {
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: IMAGE_FORMAT,
-            usage: bevy::render::render_resource::TextureUsages::TEXTURE_BINDING
-                | bevy::render::render_resource::TextureUsages::COPY_DST,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING | TextureUsages::COPY_DST,
             view_formats: &[],
         },
         sampler: ImageSampler::nearest(),
@@ -4099,5 +4681,226 @@ mod tests {
         assert_eq!((mesh.lo.z, mesh.hi.z), (10.0, 90.0));
         assert_eq!(mesh.tri_count(), 4 * 2);
     }
-}
 
+    #[test]
+    fn mip_shader_is_valid_wgsl() {
+        use wgpu::naga;
+        let source = include_str!("sun_heightfield_mips.wesl");
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let binding = |name: &str| {
+            let (_, v) = module.global_variables.iter().find(|(_, v)| v.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("{name}"));
+            let b = v.binding.as_ref().unwrap();
+            (b.group, b.binding)
+        };
+        assert_eq!(binding("src_mip"), (0, 0));
+        assert_eq!(binding("dst_mip"), (0, 1));
+        assert!(module.entry_points.iter().any(|ep| ep.name == "downsample"));
+    }
+
+    #[test]
+    fn gpu_mip_step_matches_cpu_max_mip_pyramid() {
+        let side = 32usize;
+        let mut heights = vec![INVALID_HEIGHT; side * side];
+        let mut valid = vec![0u8; side * side];
+        // Mix of invalid cells, negative heights, flat plains, and isolated high spires.
+        for y in 0..side {
+            for x in 0..side {
+                let i = y * side + x;
+                if (x + y) % 5 == 0 {
+                    continue; // invalid
+                }
+                valid[i] = 1;
+                heights[i] = -250.0 + (x as f32 * 13.0) - (y as f32 * 7.0);
+            }
+        }
+        valid[3 * side + 17] = 1;
+        heights[3 * side + 17] = 4_200.0;
+        valid[29 * side + 2] = 1;
+        heights[29 * side + 2] = -9_500.0;
+
+        let cpu = build_max_mip_pyramid(&heights, &valid, side);
+        let mut level_gpu: Vec<(f32, f32)> = heights.iter().zip(&valid).map(|(&h, &v)| (h, if v != 0 { 1.0 } else { 0.0 })).collect();
+        let mut cur_side = side;
+        for (mip, (cpu_side, cpu_h, cpu_v)) in cpu.iter().enumerate() {
+            assert_eq!(*cpu_side, cur_side);
+            for (idx, (&ch, &cv)) in cpu_h.iter().zip(cpu_v).enumerate() {
+                let (gh, gv) = level_gpu[idx];
+                assert_eq!(gv > 0.5, cv != 0, "mip {mip} idx {idx} validity mismatch");
+                assert_eq!(gh.to_bits(), ch.to_bits(), "mip {mip} idx {idx} height mismatch: gpu {gh} vs cpu {ch}");
+            }
+            if cur_side > 1 {
+                level_gpu = downsample_mip_step(&level_gpu, cur_side);
+                cur_side /= 2;
+            }
+        }
+    }
+
+    #[test]
+    fn stats_for_rule_and_patches_match_full_grid() {
+        let mut g = HeightGrid::new(TEXEL, SIDE);
+        g.follow((0, 0));
+        let per = g.per_cell;
+        let base_tile = vec![100.0f32; per * per];
+        let mut obj_tile = base_tile.clone();
+        obj_tile[3] = 500.0;
+        let mut all_tile = obj_tile.clone();
+        all_tile[7] = 900.0;
+
+        // Populate a ring of cells around (0, 0).
+        for dy in -4..=4 {
+            for dx in -4..=4 {
+                g.apply_layers_with((dx, dy), Some(&all_tile), Some(&base_tile), Some(&obj_tile), true);
+            }
+        }
+        let rule_a = ObjectRule {
+            cut: Some(ObjectCut { at: (0, 0), rings: 2 }),
+            reach: None,
+            statics: Some(ObjectCut { at: (0, 0), rings: 3 }),
+        };
+        let mut ref_heights = Vec::new();
+        g.heights_rule(rule_a, &mut ref_heights);
+        assert_eq!(g.stats_for_rule(rule_a), height_stats(&ref_heights, g.valid()));
+        let mut gpu_buf = g.pack_mip0_for_rule(rule_a);
+        assert_eq!(gpu_buf, image_bytes(&ref_heights, g.valid()));
+        g.mark_published();
+        assert!(!g.full_dirty && g.dirty_slots.is_empty());
+
+        // Cross one cell east AND load one more cell: apply ONLY dirty cell patches to `gpu_buf`
+        // and verify byte-for-byte parity with a full `pack_mip0_for_rule`.
+        let rule_b = ObjectRule {
+            cut: Some(ObjectCut { at: (1, 0), rings: 2 }),
+            reach: None,
+            statics: Some(ObjectCut { at: (1, 0), rings: 3 }),
+        };
+        let mut far_tile = vec![250.0f32; per * per];
+        far_tile[0] = 1_250.0;
+        assert!(g.apply_layers_with((5, 0), Some(&far_tile), None, None, false));
+        let dirty = g.dirty_cells_for_rule(rule_a, rule_b);
+        assert!(!dirty.is_empty() && dirty.len() < 32, "only border + new cell dirty, got {}", dirty.len());
+        for slot in dirty {
+            let patch = g.pack_cell_patch(slot, rule_b).unwrap();
+            for row in 0..per {
+                let dst = ((patch.y as usize + row) * SIDE + patch.x as usize) * 8;
+                let src = row * per * 8;
+                gpu_buf[dst..dst + per * 8].copy_from_slice(&patch.data[src..src + per * 8]);
+            }
+        }
+        g.heights_rule(rule_b, &mut ref_heights);
+        assert_eq!(g.stats_for_rule(rule_b), height_stats(&ref_heights, g.valid()));
+        assert_eq!(gpu_buf, image_bytes(&ref_heights, g.valid()), "incremental patches must match full mip 0 byte-for-byte");
+    }
+
+    #[test]
+    fn persistent_image_and_cpu_buffer_elision() {
+        let mut images = Assets::<Image>::default();
+        let uploads = HeightfieldUploadQueue::default();
+        let src: Arc<dyn HeightSource> = Arc::new(Synthetic(|_, _| Some(123.0)));
+        let mut grid = HeightGrid::new(TEXEL, SIDE);
+        grid.follow((0, 0));
+        let tile = vec![123.0f32; grid.per_cell * grid.per_cell];
+        grid.apply((0, 0), Some(&tile));
+        let mut work = Work {
+            spec: near_spec(false),
+            tracker: HeightTracker { generation: 1, world: Some(1), grid },
+            loader: Loader::new(src, 2, 1),
+            index: 0,
+            placed: Instant::now(),
+            last_publish: None,
+            rule: ObjectRule::default(),
+            built_told: false,
+            statics: false,
+            stats: None,
+        };
+        let mut field = SunHeightfield::default();
+        assert!(field.is_empty());
+
+        // Publish with keep_cpu = false: persistent image created, CPU heights/valid stay empty,
+        // is_empty() is false, Full upload queued.
+        publish(&mut work, 1, ObjectRule::default(), false, &mut field, &mut images, Some(&uploads));
+        assert!(!field.is_empty());
+        assert!(field.heights.is_empty() && field.valid.is_empty(), "CPU buffers elided when keep_cpu=false");
+        let first_handle = field.image.clone().expect("persistent handle");
+        let img = images.get(&first_handle).unwrap();
+        assert!(img.data.is_none());
+        assert_eq!(img.texture_descriptor.mip_level_count, max_mip_level(SIDE) + 1);
+        assert!(img.texture_descriptor.usage.contains(TextureUsages::STORAGE_BINDING | TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING));
+
+        // Second publish after one more cell loads: SAME Handle<Image> reused, Patches upload queued!
+        work.tracker.grid.apply((1, 0), Some(&tile));
+        publish(&mut work, 0, ObjectRule::default(), false, &mut field, &mut images, Some(&uploads));
+        assert_eq!(field.image.as_ref().map(Handle::id), Some(first_handle.id()), "persistent texture reused in place");
+        let mut drained = Vec::new();
+        uploads.drain_into(&mut drained);
+        assert_eq!(drained.len(), 2);
+        assert!(matches!(drained[0].payload, UploadPayload::Full(_)));
+        assert!(matches!(drained[1].payload, UploadPayload::Patches { ref patches, .. } if patches.len() == 1));
+
+        // Publish with keep_cpu = true (DumpAid): populates CPU heights/valid.
+        work.tracker.grid.apply((2, 0), Some(&tile));
+        publish(&mut work, 0, ObjectRule::default(), true, &mut field, &mut images, Some(&uploads));
+        assert_eq!(field.heights.len(), SIDE * SIDE);
+        assert_eq!(field.valid.len(), SIDE * SIDE);
+        assert_eq!(field.height_at(10.0, 10.0), Some(123.0));
+
+        // HeightfieldMipState gates readiness on tracked images until mip pass runs, and
+        // requires exact version equality so stale jobs never read an overwritten texture.
+        let mut mip_state = HeightfieldMipState::default();
+        assert!(mip_state.is_ready(first_handle.id(), 1), "untracked image passes");
+        mip_state.tracked.insert(first_handle.id(), 2);
+        assert!(!mip_state.is_ready(first_handle.id(), 2), "tracked image waits for GPU mip pass");
+        mip_state.ready.insert(first_handle.id(), 2);
+        assert!(mip_state.is_ready(first_handle.id(), 2));
+        assert!(!mip_state.is_ready(first_handle.id(), 3), "newer version waits");
+        assert!(!mip_state.is_ready(first_handle.id(), 1), "stale job version refused after overwrite");
+        // Extract boundary moves queued uploads once without leaking later main-world pushes.
+        let mut extract_app = App::new();
+        let queue = HeightfieldUploadQueue::default();
+        queue.push(HeightUpload { image: first_handle.id(), side: SIDE as u32, version: 4, payload: UploadPayload::Full(Vec::new()), owner: ImageOwner::of(&first_handle) });
+        extract_app
+            .insert_resource(queue.clone())
+            .init_resource::<ExtractedHeightUploads>()
+            .add_systems(Update, extract_heightfield_uploads);
+        extract_app.update();
+        assert_eq!(extract_app.world().resource::<ExtractedHeightUploads>().0.len(), 1);
+        assert_eq!(extract_app.world().resource::<ExtractedHeightUploads>().0[0].version, 4);
+        // A push after extraction stays queued until the next extraction boundary.
+        queue.push(HeightUpload { image: first_handle.id(), side: SIDE as u32, version: 5, payload: UploadPayload::Full(Vec::new()), owner: ImageOwner::of(&first_handle) });
+        assert_eq!(extract_app.world().resource::<ExtractedHeightUploads>().0.len(), 1);
+    }
+
+    /// A GPU image that comes late (pipelined rendering, a busy first frame) must not cost the map
+    /// its full mip 0: later publications send only patches.
+    #[test]
+    fn an_upload_waits_for_its_gpu_image_and_goes_with_the_map() {
+        let mut images = Assets::<Image>::default();
+        let mut handle = images.add(uninit_heightfield_image(SIDE, max_mip_level(SIDE) + 1));
+        let upload = |h: &Handle<Image>, version, payload| HeightUpload { image: h.id(), side: SIDE as u32, version, payload, owner: ImageOwner::of(h) };
+        let patch = || UploadPayload::Patches { per_cell: 1, patches: Vec::new() };
+        let mut pipe = MipPipeline::default();
+        pipe.pending.push(upload(&handle, 1, UploadPayload::Full(Vec::new())));
+        for frame in 0..10u64 {
+            assert!(pipe.take_prepared(|_| false).is_empty());
+            assert!(matches!(pipe.pending[0].payload, UploadPayload::Full(_)), "the full upload still waits after frame {frame}");
+            pipe.pending.push(upload(&handle, frame + 2, patch()));
+        }
+
+        // The image arrives: everything goes out, the full upload first, the patches in order.
+        let ready = pipe.take_prepared(|id| id == handle.id());
+        assert!(matches!(ready[0].payload, UploadPayload::Full(_)));
+        assert_eq!(ready.iter().map(|u| u.version).collect::<Vec<_>>(), (1..=11).collect::<Vec<_>>());
+        assert!(pipe.pending.is_empty());
+
+        // The main world replaces its image before the GPU had it: only the new one's upload stays.
+        pipe.pending.push(upload(&handle, 12, UploadPayload::Full(Vec::new())));
+        handle = images.add(uninit_heightfield_image(SIDE, max_mip_level(SIDE) + 1));
+        pipe.pending.push(upload(&handle, 13, UploadPayload::Full(Vec::new())));
+        assert!(pipe.take_prepared(|_| false).is_empty());
+        assert_eq!(pipe.pending.iter().map(|u| u.version).collect::<Vec<_>>(), [13]);
+        drop(handle);
+        assert!(pipe.take_prepared(|_| false).is_empty());
+        assert!(pipe.pending.is_empty(), "a cleared map's upload is let go");
+    }
+}

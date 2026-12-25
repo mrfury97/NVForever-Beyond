@@ -183,7 +183,7 @@ All fifteen extender functions of §2 run (docs/spec-notes/jip-ttw-functions.md)
   what was missing was firing projectile impact, menu open and close, key up (and down),
   crafting and location discovery (jip-events.md §5). Hit and use-aid-item fired
   already.
-- Built (`crates/fnv-game/src/nvse_ttw.rs`): ScriptWait with IsScriptWaiting and
+- Built (`crates/fnv-extender/src/nvse_ttw.rs`): ScriptWait with IsScriptWaiting and
   StopScriptWaiting (the VM keeps the place and resumes there), MarkActivatorAshPile,
   AttachAshPileEx, DonnerReedKuruParty, SetMusicState (the engine pauses, resumes and
   stops its music), InitExtraMiscStat (ModExtraMiscStat now adds to it; the stats go in

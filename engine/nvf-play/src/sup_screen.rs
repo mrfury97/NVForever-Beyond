@@ -1,4 +1,4 @@
-//! SUP batch 6's engine side (`fnv_game::nvse_sup6`; docs/spec-notes/ext-sup6.md): what
+//! SUP batch 6's engine side (`fnv_extender::nvse_sup6`; docs/spec-notes/ext-sup6.md): what
 //! only the engine knows goes into `Game::sup` each frame before the scripts (the mouse,
 //! the window's size, the fonts' heights, the lockpick menu, how long the throw is
 //! held), and the scripts' requests come back after them: FakeMouseMovement's moves (as
@@ -9,7 +9,7 @@ use crate::script::ScriptState;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseMotion, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use fnv_game::nvse_sup6::LockpickView;
+use fnv_extender::nvse_sup6::LockpickView;
 
 pub struct SupScreenPlugin;
 
@@ -68,8 +68,8 @@ fn tell(
             sup.fonts = crate::interface::FONT_FILES
                 .iter()
                 .map(|f| {
-                    let font = data.vfs.read(&crate::interface::font_file(f)).and_then(|r| r.ok()).and_then(|b| fnv_font::Font::parse(&b).ok());
-                    font.map_or(0.0, |f| f64::from(f.size))
+                    let font = data.vfs.read(&crate::interface::font_file(f)).and_then(|r| r.ok()).and_then(|b| fnv_font::Paged::parse(&b).ok());
+                    font.map_or(0.0, |f| f64::from(f.font.size))
                 })
                 .collect();
         }
@@ -139,7 +139,7 @@ fn take(
 
 /// The debug texts drawn, by name.
 #[derive(Resource, Default)]
-struct DrawnTexts(std::collections::HashMap<String, (Entity, fnv_game::nvse_sup6::DebugText)>);
+struct DrawnTexts(std::collections::HashMap<String, (Entity, fnv_extender::nvse_sup6::DebugText)>);
 
 #[derive(Component)]
 struct DebugTextNode;

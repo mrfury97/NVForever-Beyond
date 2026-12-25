@@ -1,0 +1,21 @@
+[[scenario]]
+name = "stealth-boy-shot"
+source = "issue #9881 (docs/spec-notes/actor-behaviour.md §2.3): a shot past a hostile by a player under a Stealth Boy has it come and look, and starts no fight [observed in the original, 2026-12-24, one trial]"
+note = "stealth-boy-standing's runway. The player draws a gun and uses a Stealth Boy at 2.5 s; a LvlFiendGun is put 600 units north and 150 to the side, turned to face the player, who fires once straight ahead at 9 s and stands still. The Stealth Boy is taken away at 18 s (DispelAllSpells). Must show: the Fiend detects the player at the shot and goes on Alert; no fight before the cloak ends; a fight after. Not run yet (written on a machine without game data)"
+areas = ["detection", "alert", "aid"]
+paths = ["crates/fnv-game/src/detection.rs", "crates/fnv-game/src/awareness.rs", "engine/nvforever/src/detection.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "00043E94:1,0008ED03:50", NVF_PLAY_TEST_DROP = "2.5:00043E94:use", NVF_PLAY_TEST_CONTROL = "3:weapon,9:fire", NVF_PLAY_TEST_SCRIPT = "4:call:player:PlaceAtMe:LvlFiendGun:1:600:0,5:moveto:0xFF000000:player:150:600:0,5.2:call:0xFF000000:SetAngle:z:194,18:call:player:DispelAllSpells" }
+args = ["--cell", "Goodsprings", "--pos=39511,-116487,6180", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 26
+order = [[
+  { re = 'stealth field: on \(Chameleon 75\)', label = "the Stealth Boy is on" },
+  { re = 'alert: .*FF000000 \S+ → Alert', label = "the Fiend looks for who fired" },
+  { re = 'stealth field: off\s*$', label = "the Stealth Boy is gone" },
+  { re = 'alert: .*FF000000 \S+ → Combat: detects the player', label = "then the Fiend fights" },
+]]
+expect = [
+  { re = 'detection: .*FF000000 → the player: \S+ → detected', until = 'stealth field: off\s*$', label = "the shot is detected" },
+]
+forbid = [
+  { re = 'alert: .*FF000000 \S+ → Combat', until = 'stealth field: off\s*$', label = "a fight over the cloaked player" },
+]

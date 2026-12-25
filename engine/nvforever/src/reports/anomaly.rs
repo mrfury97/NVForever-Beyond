@@ -133,13 +133,17 @@ struct ScriptErrors {
 }
 
 impl ScriptErrors {
-    /// Count one more error; at the [`SCRIPT_ERRORS`]th, the `script_loop` event's detail.
+    /// Count one more error line, which may stand for several errors (a repeated one is not
+    /// said every time, nvf-play `script_error_log.rs`); when the count reaches
+    /// [`SCRIPT_ERRORS`], the `script_loop` event's detail.
     fn note(&mut self, unit: &str, error: &str) -> Option<Value> {
-        self.n = self.n.saturating_add(1);
-        if self.n == 1 {
+        let (error, times) = nvf_play::script_error_log::read_unsaid(error);
+        let before = self.n;
+        self.n = self.n.saturating_add(times);
+        if before == 0 {
             self.first = cut_chars(error, SCRIPT_ERROR_CHARS);
         }
-        if self.n != SCRIPT_ERRORS {
+        if before >= SCRIPT_ERRORS || self.n < SCRIPT_ERRORS {
             return None;
         }
         let last = cut_chars(error, SCRIPT_ERROR_CHARS);
@@ -178,7 +182,7 @@ pub fn named_function(error: &str) -> Option<String> {
         }
     }
     // A function script a handler or `Call` cannot run: the script's name first.
-    for tail in [" is not a function script", " has no Function block"] {
+    for tail in [" is not a function script", " has no Function block", " has no compiled unit", " is an unresolved name"] {
         if let Some(head) = error.strip_suffix(tail) {
             return Some(head.rsplit(": ").next().unwrap_or(head).to_string());
         }
@@ -635,6 +639,18 @@ mod tests {
         let d = e.note(unit, "GetArrayValue of an empty array variable").expect("the 100th error fires");
         assert_eq!(d, json!({ "script": unit, "errors": SCRIPT_ERRORS, "error": "GetArrayValue of an empty array variable", "function": "GetArrayValue" }));
         assert_eq!(e.note(unit, "x"), None, "once a session");
+        // The log says a repeated error less and less often, with how many it left out
+        // (#9619): the event comes at the 100th all the same, with the error's own text.
+        let (mut e, mut log) = (ScriptErrors::default(), nvf_play::script_error_log::ScriptErrorLog::default());
+        let error = "malformed expression: 2 values left on the stack";
+        let fired: Vec<(u32, Value)> = (1..=1000)
+            .filter_map(|i| {
+                let line = log.line(unit, error)?;
+                let Some(Found::ScriptError(u, text)) = classify("WARN", &line) else { panic!("{line}") };
+                e.note(&u, &text).map(|d| (i, d))
+            })
+            .collect();
+        assert_eq!(fired, [(SCRIPT_ERRORS, json!({ "script": unit, "errors": SCRIPT_ERRORS, "error": error }))]);
         // A last error that differs is said too; both are cut.
         let mut e = ScriptErrors::default();
         e.note(unit, &"a".repeat(500));
@@ -655,6 +671,9 @@ mod tests {
         assert_eq!(f("not built yet: the JIP LN function SetOnHitEventHandler (tasks J5-J10)").as_deref(), Some("SetOnHitEventHandler"));
         assert_eq!(f("opcode 0x1234 is not in the function table").as_deref(), Some("opcode 0x1234"));
         assert_eq!(f("MyFnScript is not a function script").as_deref(), Some("MyFnScript"));
+        // A handler refused when it is registered (#9501).
+        assert_eq!(f("cannot register: MyFnScript has no compiled unit").as_deref(), Some("MyFnScript"));
+        assert_eq!(f("cannot register text: MyFnScript is an unresolved name").as_deref(), Some("MyFnScript"));
         assert_eq!(f("ToNumber could not convert \"x\"").as_deref(), Some("ToNumber"));
         assert_eq!(f("ar_Map without its argument").as_deref(), Some("ar_Map"));
         assert_eq!(f("step budget of 100000 statements exceeded"), None);

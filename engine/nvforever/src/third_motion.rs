@@ -18,8 +18,11 @@
 //! - **Lower camera indoors** ([`ThirdMotionSettings::interior_drop`]): in an interior the
 //!   camera sits lower (8 units by default, up to 16), easing down and up at the door.
 //! - **Head follows the view** ([`ThirdMotionSettings::head_look`]): with the weapon away
-//!   the head tilts up and down with the camera; with the weapon out the chest leads a
-//!   fast look up or down instead.
+//!   the head tilts up and down with the camera, and turns left and right toward where it
+//!   looks when the camera looks off the body's heading (the Detached camera, Toggle POV
+//!   circling; #7805), at most [`MAX_HEAD_YAW`]; a camera come round toward the face lets
+//!   the head ease back ahead ([`HEAD_YAW_BACK_FROM`], [`HEAD_YAW_GONE`]). With the weapon
+//!   out the chest leads a fast look up or down instead.
 //! - **Free-turning camera** ([`ThirdMotionInput::turns_to_travel`]): while the body already
 //!   turns toward where it goes (the Detached camera's 360-degree movement, the weapon away
 //!   or out), the diagonal turn and the body's lag are off.
@@ -114,6 +117,14 @@ const HEAD_SECONDS: f32 = 0.33;
 const MAX_HEAD_PITCH: f32 = 45.0;
 const LEAD_PER_RATE: f32 = 0.05;
 const MAX_CHEST_LEAD: f32 = 10.0;
+/// Head follows the view, left and right (#7805): the most the neck turns the head toward
+/// where the camera looks off the body's heading (degrees, as `dialogue_look`'s
+/// `HEAD_YAW_LIMIT`), held there up to [`HEAD_YAW_BACK_FROM`] degrees off and eased back to
+/// ahead by [`HEAD_YAW_GONE`]: a camera come round toward the face would otherwise have the
+/// head look away from it or wring the neck round [design].
+pub const MAX_HEAD_YAW: f32 = 60.0;
+pub const HEAD_YAW_BACK_FROM: f32 = 100.0;
+pub const HEAD_YAW_GONE: f32 = 140.0;
 /// Lean into starts, stops and turns: the change of the smoothed forward speed (motion
 /// units/s²) that leans fully (a standing start to a full run peaks at 67), the most lean
 /// ahead and back (degrees); the pull of a turn (forward speed in motion units times the
@@ -132,7 +143,7 @@ const ACCEL_SECONDS: f32 = 0.12;
 /// two add, and both at once leaned the body past 35° (#7657).
 const MAX_TOTAL_LEAN: f32 = 24.0;
 
-/// When the head follows the view's pitch.
+/// When the head follows the view (its pitch, and its turn off the body's heading).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum HeadLook {
     Off,
@@ -199,6 +210,10 @@ pub struct ThirdMotionInput {
     pub heading: f32,
     /// `Player::pitch` (module notes).
     pub pitch: f32,
+    /// How far the view's heading is turned off the body's, radians, positive to the
+    /// right as `Player::heading` grows (`PlayerControl::view_heading` less the heading:
+    /// the Detached camera, Toggle POV circling; 0 when the camera is behind the body).
+    pub look_yaw: f32,
     pub aiming: bool,
     pub weapon_out: bool,
     /// Movement input held and speed above a small floor.
@@ -231,8 +246,13 @@ pub struct ThirdMotionPose {
     pub spine_yaw: f32,
     /// `Bip01 Spine2` about body right.
     pub spine2_pitch: f32,
-    /// `Bip01 Neck1` about body up.
+    /// `Bip01 Neck1` about body up: the counter-turn of the sway and
+    /// [`ThirdMotionPose::neck_look_yaw`] together.
     pub neck_yaw: f32,
+    /// The part of [`ThirdMotionPose::neck_yaw`] that follows the view's turn off the
+    /// body's heading (negative to the right): the neck's pitch tips about the right of the
+    /// head so turned, so a head turned aside nods without rolling (#7805).
+    pub neck_look_yaw: f32,
     /// `Bip01 Neck1` about body right.
     pub neck_pitch: f32,
     /// Added to the third-person camera pivot's height, game units.
@@ -240,7 +260,7 @@ pub struct ThirdMotionPose {
 }
 
 impl ThirdMotionPose {
-    pub const NONE: ThirdMotionPose = ThirdMotionPose { root_rotation: Quat::IDENTITY, root_offset: Vec3::ZERO, spine_yaw: 0.0, spine2_pitch: 0.0, neck_yaw: 0.0, neck_pitch: 0.0, pivot_z: 0.0 };
+    pub const NONE: ThirdMotionPose = ThirdMotionPose { root_rotation: Quat::IDENTITY, root_offset: Vec3::ZERO, spine_yaw: 0.0, spine2_pitch: 0.0, neck_yaw: 0.0, neck_look_yaw: 0.0, neck_pitch: 0.0, pivot_z: 0.0 };
 
     pub fn is_none(&self) -> bool {
         *self == ThirdMotionPose::NONE
@@ -261,6 +281,8 @@ pub struct ThirdMotionPeaks {
     /// Most `|pivot_z|`, units.
     pub camera_units: f32,
     pub head_pitch_deg: f32,
+    /// Most head turn toward the view, left or right, degrees (#7805).
+    pub head_yaw_deg: f32,
     /// Footsteps that started a bob.
     pub bobs: u32,
     /// Frames the lean into starts, stops and turns showed (its gain above 0), and its most
@@ -292,6 +314,8 @@ pub struct ThirdMotionReadout {
     pub camera_units: f32,
     /// `neck_pitch`, degrees (positive looking up).
     pub head_deg: f32,
+    /// The head's turn toward the view, degrees (positive to the right).
+    pub head_yaw_deg: f32,
     /// The lean into a start (positive) or back from a stop, and into a turn (positive to
     /// the right), degrees, after its own gain.
     pub accel_forward_deg: f32,
@@ -326,6 +350,9 @@ pub struct ThirdMotion {
     /// The head's and the chest's weight in following the view (0–1).
     head_weight: f32,
     chest_weight: f32,
+    /// The head's turn toward the view, degrees, positive to the right, smoothed (before
+    /// the head's weight).
+    head_yaw: f32,
     /// Last frame's heading and pitch; `None` from rest.
     last: Option<(f32, f32)>,
     /// The pose given last.
@@ -450,6 +477,10 @@ impl ThirdMotion {
         self.chest_weight = ease_share(self.chest_weight, looks && i.weapon_out, follow(HEAD_SECONDS));
         let lead = self.pitch_rate * LEAD_PER_RATE;
         let head_pitch = self.head_weight * (i.pitch.to_degrees().clamp(-MAX_HEAD_PITCH, MAX_HEAD_PITCH) + lead);
+        // Left and right: toward the view's turn off the body's heading (#7805), smoothed so
+        // the camera coming round past the face, where the turn wants ahead again, eases.
+        self.head_yaw += (head_yaw_toward(angle_diff(i.look_yaw, 0.0).to_degrees()) - self.head_yaw) * follow(HEAD_SECONDS);
+        let head_yaw = self.head_weight * self.head_yaw;
         let chest_pitch = self.chest_weight * soft_clamp(lead, MAX_CHEST_LEAD);
 
         let (g, ga) = (self.gain, self.accel_gain);
@@ -470,7 +501,8 @@ impl ThirdMotion {
                 root_offset: offset * g,
                 spine_yaw: self.diagonal.to_radians() * g,
                 spine2_pitch: chest_pitch.to_radians() * g,
-                neck_yaw: -sway.to_radians() * g,
+                neck_yaw: -(sway + head_yaw).to_radians() * g,
+                neck_look_yaw: -head_yaw.to_radians() * g,
                 neck_pitch: head_pitch.to_radians() * g,
                 pivot_z: (vertical_lag + bob - self.drop) * g,
             }
@@ -484,6 +516,7 @@ impl ThirdMotion {
             p.lag_units = p.lag_units.max(pose.root_offset.length());
             p.camera_units = p.camera_units.max(pose.pivot_z.abs());
             p.head_pitch_deg = p.head_pitch_deg.max(pose.neck_pitch.abs().to_degrees());
+            p.head_yaw_deg = p.head_yaw_deg.max(pose.neck_look_yaw.abs().to_degrees());
             if bobbed && s.head_bob > 0.0 {
                 p.bobs += 1;
             }
@@ -507,6 +540,7 @@ impl ThirdMotion {
                 lag_units: if pose.root_offset.y < 0.0 { -lag_units } else { lag_units },
                 camera_units: pose.pivot_z,
                 head_deg: pose.neck_pitch.to_degrees(),
+                head_yaw_deg: -pose.neck_look_yaw.to_degrees(),
                 ..ThirdMotionReadout::default()
             }
         };
@@ -518,7 +552,8 @@ impl ThirdMotion {
     /// Snap to rest (a teleport, a load): the smoothed motion starts again, the velocity
     /// from the next update's input as it is (a run kept through a door is no start); the
     /// fade, the peaks and the head's and chest's weights in following the view carry on, so
-    /// the head keeps the view's pitch through a door instead of starting level.
+    /// the head keeps the view's pitch and turn through a door instead of starting level
+    /// and ahead.
     pub fn reset(&mut self) {
         *self = ThirdMotion {
             gain: self.gain,
@@ -526,6 +561,7 @@ impl ThirdMotion {
             peaks: self.peaks,
             head_weight: self.head_weight,
             chest_weight: self.chest_weight,
+            head_yaw: self.head_yaw,
             ..ThirdMotion::default()
         };
     }
@@ -560,6 +596,19 @@ fn ease_share(x: f32, up: bool, k: f32) -> f32 {
     } else {
         x
     }
+}
+
+/// The head's turn (degrees, positive to the right) for a view turned `off` degrees off the
+/// body's heading (−180 to 180): as far as the view up to [`MAX_HEAD_YAW`], held there to
+/// [`HEAD_YAW_BACK_FROM`], then back to ahead, straight, by [`HEAD_YAW_GONE`].
+fn head_yaw_toward(off: f32) -> f32 {
+    let a = off.abs();
+    let turn = if a <= HEAD_YAW_BACK_FROM {
+        a.min(MAX_HEAD_YAW)
+    } else {
+        MAX_HEAD_YAW * ((HEAD_YAW_GONE - a) / (HEAD_YAW_GONE - HEAD_YAW_BACK_FROM)).clamp(0.0, 1.0)
+    };
+    turn.copysign(off)
 }
 
 /// `x` unchanged up to half of `max`, then bending smoothly toward `max` (a tanh with the
@@ -681,14 +730,14 @@ mod tests {
         let s = ThirdMotionSettings { head_look: HeadLook::Always, ..on() };
         let at = |fps: f32| {
             let mut m = ThirdMotion::default();
-            let mut i = ThirdMotionInput { interior: true, aiming: true, vertical_speed: -120.0, ..running(Vec2::new(150.0, 300.0)) };
+            let mut i = ThirdMotionInput { interior: true, aiming: true, vertical_speed: -120.0, look_yaw: 0.6, ..running(Vec2::new(150.0, 300.0)) };
             run_turning(&mut m, &s, &mut i, 4.0, fps, 1.2, 0.15)
         };
         let (slow, fast) = (at(30.0), at(144.0));
         assert!(!slow.is_none());
         assert!(slow.root_rotation.abs_diff_eq(fast.root_rotation, 1e-5), "{slow:?} {fast:?}");
         assert!((slow.root_offset - fast.root_offset).length() < 1e-3, "{slow:?} {fast:?}");
-        for (a, b) in [(slow.spine_yaw, fast.spine_yaw), (slow.spine2_pitch, fast.spine2_pitch), (slow.neck_yaw, fast.neck_yaw), (slow.neck_pitch, fast.neck_pitch), (slow.pivot_z, fast.pivot_z)] {
+        for (a, b) in [(slow.spine_yaw, fast.spine_yaw), (slow.spine2_pitch, fast.spine2_pitch), (slow.neck_yaw, fast.neck_yaw), (slow.neck_look_yaw, fast.neck_look_yaw), (slow.neck_pitch, fast.neck_pitch), (slow.pivot_z, fast.pivot_z)] {
             assert!((a - b).abs() < 1e-3, "{slow:?} {fast:?}");
         }
     }
@@ -738,7 +787,7 @@ mod tests {
         let s = ThirdMotionSettings { lean: 1.0, lag: 1.0, turn_sway: 1.0, head_bob: 1.0, ..on() };
         let settle = |side: f32| {
             let (mut m, mut pose) = (ThirdMotion::default(), ThirdMotionPose::NONE);
-            let mut i = ThirdMotionInput { pitch: -0.3, vertical_speed: 150.0, ..running(Vec2::new(side * 2.0 * RUN, 1.5 * RUN)) };
+            let mut i = ThirdMotionInput { pitch: -0.3, vertical_speed: 150.0, look_yaw: side * 0.7, ..running(Vec2::new(side * 2.0 * RUN, 1.5 * RUN)) };
             for k in 0..240 {
                 i.heading += side * 3.0 * i.dt;
                 i.footstep = k % 20 == 0;
@@ -747,13 +796,13 @@ mod tests {
             (pose, m.readout(), m.peaks())
         };
         let ((right, right_said, right_most), (left, left_said, left_most)) = (settle(1.0), settle(-1.0));
-        assert!(right_said.diagonal_deg > 39.0 && right_said.turn_sway_deg > 7.5 && right_said.lean_side_deg > 6.0, "past the clamps' knees: {right_said:?}");
+        assert!(right_said.diagonal_deg > 39.0 && right_said.turn_sway_deg > 7.5 && right_said.lean_side_deg > 6.0 && right_said.head_yaw_deg > 39.0, "past the clamps' knees: {right_said:?}");
         assert!(left.root_rotation.abs_diff_eq(mirrored(right.root_rotation), 1e-5), "{left:?} {right:?}");
         assert!((left.root_offset - right.root_offset * Vec3::new(-1.0, 1.0, 1.0)).length() < 1e-4, "{left:?} {right:?}");
-        for (l, r) in [(left.spine_yaw, -right.spine_yaw), (left.neck_yaw, -right.neck_yaw), (left.spine2_pitch, right.spine2_pitch), (left.neck_pitch, right.neck_pitch), (left.pivot_z, right.pivot_z)] {
+        for (l, r) in [(left.spine_yaw, -right.spine_yaw), (left.neck_yaw, -right.neck_yaw), (left.neck_look_yaw, -right.neck_look_yaw), (left.spine2_pitch, right.spine2_pitch), (left.neck_pitch, right.neck_pitch), (left.pivot_z, right.pivot_z)] {
             assert!((l - r).abs() < 1e-5, "{left:?} {right:?}");
         }
-        for (l, r) in [(left_said.lean_side_deg, -right_said.lean_side_deg), (left_said.diagonal_deg, -right_said.diagonal_deg), (left_said.turn_sway_deg, -right_said.turn_sway_deg), (left_said.lean_forward_deg, right_said.lean_forward_deg), (left_said.lag_units, right_said.lag_units)] {
+        for (l, r) in [(left_said.lean_side_deg, -right_said.lean_side_deg), (left_said.diagonal_deg, -right_said.diagonal_deg), (left_said.turn_sway_deg, -right_said.turn_sway_deg), (left_said.head_yaw_deg, -right_said.head_yaw_deg), (left_said.lean_forward_deg, right_said.lean_forward_deg), (left_said.lag_units, right_said.lag_units)] {
             assert!((l - r).abs() < 1e-3, "{left_said:?} {right_said:?}");
         }
         assert!((left_most.lean_deg - right_most.lean_deg).abs() < 1e-3 && (left_most.turn_sway_deg - right_most.turn_sway_deg).abs() < 1e-3 && left_most.bobs == right_most.bobs, "{left_most:?} {right_most:?}");
@@ -808,14 +857,14 @@ mod tests {
     }
 
     #[test]
-    fn a_reset_keeps_the_head_on_the_views_pitch() {
+    fn a_reset_keeps_the_head_on_the_views_pitch_and_turn() {
         let s = ThirdMotionSettings { head_look: HeadLook::Always, ..on() };
-        let (mut m, mut i) = (ThirdMotion::default(), ThirdMotionInput { pitch: 0.5, weapon_out: false, ..input() });
-        let before = run(&mut m, &s, &mut i, 3.0).neck_pitch;
-        assert!(before > 0.2, "{before}");
+        let (mut m, mut i) = (ThirdMotion::default(), ThirdMotionInput { pitch: 0.5, look_yaw: 0.5, weapon_out: false, ..input() });
+        let before = run(&mut m, &s, &mut i, 3.0);
+        assert!(before.neck_pitch > 0.2 && before.neck_look_yaw < -0.2, "{before:?}");
         m.reset();
-        let after = m.update(&s, &i).neck_pitch;
-        assert!((after - before).abs() < 1e-3, "{before} {after}");
+        let after = m.update(&s, &i);
+        assert!((after.neck_pitch - before.neck_pitch).abs() < 1e-3 && (after.neck_look_yaw - before.neck_look_yaw).abs() < 1e-3, "{before:?} {after:?}");
     }
 
     #[test]
@@ -881,6 +930,64 @@ mod tests {
         let pose = run(&mut m, &s, &mut i, 3.0);
         assert!((pose.neck_pitch - i.pitch).abs() < 1e-3 && pose.spine2_pitch == 0.0, "{pose:?}");
         assert!(m.peaks().head_pitch_deg > 30.0);
+    }
+
+    #[test]
+    fn the_head_turns_left_and_right_toward_where_the_camera_looks() {
+        // #7805: the Detached camera turned off the body's heading; the head turns toward it.
+        let look = |head_look: HeadLook, off_deg: f32, i: ThirdMotionInput| {
+            let mut m = ThirdMotion::default();
+            let pose = run(&mut m, &ThirdMotionSettings { head_look, ..on() }, &mut ThirdMotionInput { look_yaw: off_deg.to_radians(), ..i }, 3.0);
+            (pose, m.readout(), m.peaks())
+        };
+        // 40° to the right: the head turns 40° right (a negative turn about up), and the
+        // readout says so.
+        let (right, said, most) = look(HeadLook::Always, 40.0, input());
+        assert!((right.neck_look_yaw + 40f32.to_radians()).abs() < 1e-3 && right.neck_yaw == right.neck_look_yaw, "{right:?}");
+        assert!((said.head_yaw_deg - 40.0).abs() < 0.05 && (most.head_yaw_deg - 40.0).abs() < 0.05, "{said:?} {most:?}");
+        // The left the mirror image.
+        let (left, ..) = look(HeadLook::Always, -40.0, input());
+        assert!((left.neck_look_yaw + right.neck_look_yaw).abs() < 1e-6, "{left:?}");
+        // Far aside, held at the limit; a heading given past a full turn is the short way round.
+        assert!((look(HeadLook::Always, 90.0, input()).0.neck_look_yaw + MAX_HEAD_YAW.to_radians()).abs() < 1e-3);
+        assert!((look(HeadLook::Always, 40.0 - 360.0, input()).0.neck_look_yaw - right.neck_look_yaw).abs() < 1e-4);
+        // The camera come round toward the face: the head eases back toward ahead, then is
+        // ahead.
+        let toward = look(HeadLook::Always, 120.0, input()).0.neck_look_yaw;
+        assert!((toward + 30f32.to_radians()).abs() < 1e-3, "halfway back: {toward}");
+        for off in [150.0, 180.0, -170.0] {
+            assert!(look(HeadLook::Always, off, input()).0.neck_look_yaw.abs() < 1e-4, "{off}");
+        }
+        // Off, standing still under While moving, or with the weapon out: no turn.
+        assert_eq!(look(HeadLook::Off, 40.0, input()).0.neck_look_yaw, 0.0);
+        assert_eq!(look(HeadLook::WhileMoving, 40.0, input()).0.neck_look_yaw, 0.0);
+        let walking = ThirdMotionInput { moving: true, velocity: Vec2::new(0.0, 80.0), ..input() };
+        assert!((look(HeadLook::WhileMoving, 40.0, walking).0.neck_look_yaw - right.neck_look_yaw).abs() < 1e-3);
+        assert_eq!(look(HeadLook::Always, 40.0, ThirdMotionInput { weapon_out: true, ..input() }).0.neck_look_yaw, 0.0);
+        // The turn and the sway's counter-turn add on the neck.
+        let (mut m, mut i) = (ThirdMotion::default(), ThirdMotionInput { look_yaw: 40f32.to_radians(), ..input() });
+        let pose = run_turning(&mut m, &on(), &mut i, 2.0, 60.0, 90f32.to_radians(), 0.0);
+        assert!((pose.neck_yaw - pose.neck_look_yaw + 3.6f32.to_radians()).abs() < 1e-4, "{pose:?}");
+    }
+
+    #[test]
+    fn the_heads_turn_toward_the_view_eases_and_is_continuous() {
+        // Its target never jumps as the camera circles: the head never snaps round.
+        let mut last = head_yaw_toward(-180.0);
+        for k in -3600..=3600 {
+            let t = head_yaw_toward(k as f32 * 0.05);
+            assert!((t - last).abs() < 0.1, "{k}: {last} -> {t}");
+            last = t;
+        }
+        // A camera swung aside at once: the head follows over a third of a second.
+        let (mut m, s) = (ThirdMotion::default(), on());
+        let mut i = input();
+        run(&mut m, &s, &mut i, 1.0);
+        i.look_yaw = 50f32.to_radians();
+        let first = m.update(&s, &i).neck_look_yaw.to_degrees();
+        assert!(first < -0.5 && first > -5.0, "{first}");
+        let later = run(&mut m, &s, &mut i, 3.0).neck_look_yaw.to_degrees();
+        assert!((later + 50.0).abs() < 0.05, "{later}");
     }
 
     #[test]

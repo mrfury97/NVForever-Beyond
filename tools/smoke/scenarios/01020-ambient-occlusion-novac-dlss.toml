@@ -2,7 +2,7 @@
 name = "ambient-occlusion-novac-dlss"
 source = "[design] docs/design/graphics-enhanced.md §3.1.2, [design, #3075] ('run smoke tests for all the features ... DLSS off and on, Novac and some random interior'): the enhanced look's ambient occlusion in the lighting with the multi-bounce fit, walking in Novac at 12:00 with DLSS Quality, without a rendering or pipeline error. Pictures are checked by hand"
 areas = ["renderer", "graphics"]
-paths = ["engine/nvforever/src/ssao.rs", "engine/nvforever/src/ssao_lighting.rs", "engine/nvforever/src/ssao_lighting.wesl", "engine/nvforever/src/ssao_lighting/hook.rs"]
+paths = ["engine/nvforever/src/ssao.rs", "engine/nvforever/src/ssao_lighting.rs", "engine/nvforever/src/ssao_lighting.wesl", "engine/vendor/bevy_pbr/src/render/pbr_functions.wesl"]
 note = "needs NVF_DLSS_DIR (NVIDIA's files)."
 requires = ["NVF_DLSS_DIR"]
 env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MOVE = "8:1:0:walk,14:0:1:walk,20:0:0", WGPU_BACKEND = "vulkan" }

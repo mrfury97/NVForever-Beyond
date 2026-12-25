@@ -1,0 +1,18 @@
+[[scenario]]
+name = "tiles-message-box-long-list"
+source = "[design] #8267, docs/spec-notes/message-menu.md §5a: with [UI] TileMenus=MessageMenu a message box with 10 buttons (the most MessageBoxEx takes) is still drawn from its tiles, 5 rows at a time in a list that scrolls, and a click answers with the button's place in the whole list"
+note = "as tiles-message-box, with 10 buttons: the console opens the box at 24 s; two wheel notches from 25.5 s show buttons 2 to 6; the pointer at 26.5 s and its click at 27 s fall on the second row shown (the box is 375 high centred in 960: the text at 43 under its top, the list 95, rows 52 high, so that row spans y 439.5-491.5), button 3; the shots at 25 s and 26.2 s show the box at its top and scrolled; NVF_PLAY_TEST_SCRIPT_MENUS closes the box at 30 s if the click missed"
+areas = ["ui", "scripts", "console"]
+paths = [
+  "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/list.rs",
+  "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/message_menu.rs", "engine/nvf-play/src/script_hud.rs",
+]
+env = { NVF_PLAY_TEST_TILE_MENUS = "MessageMenu", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_SCRIPT_MENUS = "6", NVF_PLAY_TEST_CONSOLE = "24:MessageBoxEx \"nvf long box|B0|B1|B2|B3|B4|B5|B6|B7|B8|B9\";24.3:close", NVF_PLAY_TEST_SHOTS = "25:tiles_long_box_top.png,26.2:tiles_long_box_scrolled.png", NVF_PLAY_TEST_KEYS = "25.5:wheel-down,25.8:wheel-down", NVF_PLAY_TEST_POINTER = "26.5:770:465,27:770:465:click,28:off" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x800"]
+run_seconds = 31
+expect = [
+  { re = 'tiles: MessageMenu drawn from tiles: "nvf long box", 10 button row\(s\), width \d+', label = "the long box is drawn from its tiles" },
+  { re = 'tiles: MessageMenu shows its buttons from 2 of 10', label = "two wheel notches scroll the list by two" },
+  { re = 'tiles: MessageMenu button 3 picked on its tiles', count = 1, label = "a click on the second row shown picks button 3" },
+  { re = 'script: menu 1001 .*answered \(button 3\)', label = "the box is answered with button 3" },
+]

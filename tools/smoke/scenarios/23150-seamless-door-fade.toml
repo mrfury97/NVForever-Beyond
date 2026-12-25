@@ -1,0 +1,29 @@
+[[scenario]]
+name = "seamless-door-fade"
+source = "#8227 (docs/design/seamless-doors.md §5, Door transition; #5771; the owner, 2026-12-20: the fade covers the loading only, and a ready door's is quick, not a set time): with the Seamless doors row on and Door transition set to Fade from the start, every crossing fades, and the black is up and gone in the time the crossing needs: full 0.10 s after the far side is ready at the latest (a door staged ahead: 0.10 s after E), a held black's line from E while the far side is not ready, swapped at full black, full until the place entered is drawn, then clearing over the time that took, 0.10 s to 0.25 s; no loading screen and no travel behind black"
+note = "seamless-door-walk-out's walk (Goodsprings General Store, GSGeneralStore 0x001057F1: inside door 0x00105BD6, outside door 0x00106373), in a home of its own so the Fade choice the start takes (NVF_PLAY_TEST_START_SETTINGS=seamless-doors,seamless-door-transition=Fade) is not kept in the shared home's INI. The player starts inside, 95 units from the door, facing it; the aids count from when the game is fully loaded (NVF_PLAY_TEST_WAIT_READY: the store drawn, Goodsprings loaded ahead around the outside door) and stand still through each crossing (NVF_PLAY_TEST_WAIT_CROSSING). E at 0.5 s out (Goodsprings never drawn in the run: a held crossing, its far side staged and ready at E); in front of the outside door at 2 s, E at 3 s (back in: the store was drawn before, a Cut by mode, faded under Fade: its far side ready at E, so the black is up over the quick 0.10 s and the swap no earlier than that, matched here as 'the black up over 100 ms' and >= 100 ms to the swap on the arrival line, since a regex cannot compare the number); in front of the inside door at 5 s, E at 6 s (out again: Goodsprings drawn now, a Cut faded the same way). The held first crossing takes however long Goodsprings' pipelines take; the clock standing still keeps the later steps after it."
+areas = ["activation", "loading"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/test_aid.rs", "engine/nvforever/src/world.rs"]
+env = { NVFOREVER_HOME = "seamless-door-fade-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors,seamless-door-transition=Fade", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_WAIT_CROSSING = "1", NVF_PLAY_TEST_ACTIVATE = "0.5,3,6", NVF_PLAY_TEST_FACE = "2:00106373,5:00105BD6" }
+args = ["--play", "--cell", "GSGeneralStore", "--pos=-14,599,560", "--heading", "139", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 9
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the aids start once the game is fully loaded, Goodsprings loaded ahead (fade)" },
+  { text = "settings: seamless-doors on", label = "the Seamless doors row is on from the start (fade)" },
+  { text = "settings: seamless-door-transition Fade", label = "Door transition is taken as Fade from the start, as on the page (fade)" },
+  { re = 'seamless: crossed 0x00105BD6 into .* \(Held, ', label = "out first: Goodsprings never drawn, a held crossing (fade)" },
+  { re = 'seamless: crossed 0x00106373 into .* \(Cut, ', label = "back in: a Cut by mode, the store drawn before (fade)" },
+  { re = 'seamless: 0x00106373 into .*: faded \(staged, ready and drawn before\), black \d+ ms: (?:1\d\d|[2-9]\d\d|\d{4,}) ms to the swap, then \d+ ms (?:with nothing to wait for|for .*), the black up over 100 ms', label = "the ready crossing fades: its black up over the quick 100 ms, swapped no earlier than 100 ms after E, at full black (fade)" },
+  { re = 'seamless: crossed 0x00105BD6 into .* \(Cut, ', label = "out again: a Cut by mode, Goodsprings drawn by now (fade)" },
+  { re = 'seamless: 0x00105BD6 into .*: faded \(staged, ready and drawn before\), black \d+ ms: (?:1\d\d|[2-9]\d\d|\d{4,}) ms to the swap, then \d+ ms (?:with nothing to wait for|for .*), the black up over 100 ms', label = "out again fades the same way, its black up over the quick 100 ms, swapped at full black (fade)" },
+]
+order = [[
+  { re = 'seamless: 0x00105BD6 into .*: faded \(not drawn before this run', label = "out behind black, never drawn before" },
+  { re = 'seamless: 0x00106373 into .*: faded \(staged, ready and drawn before\)', label = "then back in, a faded cut" },
+  { re = 'seamless: 0x00105BD6 into .*: faded \(staged, ready and drawn before\)', label = "then out again, a faded cut" },
+]]
+forbid = [
+  { re = 'loading screen up: ', after = 'test aid: ready after', label = "a loading screen after the start's (fade)" },
+  { re = 'travels behind black', label = "a travel behind black (fade)" },
+  { re = 'seamless: 0x[0-9A-Fa-f]+ into .*: cut', label = "a crossing arrived as an unfaded cut (fade)" },
+]

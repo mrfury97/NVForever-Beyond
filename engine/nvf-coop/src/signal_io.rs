@@ -88,7 +88,7 @@ pub struct SignalIo {
 /// What the thread starts with.
 #[cfg_attr(target_os = "android", allow(dead_code))]
 enum Start {
-    Create(CreateLobby),
+    Create(Box<CreateLobby>),
     Resume { code: String },
     Lookup(Code),
 }
@@ -96,7 +96,7 @@ enum Start {
 impl SignalIo {
     /// A host's lobby: created, then its socket opened.
     pub fn create(service: &str, body: CreateLobby) -> Self {
-        Self::spawn(service, Start::Create(body))
+        Self::spawn(service, Start::Create(Box::new(body)))
     }
 
     /// A host's lobby again after a restart (the service keeps it 120 s): its socket only.
@@ -569,7 +569,7 @@ mod tests {
     fn live_lobby_attempts() {
         let svc = nvf_signal::DEFAULT_SERVICE;
         for i in 0..5 {
-            let body = CreateLobby { wire: 1, protocol: crate::net::FAMILY, build: "test".into(), load_order_hash: String::new(), max_players: 6, host_key: "ab".repeat(32), name: "probe".into(), listing: None, origin: None, edition: None };
+            let body = CreateLobby { wire: 1, protocol: crate::net::FAMILY, build: "test".into(), load_order_hash: String::new(), plugins: Vec::new(), max_players: 6, host_key: "ab".repeat(32), name: "probe".into(), listing: None, origin: None, edition: None };
             let resp = agent().post(format!("{svc}/v1/lobbies")).header("content-type", "application/json").send(serde_json::to_string(&body).unwrap().as_str());
             let made: LobbyCreated = match answer(resp, "404") {
                 Ok(m) => m,

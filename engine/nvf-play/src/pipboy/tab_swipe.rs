@@ -197,7 +197,7 @@ fn restore_history(mut state:ResMut<Swipe>,pip:Res<PipBoy>,active:Option<ResMut<
     if model.category[PLAYER]!=super::items::TABS[tab] {return} // Wait for actual SetCategory.
     if let Some(bookmark)=state.bookmarks[tab] {
         let rows=&model.lists[PLAYER].rows;
-        if let Some(index)=(0..rows.len()).find(|i|crate::menu::model::RowKey::at(rows,*i)==Some(bookmark.row)) {
+        if let Some(index)=crate::menu::model::RowKey::all(rows).iter().position(|&key| key==bookmark.row) {
             model.selected[PLAYER]=index;
             model.scroll[PLAYER]=bookmark.scroll.min(rows.len().saturating_sub(1));
             model.pointer_pick=true;

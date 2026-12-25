@@ -321,6 +321,12 @@ The DLL is `target\i686-pc-windows-msvc\release\nvf_capture.dll`. `cargo test --
 runs the step runner's tests without the game. Release archives are made by
 `python tools/capture/package_plugin.py`.
 
+The crate has one feature, `plugin`, on by default: the xNVSE entry points, the
+screenshots and everything that needs Windows. Without it (`default-features = false`)
+the crate is the job runner and the short script form alone, which build on any target;
+NVForever's engine uses it that way to run the same job files itself
+(`docs/spec-notes/ai-observer.md` §16).
+
 How the plugin interface is used, the protocol and everything observed about the in-game
 compiler: `docs/spec-notes/xnvse-capture.md` in the repository; the observer:
 `docs/spec-notes/ai-observer.md`.

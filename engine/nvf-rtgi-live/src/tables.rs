@@ -405,15 +405,15 @@ impl PackedLight {
     /// The same lamps (their rows, grid and source) under another ambient and other directionals: the words
     /// [`PackedLight::of`] makes of the light with those in place of its own, without making the lamps' grid again,
     /// so that it costs a copy of the words on any thread (the exterior window's sun and sky as they move, [design]
-    /// #3009). Refused as `of` refuses an ambient or a directional (more than 4,096, a number that is none, lights too
-    /// bright together).
+    /// #3009). Refused as `of` refuses an ambient or a directional (more than 4,096, a number that is none, a
+    /// directional that is not unit, lights too bright together).
     pub fn relit(&self, ambient: V3, directionals: &[Directional]) -> Result<PackedLight, String> {
         let w = &self.words;
         if directionals.len() > MOST_DIRECTIONALS {
             return Err(format!("more than {MOST_DIRECTIONALS} directionals"));
         }
-        if !ambient.finite() || !directionals.iter().all(|d| d.display.finite() && d.to_source.finite()) {
-            return Err("light: a number that is none".into());
+        if !ambient.finite() || !directionals.iter().all(|d| d.display.finite() && d.to_source.finite() && (0.999..1.001).contains(&d.to_source.length())) {
+            return Err("light: a number that is none or a directional that is not unit".into());
         }
         let (lamps, rows, grid) = (w[11] as usize, w[13] as usize, w[14] as usize);
         // In `of`'s order: the directionals, the lamps, the ambient.
@@ -964,6 +964,11 @@ mod tests {
         }
         assert!(packed.relit(V3([f32::NAN; 3]), &[]).is_err() && packed.relit(V3::ZERO, &[Directional { display: V3([2e6; 3]), ..sun(0.0) }]).is_err());
         assert!(packed.relit(V3::ZERO, &vec![sun(0.0); MOST_DIRECTIONALS + 1]).is_err() && packed.directionals() == 1 && packed.lamps() == 2);
+        for bad in [V3::ZERO, V3::new(1e-30, 0.0, 0.0), V3::new(0.5, 0.0, 0.0), V3::new(2.0, 0.0, 0.0), V3::new(1e20, 0.0, 0.0), V3::new(f32::INFINITY, 0.0, 0.0), V3::new(f32::NAN, 1.0, 0.0)] {
+            let dir = Directional { display: V3([0.2; 3]), to_source: bad };
+            assert!(PackedLight::of(&LightState { directionals: vec![dir], ..light.clone() }).is_err(), "{bad:?}");
+            assert!(packed.relit(V3::ZERO, &[dir]).is_err(), "{bad:?}");
+        }
         // A range whose square is 0, at the place a ray meets: the solver's light there is no number, and it counts a
         // shadow ray; refused here. One below 1e-6 too; none at all, or one of 1e-6 and more, is not.
         let w = made(vec![Material::default()], Vec::new(), |_| ());

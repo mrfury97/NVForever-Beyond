@@ -1,7 +1,7 @@
 //! Synthetic HUD and UIO fixtures for the Modern Minimap compatibility rule.
 
 use super::fixture;
-use fnv_game::{ui_loading, Game, GameConfig};
+use fnv_game::{ui_loading, GameConfig};
 use fnv_sim::{SimConfig, World};
 use fnv_ui::{MemSource, Value};
 
@@ -12,7 +12,7 @@ fn skips_only_the_realtime_pip_boy_map_override_without_depth_resolve() {
     assert_eq!(fnv_script::vm::plugin_version("Depth Resolve"), None);
 
     let f = fixture();
-    let mut game = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut game = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let files = MemSource::default()
         .with(HUD, r#"<menu name="HUDMainMenu"><include src="Stentorious\ModernMinimap\Main.xml"/></menu>"#)
         .with(
@@ -48,7 +48,7 @@ true",
 #[test]
 fn leaves_the_vanilla_hud_unchanged_without_uio() {
     let f = fixture();
-    let mut game = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut game = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     let files = MemSource::default().with(
         HUD,
         r#"<menu name="HUDMainMenu"><rect name="Reticle"><x>50</x><visible>1</visible></rect></menu>"#,

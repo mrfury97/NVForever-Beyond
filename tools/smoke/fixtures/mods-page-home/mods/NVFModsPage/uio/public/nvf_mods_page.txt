@@ -1,0 +1,3 @@
+; [design] Synthetic include list; no game or mod data.
+NVFModsPage\MCM.xml::StartMenu
+?NVFModsPage.esp

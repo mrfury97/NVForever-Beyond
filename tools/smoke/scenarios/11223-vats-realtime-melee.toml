@@ -1,0 +1,14 @@
+[[scenario]]
+name = "vats-realtime-melee"
+source = "issue #5257: real-time V.A.T.S. works for melee: a blow at the lit part within reach lands on its chance (docs/design/vats-mode.md §22) [design]"
+note = "vats-mode-melee's setup (a machete among the Goodsprings dogs, which come at the player, god mode) in real time with the roll forced to hit: V at 16 s, a swing at 16.4 s lands on the lit part. Not yet run"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode/realtime.rs", "engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "000CE569", NVF_PLAY_TEST_VATS_ROLL = "hit", NVF_PLAY_TEST_CONTROL = "3:weapon,16.2:aimvats", NVF_PLAY_TEST_KEYS = "16:v,16.4:mouse-left:0.2", NVF_PLAY_TEST_VATS_STYLE = "realtime" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 22
+order = [[
+  { re = 'vats realtime: on \(WeapNVMachete, 20\.0 AP a blow', label = "real time on with the machete" },
+  { re = 'combat: vats mode blow on .*: .* struck', label = "the blow lands on the lit part" },
+  { re = 'vats realtime: blow at .*% to hit: hit .*20\.0 AP', label = "the blow's AP" },
+]]

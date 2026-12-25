@@ -1,5 +1,5 @@
 //! Authored model-query records shared by scene and process-isolated file controls.
-use super::*;
+use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::{Game, GameConfig, GameData};
 use fnv_game::game::RunCtx;
@@ -37,7 +37,7 @@ pub fn with_game(f: impl FnOnce(&mut Game<'_>)) {
     let forms = FormStore::build(&order, &schema);
     let refs = RefTable::build(&order, &schema);
     let data = GameData::build(&order, &schema, FunctionTable::load(&functions).unwrap(), &catalogue, &refs);
-    let mut game = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut game = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     game.player_entered(Some(FormId(CELL)));
     f(&mut game);
 }

@@ -69,7 +69,7 @@ pub fn build(g: &mut fnv_game::game::Game, defaults: &[(FormId, f32)], dt: Optio
         .held_perks(player)
         .into_iter()
         .map(|(id, rank)| {
-            let def = g.data.perks.get(&id);
+            let def = g.data.perk(id);
             let name = def.map(|d| d.name.clone()).filter(|n| !n.is_empty()).or_else(|| label(g, id));
             json!({ "perk": hex(id), "name": name, "rank": rank, "trait": def.is_some_and(|d| d.is_trait), "hidden": def.is_some_and(|d| d.hidden) })
         })

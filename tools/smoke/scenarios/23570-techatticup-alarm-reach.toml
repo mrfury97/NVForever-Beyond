@@ -1,0 +1,16 @@
+[[scenario]]
+name = "techatticup-alarm-reach"
+kind = "tool"
+source = "#7055, #8204: observer check 241 repeated headless: from the marker whose distances fit the original's, SendAssaultAlarm on the mine's Legion turns 9 of its 17 members, as many as in the original, and nobody farther than about 1,900 units"
+areas = ["scripts", "crime"]
+paths = ["crates/fnv-game/walkthrough/techatticup-alarm-reach-7055.actions.json", "crates/fnv-game/src/crime.rs", "crates/fnv-game/src/runner.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/techatticup-alarm-reach-7055.actions.json"]]
+expect = [
+  { json = "events.?kind=assault_alarm.alive", equals = 17, count = 1, label = "all 17 members are present and alive" },
+  { json = "events.?kind=assault_alarm.turned", equals = 9, count = 1, label = "9 of them turn, as in the original" },
+  { json = "observations.?label=reach: near raider before.value", equals = 0.0, label = "raider 5 is calm before" },
+  { json = "observations.?label=reach: near raider after.value", equals = 1.0, label = "raider 5, near the player, is alarmed" },
+  { json = "observations.?label=reach: far raider after.value", equals = 0.0, label = "raider 2, far up the mine, is not" },
+  { json = "observations.?label=reach: the caller after.value", equals = 0.0, label = "nor is the hostage who calls" },
+  { json = "steps.*.error", count = 0, label = "no step fails" },
+]

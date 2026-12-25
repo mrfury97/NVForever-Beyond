@@ -377,7 +377,7 @@ pub struct Schedule {
     pub date: i8,
     /// −1 any, else the starting hour 0–23.
     pub hour: i8,
-    /// Hours.
+    /// Hours. 0 with a starting hour stands for that whole hour ([`Schedule::window_hours`]).
     pub duration: u32,
 }
 
@@ -398,13 +398,22 @@ impl Schedule {
         (self.hour >= 0).then(|| (hour - self.hour as f64).rem_euclid(24.0))
     }
 
+    /// How long the window from the starting hour is, in hours: the duration, and one
+    /// hour for a duration of 0 [observed: captures p53y_duration_zero_9863 and
+    /// p53z_duration_zero_edges_9863, 2026-12-24, issue #9863: packages of hour 0 and 12
+    /// were taken up from the first to the last minute of that hour and at no other
+    /// time]. Means nothing without a starting hour.
+    pub fn window_hours(&self) -> f64 {
+        self.duration.max(1) as f64
+    }
+
     /// Whether the time of day is inside the schedule's window: from the starting hour
-    /// for `duration` hours, across midnight if need be; any time of day without a
+    /// for [`Schedule::window_hours`], across midnight if need be; any time of day without a
     /// starting hour [observed: nine scheduled packages of Goodsprings ran only inside
     /// that window, 35,668 samples, apart from the minutes it takes an actor to switch;
     /// packages.md §4].
     pub fn in_window(&self, hour: f64) -> bool {
-        self.hours_in(hour).is_none_or(|h| h < self.duration as f64)
+        self.hours_in(hour).is_none_or(|h| h < self.window_hours())
     }
 
     /// Whether the schedule lets the package run at `clock`: the window of the day and
@@ -418,7 +427,7 @@ impl Schedule {
         let Some(h) = self.hours_in(clock.hour) else {
             return self.day_allows(&clock.today);
         };
-        if h >= self.duration as f64 {
+        if h >= self.window_hours() {
             return false;
         }
         // The window started today when the clock has not passed midnight since.
@@ -494,6 +503,22 @@ pub enum PackageCheck {
     /// ([`crate::game::Game::let_go_talked_package`]).
     Talked,
     ConditionsFail,
+}
+
+impl PackageCheck {
+    /// In words, for a log.
+    pub fn text(self) -> &'static str {
+        match self {
+            PackageCheck::Valid => "valid",
+            PackageCheck::Missing => "not a package of the load order",
+            PackageCheck::OutOfSchedule => "outside its schedule",
+            PackageCheck::NoLinkedRef => "needs a linked reference",
+            PackageCheck::OncePerDay => "once per day",
+            PackageCheck::Unreachable => "its place cannot be reached",
+            PackageCheck::Talked => "its conversation is over",
+            PackageCheck::ConditionsFail => "its conditions fail",
+        }
+    }
 }
 
 /// A package's idle collection (IDLF, IDLC, IDLT, IDLA) [documented: xEdit
@@ -923,11 +948,38 @@ mod tests {
         let sleep = Schedule { hour: 22, duration: 8, ..Default::default() };
         assert!(sleep.in_window(22.0) && sleep.in_window(23.5) && sleep.in_window(0.0) && sleep.in_window(5.99));
         assert!(!sleep.in_window(6.0) && !sleep.in_window(21.99));
-        // No starting hour: any time; a full day: any time; no duration: never.
+        // No starting hour: any time; a full day: any time.
         assert!(Schedule::default().in_window(3.0));
         assert!(Schedule { hour: 6, duration: 24, ..Default::default() }.in_window(5.0));
-        assert!(!Schedule { hour: 6, duration: 0, ..Default::default() }.in_window(6.0));
         assert!(sleep.allows(&at(23.0, 2)) && !sleep.allows(&at(12.0, 2)));
+    }
+
+    /// #9863: a starting hour with a duration of 0 is that whole hour. The hours are those
+    /// of the captures p53y_duration_zero_9863 and p53z_duration_zero_edges_9863.
+    #[test]
+    fn a_duration_of_zero_is_the_whole_starting_hour() {
+        let both = |s: &Schedule, h: f64| {
+            assert_eq!(s.in_window(h), s.allows(&at(h, 2)), "at {h}");
+            s.in_window(h)
+        };
+        let clock = |h: u32, m: u32| h as f64 + m as f64 / 60.0;
+        let midnight = Schedule { hour: 0, duration: 0, ..Default::default() };
+        for (h, m) in [(0, 0), (0, 32), (0, 54), (0, 59)] {
+            assert!(both(&midnight, clock(h, m)), "{h}:{m:02}");
+        }
+        for (h, m) in [(1, 0), (1, 1), (1, 2), (1, 12), (1, 30), (10, 0), (23, 0), (23, 48)] {
+            assert!(!both(&midnight, clock(h, m)), "{h}:{m:02}");
+        }
+        let noon = Schedule { hour: 12, duration: 0, ..Default::default() };
+        assert!(both(&noon, clock(12, 30)) && both(&noon, clock(12, 58)));
+        for (h, m) in [(0, 30), (9, 0), (11, 59), (13, 0), (13, 2), (15, 0)] {
+            assert!(!both(&noon, clock(h, m)), "{h}:{m:02}");
+        }
+        // The day still counts: Sunday's midnight hour is not Monday's.
+        let sunday = Schedule { day_of_week: 0, ..midnight };
+        assert!(sunday.allows(&at(0.5, 0)) && !sunday.allows(&at(0.5, 1)));
+        // Without a starting hour a duration of 0 still limits nothing.
+        assert!(both(&Schedule::default(), 17.0));
     }
 
     #[test]

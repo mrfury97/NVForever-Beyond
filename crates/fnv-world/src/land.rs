@@ -6,7 +6,7 @@ use crate::CELL_SIZE;
 use fnv_esm::{LoadOrder, Record, Schema};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 /// Vertices per cell edge.
 pub const SIDE: usize = 33;
@@ -53,6 +53,33 @@ pub struct Land {
     pub normals: Option<Vec<[i8; 3]>>,
     pub colors: Option<Vec<[u8; 3]>>,
     pub layers: Vec<Layer>,
+}
+
+/// The heights of the landscapes read lately, for a caller that asks for the same few
+/// cells every frame: [`load_land`] reads (and inflates) the whole LAND record each time,
+/// far too much for the height under each of a co-op host's undrawn actors (#9598). For
+/// one load order, whose records do not change while it is open.
+#[derive(Debug, Default)]
+pub struct HeightCache(Mutex<HashMap<u32, Option<Arc<Vec<f32>>>>>);
+
+impl HeightCache {
+    /// Landscapes kept (about 4 KB each); past that it starts again [design: the cells
+    /// round a co-op game's players several times over].
+    pub const KEPT: usize = 256;
+
+    /// The heights of LAND `fid` ([`Land::heights`]), read once.
+    pub fn heights(&self, lo: &LoadOrder, schema: &Schema, fid: u32) -> Option<Arc<Vec<f32>>> {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(h) = kept.get(&fid) {
+            return h.clone();
+        }
+        let read = load_land(lo, schema, fid, LandParts::HEIGHTS).and_then(|l| l.heights).map(Arc::new);
+        if kept.len() >= Self::KEPT {
+            kept.clear();
+        }
+        kept.insert(fid, read.clone());
+        read
+    }
 }
 
 /// Integrate VHGT: the first value of each row is a step from the first value of the

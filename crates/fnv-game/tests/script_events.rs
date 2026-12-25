@@ -279,7 +279,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.new_game();
     g.set_loaded([FormId(CELL)].into_iter().collect());
     g
@@ -448,7 +448,7 @@ fn a_save_made_while_an_actor_is_dying_keeps_its_on_death_to_come() {
     let text = serde_json::to_string(&g.snapshot()).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&text).unwrap();
     let world = World::restore(&f.forms, &f.refs, &back.sim).unwrap();
-    let mut h = Game::restore(&f.data, world, g.cfg, &back).unwrap();
+    let mut h = fnv_extender::restore(&f.data, world, g.cfg, &back).unwrap();
     h.set_loaded([FormId(CELL)].into_iter().collect());
     assert!(h.is_dying(npc));
     for _ in 0..2 {

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "ttw-dig-spot-shovel"
+source = "#8303 (owner playtest, TTW): at a Point Lookout dig spot the player's body played the digging clip with no shovel in hand"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). The dig spot 0x0E00F74E (DLC04ShovelingMarker) is furniture whose IDLE DLC04Shoveling has the animated object DLC04ShovelingMarkerAnimObject (the shovel, hung from Bip01 L Hand). The player is given the shovel and the spot is activated; the player's third-person body holds the shovel while it plays. On main no object is drawn (anim objects summary: 0)"
+areas = ["furniture", "idles"]
+paths = ["engine/nvforever/src/anim_objects.rs", "engine/nvforever/src/furniture.rs"]
+data_files = ["PointLookout.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "6:player.additem 0E0082B5 1;6.5:0E00F74E.activate player;7:close" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--world", "DLC4Pointlookout", "--pos", "-31840,260,-1600", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+timeout = 900
+order = [[
+  { re = 'furniture: the player uses 0E00F74E .*SpecialIdle_DLC04Shoveling' },
+  { re = 'anim object: player \(third-person\) holds .*dlc04shovelanimobject\.nif on Bip01 L Hand', label = "the player holds the shovel while digging" },
+]]

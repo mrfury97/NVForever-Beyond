@@ -1,0 +1,23 @@
+[[scenario]]
+name = "hh-three-marys-finale-after-load"
+source = "#8576: the Salt-Upon-Wounds finale starts after a save at the ravine's exit and a load: the player enters the finale trigger (NVDLC02MQ04FinaleTriggerSCRIPT asks iJoshuaSequence == 2 and GetStage NVDLC02MQ06 < 10 and NVDLC02MQ07 < 10), which starts NVDLC02MQ04Timer2"
+note = "--load hh-ravine-exit (NVFOREVER_HOME hh-finale-home, written by hh-three-marys-ravine); a walk aid into the finale trigger 0x0100F2C7 at 6 s; god mode"
+areas = ["quests", "combat", "save"]
+paths = ["crates/fnv-game/src/provocation.rs", "crates/fnv-game/src/combat_group.rs", "engine/nvf-play/src/script_trigger.rs"]
+env = { NVFOREVER_HOME = "hh-finale-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "6:walk:0x0100F2C7" }
+args = ["--play", "--load", "hh-ravine-exit", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "HonestHearts.esm"]
+run_seconds = 30
+expect = [
+  { re = 'load: restored .*hh-ravine-exit\.nvfsave', label = "the save at the ravine's exit is restored" },
+  { text = "player controls: movement, Pip-Boy, fighting disabled by scripts", label = "the finale takes the player's controls" },
+]
+order = [[
+  { text = "script: player entered trigger 0x0100F2C7", label = "the player enters the finale trigger" },
+  { text = "image space modifiers on the screen: FadeToBlackAndBackQuickExtendedISFX", label = "the screen fades" },
+  { re = 'script: 0x00000014 moved to .*-27577', label = "NVDLC02MQ04Timer2 puts the player by the pool" },
+  { re = 'use weapon: NVDLC02JoshuaRef .* on NVDLC02WhiteLegsTribalMQ04aREF', label = "Joshua shoots the first White Leg" },
+  { text = "script: NVDLC02JoshuaRef says 0x0100F2B2", label = "and speaks to Salt-Upon-Wounds" },
+]]
+forbid = [
+  { text = "script: NVDLC02MQ06 stage 10 set" },
+]

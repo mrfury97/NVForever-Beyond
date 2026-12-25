@@ -1,0 +1,21 @@
+[[scenario]]
+name = "coop-guest-place-restored"
+source = "[design, #5942] docs/design/coop-shared-progress.md section 5.1: with a guest's shared progression on, the host's save keeps where the guest's character was (a worldspace or an interior cell, the feet, the heading) by its character ID, and the same character joining a session started from that save spawns there instead of beside the host. The place is the one the host sees on the guest's own connection; the guest sends none"
+note = "Runs after coop-guest-place-saved in the same home: a fresh game started with --load of the host's save (not a load handoff, which keeps no test aids and no matchmaking service), the same character joins and is sent to the place the save kept (800 units from the host, as that run recorded it), not beside the host."
+areas = ["coop", "save"]
+paths = ["engine/nvforever/src/coop/places.rs", "engine/nvforever/src/coop/rejoin.rs", "engine/nvforever/src/coop/progress.rs", "engine/nvforever/src/coop/test_service.rs", "engine/nvf-coop/src/progress.rs", "crates/fnv-game/src/coop_joint.rs"]
+env = { NVFOREVER_HOME = "coop-place-home", NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27998", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_GUEST = "PlaceGuest", NVF_COOP_TEST_GUEST_CHARACTER = "00000000C0FFEE01", NVF_COOP_PUBLIC = "1", NVF_COOP_TITLE = "Place lobby", NVF_COOP_PASSWORD = "smoke", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit,19:admit,22:admit,25:admit,28:admit", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--load", "coop-place", "--no-voice"]
+run_seconds = 70
+expect = [
+  { re = 'load: restored .*coop-place\.nvfsave', label = "the host starts from that save" },
+  { re = 'co-op test guest: PlaceGuest welcomed as player 2', label = "the guest joins as player 2" },
+  { re = 'co-op: place: player 2 \(character 00000000c0ffee01\) goes back to Interior\(\w+\) \[3151\.9', label = "the same character is sent back to its saved place, 800 units from the host" },
+  { re = 'co-op test guest: PlaceGuest was told its place: Spawn \{ found: true, interior: true,', label = "the guest is told the place (interior, as saved)" },
+]
+forbid = [
+  { re = 'is new to this save', label = "the character is known to the save" },
+  { text = "panicked", label = "no panic" },
+  { re = 'was saved where this load order has no such place', label = "the saved place exists in the load order" },
+  { text = "co-op test guest: PlaceGuest failed to join", label = "the guest is not refused" },
+]

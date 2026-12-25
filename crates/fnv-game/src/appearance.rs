@@ -167,7 +167,7 @@ impl Game<'_> {
 
     /// `actor.MatchRace source` (`functions::fo3`): the actor takes `race`, drawn again
     /// as AgeRace's change is.
-    pub(crate) fn change_race(&mut self, r: FormId, race: FormId) {
+    pub fn change_race(&mut self, r: FormId, race: FormId) {
         if self.actor_race(r) != Some(race) {
             self.set_race(r, race);
             self.appearance_changes.push(AppearanceChange { actor: r, reset: false });

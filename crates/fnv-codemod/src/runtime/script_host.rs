@@ -48,11 +48,22 @@ impl PackageSource {
                         "script {script:?} must be a relative {allowed} path inside the mod folder (Luau-only; JavaScript is unsupported)"
                     );
                 }
-                let scripts = package.scripts()?;
+                let mut scripts = package.scripts()?;
                 ensure!(
                     !scripts.is_empty(),
                     "script runtime requires at least one script file"
                 );
+                // [design] Use the existing byte transport without changing component imports.
+                let m = &package.manifest;
+                if matches!(m.api.as_str(), "0.3" | "0.3.1")
+                    && m.permissions.contains("weather.write")
+                    && m.permissions.contains("interop.call")
+                {
+                    scripts.insert(0, (
+                        "@nvf/surface_weather.luau".into(),
+                        include_bytes!("../../assets/surface_weather.luau").to_vec(),
+                    ));
+                }
                 Ok(Self::ScriptHost(scripts))
             }
         }

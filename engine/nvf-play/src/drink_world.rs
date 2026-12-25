@@ -170,7 +170,9 @@ impl Plugin for DrinkWorldPlugin {
             .add_message::<ContestDrink>()
             .add_message::<ContestDrinkStop>()
             .init_resource::<DrinkWorld>()
-            .add_systems(Update, (props, test_aid, activated, started, events, ended).chain().after(PlaySet::Activation))
+            // After the menus, where the contest's screen writes the events and the end this reads,
+            // so after the scripts too (#7899).
+            .add_systems(Update, (props, test_aid, activated, started, events, ended).chain().after(PlaySet::Ui))
             .add_systems(Last, report);
     }
 }

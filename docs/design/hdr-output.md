@@ -12,6 +12,9 @@ Test aid `NVF_PLAY_TEST_SDR_SURFACE=1`: the window's surface counts as offering 
 `Rgba16Float`, so a run with HDR asked for stays SDR on any machine (smoke scenario
 `hdr-sdr-fallback`). Test aid `NVF_PLAY_TEST_NO_SCRGB=1`: the surface counts as offering
 `Rgba16Float` in plain sRGB only, the case #6256 is about (smoke `hdr-fp16-no-scrgb`).
+`NVF_PLAY_TEST_SDR_SURFACE=12:1,20:0` switches the first aid during the run (seconds from the
+start; 1 no `Rgba16Float`, 0 what the screen offers), as a move to another screen and back
+does (smoke `hdr-monitor-move`, on a machine with an HDR screen).
 
 - Windows HDR on for the screen (Settings, Display, Use HDR).
 - On Linux, a Wayland window on a compositor with HDR on. An X11 window (an X11 desktop,
@@ -36,10 +39,35 @@ Test aid `NVF_PLAY_TEST_SDR_SURFACE=1`: the window's surface counts as offering 
   the game counted any `Rgba16Float` as HDR and could report HDR on while every highlight
   clipped to white [hypothesis: the reported all-white peak picture, #6256].
 - No restart: turning HDR on or off reconfigures the window's surface on the next frame
-  (vendored bevy_render `view/window/mod.rs`, `nvf_hdr_changed`) and swaps the tonemapping
+  (vendored bevy_render `view/window/mod.rs`, `nvf_surface_formats`) and swaps the tonemapping
   clip (`lights.rs` `patch_clip`). A corner message says what the screen now shows: `HDR on:
   scRGB, peak N nits, paper white M nits`, `HDR off: SDR output`, or HDR asked for on a
   screen that offers none.
+
+## Another screen
+
+What the window's surface offers is its screen's: moved from an HDR screen to one without HDR,
+a surface that offered `Rgba16Float` lists 8-bit and 10-bit formats only [observed: a player's
+log, Windows, RTX 3070 Laptop GPU, #9326]. The format was chosen once, at the start, so every
+configure after the move asked for a format not offered, and the game stopped after 20
+validation errors (#9326). Now [design, #9326]:
+
+- Each time the surface is configured again its formats are read again
+  (`nvf_surface_formats`): fp16 scRGB where HDR is asked for and offered, else the SDR format in
+  use, or the one a start would pick where that is not offered. The surface's colour space, view
+  format and `NVF_HDR_SURFACE_ACTIVE` change with it, which the blit, the tonemapping clip, the
+  materials, the stand-ins of deferred present and frame generation follow, as for the HDR row.
+- An outdated surface whose format has to change gets no image that frame and is configured
+  again on the next (`prepare_windows`).
+- When the window's monitor changes with HDR asked for (`hdr.rs` `follow_monitor`), and when the
+  HDR row changes, the formats are read again even if the window's size stays, so HDR comes
+  back on an HDR screen. The surface is configured again only if the format changes; with DLSS
+  Frame Generation on it is also configured again, after a frame presented with it off.
+- Windows HDR switched on for the screen the window stays on is seen when the surface is next
+  configured again (a resize, an outdated surface) or the HDR row is switched off and on.
+
+Not tried on real screens yet: the move between an HDR and an SDR monitor by the Monitor row
+and by dragging, also with deferred present and with frame generation on.
 
 ## Signal path
 
@@ -150,6 +178,19 @@ expansion at 50 % the brightest clouds rose 25 to 50 % into the room.
 - The window blit's HUD scale is a uniform (`BlitPipeline::nvf_hdr_scale`), written when it
   changes: moving the brightness rebuilds no pipeline (it was a shader constant, one
   pipeline per step).
+
+## Screenshots
+
+- A capture of the window (`Screenshot::primary_window()`) comes in the window's own format:
+  with HDR output on, fp16 scRGB. The report form, photo mode and the Screenshot key read it
+  through `nvf_play::window_shot` (#8616): divided by the window blit's HUD scale (the
+  picture's white back at 1.0), 0..1 encoded back with gamma 1/2.2 (sRGB's curve with gamma
+  2.2 off), light above white clipped and negatives to black: the SDR picture, as an SDR screen
+  shows the game. Before it the form went without a screenshot, photo mode saved no photo, and
+  the key (Bevy's `save_to_disk`) clipped at scRGB's 80 nits, a washed-out picture.
+- `Rgb10a2Unorm` is read too, as sRGB-encoded (every surface but fp16 is configured in sRGB)
+  [hypothesis: no HDR10 surface is asked for today].
+- The test aids' and time-lapse captures still use Bevy's `save_to_disk` (not changed here).
 
 ## Linux
 

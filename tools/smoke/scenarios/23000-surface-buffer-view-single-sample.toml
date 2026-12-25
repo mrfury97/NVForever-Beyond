@@ -15,7 +15,7 @@ expect = [
 ]
 forbid = [
   { text = "surface buffer: a view's opaque pass drew nothing", label = "the buffer's textures fit the view every frame" },
-  { text = "surface buffer stats: a readback of", label = "the count's readback has its 16 bytes" },
+  { text = "surface buffer stats: a readback of", label = "the count's readback has its 40 bytes" },
   { text = "Caught rendering error", label = "a rendering (validation) error in the count" },
   { text = "GPU validation error", label = "a validation error in the count" },
   { text = "Shader validation error", label = "a shader of the buffer that does not compile" },

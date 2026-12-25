@@ -3,7 +3,8 @@
 //! retain their existing behavior.
 
 use bevy::{prelude::*, window::PrimaryWindow, winit::{CursorPositionRequest, CursorPositionResult}};
-use fnv_game::{game::{menus, Game}, nvse_jip9::Jip9State};
+use fnv_extender::nvse_jip9::Jip9State;
+use fnv_game::game::{menus, Game};
 use crate::{script::ScriptState, tiles::mods::ModsPage};
 
 // Engine policy, not an original-game timing claim: two native attempts at most,

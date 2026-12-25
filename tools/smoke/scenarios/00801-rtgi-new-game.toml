@@ -1,0 +1,21 @@
+[[scenario]]
+name = "rtgi-new-game"
+source = "[design, #8339] Start from the menu. A room behind a menu must not consume the opening visit."
+note = "Requires ray queries. The opening runs on its own schedule even when the light finishes late."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**",
+  "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvforever/src/place_layers.rs",
+  "engine/nvf-play/src/intro.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**",
+]
+env = { NVF_PLAY_TEST_MAIN_MENU = "6:new", NVF_PLAY_TEST_INTRO_SKIP = "0.5", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--menu", "--no-voice", "--graphics-only", "rt-bounce-light"]
+run_seconds = 45
+expect = ["new game: VCG00 started at stage 0", "intro: the opening begins"]
+order = [[
+  "main menu: New Game",
+  "rtgi entry: 00103DF9 visit 0: admitted late",
+  "the bounce light at full share",
+]]
+forbid = ["no start's or travel's screen was up as it began", "asked for with no screen up", "GPU validation error", "Caught rendering error", "a panic in the worker"]

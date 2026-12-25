@@ -14,7 +14,7 @@
 //! 1. The skin's shaders (nif_material.rs `skin_split_applies`, def `NVF_SKIN_SPLIT`) leave
 //!    their light unblurred and write alpha -1 (any alpha below sss_screen.wesl `SKIN_MARK`
 //!    is skin) and, as their colour, only the diffuse share with the post-scatter colour
-//!    divided out (sss/hook.rs: the diffuse light of each light and of the image-based
+//!    divided out (the hook in pbr_functions.wesl, `NVF_LIGHTS_SSS`: the diffuse light of each light and of the image-based
 //!    light is added up apart; the rest is specular); the full RGB specular light goes to
 //!    bevy_pbr's binding 52 (sss.wesl `nvf_skin_spec_buf`), the pass's binding 4.
 //! 2. `blur_h` (after the opaque pass, before the transmissive pass and FSR's capture of the
@@ -1084,7 +1084,7 @@ mod tests {
 
     #[test]
     fn the_hook_mark_is_what_the_pass_reads() {
-        let hook = include_str!("hook.rs");
+        let hook = include_str!("../../../vendor/bevy_pbr/src/render/pbr_functions.wesl");
         assert!(hook.contains("let nvf_skin_spec_hdr = view_bindings::view.exposure * nvf_skin_spec;"));
         assert!(hook.contains("output_color = vec4(max(output_color.rgb - nvf_skin_spec_hdr, vec3(0.0)) / nvf_skin_post, -1.0);"));
         // #6854: the fog's split, as `fog_split` and `recombine` above mirror it.

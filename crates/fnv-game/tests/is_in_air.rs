@@ -1,5 +1,6 @@
 //! Independently authored tests for live `Motion::in_air` wiring across JIP LN
-//! `IsInAir`, ShowOff `IsJumping`, and ShowOff `GetPCCanFastTravel`.
+//! `IsInAir`, ShowOff `IsJumping`, and ShowOff `GetPCCanFastTravel`, and the player's
+//! fast-travel tweaks on GetPCCanFastTravel as on the map (#9232).
 
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
@@ -22,12 +23,15 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    let gmst = |id: u32, edid: &str, v: f32| record(b"GMST", 0, id, &[sub(b"EDID", z(edid)), sub(b"DATA", v.to_le_bytes().to_vec())]);
     let leading = [
         tes4(),
+        top(b"GMST", &[gmst(0x960, "fAVDCarryWeightsBase", 150.0), gmst(0x961, "fAVDCarryWeightMult", 10.0)].concat()),
         top(
             b"NPC_",
             &[
-                record(b"NPC_", 0, 7, &[sub(b"EDID", z("Player"))]),
+                // Health and SPECIAL, so the player has a carry capacity.
+                record(b"NPC_", 0, 7, &[sub(b"EDID", z("Player")), sub(b"DATA", [100i32.to_le_bytes().to_vec(), vec![5; 7]].concat())]),
                 record(b"NPC_", 0, NPC_BASE, &[sub(b"EDID", z("AirTestNpcBase"))]),
             ]
             .concat(),
@@ -68,7 +72,7 @@ fn fixture() -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
+    fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
 }
 
 fn eval(g: &mut Game, body: &str) -> XVal {
@@ -156,4 +160,61 @@ fn is_in_air_is_jumping_and_fast_travel_track_live_motion_state() {
     // Independent Game instances keep no leaked state.
     let mut fresh = game(&f);
     assert_eq!(eval(&mut fresh, "SetFunctionValue (player.IsInAir)"), XVal::Num(0.0));
+}
+
+fn can_travel(g: &mut Game) -> f64 {
+    match eval(g, "SetFunctionValue (GetPCCanFastTravel)") {
+        XVal::Num(x) => x,
+        v => panic!("GetPCCanFastTravel: {v:?}"),
+    }
+}
+
+/// Each fast-travel tweak the map honours (`fnv_game::fast_travel::Tweakable::apply`,
+/// shared with `nvf_play::pipboy::data::travel::tweak_checks`) changes GetPCCanFastTravel
+/// the same way: in the air, over-encumbered and an enemy near refuse with the tweak off
+/// and allow with it on; No Fast Travel refuses (#9232).
+#[test]
+fn the_fast_travel_tweaks_change_get_pc_can_fast_travel_as_on_the_map() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(can_travel(&mut g), 1.0);
+
+    // No Fast Travel refuses as EnableFastTravel 0 does.
+    g.tweaks.disable_fast_travel = true;
+    assert_eq!(can_travel(&mut g), 0.0, "No Fast Travel");
+    g.tweaks.disable_fast_travel = false;
+
+    // In the air.
+    g.set_motion(FormId::PLAYER_REF, Motion { in_air: true, ..Motion::default() });
+    assert_eq!(can_travel(&mut g), 0.0, "in the air, tweak off");
+    g.tweaks.midair_fast_travel = true;
+    assert_eq!(can_travel(&mut g), 1.0, "Fast Travel in the Air");
+    g.tweaks.midair_fast_travel = false;
+    g.set_motion(FormId::PLAYER_REF, Motion::default());
+    assert_eq!(can_travel(&mut g), 1.0);
+
+    // Over-encumbered: a capacity below what is carried.
+    g.world.set_carry_bonus(FormId::PLAYER_REF, -10_000.0);
+    assert_eq!(can_travel(&mut g), 0.0, "over-encumbered, tweak off");
+    g.tweaks.fast_travel_overencumbered = true;
+    assert_eq!(can_travel(&mut g), 1.0, "Fast Travel Encumbered");
+    g.tweaks.fast_travel_overencumbered = false;
+    g.world.set_carry_bonus(FormId::PLAYER_REF, 0.0);
+    assert_eq!(can_travel(&mut g), 1.0);
+
+    // An enemy near: the player beside a Very Aggressive actor in a loaded interior. The
+    // interior forbids travel by itself, so From Anywhere lifts that first.
+    let cell = FormId(0x950);
+    g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(cell);
+    g.loaded_cells.insert(cell);
+    assert_eq!(can_travel(&mut g), 0.0, "an interior");
+    g.tweaks.unsafe_fast_travel = true;
+    assert_eq!(can_travel(&mut g), 1.0, "Fast Travel From Anywhere, no one hostile");
+    g.extra.entry(FormId(NPC_REF)).or_default().actor_values.insert(fnv_game::actor_values::AGGRESSION, 2.0);
+    assert!(fnv_game::rest::hostile_to_player(&mut g, FormId(NPC_REF)));
+    assert_eq!(can_travel(&mut g), 0.0, "an enemy near, tweak off");
+    g.tweaks.fast_travel_enemies_nearby = true;
+    assert_eq!(can_travel(&mut g), 1.0, "Fast Travel Near Enemies");
+    g.tweaks.disable_fast_travel = true;
+    assert_eq!(can_travel(&mut g), 0.0, "No Fast Travel holds over the others");
 }

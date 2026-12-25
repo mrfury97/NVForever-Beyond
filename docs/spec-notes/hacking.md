@@ -274,11 +274,13 @@ words (§8) are NVForever's own and are shown in the chosen language (`lang/READ
   from a sub menu to its parent, else out [hypothesis].
 - Scripts see menu 1055 while hacking and 1057 in the menu [documented: GECK wiki
   GetMenuTargetRef]. The world stands still.
+- A successful hack gives the XP of the terminal's difficulty class
+  (`iXPRewardHackComputer<class>`, the class by `iXPLevelHackComputer<class>`;
+  `terminal::xp`, awarded in `terminal::hacked`; experience.md §2). A lockout gives none.
 - Not built: a terminal whose script has an OnActivate block (20 terminals have a
   script) runs the block instead of opening; ShowHackingMiniGame; Lock / Unlock and
   GetLocked / GetLockLevel on terminals (they use the reference's lock data, which
-  terminals do not have); the hacking XP (`iXPRewardHackComputer*` are in the plugins);
-  the typing-out's sounds (the typing itself, §7); the Alternate Colors flag; saving which
+  terminals do not have); the typing-out's sounds (the typing itself, §7); the Alternate Colors flag; saving which
   terminals were hacked.
 - An image note (NOTE DATA 2 "Image") chosen from the menu shows its picture (XNAM, under
   `textures\`) on the screen instead of its name, as large as fits under the welcome text,
@@ -369,6 +371,13 @@ after each adjustment:
   E or a click anywhere on the screen turns to the next page (the line after the last one
   shown; the last page shows the note's last lines), and on the last page does nothing.
   Tab goes back to the list.
+- The way back from a note (#8728) [design; observer check 8728-terminal-note-back]: an
+  open note names it at the right of the bottom line, after the result text: the key or
+  button that goes back a page, in brackets, and "Back" ("[Tab] Back"; "[Backspace] Back"
+  while the Tab Closes Terminals tweak is on, since Tab then closes the terminal; "[B]
+  Back" with a controller, which B goes back a page, #8304). The words are our own; the
+  original's prompt, if it has one, is not captured. Esc and the power button still leave
+  the whole terminal.
 - Times [design]: 2 s of the wait message before the menu; 1.5 s before the lockout screen.
 - Typing out (#3327) [hypothesis: the original types a page's text out as it comes up
   (the player's report and video); its rate and order are not measured, observer check
@@ -447,7 +456,9 @@ asked for at most once every 70 ms of real time (`nvf_play::terminal::HOVER_SOUN
 sound, and it is not played late. The rule holds the requests, not the device: a request
 whose file is still being read waits for it, so two asked 70 ms apart can start together
 (`nvf_play::sfx`). Leaving the dump does not start the wait again; a new
-hacking game starts without it. Keys (one move a press) and the menu's rows always sound.
+hacking game starts without it. Keys (one move a press) and the menu's rows are not held
+here; every menu's hover sound, these included, is held to the same 70 ms by `nvf_play::ui_sounds`
+(audio.md §12.2, #8383) [design], so only keys pressed faster than that lose a sound.
 Without it a sweep started a copy every frame the pointer reached another character, a
 run of pops at the frame rate. Check: `NVF_PLAY_TEST_TERMINAL=…,point:<index>,…` and the
 exit line "terminal hover: P changed points, F focus sounds, S suppressed" (smoke

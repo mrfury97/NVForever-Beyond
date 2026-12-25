@@ -1,0 +1,22 @@
+[[scenario]]
+name = "settings-typed-slider-value"
+source = "#6632: Enter on a slider's row puts the keys in its number; the value typed is taken by Enter, held to the slider's range and steps (37 on a slider of 5% steps is 35%), and Esc leaves the row as it was; the page stays up"
+note = "select:<key> chooses the row, pick is Enter, type:<text> goes in as real input the next frame, back is Esc"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings.rs", "crates/nvf-settings-layout/src/menu.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:22", NVF_PLAY_TEST_SETTINGS = "11:select:volume-music", NVF_PLAY_TEST_PAUSE_MENU = "12:pick,13:type:37,14:pick,15:pick,16:type:90,17:back,18:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 24
+order = [[
+  { text = "pause menu: typing a value for volume-music", label = "Enter on the slider puts the keys in its number" },
+  { text = 'pause menu: typed value "37" for volume-music: 35%', label = "the value typed, onto the nearest step" },
+  { re = 'nvf_play::settings: settings: volume-music 35%', label = "the slider takes it" },
+  { text = "pause menu: typing a value for volume-music", label = "again" },
+  { text = "pause menu: typed value left", label = "Esc leaves it as it was" },
+  { re = 'pause menu: inspect: \S+, keys on the rows, selected volume-music', label = "the page stays, the row still chosen" },
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+  { text = "volume-music 90%", label = "Esc took nothing" },
+  { text = "pause menu: settings left", label = "Esc closed the number, not the page" },
+]

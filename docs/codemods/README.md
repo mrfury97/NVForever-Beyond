@@ -5,6 +5,8 @@ a text editor and the shipped tools. Use the [Rust SDK](rust-sdk.md) to build a
 WebAssembly component with typed access to API `0.1`, `0.2`, `0.3`, or `0.3.1`,
 including the visual tier. API `0.1` is frozen; APIs `0.2`, `0.3` and `0.3.1` are
 unstable until a named release freezes them and may change between releases.
+See [Surface weather](surface-weather.md) for the opt-in Luau extension for
+rain, puddles, snow, dust, moving fronts and local samples.
 See the [API 0.3 authoring guide](api-0.3.md) for
 the eight `0.3` pillars (co-op sync, world builder, render FX, mod interop,
 skinned rigs/IK, interactive UI menus, opt-in Code Mod DevTools, and off-screen world

@@ -1,0 +1,36 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "TTW fail MS01 Big Trouble in Big Town (Red killed)",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "quest", "quest": "MS01", "running": true, "stage": 20, "done": [5, 10, 20]}
+  ],
+  "actions": [
+    {"op": "move_player", "to": "RedRef"},
+    {"op": "kill", "actor": "RedRef", "killer": "player"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "get_ref", "of": "RedRef", "fields": ["dead"], "label": "red dead"},
+    {"op": "get_quest", "quest": "MS01", "fields": ["stage", "done.150", "objective.49.displayed"], "label": "ms01 red-killed failure"}
+  ]
+}

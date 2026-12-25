@@ -229,7 +229,7 @@ fn fixture_with_plugin(plugin: &str) -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(
+    fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, SimConfig::default()),
         GameConfig {
@@ -484,10 +484,11 @@ fn persistent_main_loop_keeps_its_registrar_and_does_not_collide_after_session_h
         "persistent SCPT main-loop callback must survive session handoff"
     );
 
-    // Register a new JIP handler in g2 with a non-script callable (Player NPC_); its seq
+    // Register a new JIP handler in g2 whose callable is a CompileScript handle not given
+    // out yet (kept, #9501; a record that is no function script is refused); its seq
     // must be > 1 so it cannot collide with the carried MainLoop's seq = 1.
     g2.run_query(
-        "Begin Function {}\nSetOnHitEventHandler Player 1\nEnd",
+        &format!("Begin Function {{}}\nSetOnHitEventHandler {}.0 1\nEnd", fnv_game::game::COMPILED_BASE + 90),
         RunCtx {
             self_ref: Some(FormId::PLAYER_REF),
             ..Default::default()
@@ -664,7 +665,8 @@ fn main_loop_supports_scpt_arrow_lambda_sgmlc_alias_delay_and_menu_flags() {
     g.tick();
     assert_eq!(g.world.global(COUNTER).unwrap(), 11.0);
 
-    // Frame 5 (back to game mode): OwnedLoopFn is overdue (due=4 <= 5) and runs (+1).
+    // Frame 5 (back to game mode): OwnedLoopFn's countdown paused in the menu frame with
+    // one game frame left, which is this one (+1) (#8763).
     g.close_menu();
     g.tick();
     assert_eq!(g.world.global(COUNTER).unwrap(), 12.0);

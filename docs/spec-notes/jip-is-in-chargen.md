@@ -27,7 +27,7 @@
     #3679; open TagSkills via `SetTagSkills 3` with `*np_keepmenu 1`, read
     `GetActiveMenuMode` and `IsInCharGen`): `mm=1048,cg=1` — `SetTagSkills 3`
     opens `CharGenMenu` / TagSkills mode (`1048`), and `IsInCharGen` returns `1`.
-- [design] `Game::is_in_chargen` (`crates/fnv-game/src/nvse_jip2.rs`) returns
+- [design] `Game::is_in_chargen` (`crates/fnv-extender/src/nvse_jip2.rs`) returns
   `true` when `menus::TAG_SKILLS` (`1048`), `menus::LOVE_TESTER` (`1074`), or
   `menus::TRAITS` (`1084`) is open, and leaves vanilla `SetInCharGen`
   (`PlayerState::in_chargen`) untouched for vanilla XP/level-up suppression.

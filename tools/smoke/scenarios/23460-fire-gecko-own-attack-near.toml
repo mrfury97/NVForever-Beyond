@@ -1,0 +1,14 @@
+[[scenario]]
+name = "fire-gecko-own-attack-near"
+source = "#9836: the original's fire gecko used only its own attack on a player standing near it, NVForever's only its flame [observed: campaign creature_blows, 2026-12-24] (docs/spec-notes/combat-rules.md §10.2)"
+note = "the fight of the measurement: a fire gecko (VCrTier4FireGeckoMed, the first created reference 0xFF000000) put 500 units from the standing player near Goodsprings, the coyotes there (VERGSCoyote1-6REF) disabled first; god mode. It closes in and strikes, with no fire on the way: the original's breathed none at a player it could reach [observed: #9836, 2026-12-24]. Before the fix it stood too far off for its own attack to be chosen and never swung"
+areas = ["combat", "creatures"]
+paths = ["crates/fnv-combat/src/body_weapon.rs", "engine/nvforever/src/body_weapons.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:call:VERGSCoyote1REF:Disable,2.1:call:VERGSCoyote2REF:Disable,2.2:call:VERGSCoyote3REF:Disable,2.3:call:VERGSCoyote4REF:Disable,2.4:call:VERGSCoyote5REF:Disable,2.5:call:VERGSCoyote6REF:Disable,3:call:player:PlaceAtMe:VCrTier4FireGeckoMed:1,4:moveto:0xFF000000:player:0:500:0,5:combat:0xFF000000:player" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 35
+expect = [
+  { re = 'body weapons: \S+ FF000000 fights with WeapNVFireGeckoFlame, its own attack', label = "the fire gecko has both" },
+  { re = 'npc combat: \S* ?0xFF000000 swings at the player from', min = 5, label = "it strikes with its own attack, again and again" },
+  { re = 'npc combat: \S* ?0xFF000000 opens fire on the player', count = 0, label = "it breathes no fire at a player it can reach" },
+]

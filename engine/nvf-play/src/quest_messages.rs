@@ -1,5 +1,5 @@
 //! The quest lines at the left of the view, drawn as the original draws them
-//! (docs/spec-notes/quest-messages.md): "Quest added", "Quest done" or "Quest failed"
+//! (docs/spec-notes/quest-messages.md): "Quest added", "Quest completed" or "Quest failed"
 //! over the quest's name in large capitals, and the objectives a script shows or
 //! completes, each behind a box (filled when completed).
 //!
@@ -16,6 +16,7 @@
 //!   [observed: docs/spec-notes/quest-messages.md §4] and advance on `Time<Real>`
 //!   [design: docs/spec-notes/hud.md §10].
 
+use fnv_extender::traits::*;
 use crate::interface::{amber, at, bc_supported, plain_font, set_text, Face, Pictures, Set};
 use crate::message_menu::MessagePanel;
 use crate::script_events::{Objective, QuestNotice};
@@ -84,13 +85,14 @@ const FADE: f32 = 0.25;
 const SWEEP: f32 = 0.6;
 const MAX_WAITING: usize = 32;
 
-/// The words over the name: "Quest added" and "You have discovered" as the original shows
-/// them [observed: docs/spec-notes/screen-strings-observed.md, #5566]; "Quest done" and "Quest failed" NVForever's own until
-/// the original's are seen on its screen [design, #2984].
+/// The words over the name: "Quest added", "Quest completed" and "You have discovered" as
+/// the original shows them [observed: docs/spec-notes/screen-strings-observed.md, #5566,
+/// #7613]; "Quest failed" NVForever's own until the original's is seen on its screen
+/// [design, #2984].
 pub(crate) fn label(n: &QuestNotice) -> Option<&'static str> {
     match n {
         QuestNotice::Added(_) => Some(tr("Quest added")),
-        QuestNotice::Completed(_) => Some(tr("Quest done")),
+        QuestNotice::Completed(_) => Some(tr("Quest completed")),
         QuestNotice::Failed(_) => Some(tr("Quest failed")),
         // The same place and fonts as "Quest added".
         QuestNotice::Discovered(_) => Some(tr("You have discovered")),
@@ -416,17 +418,22 @@ pub fn over_menus(on: bool, state: Option<crate::PlayState>, pipboy_up: bool, te
     on && state == Some(crate::PlayState::Menu) && (pipboy_up || terminal_open)
 }
 
-fn spawn_area(commands: &mut Commands, n: &QuestNotice, kit: &mut Kit, data: Option<&GameData>, images: &mut Assets<Image>, bc: bool) {
+fn spawn_area(commands: &mut Commands, n: &QuestNotice, kit: &mut Kit, data: Option<&GameData>, images: &mut Assets<Image>, bc: bool, overlay: bool) {
+    let fallback_halo = !overlay && !matches!(n, QuestNotice::Discovered(_));
     let clear = amber(255.0).with_alpha(0.0);
     // The game's font: upstream's places; the sharp letters start where "HP" does.
     let pieces = if kit.label.vector.is_some() { sharp_layout(n, &kit.label.font, &kit.title.font) } else { layout(n, &kit.label.font, &kit.title.font) };
     let root = Node { position_type: PositionType::Absolute, left: Val::Px(0.0), top: Val::Px(0.0), ..default() };
-    commands.spawn((AreaRoot, root, GlobalZIndex(AREA_Z))).with_children(|a| {
+    commands.spawn((AreaRoot, root, GlobalZIndex(if overlay { OVER_MENUS_Z } else { AREA_Z }))).with_children(|a| {
         for piece in &pieces {
             match piece {
                 Piece::Text { set, title, from } => {
                     let face = if *title { &kit.title } else { &kit.label };
-                    set_text(a, face, set, Vec2::ZERO, clear, Part(*from));
+                    if fallback_halo {
+                        crate::interface::set_marked_with_fallback_halo(a, face, &set.line, set.x, set.base, clear, Part(*from));
+                    } else {
+                        set_text(a, face, set, Vec2::ZERO, clear, Part(*from));
+                    }
                 }
                 Piece::Box { completed, rect: [x, y, w, h] } => {
                     let file = if *completed { DONE_BOX_FILE } else { OPEN_BOX_FILE };
@@ -477,7 +484,7 @@ fn draw(
         Option<Res<crate::terminal::TerminalScreen>>,
         crate::interface::HudRebuild,
     ),
-    mut sound_forms: Local<HashMap<&'static str, Option<FormId>>>,
+    (mut sound_forms, mut was_over): (Local<HashMap<&'static str, Option<FormId>>>, Local<bool>),
 ) {
     // The HUD's lengths at the UI scale (`crate::interface::hud_units`, #1631).
     let _hud = crate::interface::hud_units();
@@ -534,7 +541,9 @@ fn draw(
     // a line shown before the switch stayed in the old letters].
     let relettered = kit.get().is_some() && kit.stale();
     let stepped = quests.bypass_change_detection().step(dt);
-    if stepped || rebuilt || relettered {
+    let moved = *was_over != over;
+    *was_over = over;
+    if stepped || rebuilt || relettered || moved {
         for (e, _, _) in &roots {
             commands.entity(e).try_despawn();
         }
@@ -542,11 +551,11 @@ fn draw(
             let bc = bc_supported(formats.as_deref());
             let kit = kit.get_or_make(|| Kit::load(data.as_deref(), &mut images, bc));
             if !stepped {
-                spawn_area(&mut commands, n, kit, data.as_deref(), &mut images, bc);
+                spawn_area(&mut commands, n, kit, data.as_deref(), &mut images, bc, over);
                 return;
             }
             info!("quest message on screen: {} ({} waiting)", describe(n), quests.waiting());
-            spawn_area(&mut commands, n, kit, data.as_deref(), &mut images, bc);
+            spawn_area(&mut commands, n, kit, data.as_deref(), &mut images, bc, over);
             // Script override (`SetUIUpdateSound`), else the player's tweak for a discovered
             // place [design: docs/design/tweaks.md], else the default sound EDID.
             let script_sound = update_sound_kind(n).and_then(|k| script.as_ref().and_then(|s| s.rt.as_ref()).and_then(|rt| rt.game.ui_update_sound(k)));

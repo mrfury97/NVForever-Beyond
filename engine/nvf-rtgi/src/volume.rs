@@ -565,7 +565,7 @@ pub mod tests {
     /// Every texel of the four slabs is where it has to be, and nothing else is there.
     #[test]
     fn the_texture() {
-        let f = field([-1, 2, 3], [2, 3, 1], |at| (at[0] < 0).then(|| [V3([1.0 / 3.0, 0.2, 1e-5]), V3([-0.1; 3]), V3::ZERO, V3([0.3; 3])]));
+        let f = field([-1, 2, 3], [2, 3, 1], |at| (at[0] < 0).then_some([V3([1.0 / 3.0, 0.2, 1e-5]), V3([-0.1; 3]), V3::ZERO, V3([0.3; 3])]));
         let s = volume(&f);
         assert_eq!((s.atlas, s.rgba16f_le.len()), ([4, 5, 12], 4 * 5 * 12 * 8));
         let v = Reader::new(&s).unwrap();

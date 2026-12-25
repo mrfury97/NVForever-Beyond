@@ -4,7 +4,7 @@ use super::{none, yes, Args, Ctx};
 use crate::game::{menus, Game, LineLook, MessageBox};
 use crate::trace::EventKind;
 use fnv_script::vm::{ArgValue, Value};
-use fnv_sim::clock;
+use fnv_sim::{clock, FormId};
 use rand_core::RngCore;
 
 /// `ShowMessage msg [vars…] [duration]`: traced with the message text, its format
@@ -79,11 +79,11 @@ pub fn show_message(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> 
             g.show_box(m);
         }
     } else {
-        let icon = match icon.and_then(|i| crate::nvse::record_value(g, i, "ICON", "")) {
+        let icon = match icon.and_then(|i| crate::live_reads::record_value(g, i, "ICON", "")) {
             Some(fnv_script::vm::XVal::Str(p)) => p,
             _ => String::new(),
         };
-        g.queue_corner_message(&shown, &icon, seconds.map_or(crate::nvse_hud::CORNER_SECONDS, f64::from));
+        (crate::ext_calls::EXTENDER.queue_corner_message)(g, &shown, &icon, seconds.map_or(crate::ext_state::nvse_hud::CORNER_SECONDS, f64::from));
     }
     none()
 }
@@ -156,18 +156,14 @@ pub fn get_random_percent(g: &mut Game, _ctx: &Ctx, _a: &Args) -> Result<Value, 
     Ok(Value::Num((g.rng.next_u32() % 100) as f64))
 }
 
-/// The resolution of the game clock GetSecondsPassed reads: 1/64 s [observed: every
-/// drop in the delay captures is a multiple of 0.015625 s, layer5-captures.md §5.4;
-/// hypothesis: the clock, not the frame, is quantised].
-pub const CLOCK_TICK: f64 = 1.0 / 64.0;
-
-/// The game clock in 1/64 s steps.
-pub fn clock_now(t: f64) -> f64 {
-    (t / CLOCK_TICK + 1e-9).floor() * CLOCK_TICK
-}
-
-/// The clock time between the start of this instance's previous per-frame run
+/// The game time between the start of this instance's previous per-frame run
 /// (GameMode, ScriptEffectUpdate) and the start of the current one; 0 on the first run.
+/// The time is not rounded to a clock tick: a countdown from 1 by these values does not
+/// land on exactly 0, which is neither `> 0` nor `< 0` and stalled the proximity traps
+/// [observed: the mailbox bomb 0x000FF606 (TrapMailboxSCRIPT) went off in 4 of 4 tries,
+/// o48c_mailbox_trap_try1_9145 … try4, observer check 9145; under a 1/64 s clock a
+/// countdown from 1 at a steady 60 fps lands on 64/64 exactly (#9145); the 1/64 s steps
+/// of layer5-captures.md §5.4 are a hypothesis read there, see its §5.4 note].
 /// Every call in one run gives the same value [documented: GECK wiki GetSecondsPassed],
 /// and the value does not depend on when the script last called the function
 /// [observed: VCG01's countdowns restarted after a pause in its calls ran their full
@@ -178,7 +174,7 @@ pub fn get_seconds_passed(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, S
     let Some(key) = ctx.inst else { return none() };
     // Under a page, its own clock (`Game::page_time`).
     let page = g.in_page();
-    let now = clock_now(if page { g.page_time } else { g.time });
+    let now = if page { g.page_time } else { g.time };
     let Some(inst) = g.instances.get(&key) else { return none() };
     let (last, prev) = if page { (inst.page_last, inst.page_prev) } else { (inst.run_last, inst.run_prev) };
     let v = match (last, prev) {
@@ -191,6 +187,9 @@ pub fn get_seconds_passed(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, S
 
 pub fn get_global_value(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let gl = a.form(0)?;
+    if let Some(v) = crate::mcm_shim::synthetic_global_value(g, gl) {
+        return Ok(Value::Num(v));
+    }
     Ok(Value::Num(g.world.global(gl).map_err(|e| e.to_string())? as f64))
 }
 
@@ -405,6 +404,25 @@ pub fn get_talked_to_pc(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, Str
     Ok(Value::bool(g.extra.get(&who).is_some_and(|e| e.talked_to_pc)))
 }
 
+fn is_actor_ref(g: &Game, who: FormId) -> bool {
+    who == FormId::PLAYER_REF
+        || super::base_of(g, who)
+            .and_then(|base| g.data.sig(g.unclone(base)))
+            .is_some_and(|sig| matches!(&sig, b"NPC_" | b"CREA" | b"LVLN" | b"LVLC"))
+}
+
+/// 1 once the actor given as `param 0` has been in a conversation with the player
+/// [documented: GECK wiki GetTalkedToPCParam
+/// (`https://geckwiki.com/index.php?title=GetTalkedToPCParam`), "Same as GetTalkedToPC
+/// but takes the NPC as an argument instead of a calling reference"].
+/// [hypothesis] Returns 0 for null, missing, non-actor, or base forms. `SayTo` does not count.
+pub fn get_talked_to_pc_param(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    let Some(who) = a.opt_form(0).filter(|&who| is_actor_ref(g, who)) else {
+        return Ok(Value::bool(false));
+    };
+    Ok(Value::bool(g.extra.get(&who).is_some_and(|e| e.talked_to_pc)))
+}
+
 /// The emotion type code (0 Neutral … 7 Pained) of the response the actor is saying
 /// (`Game::dialogue_emotion`) [documented: GECK wiki GetDialogueEmotion, owner export].
 pub fn get_dialogue_emotion(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
@@ -474,13 +492,19 @@ pub fn show_trait_menu(g: &mut Game, _ctx: &Ctx, _a: &Args) -> Result<Value, Str
 }
 
 /// `merchant.ShowBarterMenu [discount]`: the barter menu with the calling actor as the
-/// merchant (`Game::barter_requests`; the engine draws it and closes the menu). The
+/// merchant (`Game::barter_requests`; the engine draws it and closes the menu). From the
+/// begin script of a line it opens when the line is over (`Game::open_held_barter`). The
 /// discount is clamped to its documented range, -100 to 100 [documented: GECK wiki
 /// ShowBarterMenu].
 pub fn show_barter_menu(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let merchant = ctx.subject()?;
     let discount = a.num_or(0, 0.0).clamp(-100.0, 100.0) as i32;
-    g.barter_requests.push(crate::game::BarterRequest { merchant, discount, opened_in_game: true });
+    let request = crate::game::BarterRequest { merchant, discount, opened_in_game: true };
+    if g.line_beginning {
+        g.barter_after_line.push(request);
+        return none();
+    }
+    g.barter_requests.push(request);
     open(g, menus::BARTER)
 }
 
@@ -754,13 +778,14 @@ pub fn is_dlc_installed(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, Str
 /// down when the time mult is changed" [documented: same page]); the shipped slow motion
 /// asks for unchanged sound (`QUST 0x00102037` stage 27 [observed]). 0 "will break the
 /// game" [documented]: values at or below 0 are refused.
-pub fn set_global_time_multiplier(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
+pub fn set_global_time_multiplier(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let m = a.num(0)?;
     if m <= 0.0 || !m.is_finite() {
         return Err(format!("time multiplier {m} refused (must be above 0)"));
     }
     g.ui.time_multiplier = Some(m);
     g.ui.time_keeps_sound = a.num_or(1, 0.0) != 0.0;
+    g.ui.time_multiplier_by = ctx.unit.to_string();
     none()
 }
 
@@ -782,7 +807,7 @@ impl TextureSwaps {
     /// repeats the swap in place changes nothing, so `generation` stays: scripts that swap
     /// every frame (an ability's ScriptEffectUpdate, Securitrons On Alert's faces) do not
     /// make the engine redo its swaps each frame.
-    pub(crate) fn swap(&mut self, on: fnv_sim::FormId, shape: String, texture: String) {
+    pub fn swap(&mut self, on: fnv_sim::FormId, shape: String, texture: String) {
         let swaps = self.by_ref.entry(on).or_default();
         if swaps.iter().any(|(s, t)| *s == shape && *t == texture) {
             return;

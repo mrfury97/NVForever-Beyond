@@ -2,15 +2,17 @@
 // docs/design/graphics-enhanced.md §3.28) [design]: NVForever's own, not a fact about the
 // original. Written by the NIF main pass (nif_material.wesl), read by nvforever's passes
 // (surface_buffer_view.wesl, surface_buffer_count.wesl, and the reflection pass of a later
-// slice). Every target is cleared to 0 each frame, and 0 means "no data" in each.
+// slice). Since #8634 slice a every opaque material of the main opaque pass writes it too
+// (the general writer: the normal, roughness and the bounce light's kind, mark 0, W 0). Every
+// target is cleared to 0 each frame, and 0 means "no data" in each.
 //
 // Target 0, `nvf_surface_0` (Rgb10a2Unorm):
 // - r, g: the world-space normal the forward shading lit with (pbr_input.N), octahedral
 //   (Cigolle et al. 2014, "A Survey of Efficient Representations for Independent Unit
 //   Vectors", JCGT 3(2)), each axis from [-1, 1] to [0, 1]: 10 + 10 bits.
 // - b: the perceptual roughness the forward shading used (0 to 1): 10 bits.
-// - a: the mark (2 bits, k / 3): which cube the forward shading reflected there. 0 nothing
-//   written (no data: the normal and roughness mean nothing); [`MARK_VIEW_CUBE`] the view's
+// - a: the mark (2 bits, k / 3): which cube the forward shading reflected there. 0 no cube
+//   (the normal and roughness hold where target 1's kind is above 0); [`MARK_VIEW_CUBE`] the view's
 //   reflection cube alone; [`MARK_PROBES`] Bevy's light-probe lookup with room probes in the
 //   view (the view's cube, or a room probe whose box holds the fragment blended over it); 3 is
 //   kept for a later writer (the sky's diffuse cube along the reflection, which Physical
@@ -34,6 +36,9 @@
 //   bit 5 (`FLAG_EMISSIVE`): unlit or non-zero emissive
 //   bit 6 (`FLAG_FIRST_PERSON`): first-person arms / weapon
 //   bit 7 (`FLAG_TERRAIN`): terrain / landscape
+//   (`nvf_surface_bounce` derives the #8634 2-bit bounce kind from these flags: `!FLAG_VALID`
+//   or `FLAG_FIRST_PERSON | FLAG_EMISSIVE` -> `KIND_NONE`, `FLAG_FOLIAGE` -> `KIND_FOLIAGE`,
+//   else `KIND_SOLID`.)
 //
 // Target 2, `nvf_surface_2` (Rgba8Unorm):
 // - r, g, b: approximate sRGB base/diffuse albedo (`pow(saturate(linear), 1 / 2.2)`).
@@ -52,6 +57,10 @@ const FLAG_FOLIAGE: u32 = 16u;
 const FLAG_EMISSIVE: u32 = 32u;
 const FLAG_FIRST_PERSON: u32 = 64u;
 const FLAG_TERRAIN: u32 = 128u;
+
+const KIND_NONE: u32 = 0u;
+const KIND_FOLIAGE: u32 = 1u;
+const KIND_SOLID: u32 = 3u;
 
 // The sign of each axis, 1 for 0.
 fn nvf_surface_sign(v: vec2<f32>) -> vec2<f32> {
@@ -122,6 +131,18 @@ fn nvf_surface_2(albedo_linear: vec3<f32>, metallic: f32) -> vec4<f32> {
 // The mark of target 0's value.
 fn nvf_surface_mark(t0: vec4<f32>) -> u32 {
     return u32(round(saturate(t0.a) * 3.0));
+}
+
+// The bounce light's kind derived from target 1's 8-bit material flags.
+fn nvf_surface_bounce(t1: vec4<f32>) -> u32 {
+    let flags = nvf_surface_decode_flags(t1);
+    if (flags & FLAG_VALID) == 0u || (flags & (FLAG_FIRST_PERSON | FLAG_EMISSIVE)) != 0u {
+        return KIND_NONE;
+    }
+    if (flags & FLAG_FOLIAGE) != 0u {
+        return KIND_FOLIAGE;
+    }
+    return KIND_SOLID;
 }
 
 // W of target 1's value.

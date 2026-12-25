@@ -171,7 +171,11 @@ From these, all [hypothesis] fitted to the pictures:
   leave this conversation yet." note are gone (the original shows neither; a refused
   Tab is in the log).
 
-Not built: the subtitles setting (the line is always shown), the click and focus sounds
+The subtitles setting is built: Talk subtitles off hides the response text, the voice
+still plays (`nvf_play::voice::dialogue_subtitles`, the settings row
+`dialogue-subtitles`; read in `engine/nvf-play/src/dialogue.rs`).
+
+Not built: the click and focus sounds
 (the file names none for a row), dragging the marker or clicking the arrows, the
 player's own font and colour settings.
 
@@ -319,6 +323,12 @@ to show as the renderer selects it and regions whose middle the input gives to t
 target taking the click. Anything else: the whole hand-built menu, a warning
 once per reason, the made rows unloaded, the safe zone given back, and the preparation tried
 again next frame. The Tab hint and the frame's fill never stand alone.
+
+One exception [design, #9606]: once a conversation's menu has been drawn whole, a script that
+hides its name, band, line or list (`visible` 0 or `alpha` 0, on the part or above it) keeps the
+tile menu, drawn as the script left it. The Dialogue History mod puts those parts away while its
+own list, in the same tree, is up [hypothesis: from a player's log]. A picture or a click region
+lost while nothing is hidden is still a broken file.
 
 ### 6.5a The order in a frame
 

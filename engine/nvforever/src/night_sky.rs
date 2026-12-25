@@ -420,19 +420,20 @@ fn update_detail(
                 }
             });
             let mult = m * tuning.as_deref().map_or(1.0, |t| t.detail_scale);
-            let key: Key = (sky.climate.form_id, sky.weather.form_id, sky.prev.as_ref().map(|p| p.form_id), sky.fade, sky.hour, sky.days_passed, sky.fog_override, mult.to_bits());
+            let key: Key = (sky.climate.form_id, sky.weather.form_id, sky.look.prev.as_ref().map(|p| p.form_id), sky.look.fade, sky.hour, sky.days_passed, sky.fog_override, mult.to_bits());
             if let Some((_, d)) = state.derived.filter(|(k, _)| *k == key) {
                 d
             } else {
                 let has_moon = sky.climate.has_moon();
                 let phase = sky.moon_phase();
+                let (fog, fog_power) = crate::fog::weather_parts(sky);
                 let inputs = Inputs {
                     has_moon,
                     moon_vis: sky.night_visibility().1,
                     moon_dir: -sky.sun_dir(),
                     phase,
-                    fog: sky.fog_override.map(|(n, f)| (n, f, 1.0)).or_else(|| sky.fog()),
-                    fog_power: sky.fog_power(),
+                    fog,
+                    fog_power,
                     moonlight: sky.color(ColorType::Sunlight),
                     multiplier: mult,
                 };
@@ -881,8 +882,8 @@ mod tests {
             let mut hazier = sky.weather.clone();
             hazier.form_id = 2;
             hazier.fog = [0.0, 20_000.0, 0.0, 20_000.0, 1.0, 1.0];
-            sky.prev = Some(hazier);
-            sky.fade = 0.5;
+            sky.look.prev = Some(hazier);
+            sky.look.fade = 0.5;
         }
         app.update();
         let faded = light(&app, &star).night;

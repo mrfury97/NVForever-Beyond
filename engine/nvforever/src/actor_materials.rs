@@ -20,6 +20,15 @@
 //! privately before animation writes. Actor stealth fields are derived over the plain
 //! material; animation writes and resets never target the cloak. Cached values are
 //! reapplied when the plain handle changes.
+//!
+//! A clip often names shapes its actor does not have (#7559, PERF-0280). Such a miss is
+//! remembered and the actor's hierarchy walked again only once something came into it
+//! ([`PartArrivals`]). [design] A shape becomes findable below a root in two ways only: it
+//! gets its name, or it or a node above it is attached. Both are an insert of an immutable
+//! component (`ShapeName`, Bevy's `ChildOf`), so [`part_arrived`] observes every one. It
+//! walks up from the entity at the insert: at the last insert that completes the path from
+//! root to shape, the rest of the path is there, so that walk reaches the root. Parts that
+//! leave, or change otherwise, cannot turn a miss into a find.
 
 use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::prelude::*;
@@ -41,8 +50,54 @@ const RESCAN_FRAMES: u32 = 60;
 #[derive(Component, Default)]
 pub struct ActorMaterials {
     slots: Vec<Slot>,
-    /// Shape names the clips have named so far (lower case).
-    searched: Vec<String>,
+    /// Shape names the clips have named so far.
+    searched: Vec<Searched>,
+}
+
+struct Searched {
+    /// Lower case, as `ShapeName`.
+    shape: String,
+    /// The rig's [`PartArrivals`] when the last look found no such shape: no need to look
+    /// again while it stands there.
+    missed_at: Option<u32>,
+}
+
+/// On the root of a rig that lacks a shape its clips name: how many times something was
+/// attached or named below it (or it itself) since this was put on.
+#[derive(Component, Default)]
+pub struct PartArrivals(u32);
+
+/// A shape got its name, or an entity its parent: every rig above it that remembers misses
+/// looks again (the module's rules). It counts on the rig, so nothing is lost while the
+/// posing systems do not run (photo mode).
+fn part_arrived(ev: On<Insert<(ShapeName, ChildOf)>>, parents: Query<&ChildOf>, mut rigs: Query<&mut PartArrivals>) {
+    if rigs.is_empty() {
+        return;
+    }
+    let mut at = ev.event().entity;
+    loop {
+        if let Ok(mut n) = rigs.get_mut(at) {
+            n.0 = n.0.wrapping_add(1);
+        }
+        let Ok(parent) = parents.get(at) else { return };
+        at = parent.parent();
+    }
+}
+
+/// Watch for parts that come to a rig. The posing systems need it: without it a missed
+/// shape is only looked for every [`RESCAN_FRAMES`].
+fn watch_parts(app: &mut App) {
+    app.add_observer(part_arrived);
+}
+
+/// The posing systems and what they need.
+pub fn plugin(app: &mut App) {
+    watch_parts(app);
+    app.init_resource::<PlayerRigMaterials>()
+        // Clips that drive actors' part materials (the Securitron screens), once posed.
+        .add_systems(Update, pose.after(crate::locomotion::drive).run_if(nvf_play::photo_mode::view_live))
+        .add_systems(Update, pose_own.run_if(nvf_play::photo_mode::view_live))
+        .add_systems(Update, pose_player.after(nvf_play::player::BodySet));
 }
 
 impl ActorMaterials {
@@ -129,14 +184,15 @@ pub struct Posing<'w, 's> {
     materials: ResMut<'w, Assets<NifMaterial>>,
     glow: GlowTextures<'w>,
     refs: Query<'w, 's, &'static RefVisual>,
+    arrivals: Query<'w, 's, &'static PartArrivals>,
     found: Local<'s, Vec<Entity>>,
     frame: Local<'s, u32>,
 }
 
 impl Posing<'_, '_> {
     /// Write `values` (from [`actor_material_values`]) into the shapes below `actor`
-    /// that `am` tracks, finding newly named ones (every frame for names not found yet,
-    /// now and then for all: a weapon drawn or put on since).
+    /// that `am` tracks, finding newly named ones (names not found yet once something
+    /// came to the actor since, now and then all: a weapon drawn or put on since).
     fn pose(&mut self, actor: Entity, am: &mut ActorMaterials, values: &[(&str, MaterialTarget, [f32; 3], f32)], look_again: bool) {
         {
             use crate::anim_probe::{add, K};
@@ -146,18 +202,22 @@ impl Posing<'_, '_> {
             add(K::MatNameBytes, values.iter().map(|(s, ..)| s.len() as u64).sum());
         }
         for (shape, ..) in values {
-            let shape = shape.to_ascii_lowercase();
-            if !am.searched.contains(&shape) {
-                am.searched.push(shape);
+            if !am.searched.iter().any(|s| s.shape.eq_ignore_ascii_case(shape)) {
+                am.searched.push(Searched { shape: shape.to_ascii_lowercase(), missed_at: None });
             }
         }
-        for k in 0..am.searched.len() {
-            let shape = &am.searched[k];
-            if !look_again && am.slots.iter().any(|s| &s.shape == shape) {
+        // None until the rig is watched: nothing is remembered before that.
+        let arrivals = self.arrivals.get(actor).ok().map(|a| a.0);
+        let mut missed = false;
+        for Searched { shape, missed_at } in &mut am.searched {
+            let known = am.slots.iter().any(|s| &s.shape == shape) || (arrivals.is_some() && *missed_at == arrivals);
+            if known && !look_again {
                 continue;
             }
             self.found.clear();
             find(actor, shape, &self.children, &self.names, &mut self.found);
+            *missed_at = arrivals.filter(|_| self.found.is_empty());
+            missed |= self.found.is_empty();
             for &entity in self.found.iter() {
                 if !am.slots.iter().any(|s| s.entity == entity) {
                     am.slots.push(Slot { shape: shape.clone(), entity, mine: None, last: None, posed_on: None });
@@ -165,6 +225,9 @@ impl Posing<'_, '_> {
                     info!("actor materials: reference {r:08X} shape {shape} driven by its clips");
                 }
             }
+        }
+        if missed && arrivals.is_none() {
+            self.commands.entity(actor).try_insert_if_new(PartArrivals::default());
         }
         let mut gone = false;
         for slot in &mut am.slots {
@@ -323,6 +386,10 @@ pub fn pose_player(body: Option<Res<crate::player_body::PlayerBody>>, mut posing
         posing.pose(rig.root, am, &values, look_again);
     }
 }
+
+#[cfg(test)]
+#[path = "actor_materials/missed_tests.rs"]
+mod missed_tests;
 
 #[cfg(test)]
 #[path = "actor_materials/weapon_idle_tests.rs"]

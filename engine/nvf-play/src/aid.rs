@@ -295,18 +295,22 @@ pub fn after_tick(rt: &mut Runtime, from: usize) {
     }
 }
 
-/// An hour of a wait or a sleep has passed on the clock (world swapped in): it passes for
-/// the player's effects and needs too (`fnv_game::Game::pass_hours`), and the log says
-/// what changed.
+/// An hour of menu Wait or Sleep has passed on the clock (world swapped in): effects
+/// and needs advance too, and the log says what changed; then the running quests'
+/// scripts run their GameMode block for it.
 pub fn hour_passed(rt: &mut Runtime, sleeping: bool, hour: u32) {
     let from = rt.game.events.len();
-    // The player's tweak: a sleep heals only from its set hour on [design: docs/design/tweaks.md].
-    let min = rt.game.tweaks.sleep_heal_min_hours;
-    let heal = min == 0 || hour >= min;
-    if sleeping && !heal {
-        info!("sleep: hour {hour} of {min} before healing (tweak)");
-    }
-    let p = rt.game.pass_hours_healing(1.0, sleeping, heal);
+    let p = if sleeping {
+        // The player's tweak: a sleep heals only from its set hour on [design: docs/design/tweaks.md].
+        let min = rt.game.tweaks.sleep_heal_min_hours;
+        let heal = min == 0 || hour >= min;
+        if !heal {
+            info!("sleep: hour {hour} of {min} before healing (tweak)");
+        }
+        rt.game.pass_hours_healing(1.0, true, heal)
+    } else {
+        rt.game.pass_wait_hours(1.0)
+    };
     rt.aid.hours += 1;
     let needs: Vec<String> = p.needs.iter().map(|&(c, a, b)| format!("{} {} → {}", av_name(c), whole(a), whole(b))).collect();
     if !p.limbs_healed.is_empty() {
@@ -322,6 +326,9 @@ pub fn hour_passed(rt: &mut Runtime, sleeping: bool, hour: u32) {
         p.effects_ended,
         if needs.is_empty() { String::new() } else { format!("; {}", needs.join(", ")) }
     );
+    // The running quests' GameMode blocks, once for the hour (#5766,
+    // `fnv_game::Game::run_quests_for_waited_hour`).
+    rt.game.run_quests_for_waited_hour(p.seconds);
     after_tick(rt, from);
 }
 

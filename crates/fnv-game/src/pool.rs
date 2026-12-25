@@ -287,7 +287,7 @@ impl Table {
         if !(14.0..=986.0).contains(&x) || !(14.0..=486.0).contains(&y) {
             return false;
         }
-        if (y < 38.0 || y > 462.0) && (x < 38.0 || x > 962.0 || (x - 504.0).abs() < 38.0) {
+        if !(38.0..=462.0).contains(&y) && (!(38.0..=962.0).contains(&x) || (x - 504.0).abs() < 38.0) {
             return false;
         }
         self.balls[1..].iter().all(|b| !b.on || (x - b.pos[0]).powi(2) + (y - b.pos[1]).powi(2) >= 625.0)

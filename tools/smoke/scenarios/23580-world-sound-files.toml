@@ -1,0 +1,15 @@
+[[scenario]]
+name = "world-sound-files"
+kind = "tool"
+source = "#9507, docs/spec-notes/audio.md §15.6: which sounds have a stereo file and neither 2D flag; the counts read on 2026-12-24 with the ten masters"
+areas = ["audio"]
+paths = ["crates/fnvtool/src/world_sound_files.rs"]
+commands = [["world", "sound-files", "{data}", "{masters}", "--schema", "schemas/fnv"]]
+expect = [
+  { json = "sounds.neither mono once", equals = 2240 },
+  { json = "sounds.neither mono loop", equals = 323 },
+  { json = "sounds.neither mono random", equals = 227 },
+  { json = "sounds.neither stereo once", equals = 22 },
+  { json = "sounds.neither stereo loop", equals = 1 },
+]
+manual = "on a failure, look first at how the files' channels are read (`channels`), then at what changed in the load order"

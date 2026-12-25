@@ -87,8 +87,8 @@ pub fn attenuation(distance_squared: f32, radius: f32) -> f32 {
 
 /// What the display-value sum writes for a diffuse surface of linear colour `albedo` under
 /// the display-value light `light`: the linear colour of the albedo's display value x
-/// light, held to 1 per channel, both ways by the sRGB curve (nvforever
-/// lights/display_shader.rs, the last of `DISPLAY_EDITS`; reflection_sky.rs `ground_texel`
+/// light, held to 1 per channel, both ways by the sRGB curve (bevy_pbr pbr_functions.wesl,
+/// the display-value sum under `NVF_LIGHTS_DISPLAY`; reflection_sky.rs `ground_texel`
 /// is this function).
 pub fn lit_texel(albedo: Vec3, light: Vec3) -> Vec3 {
     let shown = (albedo.map(display_value) * light.max(Vec3::ZERO)).min(Vec3::ONE);

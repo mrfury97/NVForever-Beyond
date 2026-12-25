@@ -1,0 +1,17 @@
+[[scenario]]
+name = "light-shadows-shed"
+source = "#8276: over 95 % of the GPU budget at two checks in a row with the sun's maps at 2048, the memory budget's first step lowers ALCS from Quality to Performance, before the multisampling (memory_budget.rs `next_shed`), logs it and the use after. [observed 2026-12-16, RTX 4070, Lucky 38 at 22:00: 1,302 MB before the step, 966 MB after; no further step was needed]"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/light_shadows.rs", "engine/nvforever/src/memory_budget.rs"]
+env = { NVF_PLAY_TEST_VRAM_MB = "1150", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "3:4", NVF_PLAY_TEST_SETTINGS = "3.3:light-shadows=Quality,3.6:anti-aliasing=0.5" }
+args = ["--cell", "Lucky38CasinoFloor01", "--play", "--hour", "22", "--no-voice", "--no-messages", "--size", "1920x1080", "--msaa", "2"]
+run_seconds = 45
+expect = [
+  { re = 'memory budget: over 95 % of the GPU budget \(\d+ of 1150 MB\) at 2 checks in a row: ALCS lowered to Performance to give memory back', count = 1, label = "ALCS steps down first" },
+  { re = 'memory budget: after ALCS lowered to Performance this process holds \d+ of 1150 MB \(it held \d+ MB\)', label = "the use after the step is logged" },
+]
+order = [[
+  { re = 'ALCS lowered to Performance to give memory back', label = "the ALCS step" },
+  { re = 'memory budget: after ALCS lowered to Performance this process holds', label = "the use after it" },
+]]
+forbid = ["Caught rendering error", "Mismatched pop_error_scope"]

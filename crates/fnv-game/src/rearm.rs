@@ -33,6 +33,18 @@
 //!   [`RANGE_SLACK`], after [`RANGE_SWAP_SECONDS`]), or the fight is over, it holds the
 //!   explosive weapon again. A combat style with Ignore Damaging Self fires it anyway, so
 //!   it keeps it.
+//! - **Thrown at range** ([`Game::take_up_thrown`], #8449: Dead Money's Ghost Seekers
+//!   carried a Gas Tank beside their spear and never threw it): one of the Ghost People
+//!   (`crate::ghost_people`; no other creature, owner decision 2026-12-19) whose weapon
+//!   list (CREA LNAM, `crate::creature_weapons`) holds a grenade it carries (a weapon of
+//!   animation type Grenade Throw whose projectile explodes) holds that grenade while
+//!   its target is beyond [`THROW_BEYOND`] and its hand weapon again once the target is
+//!   nearer, each by [`RANGE_SLACK`] and at most every [`RANGE_SWAP_SECONDS`]; the
+//!   combat AI throws what it holds (nvforever `npc_grenades`). With the last one thrown,
+//!   or the fight over, it holds its hand weapon again. Not a creature that holds a gun
+//!   (a gunman keeps the grenades it carries, observer check 20), nor one whose combat
+//!   style is Melee Only. NPCs keep their rule: a hand weapon comes before a thrown one
+//!   (docs/spec-notes/actors.md §9.3). [design; the WEAP and CREA fields documented]
 //! - **Taking** ([`Game::take_leg`]): a weapon on the ground is picked up, one carried by
 //!   a dead actor taken from it (condition kept); ammunition is copied, one round, and
 //!   the source keeps its own ("npcs clone the ammo too, they dont take it from the
@@ -57,6 +69,14 @@ pub const MUTANT_PICKUP_IDLE: &str = "SBGroundGrab";
 
 /// CREA DATA type Super Mutant [documented: xEdit wbCreatureTypeEnum].
 pub const SUPER_MUTANT: i64 = 4;
+
+/// WEAP DNAM animation type Grenade Throw (1 Hand) [documented: xEdit
+/// wbDefinitionsFNV.pas, the animation type enum; `schemas/fnv`].
+pub const GRENADE_THROW: i64 = 10;
+/// A grenade is held and thrown only at a target beyond this, game units (module notes,
+/// "Thrown at range") [design: nvforever `npc_grenades::MIN_THROW`, between the
+/// distances the original's troopers did and did not throw from, observer check 20].
+pub const THROW_BEYOND: f32 = 550.0;
 
 /// A gun with an explosive projectile fires only this far beyond its explosion's radius
 /// (nvforever `npc_combat::BLAST_MARGIN`).
@@ -175,6 +195,9 @@ pub struct Fetch {
     pub since: f64,
     /// Standing for the pick-up idle until then (game time).
     pub busy_until: Option<f64>,
+    /// The least of its way that was left so far on this leg (game units), and since when
+    /// it has got no nearer (game time).
+    pub nearest: Option<(f32, f64)>,
 }
 
 /// What re-arming keeps. Not saved.
@@ -194,6 +217,10 @@ pub struct Rearms {
     /// The explosive weapon each actor put away to fight with its fists, until its target
     /// is clear of the blast or the fight is over.
     pub put_away: BTreeMap<FormId, FormId>,
+    /// The hand weapon each actor put away for a grenade to throw (`None`: its hands
+    /// were empty), until its target is near, the grenades are gone or the fight is over
+    /// (module notes, "Thrown at range").
+    pub thrown: BTreeMap<FormId, Option<FormId>>,
 }
 
 impl Rearms {
@@ -326,7 +353,8 @@ impl Game<'_> {
     pub fn take_up_best_carried(&mut self, actor: FormId) -> Option<FormId> {
         // Fists by choice (module notes, "Too close"): not an empty hand to fill; nor
         // with SetPreventWeaponSwitch.
-        if self.held_rank(actor).is_some() || self.rearms.put_away.contains_key(&actor) || self.prevent_weapon_switch(actor) {
+        // Nor a grenade held to throw (module notes, "Thrown at range").
+        if self.held_rank(actor).is_some() || self.rearms.put_away.contains_key(&actor) || self.rearms.thrown.contains_key(&actor) || self.prevent_weapon_switch(actor) {
             return None;
         }
         let (w, condition, _) = self.best_carried(actor)?;
@@ -399,8 +427,9 @@ impl Game<'_> {
     /// gives way to one of any class, or to the fists, after [`CORNERED_SECONDS`]; the
     /// fists give way to it again once the target is clear (module notes, "Too close").
     pub fn take_up_for_distance(&mut self, actor: FormId, distance: f32) -> Option<RangeSwap> {
-        // SetPreventWeaponSwitch: what it holds stays (`Game::prevent_weapon_switch`).
-        if self.prevent_weapon_switch(actor) {
+        // SetPreventWeaponSwitch: what it holds stays (`Game::prevent_weapon_switch`). A
+        // grenade held to throw is [`Game::take_up_thrown`]'s to put away.
+        if self.prevent_weapon_switch(actor) || self.rearms.thrown.contains_key(&actor) {
             return None;
         }
         let recently = self.rearms.range_swapped.get(&actor).is_some_and(|t| self.time - t < RANGE_SWAP_SECONDS);
@@ -482,9 +511,117 @@ impl Game<'_> {
         })
     }
 
+    /// Whether `weapon` is a grenade an actor's own choice may throw: drawn and thrown by
+    /// the Grenade Throw clips, its projectile exploding (nvforever
+    /// `npc_grenades::carried`), not Player Only or Not Used In Normal Combat.
+    pub fn is_grenade(&self, weapon: FormId) -> bool {
+        self.data.weapon_anim_types.get(&weapon) == Some(&GRENADE_THROW)
+            && self.world.forms.item(weapon).is_some_and(|it| it.kind == ItemKind::Weapon && it.drawable && !it.not_for_npcs && it.weapon_traits.is_some_and(|t| t.blast > 0.0))
+    }
+
+    /// Whether `actor` swaps between its hand weapon and a grenade by its target's
+    /// distance (module notes, "Thrown at range"): a living one of the Ghost People
+    /// (`crate::ghost_people`: the rule is theirs alone, owner decision 2026-12-19) whose
+    /// combat style is not Melee Only. Which grenade is its weapon list's to say.
+    pub fn throws_by_range(&self, actor: FormId) -> bool {
+        if actor == FormId::PLAYER_REF || self.extra.get(&actor).is_some_and(|e| e.dead) {
+            return false;
+        }
+        matches!(self.traits_source(actor), Some((_, d)) if &d.sig == b"CREA")
+            && self.combat_style(actor).is_none_or(|s| s.weapon_restrictions != 1)
+            && self.is_ghost_people(actor)
+    }
+
+    /// The best sound unit of `weapon` that `actor` carries free: its condition.
+    fn carried_condition(&self, actor: FormId, weapon: FormId) -> Option<f32> {
+        let inv = self.world.peek(actor).and_then(|s| s.inventory.as_ref())?;
+        inv.groups().filter(|(i, e, n)| *i == weapon && *n > 0 && !e.broken() && !e.live).map(|(_, e, _)| e.condition_or_whole()).fold(None, |m: Option<f32>, c| Some(m.map_or(c, |m| m.max(c))))
+    }
+
+    /// The grenade `actor` would hold to throw: of those it carries that its weapon list
+    /// holds, the one of lowest FormID (as the combat AI throws, nvforever
+    /// `npc_grenades::carried`), and its condition.
+    pub fn grenade_to_throw(&self, actor: FormId) -> Option<(FormId, f32)> {
+        let carried: BTreeSet<FormId> = self.world.peek(actor).and_then(|s| s.inventory.as_ref())?.free_iter().filter(|(_, n)| *n > 0).map(|(i, _)| i).collect();
+        carried.into_iter().filter(|w| self.is_grenade(*w) && self.weapon_list_holds(actor, *w)).find_map(|w| Some((w, self.carried_condition(actor, w)?)))
+    }
+
+    /// Whether the creature `actor`'s weapon list (CREA LNAM) holds `weapon`: the list of
+    /// the record that supplies its inventory (`Game::may_fight_with`), or of the one
+    /// that supplies its traits. [observed: DeadMoney.esm, `fnvtool esm decode`: the Ghost
+    /// Seekers' Gas Tank is in the inventory of `NVDLC01CrGhostSeeker`, which has no list
+    /// and takes its traits from
+    /// the leveled `NVDLC01CrGhostSeekerHealthNN`, whose list `NVDLC01GhostWeapons` holds
+    /// the tank; hypothesis: which template flag carries the list is not documented, so
+    /// either record's counts here.]
+    fn weapon_list_holds(&self, actor: FormId, weapon: FormId) -> bool {
+        self.may_fight_with(actor, weapon)
+            || self.traits_source(actor).and_then(|(_, d)| d.weapon_list).is_some_and(|list| crate::functions::refs::list_members_contains(self, list, weapon))
+    }
+
+    /// `actor`, fighting a target `distance` away, holds a grenade it carries while the
+    /// target is far enough to throw at and its hand weapon again when the target is near
+    /// or the grenades are gone (module notes, "Thrown at range"). Returns the weapon it
+    /// took up, or the grenade it put away for an empty hand.
+    pub fn take_up_thrown(&mut self, actor: FormId, distance: f32) -> Option<RangeSwap> {
+        if !self.throws_by_range(actor) || self.prevent_weapon_switch(actor) {
+            return None;
+        }
+        let recently = self.rearms.range_swapped.get(&actor).is_some_and(|t| self.time - t < RANGE_SWAP_SECONDS);
+        let held = self.held_weapon(actor).map(|(w, _)| w);
+        let ours = self.rearms.thrown.contains_key(&actor);
+        match held {
+            // The grenade it took up: back to the hand weapon for a near target.
+            Some(h) if ours && self.is_grenade(h) => {
+                if recently || distance >= THROW_BEYOND - RANGE_SLACK {
+                    return None;
+                }
+                self.hand_weapon_again(actor)
+            }
+            // Its last grenade is thrown: the hand weapon again, at any distance.
+            None if ours => self.hand_weapon_again(actor),
+            // Something else put a weapon in its hands meanwhile (a script): that stays.
+            Some(_) if ours => {
+                self.rearms.thrown.remove(&actor);
+                None
+            }
+            // A hand weapon (not a gun, and not a grenade its outfitting had it hold).
+            Some(h) if !ours && crate::style_weapon::reach_of(self.data.weapon_anim_types.get(&h).copied()) == crate::style_weapon::Reach::Melee => {
+                if recently || distance <= THROW_BEYOND + RANGE_SLACK {
+                    return None;
+                }
+                let (grenade, condition) = self.grenade_to_throw(actor)?;
+                if !self.hold(actor, grenade, condition) {
+                    return None;
+                }
+                self.rearms.thrown.insert(actor, Some(h));
+                self.rearms.range_swapped.insert(actor, self.time);
+                Some(RangeSwap::Took(grenade))
+            }
+            _ => None,
+        }
+    }
+
+    /// `actor` holds again the hand weapon it put away for a grenade ([`Rearms::thrown`]);
+    /// carrying it no more, it puts the grenade away for its own attack.
+    fn hand_weapon_again(&mut self, actor: FormId) -> Option<RangeSwap> {
+        let hand = self.rearms.thrown.remove(&actor)?;
+        self.rearms.range_swapped.insert(actor, self.time);
+        if let Some((w, condition)) = hand.and_then(|w| Some((w, self.carried_condition(actor, w)?))) {
+            return self.hold(actor, w, condition).then_some(RangeSwap::Took(w));
+        }
+        let (held, _) = self.held_weapon(actor)?;
+        self.itr_before_weapon_unequip(actor, held);
+        self.world.unequip(actor, held).unwrap_or(false).then_some(RangeSwap::PutAway(held))
+    }
+
     /// `actor`'s fight is over (or a package holds it): it forgets what re-arming kept
-    /// ([`Rearms::calm`]) and holds again an explosive weapon it put away for its fists.
+    /// ([`Rearms::calm`]) and holds again an explosive weapon it put away for its fists,
+    /// or the hand weapon it put away for a grenade.
     pub fn calm_rearm(&mut self, actor: FormId) {
+        if self.rearms.thrown.contains_key(&actor) {
+            self.hand_weapon_again(actor);
+        }
         if let Some(put) = self.rearms.put_away.remove(&actor) {
             if self.held_weapon(actor).is_none() {
                 if let Some((condition, _)) = self.best_carried_unit(actor, put) {
@@ -538,6 +675,7 @@ mod tests {
             kind: ItemKind::Weapon,
             value: None,
             money: None,
+            auto_worth: None,
             weight: None,
             slots: None,
             projectile: projectile.then_some(FormId(1)),

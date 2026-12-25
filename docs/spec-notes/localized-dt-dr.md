@@ -1,7 +1,7 @@
 # Spec note: optional localized head and body armor DT/DR (`localized-dt-dr`, #3843)
 
 Covers the optional, off-by-default NVForever setting `localized-dt-dr`
-(`Gameplay › Combat` — **Localized armor DT/DR**), applying worn head-slot armor DT/DR
+(`Gameplay › Rules` — **Localized armor DT/DR**), applying worn head-slot armor DT/DR
 only to head hits and worn body-slot armor DT/DR only to non-head hits, per the
 2026-11-24 owner ruling on `#3607` (`docs/design/extender-compat.md` §2 and §8: JIP LN
 `[GamePatches]` are not read from `jip_nvse.ini`; wanted patches become individual named
@@ -69,7 +69,7 @@ from JIP LN's plugin):
 - **[design] Setting identity, placement, and default:** named NVForever switch
   `localized-dt-dr` (**Localized armor DT/DR**), registered in
   `engine/nvf-play/src/combat.rs` (`LocalizedDtDr` resource, synced live into
-  `Combat::localized_dt_dr` by `sync_localized_dt_dr`), placed under `Gameplay › Combat` in
+  `Combat::localized_dt_dr` by `sync_localized_dt_dr`), placed under `Gameplay › Rules` in
   `crates/nvf-settings-layout/src/lib.rs`, persisted in `NVForever.ini` `[Settings]`, and
   **off by default** (`false`).
 - **[design] No separate `bIgnoreDTDRFix` gate:** JIP LN's INI comment notes

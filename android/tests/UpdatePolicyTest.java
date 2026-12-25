@@ -20,6 +20,9 @@ public final class UpdatePolicyTest {
         String name = "NVForever-v0.8.1-android-arm64.apk";
         String official = UpdatePolicy.REPO_DOWNLOADS + tag + "/" + name;
         check(UpdatePolicy.isRepoReleaseAssetUrl(official, tag, name), "official release URL");
+        String moved = "https://github.com/Forever-Engine/NVForever/releases/download/" + tag + "/" + name;
+        check(UpdatePolicy.isRepoReleaseAssetUrl(moved, tag, name), "release URL after the move to the organisation");
+        check(!UpdatePolicy.isRepoReleaseAssetUrl(moved.replace("/Forever-Engine/NVForever/", "/someone/NVForever/"), tag, name), "reject another owner");
         check(!UpdatePolicy.isRepoReleaseAssetUrl("https://evil.example/" + name, tag, name), "reject third-party host");
         check(!UpdatePolicy.isRepoReleaseAssetUrl("http://github.com/LootJunkieAzza/NVForever/releases/download/v0.8.1/" + name, tag, name), "reject http");
 

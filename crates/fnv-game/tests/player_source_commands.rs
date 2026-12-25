@@ -55,7 +55,7 @@ fn fixture() -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     g.player_entered(Some(ROOM));
     g
 }
@@ -256,7 +256,7 @@ fn player_changes_roundtrip_through_the_real_snapshot_and_resume_source_calls() 
     let level = g.player_level();
     let snapshot: GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.checked_snapshot().unwrap()).unwrap()).unwrap();
     let world = World::restore(&f.forms, &f.refs, &snapshot.sim).unwrap();
-    let mut restored = Game::restore(&f.data, world, g.cfg, &snapshot).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, g.cfg, &snapshot).unwrap();
     assert_eq!(restored.player_level(), level);
     assert_eq!(functions::actor_value_parts(&mut restored, FormId::PLAYER_REF, av::STRENGTH).unwrap(), [7.0, 0.0, 0.0]);
     assert_eq!(restored.player.reputation[&REP], [0.0, 7.25]);
@@ -341,7 +341,7 @@ fn set_and_get_pc_expelled_track_membership_ctda_persistence_and_guards() {
     // Save/restore preserves expelled_from and keeps CTDA & source readback agreeing.
     let snap: GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.checked_snapshot().unwrap()).unwrap()).unwrap();
     let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let mut restored = Game::restore(&f.data, world, g.cfg, &snap).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, g.cfg, &snap).unwrap();
     assert_eq!(success(&mut restored, "SetFunctionValue (GetPCExpelled ExpelledFaction)"), XVal::Num(1.0));
     assert_eq!(restored.eval_conditions(std::slice::from_ref(&c_expelled), Some(FormId::PLAYER_REF), None, "restored")[0].value, 1.0);
 

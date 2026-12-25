@@ -81,8 +81,8 @@ terrain and object shadow maps. Beyond the last cascade C is 1 (Bevy's
 end at the cascades' cut-off line as with the row off. K multiplies, as clouds are a different medium from the
 solid occluders. With sun shadows off C is 1 and Vsolid = T.
 
-Where it acts (`HOOK_EDITS` in sun_visibility.rs, patched into bevy_pbr's
-`apply_pbr_lighting` after lights.rs's display-value edits): in the directional light loop,
+Where it acts (the `NVF_SUN_VISIBILITY` hook written in the vendored bevy_pbr's
+`apply_pbr_lighting`, `pbr_functions.wesl`, since #6219): in the directional light loop,
 the outdoor sun's `shadow` becomes V before the light is added, so Bevy's `direct_light`,
 the display-value sum `nvf_direct` and the transmitted lobe (`transmitted_shadow`) all take
 it. It is outside the `MESH_FLAGS_SHADOW_RECEIVER_BIT` condition, so tree leaves, distant
@@ -121,7 +121,8 @@ off).
 What the off path still costs [documented: the code; hypothesis: negligible, unmeasured]:
 
 - At start: the shader `sun_visibility.wesl` is loaded, the debug aids are read, and the
-  hooked copy of `apply_pbr_lighting` is made as a string (lights.rs, `hook_patched`).
+  run's `NVF_LIGHTS_*` defs are set on `pbr_functions` (lights.rs; the hook itself is in the
+  vendored text, #6219).
 - Every frame: run-condition checks (`resource_changed`, `marking_needed`, the cloud
   producer's switch and change checks), extraction's early return and preparation's empty
   query; in the vendored bevy_pbr, the views' query reads an optional component
@@ -165,7 +166,7 @@ views is built again, as any view key change does; it is the only thing that doe
   and takes V through the hook.
 - The first-person arms (`SHADE_LIGHT`, `engine/nvf-assets/src/nif_material.wesl`
   `apply_shade_light`) compute `wanted = min(shade, shadow_past_body)` and pass it into
-  vendored `bevy_pbr`'s `apply_pbr_lighting` before `HOOK_EDITS`'s `NVF_SUN_VISIBILITY`
+  vendored `bevy_pbr`'s `apply_pbr_lighting` before its `NVF_SUN_VISIBILITY`
   hook runs: the sun takes `V(wanted)` inside the single lighting pass and the auxiliary
   shade light (`ArmsShade`, never flagged with `OUTDOOR_SUN_BIT`) is zeroed directly.
 - Terrain: see §5a.

@@ -78,7 +78,7 @@ fn with_games(test: impl FnOnce(&mut Game<'_>, &mut Game<'_>)) {
     let data = GameData::build(&load, &schema, table, &json, &refs);
 
     let fresh = || {
-        Game::new(
+        fnv_extender::new_game(
             &data,
             World::new(&forms, &refs, Default::default()),
             GameConfig {

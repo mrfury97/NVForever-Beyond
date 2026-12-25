@@ -153,20 +153,20 @@ Begin Function { }
 End
 "#;
 
-fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {
+pub(super) fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {
     Subrecord { sig: *sig, data, extended: false }
 }
 
-fn z(s: &str) -> Vec<u8> {
+pub(super) fn z(s: &str) -> Vec<u8> {
     [s.as_bytes(), &[0]].concat()
 }
 
-fn record(sig: &[u8; 4], id: u32, subs: &[Subrecord]) -> Vec<u8> {
+pub(super) fn record(sig: &[u8; 4], id: u32, subs: &[Subrecord]) -> Vec<u8> {
     let payload = write_subrecords(subs);
     [&sig[..], &(payload.len() as u32).to_le_bytes(), &0u32.to_le_bytes(), &id.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &payload].concat()
 }
 
-fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
+pub(super) fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
     [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), &sig[..], &0i32.to_le_bytes(), &[0; 8], body].concat()
 }
 
@@ -180,7 +180,7 @@ fn tes4() -> Vec<u8> {
 /// (as bytes compiled with the script extender loaded may), so NVForever compiles the
 /// source (`fnv_game::source_compile`), the way `crates/fnv-game/tests/ui_mcm.rs` does.
 /// `kind` 1 a quest script, 0 an object (function) script; `vars` (index, name, 1 integer).
-fn scpt(id: u32, edid: &str, kind: u16, vars: &[(u32, &str, u8)], source: &str) -> Vec<u8> {
+pub(super) fn scpt(id: u32, edid: &str, kind: u16, vars: &[(u32, &str, u8)], source: &str) -> Vec<u8> {
     let st = |op: u16, body: &[u8]| [op.to_le_bytes().to_vec(), (body.len() as u16).to_le_bytes().to_vec(), body.to_vec()].concat();
     let unknown = st(0x7FFF, &0u16.to_le_bytes());
     let end = st(0x11, &[]);
@@ -198,9 +198,9 @@ fn scpt(id: u32, edid: &str, kind: u16, vars: &[(u32, &str, u8)], source: &str) 
 }
 
 /// A start-game-enabled quest with its script, run every frame (delay 0.01).
-fn qust(id: FormId, edid: &str, script: u32) -> Vec<u8> {
+pub(super) fn qust(id: u32, edid: &str, script: u32) -> Vec<u8> {
     let data = [vec![1u8, 0, 0, 0], 0.01f32.to_le_bytes().to_vec()].concat();
-    record(b"QUST", id.0 & 0xFF_FFFF, &[sub(b"EDID", z(edid)), sub(b"SCRI", script.to_le_bytes().to_vec()), sub(b"DATA", data)])
+    record(b"QUST", id, &[sub(b"EDID", z(edid)), sub(b"SCRI", script.to_le_bytes().to_vec()), sub(b"DATA", data)])
 }
 
 fn plugins() -> [fnv_esm::Plugin; 2] {
@@ -213,7 +213,7 @@ fn plugins() -> [fnv_esm::Plugin; 2] {
         scpt(JSON_LOOP, "McmRegressJsonLoop", 0, &[], JSON_SOURCE),
     ]
     .concat();
-    let quests = [qust(MCM_QUEST, "MCM", MCM_SCRIPT), qust(MOD_QUEST, "McmRegressMod", MOD_SCRIPT)].concat();
+    let quests = [qust(MCM_QUEST.0 & 0xFF_FFFF, "MCM", MCM_SCRIPT), qust(MOD_QUEST.0 & 0xFF_FFFF, "McmRegressMod", MOD_SCRIPT)].concat();
     let bytes = [
         tes4(),
         top(b"GLOB", &glob),
@@ -305,11 +305,11 @@ fn new_game(mcm_files: bool) -> ScriptState {
     state
 }
 
-fn game(state: &mut ScriptState) -> &mut fnv_game::Game<'static> {
+pub(super) fn game(state: &mut ScriptState) -> &mut fnv_game::Game<'static> {
     &mut state.rt.as_mut().unwrap().game
 }
 
-fn sim(state: &ScriptState) -> SimState {
+pub(super) fn sim(state: &ScriptState) -> SimState {
     let g = &state.rt.as_ref().unwrap().game;
     let (forms, refs) = (g.world.forms, g.world.placed);
     SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) }

@@ -166,7 +166,7 @@ while `TABLE` lowers nothing.
 Left out (`quality::LEFT_OUT`), each with its reason: the bounce light's look, the
 tonemapping preset and the colour grade (looks, not costs), Authored materials (content),
 head tracking, feet following the ground and the sky following the clock (not costs of the
-picture), and Texture streaming (opt-in and read once at the start; it moves video memory to
+picture), and Texture streaming (on by default and read once at the start; it moves video memory to
 what is on screen rather than costing frame time). A unit test fails while a Graphics row is in neither list, so a row added later
 has to say what each tier does with it.
 
@@ -195,7 +195,7 @@ switch, so the INI read never reports one overridden.
 - `NVF_PLAY_TEST_QUALITY_PRESETS=<folder>` reads the preset files from that folder instead
   of the game folder.
 - `quality presets: Low, Medium, High, Very High from <folder>; 9 key(s) set rows, 32 not
-  used` and `quality presets: the Look by Quality table gives 53 Graphics row(s) a value or
+  used` and `quality presets: the Look by Quality table gives 56 Graphics row(s) a value or
   a most per tier; 7 left out` at the start; `quality presets: <name> from <folder>: <n>
   row(s) set, <m> lowered`
   when one is taken; `quality presets: the Quality row reads <name>` and `… the Enhanced effects row

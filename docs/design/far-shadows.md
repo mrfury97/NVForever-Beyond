@@ -129,7 +129,8 @@ receivers never read S_all (`inner >= 1`), so A repeats S_out; only the 2-far-te
 ring that feeds the near edge blend computes S_all, marching only the short segment before
 `box_exit` seeded with S_out so nothing beyond the near window is walked twice.
 
-**Where the two results meet** [design]. In the receivers (sun_visibility.wesl):
+**Where the two results meet** [design]. In the receivers (sun_visibility.wesl, its reads in
+sun_visibility_lookup.wesl `nvf_terrain_map_near` and `nvf_terrain_map_far`):
 
 `T = mix(T_all, min(T_near, T_out), w)`,
 
@@ -171,26 +172,25 @@ still current, avoiding a redundant near march. One job in flight at a time, as 
 
 | | Display value | Physical |
 |---|---|---|
-| Far heights image with mips (`Rg32Float`) | 2.7 MiB | 10.7 MiB |
-| Far CPU grid (heights, LAND, validity) and snapshot | 2 × 2.3 MiB | 2 × 9.4 MiB |
+| Far heights image with mips (`Rg32Float`, persistent) | 2.7 MiB | 10.7 MiB |
+| Far CPU grid (heights, LAND, validity; no duplicate snapshot) | 2.3 MiB | 9.4 MiB |
 | T1 targets (two, `Rgba32Float`) | 2 × 8 MiB (today 2 × 4) | 2 × 32 MiB (today 2 × 16) |
 | Far block cache | ≤ 1.2 MiB | ≤ 4.7 MiB |
-| Added in all | about 23 MiB | about 61 MiB |
+| Added in all | about 20 MiB | about 52 MiB |
 
 Producer: one more dispatch of `side²` invocations per far march, each walking at most 384
 iterations; the ~6 % of texels inside the near window start at `box_exit`, and only the ~0.2 %
 in the 2-far-texel border ring also march the short segment before `box_exit` for S_all. The far
 cadence is at least 0.5 s and half a far texel (four times the near's tolerance), so it runs
-less often than the near pass [hypothesis: unmeasured]. Upload: the far heights (2.7 or
-10.7 MiB) on every far publication: at most every 0.5 s while loading, then on each cell the
-camera crosses (the cut moves). Each far publication also copies the grid, builds the max-mip
-chain and the image bytes on the main thread, as the near map's publication does (1,024² texels
-under Physical lighting: about as much again as the near map's, unmeasured). The far map holds a
-due publication back for a frame when the near map published in that frame, so on a cell
-crossing (both maps' object rules move) the two come in consecutive frames: at most one map's
-publication a frame on the main thread, its grid copy, max-mip pyramid build and an upload of
-about 10.7 MiB (Physical) or 2.7 MiB (display value) [design; review of the far map, finding
-6]. Loading: every cell of a 128 × 128-cell window once per
+less often than the near pass [hypothesis: unmeasured]. Upload: both heightfields keep a
+persistent `Rg32Float` GPU texture (`TEXTURE_BINDING | STORAGE_BINDING | COPY_DST`); initial
+placement and window recentring upload mip 0 (2.0 or 8.0 MiB), while incremental cell arrivals
+and cell-crossing rule updates upload only the changed cell sub-rectangles via
+`queue.write_texture`, and `sun_heightfield_mips.wesl` rebuilds the max-height mip chain on the
+GPU before `produce_terrain_shadows` runs (`FarSunHeightfield` keeps no CPU `heights`/`valid`
+snapshot, and `SunHeightfield` keeps one only when `NVF_PLAY_DEBUG_TERRAIN_SHADOW_DUMP` is set).
+The far map still holds a due publication back for a frame when the near map published in that
+frame so full mip-0 uploads never land in one frame [design; review of the far map, finding 6]. Loading: every cell of a 128 × 128-cell window once per
 worldspace (most of them outside WastelandNV answer at once, no cell record), about 355 object
 block files parsed once [observed: lod.rs notes the 355 blocks of WastelandNV]. Receivers:
 four more 16-byte loads and four to eight more smoothsteps per lit fragment, only with the row

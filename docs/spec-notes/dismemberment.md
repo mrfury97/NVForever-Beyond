@@ -192,6 +192,10 @@ replacement model):
 | Eyebot, ceiling turrets, NVTumbleweed, NVraven | torso E 100 (the whole thing) |
 | Bloatfly, Liberty Prime, floor turrets, spore plant, Void, Zax eye | nothing |
 
+A killed turret (ceiling or floor) does not take these rules: it blows up whole and is gone,
+its body part data's explodable torso's explosion and debris or else the robots'
+([turret-death.md](turret-death.md), #8149); its hits roll no dismemberment.
+
 - Debris is per kind:
   - GoreBits01 (flesh: geckos, rats, ghouls, people);
   - InsectGoreBits01 (0xB5B9E: scorpions, ants, mantises);
@@ -468,10 +472,30 @@ and whether each was severed or exploded (`RefExtra::limbs_gone`).
 - **IsLimbGone** `a [b]`: 1 when location `a` (or any of `a..=b`) is gone [documented: GECK
   wiki IsLimbGone].
 - **KillActor** `killer limb cause`: a limb given and ≥ 0 is dismembered on the kill (and on an
-  already dead actor). It explodes if the part is Explodable, else it is severed [hypothesis: the
-  wiki's "their head is destroyed" for limb 1, and "If a body part is not checked as
-  Explodable, neither it nor any body parts that share its ActorValue will explode when
-  dismembered"]. Severable or Explodable parts only.
+  already dead actor). It explodes if the part is Explodable [observed: the save after
+  `KillActor Player 1` records the head exploded, save-files.md; seen for the head only.
+  GetLimbGoneType reads 2 after a KillActor with limb and cause 1, ext-itr.md; that 2 means
+  exploded is a hypothesis], else it is severed [hypothesis: the
+  wiki's "If a body part is not checked as Explodable, neither it nor any body parts that
+  share its ActorValue will explode when dismembered"]. Severable or Explodable parts only.
+- **Dressing a room** (#9164). A set-dressing script calls KillActor with a limb on the
+  bodies linked to it from its own OnLoad block (`GenericBipedRandomMultiDismembermentSCRIPT`,
+  SCPT 0x000C0B09) [observed: FalloutNV.esm, the script decompiled, #9164; `fnvtool script
+  decompile` prints it]. OnLoad blocks run in the game's first frame in the place, one frame after
+  the loading screen, so the player saw whole bodies blow apart. A limb asked for by a
+  reference's OnLoad block as its cell loads (KillActor, DismemberLimb;
+  `Game::dressing_place`) keeps its fate as above, so IsLimbGone
+  and the save read the same, but is shown as gone before anyone looked: no explosion and no
+  sound, the blood only as stains under it, and the gore laid down without a throw
+  [design]. The loading screen's picture stays over the first 2 frames of the game in the
+  place, and while such gore still drops, 1 s at most (`nvf_play::loading` `ArrivalPicture`;
+  a door taken under the black fade has no picture to keep) [design]. The OnLoad block of a
+  reference that a script enables or places during play runs in front of the player, and its
+  limbs go with their blast as any other's; so do those of one that another's OnLoad block
+  enables while the place loads, whose own runs a frame later [design]. In co-op the guest
+  is not told that a limb dressed the place and still sees the blast. Whether the original
+  shows the bodies in pieces from the first frame is not known (observer check
+  9164-bodies-dismembered-as-a-room-loads).
 - **GetKillingBlowLimb**: the location of the hit that killed the actor, −1 if no hit did
   [documented: GECK wiki]. The record is `RefExtra::killing_hit`, written only by a death
   through `Game::hit` (also when an OnHit script or the hit's Script effect took the last of

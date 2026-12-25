@@ -10,6 +10,8 @@ run_seconds = 100
 expect = [
   { re = 'CraigBooneREF: package FollowersBooneFollowPlayer', label = "Boone hired: his Follow package" },
   { re = 'script: OnStartCombat of FalloutNV\.esm\|SCPT 0x0012424C ran', label = "the intro's startcombat reaches the customer's OnStartCombat" },
+  { re = 'provocation: VFSVanGraffCustomer.* leaves the fight a script gave it (?P<n>\d+\.\d+) s after it began', range = [0.1, 0.5], all = true, label = "the package his script gives him ends his fight at once (about 0.1 s in the original, #9901)" },
+  { re = 'provocation: VFSVanGraffCustomer.* detects the player (?P<n>\d+\.\d+) s after it left its fight', range = [0, 5], label = "he notices the player only once his fight is over (0.8 to 1.3 s after it in the original, #9901)" },
   { re = 'script: VFSVanGraffCustomerREF disabled', label = "the customer runs out to the trigger that disables him" },
 ]
 forbid = [

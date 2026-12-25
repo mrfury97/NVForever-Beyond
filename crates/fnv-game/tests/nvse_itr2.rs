@@ -1,4 +1,4 @@
-//! ITR NVSE batch 2 (`fnv_game::nvse_itr2`, docs/spec-notes/ext-itr.md §7-12) through
+//! ITR NVSE batch 2 (`fnv_extender::nvse_itr2`, docs/spec-notes/ext-itr.md §7-12) through
 //! compiled scripts, on a synthetic plugin (no game data, made-up records): dialogue
 //! rules, speech and gestures, fake hits, combat targets, ammo, aid items, resurrection,
 //! paths and cover through a lent navmesh answerer, ground through a lent ray caster,
@@ -179,7 +179,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.player_entered(Some(FormId(CELL_A)));
     // The player in cell A at the origin.
     query(&mut g, "player.MoveTo TestBeastRef

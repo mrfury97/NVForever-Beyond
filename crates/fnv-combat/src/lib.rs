@@ -39,6 +39,7 @@ pub mod projectile_overrides;
 pub mod rng;
 pub mod shot;
 pub mod spread;
+pub mod swim_melee;
 pub mod tuning;
 pub mod vats;
 pub mod vec;

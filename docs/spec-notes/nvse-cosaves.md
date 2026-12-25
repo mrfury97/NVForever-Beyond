@@ -336,7 +336,7 @@ original-game constraints):
    `jip10.added_vars` and `instances` at `ADDED_VAR_BASE + index`.
 5. **JohnnyGuitar `SMGJ` keys:** Inserted into `Game::jip2.misc_stats`
    (`GameSnapshot::extra_misc_stats`) under `name.to_ascii_lowercase()`, matching
-   `crates/fnv-game/src/nvse_ttw.rs`.
+   `crates/fnv-extender/src/nvse_ttw.rs`.
 6. **Fail-soft handling:** Corrupt/unparseable adjacent `.nvse` files do not abort `.fos`
    conversion (they set `cosave_ignored: true` and emit a warning). Unknown plugin
    opcodes, unknown chunk tags/versions, `JPGF`, `JPLR` (no `GameSnapshot` target), and

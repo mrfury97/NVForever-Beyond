@@ -115,7 +115,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g
 }
@@ -256,6 +256,28 @@ fn a_mine_the_player_disarms_gives_its_xp() {
     assert_eq!(g.player.xp, 5.0);
 }
 
+/// #9239: a mine the player put down gives no disarm XP, Mines Disarmed or challenge
+/// progress when the player disarms it (no farming) [hypothesis]; one an NPC or the plugin
+/// put down gives them as before. The placer is the reference's `extra.owner`, which the
+/// save keeps.
+#[test]
+fn a_mine_the_player_put_down_gives_nothing_when_disarmed() {
+    let f = fixture();
+    for (placer, xp, stat) in [(Some(FormId::PLAYER_REF), 0.0, 0.0), (Some(FormId(0x777)), 5.0, 1.0), (None, 5.0, 1.0)] {
+        let mut g = game(&f);
+        g.world.get(FormId(MINE_REF)).unwrap().extra.owner = placer;
+        if placer.is_some() {
+            let snap = g.snapshot();
+            assert_eq!(snap.sim.refs.get(&FormId(MINE_REF)).and_then(|r| r.extra.owner), placer, "the save keeps the placer");
+        }
+        let v = g.activate(FormId::PLAYER_REF, FormId(MINE_REF), ActMode::Hand).unwrap();
+        assert!(v.to_string().contains("disarmed"), "{v}");
+        assert!(!g.present(FormId(MINE_REF)), "disarmed either way");
+        assert_eq!(g.player.xp, xp, "placer {placer:?}");
+        assert_eq!(g.misc_stat(fnv_game::misc_stats::MINES_DISARMED), stat, "placer {placer:?}");
+    }
+}
+
 #[test]
 fn guest_disarm_waits_for_the_host_before_creating_any_reward() {
     let f = fixture();
@@ -302,4 +324,23 @@ fn educated_adds_two_skill_points_a_level() {
     assert_eq!(fnv_game::levelup::points_for(&mut g, 3), base + 2);
     let sheet = fnv_game::levelup::SkillSheet::of_player(&mut g, 3);
     assert_eq!(sheet.points, base + 2);
+}
+
+/// #8353: a skill a worn item or a chem raises for now (its temporary modifier) opens the
+/// level-up menu at the boosted value, but its "+" and the points it keeps go by its
+/// permanent value.
+#[test]
+fn a_temporarily_boosted_skill_still_takes_points() {
+    let f = fixture();
+    let mut g = game(&f);
+    let sheet = fnv_game::levelup::SkillSheet::of_player(&mut g, 3);
+    let (i, skill) = sheet.skills.iter().copied().enumerate().next().expect("a skill row");
+    let before = sheet.start[i];
+    assert_eq!(sheet.permanent[i], before, "nothing boosts it yet");
+    g.extra.entry(FormId::PLAYER_REF).or_default().av_temporary.insert(skill, 10.0);
+    let mut sheet = fnv_game::levelup::SkillSheet::of_player(&mut g, 3);
+    assert_eq!((sheet.start[i], sheet.permanent[i]), (before + 10, before));
+    assert!(sheet.raise(i));
+    assert_eq!(sheet.value(i), (before + 11).min(100));
+    assert_eq!(sheet.gains(), vec![(skill, 1)]);
 }

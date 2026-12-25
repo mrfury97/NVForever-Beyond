@@ -155,8 +155,8 @@ impl Game<'_> {
             .quests
             .get(&quest)
             .and_then(|def| def.script)
-            .and_then(|script| self.data.scripts.get(&script))
-            .map(|&unit| &self.data.unit(unit).unit.variables)
+            .and_then(|script| self.data.enabled_script(script))
+            .map(|unit| &unit.unit.variables)
             .ok_or("The encounter quest has no compiled script.")?;
         if spec.required_variables.is_empty()
             || !spec.required_variables.iter().all(|name| {
@@ -293,7 +293,7 @@ impl Game<'_> {
             buttons: Vec::new(),
             hidden: Vec::new(),
         });
-        self.queue_corner_message(reason, "", crate::nvse_hud::CORNER_SECONDS);
+        (crate::ext_calls::EXTENDER.queue_corner_message)(self, reason, "", crate::ext_state::nvse_hud::CORNER_SECONDS);
     }
 }
 

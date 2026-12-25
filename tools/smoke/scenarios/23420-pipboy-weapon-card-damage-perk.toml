@@ -1,0 +1,13 @@
+[[scenario]]
+name = "pipboy-weapon-card-damage-perk"
+source = "#9474: the original's weapon card counts the player's Calculate Weapon Damage perks: a 9mm Pistol at full condition and Guns 100 reads DAM 16 without perks and 20 with Honest Hearts' Grunt [observed: capture o50h_weapon_card_9474] (docs/spec-notes/combat-rules.md)"
+note = "pipboy-items-extras's setup with a 9mm Pistol (WeapNV9mmPistol 0x000E3778) at full condition: Guns 100 at 4 s, Grunt at 17 s with the Pip-Boy closed; the Pip-Boy shows the pistol's card before (15.5 s) and after (19.5 s). Needs HonestHearts.esm in the load order"
+areas = ["perks", "pipboy"]
+paths = ["engine/nvf-play/src/pipboy/items.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVFOREVER_HOME = "pipboy-weapon-card-damage-perk-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "4:player.setav guns 100;4.4:close;17:player.addperk NVDLC02Grunt;17.4:close", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItemHealthPercent:WeapNV9mmPistol:1:1.0", NVF_PLAY_TEST_PIPBOY = "14:open,15:page=items,15.5:tab=0,16.5:close,18.5:open,19:page=items,19.5:tab=0,21.5:close", NVF_PLAY_TEST_SHOTS = "16.2:weapon_card_plain.png,21:weapon_card_grunt.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 24
+order = [[
+  { re = 'pipboy items: 9mm Pistol selected: .*\(Damage, "[^"]*", "16"\)', label = "DAM 16 with no damage perk" },
+  { re = 'pipboy items: 9mm Pistol selected: .*\(Damage, "[^"]*", "20"\)', label = "DAM 20 with Grunt" },
+]]

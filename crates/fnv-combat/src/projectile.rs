@@ -43,7 +43,9 @@ pub struct WorldHit {
     pub part: Option<u8>,
     /// The placed reference hit (its FormID), for destructible objects (step C7).
     pub object: Option<u64>,
-    /// The collider is on the small-transparent layer (chain-link fences, …).
+    /// The collider is on a small-transparent layer. Of these a shot's ray meets only
+    /// Transparent Small Anim (gate leaves): it passes Transparent Small whatever the
+    /// projectile (fnv-phys `layers::shot_ignores`, #9781).
     pub small_transparent: bool,
     /// Havok material code, for impact effects.
     pub material: Option<u32>,
@@ -256,8 +258,8 @@ impl Projectile {
         self.shooter.iter().copied().chain(self.hit_actors.iter().copied()).collect()
     }
 
-    /// The first hit on a segment, passing through small-transparent colliders when the
-    /// projectile may.
+    /// The first hit on a segment, passing through the small-transparent colliders the
+    /// world's ray still meets ([`WorldHit::small_transparent`]) when the projectile may.
     fn trace(&self, world: &dyn CombatWorld, from: V3, to: V3) -> Option<WorldHit> {
         let ignore = self.ignore();
         let total = vec::len(vec::sub(to, from));

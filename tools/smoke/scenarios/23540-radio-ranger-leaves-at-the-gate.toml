@@ -1,0 +1,14 @@
+[[scenario]]
+name = "radio-ranger-leaves-at-the-gate"
+source = "issue #9861 (player report R-EPKBEK8X): the ranger who brings the NCR Emergency Radio stood at Camp McCarran's gate for good. He has no script and is placed in another cell, so the trigger there that removes him never saw him (docs/spec-notes/trigger-occupancy.md §4)"
+note = "The ranger is put where the report's save had him, with the quest's variable for him set as the quest's script does"
+areas = ["scripts", "actors"]
+paths = ["engine/nvf-play/src/script_trigger.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "6:set VEFR01NCRGood2EmergencyRadio.placedRadioOpRef to VEFR01NCRRadioOperatorRef;8:VEFR01NCRRadioOperatorRef.moveto VEFR02NCRBad2DeleteHitSquad -202 6 9;11:VEFR01NCRRadioOperatorRef.getdisabled;12:close" }
+args = ["--play", "--no-voice", "--no-messages", "--pos=-19400,75400,4400", "--hour", "12"]
+run_seconds = 14
+expect = [
+  { re = 'script: VEFR01NCRRadioOperatorRef entered trigger 0x00161917', count = 1, label = "the trigger at the gate sees the ranger, once" },
+  { re = 'GetDisabled on VEFR01NCRRadioOperatorRef >> 1\.00', label = "and takes him out of the world" },
+]
+forbid = [{ re = 'panicked', label = "nothing panics" }]

@@ -4,7 +4,8 @@
 //! vertex colours black on every vertex with an alpha that varies. For each: whether a
 //! NiAlphaProperty blends it SRC_ALPHA / INV_SRC_ALPHA (the rule's shapes; the others are
 //! listed apart), how it lies in the model (the share of its triangles' area that faces up,
-//! the model's z), its size and its alpha range, by folder.
+//! the model's z), its size and its alpha range, by folder. First, the coloured shapes
+//! `nif_spawn::blended_vertex_fade` takes without the vertex-alpha flag (#8168).
 //!
 //! cargo run --release -p fnv-nif --example baked_shadow_survey -- <schema dir> <archive.bsa>...
 
@@ -32,6 +33,7 @@ fn main() {
     let schema = Schema::load_dir(std::path::Path::new(&a[1])).unwrap();
     // (taken by the rule, lies flat) -> folder -> lines.
     let mut rows: BTreeMap<(bool, bool), BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    let mut coloured: Vec<String> = Vec::new();
     for arc in &a[2..] {
         let mut bsa = fnv_bsa::Archive::open(arc).unwrap();
         let entries: Vec<(String, fnv_bsa::FileRecord)> =
@@ -63,6 +65,7 @@ fn main() {
                 }
                 // Nearest alpha and shader properties (the shape's own win over ancestors').
                 let (mut alpha, mut shader) = (None, None);
+                let (mut threshold, mut material_alpha) = (0, 1.0f32);
                 for &b in chain.iter().rev() {
                     for &r in dec.blocks[b].as_ref().ok().and_then(|s| s.refs("properties")).unwrap_or_default() {
                         let Ok(r) = usize::try_from(r) else { continue };
@@ -70,6 +73,9 @@ fn main() {
                         let ty = file.blocks[r].type_name.as_str();
                         if ty == "NiAlphaProperty" {
                             alpha = Some(s.int("flags").unwrap_or(0));
+                            threshold = s.int("threshold").unwrap_or(128);
+                        } else if ty == "NiMaterialProperty" {
+                            material_alpha = s.float("alpha").unwrap_or(1.0);
                         } else if dec.is_a(r, "BSShaderProperty") {
                             let textured = ty != "BSShaderNoLightingProperty" || s.text("file_name").is_some_and(|t| !t.is_empty());
                             shader = Some((ty.to_string(), s.int("shader_flags").unwrap_or(0), textured));
@@ -86,6 +92,16 @@ fn main() {
                 let mesh = mesh_data(d);
                 let colours: Vec<[f32; 4]> = mesh.colors.iter().map(|c| [clean(c[0]), clean(c[1]), clean(c[2]), clean(c[3])]).collect();
                 let black = !colours.is_empty() && colours.iter().all(|c| c[..3].iter().all(|&v| v <= SHADOW_BLACK));
+                // Blended SRC_ALPHA / INV_SRC_ALPHA and not cut by its test (`BLEND_TEST_CUT`),
+                // without Vertex_Alpha (bit 3), falloff (bit 6) and Dynamic_Alpha (bit 19), its
+                // alphas all numbers from 0 to 1 and not all the same.
+                let over = alpha.is_some_and(|f| f & 1 != 0 && (f >> 1) & 15 == 6 && (f >> 5) & 15 == 7 && (f & 0x200 == 0 || threshold < 64));
+                let gradient = mesh.colors.iter().all(|c| (0.0..=1.0).contains(&c[3])) && mesh.colors.iter().any(|c| c[3] != mesh.colors[0][3]);
+                if !black && over && gradient && material_alpha >= 1.0 && shader_flags & (1 << 3 | 1 << 6 | 1 << 19) == 0 {
+                    let (lo, hi) = mesh.colors.iter().fold((1.0f32, 0.0f32), |(lo, hi), c| (lo.min(c[3]), hi.max(c[3])));
+                    let name = o.name.as_deref().unwrap_or("");
+                    coloured.push(format!("{path} :: {name:?}: {} vertices, first colour {:?}, alpha {lo:.2}..{hi:.2}, shader flags {shader_flags:#x}", mesh.colors.len(), &colours[0][..3]));
+                }
                 if !black || !colours.iter().any(|c| c[3] < 1.0) || !colours.iter().any(|c| c[3] > 0.0) {
                     continue;
                 }
@@ -134,6 +150,10 @@ fn main() {
                 ));
             }
         }
+    }
+    println!("== coloured, blended, an alpha gradient and no flag (blended_vertex_fade's): {} shapes", coloured.len());
+    for l in &coloured {
+        println!("    {l}");
     }
     for ((blends, flat), folders) in &rows {
         let shapes: usize = folders.values().map(Vec::len).sum();

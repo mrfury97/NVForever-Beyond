@@ -26,6 +26,7 @@
 //! is separate from [`BlendShape`]: only shapes without reference or shape reasons get a
 //! `BlendShape`, so tracking a shape never makes it convertible.
 
+use crate::mesh_blend_rule::BlendRule;
 use crate::terrain_surface::{SurfaceCache, update_cache};
 use bevy::light::NotShadowCaster;
 use bevy::log::tracing;
@@ -34,7 +35,7 @@ use bevy::prelude::*;
 use nvf_assets::nif_material::{Falloff, MaterialOverride, NifMaterial, SeeThroughNoShadow};
 use nvf_assets::nif_surface_blend::{ContactShape, ContactWidths, NifBlendMaterial, NifSurfaceBlend, Shading, DEFAULT_RESOLUTION, RESOLUTIONS};
 use std::collections::{HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -437,34 +438,79 @@ pub struct BlendCensus {
 /// new ordinary material component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SourceStamp(u64);
+// [design] Fx-style word mixing. Frame arbitrary byte writes by length.
+struct StampHasher(u64);
+impl Hasher for StampHasher {
+    fn finish(&self) -> u64 { self.0 }
+    fn write_u64(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn write_u32(&mut self, word: u32) { self.write_u64(word.into()); }
+    fn write_u8(&mut self, word: u8) { self.write_u64(word.into()); }
+    fn write(&mut self, bytes: &[u8]) {
+        self.write_u64(bytes.len() as u64);
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! { static STAMPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 impl SourceStamp {
     fn of(m: &NifMaterial) -> Self {
-        let mut h = DefaultHasher::new();
-        let norm_f32 = |v: f32| if v == 0.0 { 0u32 } else if v.is_nan() { f32::NAN.to_bits() } else { v.to_bits() };
-        let hash_f32 = |h: &mut DefaultHasher, v: f32| norm_f32(v).hash(h);
-        let hash_vec2 = |h: &mut DefaultHasher, v: Vec2| { hash_f32(h, v.x); hash_f32(h, v.y); };
-        let hash_vec4 = |h: &mut DefaultHasher, v: Vec4| {
+        #[cfg(test)]
+        STAMPS.with(|n| n.set(n.get() + 1));
+        let mut h = StampHasher(0);
+        let norm_f32 = |v: f32| if v == 0.0 { 0u32 } else { v.to_bits() };
+        let hash_f32 = |h: &mut StampHasher, v: f32| norm_f32(v).hash(h);
+        let hash_vec2 = |h: &mut StampHasher, v: Vec2| { hash_f32(h, v.x); hash_f32(h, v.y); };
+        let hash_vec4 = |h: &mut StampHasher, v: Vec4| {
             hash_f32(h, v.x); hash_f32(h, v.y); hash_f32(h, v.z); hash_f32(h, v.w);
         };
-        let hash_rgba = |h: &mut DefaultHasher, c: LinearRgba| {
+        let hash_rgba = |h: &mut StampHasher, c: LinearRgba| {
             hash_f32(h, c.red); hash_f32(h, c.green); hash_f32(h, c.blue); hash_f32(h, c.alpha);
         };
-        let hash_tex = |h: &mut DefaultHasher, t: &Option<Handle<Image>>| t.as_ref().map(Handle::id).hash(h);
+        // [design] Preserve the color space and native channels without gamma conversion.
+        let hash_color = |h: &mut StampHasher, color: Color| {
+            use bevy::color::ColorToComponents;
+            std::mem::discriminant(&color).hash(h);
+            let channels = match color {
+                Color::Srgba(c) => c.to_f32_array(),
+                Color::LinearRgba(c) => c.to_f32_array(),
+                Color::Hsla(c) => c.to_f32_array(),
+                Color::Hsva(c) => c.to_f32_array(),
+                Color::Hwba(c) => c.to_f32_array(),
+                Color::Laba(c) => c.to_f32_array(),
+                Color::Lcha(c) => c.to_f32_array(),
+                Color::Oklaba(c) => c.to_f32_array(),
+                Color::Oklcha(c) => c.to_f32_array(),
+                Color::Xyza(c) => c.to_f32_array(),
+                Color::Okhsla(c) => c.to_f32_array(),
+                Color::Okhsva(c) => c.to_f32_array(),
+                Color::Okhwba(c) => c.to_f32_array(),
+            };
+            for channel in channels { hash_f32(h, channel); }
+        };
+        let hash_tex = |h: &mut StampHasher, t: &Option<Handle<Image>>| t.as_ref().map(Handle::id).hash(h);
 
         let b = &m.base;
-        hash_rgba(&mut h, LinearRgba::from(b.base_color));
+        hash_color(&mut h, b.base_color);
         hash_rgba(&mut h, b.emissive);
         hash_f32(&mut h, b.emissive_exposure_weight);
         hash_f32(&mut h, b.perceptual_roughness);
         hash_f32(&mut h, b.metallic);
         hash_f32(&mut h, b.reflectance);
-        hash_rgba(&mut h, LinearRgba::from(b.specular_tint));
+        hash_color(&mut h, b.specular_tint);
         hash_f32(&mut h, b.diffuse_transmission);
         hash_f32(&mut h, b.specular_transmission);
         hash_f32(&mut h, b.thickness);
         hash_f32(&mut h, b.ior);
         hash_f32(&mut h, b.attenuation_distance);
-        hash_rgba(&mut h, LinearRgba::from(b.attenuation_color));
+        hash_color(&mut h, b.attenuation_color);
         hash_f32(&mut h, b.clearcoat);
         hash_f32(&mut h, b.clearcoat_perceptual_roughness);
         hash_f32(&mut h, b.anisotropy_strength);
@@ -622,7 +668,7 @@ struct Variants {
     /// ([`pass_needed`]).
     last: Option<LastPass>,
     /// Each source material the last full pass read, with what it read of it
-    /// ([`fingerprint`]), compared when the material store changed.
+    /// ([`fingerprint`]), refreshed for source events and ordinary handle republication.
     watched: HashMap<AssetId<NifMaterial>, Fingerprint>,
     /// The ordinary material each census-only shape drew in the last full pass
     /// ([`CensusDrawn`]).
@@ -891,6 +937,7 @@ pub struct MeshTerrainBlendPlugin;
 impl Plugin for MeshTerrainBlendPlugin {
     fn build(&self, app: &mut App) {
         let gate = MaterialGate::new();
+        order_source_events(app);
         install_readiness(app, gate.clone());
         crate::terrain_surface::install_continuity_probe(app);
         app.add_plugins((MaterialPlugin::<NifBlendMaterial>::gated(gate.clone()), crate::terrain_surface::SurfaceBakePlugin { gate: gate.clone() }))
@@ -898,15 +945,16 @@ impl Plugin for MeshTerrainBlendPlugin {
             .init_resource::<NifMaterialEventsActive>()
             .init_resource::<SurfaceCache>().init_resource::<Variants>().init_resource::<BlendState>()
             .add_systems(Update, (
+                crate::mesh_blend_rule::hear.before(follow_setting).run_if(not(resource_exists::<BlendRule>)),
                 follow_setting.before(crate::world::stream),
                 close_gate.after(follow_setting).run_if(draining),
                 (crate::world::blend_backfill, crate::terrain_surface::backfill_cells).after(follow_setting).run_if(active),
             ))
-            .add_systems(PostUpdate, conversion_order((crate::terrain_surface::invalidate_context.run_if(active), stop.run_if(stopping), apply_variants.run_if(active)).chain().in_set(BlendConversion)))
+            .add_systems(PostUpdate, conversion_order((crate::terrain_surface::invalidate_context.run_if(active), stop.run_if(stopping), apply_variants).chain().in_set(BlendConversion)))
             // Source edits (including this frame's producers) must be versioned before
             // accepting a bake receipt. Conversion consumes this publication next frame.
             .add_systems(PostUpdate, (crate::terrain_surface::refresh_captures, update_cache).chain()
-                .after(bevy::asset::AssetEventSystems).after(bevy::transform::TransformSystems::Propagate).run_if(active));
+                .after(BlendConversion).after(bevy::asset::AssetEventSystems).after(bevy::transform::TransformSystems::Propagate).run_if(active));
     }
 }
 
@@ -920,19 +968,23 @@ type Switched<'w, 's> = Query<'w, 's, (Entity, Option<&'static BlendShape>, Has<
 /// device, the census of what is already drawn queued. Off: no more spawns record, and
 /// [`stop`] puts the materials back in PostUpdate, after this frame's material producers;
 /// a different look (not reachable today: the aid is read once, the row has one look)
-/// starts the frame after. No restart either way.
+/// starts the frame after. No restart either way. Where the known-crash rule refuses the
+/// adapter (mesh_blend_rule.rs, #8607) the row turns nothing on, whatever it stores; the aid does.
 fn follow_setting(
     graphics: Option<Res<crate::graphics::Graphics>>,
     device: Option<Res<bevy::render::renderer::RenderDevice>>,
+    rule: Option<Res<BlendRule>>,
     gate: Res<BlendGate>,
     mut state: ResMut<BlendState>,
     mut cache: ResMut<SurfaceCache>,
     mut variants: ResMut<Variants>,
 ) {
-    let want = desired(aid(), graphics.is_some_and(|g| g.mesh_terrain_blend));
+    let refused = rule.as_ref().is_some_and(|r| r.refuses());
+    let want = desired(aid(), graphics.is_some_and(|g| g.mesh_terrain_blend) && !refused);
     if want == state.active || state.stopping { return; }
     if state.active.is_some() {
         RECORDING.store(false, Ordering::Relaxed);
+        crate::mesh_blend_rule::note_loss(false);
         state.active = None;
         state.stopping = true;
         return;
@@ -940,6 +992,7 @@ fn follow_setting(
     let Some(c) = want else { return };
     gate.0.set_open(true);
     RECORDING.store(true, Ordering::Relaxed);
+    crate::mesh_blend_rule::note_loss(rule.is_some_and(|r| r.listed));
     // [design] Round 10a: the detail mode is resolved only when the blend turns on (no
     // detail work while off).
     let detail = detail_capability(device.as_deref(), detail_aid());
@@ -1028,14 +1081,17 @@ fn close_gate(
 /// commands applied, so an edited source is never left beside the blend material), the
 /// blended cut-outs' same-handle alpha-mode edits, and the see-through shadow bookkeeping
 /// (which must see a restored ordinary material before it is swapped away, or a finished
-/// fade keeps its shadow markers), and precedes asset events and mesh/material change
-/// marking.
-fn conversion_order<M>(system: impl IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, M>) -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
-    system
+/// fade keeps its shadow markers), and reads flushed source events before mesh change marking.
+fn order_source_events(app: &mut App) {
+    app.configure_sets(PostUpdate, bevy::asset::AssetEventSystems
         .after(crate::nif_mirror::MirrorSystems)
         .after(nvf_assets::nif_material::BlendedCutoutSystems)
-        .after(nvf_assets::nif_material::SeeThroughShadowSystems)
-        .before(bevy::asset::AssetEventSystems)
+        .after(nvf_assets::nif_material::SeeThroughShadowSystems));
+}
+
+fn conversion_order<M>(system: impl IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, M>) -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    system
+        .after(bevy::asset::AssetEventSystems)
         .before(bevy::mesh::mark_3d_meshes_as_changed_if_their_assets_changed)
 }
 
@@ -1124,10 +1180,8 @@ struct Conversion<'w, 's> {
     commands: Commands<'w, 's>,
     cache: Res<'w, SurfaceCache>,
     variants: ResMut<'w, Variants>,
+    events: MessageReader<'w, 's, AssetEvent<NifMaterial>>,
     materials: Res<'w, Assets<NifMaterial>>,
-    mat_events: Option<Res<'w, Messages<AssetEvent<NifMaterial>>>>,
-    mat_cursor: Local<'s, bevy::ecs::message::MessageCursor<AssetEvent<NifMaterial>>>,
-    mat_events_active: Option<Res<'w, NifMaterialEventsActive>>,
     blended_cutouts: Option<Res<'w, nvf_assets::nif_material::BlendedCutouts>>,
     blends: ResMut<'w, Assets<NifBlendMaterial>>,
     shapes: ShapeQueries<'w, 's>,
@@ -1138,8 +1192,7 @@ struct Conversion<'w, 's> {
 }
 
 fn apply_variants(state: Res<BlendState>, mut conversion: Conversion) {
-    let Some(c) = state.active else { return };
-    apply_configured_variants(&mut conversion, c);
+    apply_configured_variants(&mut conversion, state.active);
 }
 
 /// The full reason mask of a tracked shape this frame: its recorded reference and shape
@@ -1202,31 +1255,29 @@ fn count_shape_signals(shapes: &mut ShapeQueries, variants: &mut Variants, remov
 /// a shape was usable and a clone becoming unusable later changes nothing the pass does,
 /// `settled` already holding this revision); each tracked shape's components (changes and
 /// removals, [`shapes_changed`]); and each source material ([`Variants::watched`], compared
-/// only when the material store was changed since the last run). In a frame it skips,
+/// only for ids in the source event batch). In a frame it skips,
 /// every convertible shape that can blend already draws its clone and has no ordinary
 /// material, so the material swap (and the shadow marks it reads) is not reached.
 /// Returns the first reason ([`PASS_REASONS`]), `None` to skip.
 fn pass_needed(
-    variants: &Variants,
-    c: BlendConfig,
-    published: Option<PublicationKey>,
-    shapes: bool,
-    materials: &Res<Assets<NifMaterial>>,
-    watched_material_edited: Option<bool>,
+    variants: &mut Variants, c: BlendConfig, published: Option<PublicationKey>, shapes: bool,
+    materials: &Assets<NifMaterial>, dirty: HashSet<AssetId<NifMaterial>>,
 ) -> Option<usize> {
-    let Some(last) = &variants.last else { return Some(0) };
-    [
-        last.config != c,
-        last.published != published,
-        last.pending,
-        shapes,
-    ].iter().position(|&b| b).map(|i| i + 1).or_else(|| {
-        let edited = match watched_material_edited {
-            Some(hit) => hit,
-            None => materials.is_changed() && variants.watched.iter().any(|(id, seen)| fingerprint(materials.get(*id), stamped(seen)) != *seen),
-        };
-        edited.then_some(5)
-    })
+    let Some(last) = &variants.last else { variants.watched.clear(); return Some(0) };
+    let triggers = [last.config != c, last.published != published, last.pending, shapes];
+    if let Some(reason) = triggers.iter().position(|&b| b) {
+        // Already running. Leave stamping to the first eligible reader in the pass.
+        for id in dirty { variants.watched.remove(&id); }
+        return Some(reason + 1);
+    }
+    let mut edited = false;
+    for id in dirty {
+        let seen = variants.watched.get_mut(&id).unwrap();
+        let current = fingerprint(materials.get(id), stamped(seen));
+        edited |= current != *seen;
+        *seen = current;
+    }
+    edited.then_some(5)
 }
 
 /// [design] Restrict old drawable clones too, while their replacement prepares. Only
@@ -1280,38 +1331,23 @@ struct Outcome { pending: bool, census: Census, commands: usize, created: usize,
 // ([`full_pass`]) runs only in frames [`pass_needed`] says one of its inputs changed; a
 // quiet frame follows the coverage, stores `settled` again and refreshes a deferred ready
 // line from the last pass's census.
-fn apply_configured_variants(p: &mut Conversion, c: BlendConfig) {
-    let Conversion { commands, cache, variants, materials, mat_events, mat_cursor, mat_events_active, blended_cutouts, blends, shapes, removals, pace } = p;
-    let variants: &mut Variants = variants;
-    // Drain NifMaterial asset events every frame when `NifMaterialEventsActive` is present
-    // so we check fingerprints only for watched IDs that actually mutated (O(changed) instead
-    // of hashing all ~2,000 watched materials whenever an animated rig ticks). Also react on
-    // the exact same frame when `BlendedCutouts` flips.
-    let watched_material_edited = if mat_events_active.is_some() {
-        let cutout_flip = blended_cutouts.as_ref().is_some_and(|b| b.is_changed());
-        mat_events.as_deref().map(|events| {
-            let mut hit = cutout_flip;
-            for ev in mat_cursor.read(events) {
-                let id = match *ev {
-                    AssetEvent::Added { id }
-                    | AssetEvent::Modified { id }
-                    | AssetEvent::Removed { id }
-                    | AssetEvent::LoadedWithDependencies { id } => id,
-                    AssetEvent::Unused { .. } => continue,
-                };
-                if !hit {
-                    if let Some(seen) = variants.watched.get(&id) {
-                        if fingerprint(materials.get(id), stamped(seen)) != *seen {
-                            hit = true;
-                        }
-                    }
-                }
-            }
-            hit
-        })
-    } else {
-        None
+fn apply_configured_variants(p: &mut Conversion, config: Option<BlendConfig>) {
+    let Conversion { commands, cache, variants, materials, blended_cutouts, blends, shapes, removals, pace, events } = p;
+    // [design] Consume the entire batch before any skip. Compare final values once per id.
+    let mut dirty = HashSet::new();
+    for event in events.read() {
+        let id = match *event {
+            AssetEvent::Added { id } | AssetEvent::Modified { id } | AssetEvent::Removed { id }
+            | AssetEvent::Unused { id } | AssetEvent::LoadedWithDependencies { id } => id,
+        };
+        if variants.watched.contains_key(&id) { dirty.insert(id); }
+    }
+    let Some(c) = config else {
+        if !dirty.is_empty() { variants.last = None; variants.watched.clear(); }
+        return;
     };
+    let variants: &mut Variants = variants;
+    let cutout_flip = blended_cutouts.as_ref().is_some_and(|b| b.is_changed());
     let published = cache.published.as_ref().map(publication_key);
     let revision = published.map_or(0, |k| k.0);
     let clone_work = pace.as_deref().map_or(CLONE_WORK_PER_FRAME, |p| p.count(CLONE_WORK_PER_FRAME));
@@ -1330,7 +1366,7 @@ fn apply_configured_variants(p: &mut Conversion, c: BlendConfig) {
         }
     }
     let (changed, removed) = shapes_changed(shapes, removals, variants);
-    let needed = pass_needed(variants, c, published, changed, materials, watched_material_edited);
+    let needed = pass_needed(variants, c, published, changed || cutout_flip, materials, dirty);
     if let Some(reason) = needed { variants.verify.reasons[reason] += 1; }
     if needed == Some(4) && variants.verify.on { count_shape_signals(shapes, variants, removed); }
     if needed.is_none() && !variants.verify.on {
@@ -1425,7 +1461,10 @@ fn full_pass(
             variants.id_rev = variants.id_rev.wrapping_add(1);
         }
     }
-    variants.watched.clear();
+    // Rebuild membership so departed sources cannot accumulate. Verification
+    // deliberately reads fresh stamps to catch untracked writes.
+    let mut previous = std::mem::take(&mut variants.watched);
+    if variants.verify.on { previous.clear(); }
     variants.census_drawn.clear();
     // A producer can edit an owned source in place and republish the same handle
     // (NIF block material edits). Evict once per source before creating shared clones.
@@ -1434,9 +1473,10 @@ fn full_pass(
         if shape.is_none() { continue; }
         if let Some(drawn) = drawn {
             ordinary_live.insert(entity);
-            if variants.ordinary_seen.insert(entity, drawn.last_changed().get()) != Some(drawn.last_changed().get())
-                && variants.materials.remove(&drawn.0.id()).is_some()
-            {
+            let tick = drawn.last_changed().get();
+            if variants.ordinary_seen.insert(entity, tick) != Some(tick) {
+                previous.remove(&drawn.0.id());
+                if variants.materials.remove(&drawn.0.id()).is_none() { continue; }
                 o.evicted += 1;
                 variants.id_rev = variants.id_rev.wrapping_add(1);
             }
@@ -1468,7 +1508,13 @@ fn full_pass(
         }
         let source = materials.get(&shape.original);
         let mask = shape_mask(recorded, temporary, source);
-        watch(&mut variants.watched, shape.original.id(), source, mask == 0);
+        let id = shape.original.id();
+        if mask == 0 {
+            if let Some(seen) = previous.remove(&id).filter(stamped) {
+                variants.watched.insert(id, seen);
+            }
+        }
+        watch(&mut variants.watched, id, source, mask == 0);
         if let Some(t) = tracked {
             o.census.count(t.base_type, mask);
             log_shape(variants, t, mask);
@@ -1485,8 +1531,7 @@ fn full_pass(
             continue;
         };
         o.census.admit(source);
-        let id = shape.original.id();
-        let stamp = SourceStamp::of(source);
+        let stamp = variants.watched[&id].and_then(|(_, stamp)| stamp).expect("allowed source stamped");
         let handle = match variants.materials.get(&id) {
             Some((handle, made)) if *made == stamp => Some(handle.clone()),
             // [design] #2956: every new clone is prepared by the renderer in the frame
@@ -1612,8 +1657,16 @@ mod tests {
     use super::*;
     use nvf_assets::nif_material::NifSurface;
 
+    fn source_events(app: &mut App) {
+        if !app.is_plugin_added::<bevy::asset::AssetPlugin>() {
+            app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+        }
+        app.init_asset::<NifMaterial>();
+        order_source_events(app);
+    }
+
     fn configured(mut conversion: Conversion) {
-        apply_configured_variants(&mut conversion, parse("24:status").unwrap());
+        apply_configured_variants(&mut conversion, Some(parse("24:status").unwrap()));
     }
     fn publish(app: &mut App) {
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
@@ -1645,6 +1698,7 @@ mod tests {
         use fnv_game::functions::misc::TextureSwaps;
         #[derive(Resource, Default)] struct Swaps(TextureSwaps);
         let (mut app, _files) = crate::outfits::tests::asset_fixture();
+        source_events(&mut app);
         simulation(&mut app);
         app.insert_resource(crate::outfits::tests::empty_world_data())
             .init_resource::<Variants>().init_resource::<Assets<NifBlendMaterial>>()
@@ -1703,7 +1757,8 @@ mod tests {
         let mut app = App::new();
         simulation_with(&mut app, disabled_reference());
         assert!(!app.world().resource::<nvf_play::sim::SimState>().present(42));
-        app.init_resource::<Assets<NifMaterial>>().init_resource::<Assets<NifBlendMaterial>>()
+        source_events(&mut app);
+        app.init_resource::<Assets<NifBlendMaterial>>()
             .init_resource::<Assets<Image>>().init_resource::<Variants>().init_resource::<Time<Virtual>>()
             .add_plugins(nvf_play::fade::FadePlugin).add_systems(PostUpdate, conversion_order(configured));
         publish(&mut app);
@@ -1732,7 +1787,8 @@ mod tests {
         use nvf_assets::nif_material::SeeThroughNoShadow;
         let mut app = App::new();
         simulation(&mut app); // reference 42 unknown, so present: a fade in runs
-        app.init_resource::<Assets<NifMaterial>>().init_resource::<Assets<NifBlendMaterial>>()
+        source_events(&mut app);
+        app.init_resource::<Assets<NifBlendMaterial>>()
             .init_resource::<Assets<Image>>().init_resource::<Variants>().init_resource::<Time<Virtual>>()
             .add_plugins(nvf_play::fade::FadePlugin)
             .add_systems(PostUpdate, (nvf_assets::nif_material::see_through_shadow_system(), conversion_order(configured)));
@@ -1773,7 +1829,8 @@ mod tests {
             commands.entity(e).insert(MeshMaterial3d(source));
         }
         let mut app = App::new();
-        app.init_resource::<Assets<NifMaterial>>().init_resource::<Assets<NifBlendMaterial>>()
+        source_events(&mut app);
+        app.init_resource::<Assets<NifBlendMaterial>>()
             .init_resource::<Assets<Image>>().init_resource::<Variants>().insert_resource(Edit(None))
             .add_systems(PostUpdate, (edit.in_set(crate::nif_mirror::MirrorSystems), conversion_order(configured)));
         publish(&mut app);
@@ -2062,11 +2119,165 @@ mod tests {
     /// An app with the conversion and nothing else; the cache exists but is not published.
     fn conversion_app() -> App {
         let mut app = App::new();
-        app.init_resource::<Assets<NifMaterial>>().init_resource::<Assets<NifBlendMaterial>>()
+        source_events(&mut app);
+        app.init_resource::<Assets<NifBlendMaterial>>()
             .init_resource::<Assets<Image>>().init_resource::<Variants>().init_resource::<SurfaceCache>()
             .add_systems(PostUpdate, conversion_order(configured));
         app
     }
+    #[test]
+    fn source_events_stamp_only_shared_dirty_ids_and_survive_disabled_frames() {
+        let mut app = App::new();
+        source_events(&mut app);
+        let config = Some(parse("24:status").unwrap());
+        app.init_resource::<Assets<NifBlendMaterial>>().init_resource::<Assets<Image>>()
+            .init_resource::<Variants>().insert_resource(BlendState { active: config, ..default() })
+            .add_systems(PostUpdate, conversion_order(apply_variants))
+            .edit_schedule(PostUpdate, |schedule| {
+                schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+            });
+        publish(&mut app);
+        let mut sources = app.world_mut().resource_mut::<Assets<NifMaterial>>();
+        let shared = sources.add(NifMaterial::default());
+        let other = sources.add(NifMaterial::default());
+        let mut spawn = || app.world_mut().spawn((BlendShape::new(shared.clone()), MeshMaterial3d(shared.clone()))).id();
+        let entity = spawn();
+        spawn();
+        let color = |app: &App| {
+            let handle = &app.world().get::<MeshMaterial3d<NifBlendMaterial>>(entity).unwrap().0;
+            app.world().resource::<Assets<NifBlendMaterial>>().get(handle).unwrap().base.base_color
+        };
+        STAMPS.set(0);
+        app.update();
+        assert_eq!(STAMPS.get(), 1);
+        go_quiet(&mut app);
+        STAMPS.set(0);
+        app.world_mut().resource_mut::<Assets<NifMaterial>>().get_mut(&other).unwrap().base.metallic = 0.4;
+        assert_quiet(&mut app, 1, "unrelated edit");
+        assert_eq!(STAMPS.get(), 0);
+
+        let red = Color::srgb(0.8, 0.1, 0.2);
+        app.world_mut().resource_mut::<Assets<NifMaterial>>().get_mut(&shared).unwrap().base.base_color = red;
+        app.update();
+        assert_eq!(color(&app), red);
+        assert_eq!(STAMPS.get(), 1);
+        go_quiet(&mut app);
+        let mut sources = app.world_mut().resource_mut::<Assets<NifMaterial>>();
+        sources.remove(&shared).unwrap();
+        sources.insert(shared.id(), NifMaterial::default()).unwrap();
+        app.update();
+        assert_eq!(color(&app), NifMaterial::default().base.base_color);
+        go_quiet(&mut app);
+
+        app.world_mut().resource_mut::<BlendState>().active = None;
+        app.world_mut().resource_mut::<Assets<NifMaterial>>().get_mut(&shared).unwrap().base.base_color = red;
+        for _ in 0..4 { app.update(); }
+        assert!(app.world().resource::<Variants>().watched.is_empty());
+        app.world_mut().resource_mut::<BlendState>().active = config;
+        app.update();
+        assert_eq!(color(&app), red);
+    }
+
+    #[test]
+    fn stamps_preserve_native_channels_and_color_space() {
+        let stamp = |color| {
+            let mut m = NifMaterial::default();
+            m.base.base_color = color;
+            SourceStamp::of(&m)
+        };
+        let zero = stamp(Color::srgba(0., 0., 0., 0.));
+        assert_eq!(zero, stamp(Color::srgba(-0., 0., 0., 0.)));
+        assert_ne!(zero, stamp(Color::linear_rgba(0., 0., 0., 0.)));
+        for i in 0..4 {
+            let mut c = [0.; 4];
+            c[i] = f32::from_bits(1);
+            assert_ne!(zero, stamp(Color::srgba(c[0], c[1], c[2], c[3])));
+        }
+    }
+
+    #[test]
+    fn stamped_fields_invalidate_independently() {
+        let baseline = SourceStamp::of(&NifMaterial::default());
+        macro_rules! check {
+            ($($($field:ident).+ => $value:expr),+ $(,)?) => {
+                $({
+                    let mut m = NifMaterial::default();
+                    m.$($field).+ = $value;
+                    assert_ne!(baseline, SourceStamp::of(&m), stringify!($($field).+));
+                })+
+            };
+        }
+        let original = NifMaterial::default();
+        let b = &original.base;
+        let e = &original.extension;
+        let tint = Color::srgb(0.13, 0.27, 0.51);
+        check! {
+            base.base_color => tint,
+            base.specular_tint => tint,
+            base.attenuation_color => tint,
+            base.emissive => LinearRgba::rgb(0.2, 0.5, 0.1),
+            base.cull_mode => None,
+            base.alpha_mode => AlphaMode::Mask(0.42),
+            base.parallax_mapping_method => bevy::pbr::ParallaxMappingMethod::Relief { max_steps: 17 },
+            base.uv_transform.matrix2.x_axis => Vec2::Y,
+            base.uv_transform.matrix2.y_axis => Vec2::X,
+            base.uv_transform.translation => Vec2::ONE,
+            extension.blended_cutout => Some(0.42),
+            base.emissive_exposure_weight => 0.371,
+            base.perceptual_roughness => 0.371,
+            base.metallic => 0.371,
+            base.reflectance => 0.371,
+            base.diffuse_transmission => 0.371,
+            base.specular_transmission => 0.371,
+            base.thickness => 0.371,
+            base.ior => 0.371,
+            base.attenuation_distance => 0.371,
+            base.clearcoat => 0.371,
+            base.clearcoat_perceptual_roughness => 0.371,
+            base.anisotropy_strength => 0.371,
+            base.anisotropy_rotation => 0.371,
+            base.depth_bias => 0.371,
+            base.parallax_depth_scale => 0.371,
+            base.max_parallax_layer_count => 0.371,
+            base.double_sided => !b.double_sided,
+            base.unlit => !b.unlit,
+            base.fog_enabled => !b.fog_enabled,
+            base.flip_normal_map_y => !b.flip_normal_map_y,
+            base.base_color_texture => Some(Handle::default()),
+            base.emissive_texture => Some(Handle::default()),
+            base.metallic_roughness_texture => Some(Handle::default()),
+            base.normal_map_texture => Some(Handle::default()),
+            base.occlusion_texture => Some(Handle::default()),
+            base.specular_texture => Some(Handle::default()),
+            base.specular_tint_texture => Some(Handle::default()),
+            base.depth_map => Some(Handle::default()),
+            extension.falloff => Vec4::splat(0.371),
+            extension.emissive_rule => Vec4::splat(0.371),
+            extension.pipboy_a => Vec4::splat(0.371),
+            extension.pipboy_b => Vec4::splat(0.371),
+            extension.holes => Vec4::splat(0.371),
+            extension.holes_edge => Vec4::splat(0.371),
+            extension.soft => Vec4::splat(0.371),
+            extension.alpha_cut => 0.371,
+            extension.add_whole => 0.371,
+            extension.refraction => 0.371,
+            extension.fire_period => 0.371,
+            extension.terrain_repeat => 0.371,
+            extension.metal_gain => 0.371,
+            extension.refract => !e.refract,
+            extension.decal => !e.decal,
+            extension.hard_edges => !e.hard_edges,
+            extension.shade_light => !e.shade_light,
+            extension.depth_write => !e.depth_write,
+            extension.first_person => !e.first_person,
+            extension.add_linear => !e.add_linear,
+            extension.pipboy_screen => !e.pipboy_screen,
+            extension.anti_tiling => !e.anti_tiling,
+            extension.skin => !e.skin,
+            extension.foliage => !e.foliage,
+        }
+    }
+
     fn tracked(shape: usize, reasons: u32) -> BlendCensus {
         BlendCensus { reference: 0x42, base: 0x99, base_type: BaseType::Stat, model: "synthetic.nif".into(), shape, reasons }
     }
@@ -2188,7 +2399,8 @@ mod tests {
         // authored Blend source: the fade's copy is material-eligible, Fading keeps it out.
         let mut app = App::new();
         simulation_with(&mut app, disabled_reference());
-        app.init_resource::<Assets<NifMaterial>>().init_resource::<Assets<NifBlendMaterial>>()
+        source_events(&mut app);
+        app.init_resource::<Assets<NifBlendMaterial>>()
             .init_resource::<Assets<Image>>().init_resource::<Variants>().init_resource::<Time<Virtual>>()
             .add_plugins(nvf_play::fade::FadePlugin).add_systems(PostUpdate, conversion_order(configured));
         publish(&mut app);
@@ -2316,6 +2528,7 @@ mod tests {
     #[test]
     fn removed_palette_image_keeps_retained_clones_drawable_and_the_replacement_publishes() {
         let (mut app, _files, [a_base, a_normal, b_base, b_normal]) = crate::terrain_surface::tests::detail_fixture();
+        source_events(&mut app);
         app.init_resource::<Assets<NifBlendMaterial>>().init_resource::<Variants>().add_systems(PostUpdate, conversion_order(configured));
         let published = app.world().resource::<SurfaceCache>().published.clone().unwrap();
         assert_eq!(published.origin, (-1, -1));
@@ -2484,13 +2697,14 @@ mod tests {
     fn switch_systems(app: &mut App, row: bool) {
         use crate::graphics::{Graphics, Preset};
         let mut graphics = Graphics::preset(Preset::Vanilla);
+        source_events(app);
         graphics.mesh_terrain_blend = row;
         app.insert_resource(graphics).insert_resource(BlendGate(MaterialGate::new()))
-            .init_resource::<Assets<NifMaterial>>().init_resource::<Assets<NifBlendMaterial>>().init_resource::<Assets<Image>>()
+            .init_resource::<Assets<NifBlendMaterial>>().init_resource::<Assets<Image>>()
             .init_resource::<Assets<crate::terrain_surface::SurfaceCaptureMaterial>>()
             .init_resource::<Variants>().init_resource::<SurfaceCache>().init_resource::<BlendState>()
             .add_systems(Update, (follow_setting, close_gate.after(follow_setting).run_if(draining)))
-            .add_systems(PostUpdate, conversion_order((stop.run_if(stopping), apply_variants.run_if(active)).chain().in_set(BlendConversion)));
+            .add_systems(PostUpdate, conversion_order((stop.run_if(stopping), apply_variants).chain().in_set(BlendConversion)));
     }
     fn set_row(app: &mut App, on: bool) {
         app.world_mut().resource_mut::<crate::graphics::Graphics>().mesh_terrain_blend = on;
@@ -2579,6 +2793,37 @@ mod tests {
         set_row(&mut app, true);
         app.update();
         assert!(gate_open(&app) && app.world().resource::<BlendState>().draining.is_none(), "back on before it closed");
+    }
+
+    /// #8607: where the known-crash rule refuses the adapter the row turns nothing on, stored on
+    /// or switched on in play; overridden by the player's key, or on any other adapter, it does.
+    #[test]
+    fn a_refused_adapter_never_starts_the_blend() {
+        use crate::rtgi_volume::{DriverRule, Override};
+        let _switching = switching();
+        let started = |answer: DriverRule, listed: bool| {
+            let mut app = App::new();
+            switch_systems(&mut app, true);
+            app.insert_resource(BlendRule { answer, listed });
+            app.update();
+            let on = app.world().resource::<BlendState>().active.is_some();
+            assert_eq!((recording(), gate_open(&app)), (on, on), "{answer:?}");
+            assert_eq!(crate::mesh_blend_rule::loss_note().is_some(), on && listed, "{answer:?}: a loss named only while it draws on a listed card");
+            // Off and on again in play.
+            set_row(&mut app, false);
+            app.update();
+            assert!(!recording() && crate::mesh_blend_rule::loss_note().is_none());
+            set_row(&mut app, true);
+            app.update();
+            assert_eq!(app.world().resource::<BlendState>().active.is_some(), on, "{answer:?}: the same in play");
+            set_row(&mut app, false);
+            app.update();
+            on
+        };
+        assert!(!started(DriverRule::KnownCrash, true));
+        assert!(started(DriverRule::Overridden(Override::Key), true), "the player's key");
+        assert!(started(DriverRule::Clear, true), "a listed card on a driver the rule does not name");
+        assert!(started(DriverRule::Clear, false), "any other adapter");
     }
 
     /// #2661 round 8: switching off in the frame a texture swap publishes its copy keeps the
@@ -2824,6 +3069,7 @@ mod tests {
     #[test]
     fn a_coverage_change_restricts_retained_clones_and_runs_the_pass() {
         let (mut app, _files, [_, a_normal, _, _]) = crate::terrain_surface::tests::detail_fixture();
+        source_events(&mut app);
         app.init_resource::<Assets<NifBlendMaterial>>().init_resource::<Variants>().add_systems(PostUpdate, conversion_order(configured));
         let published = app.world().resource::<SurfaceCache>().published.clone().unwrap();
         let source = app.world_mut().resource_mut::<Assets<NifMaterial>>().add(NifMaterial::default());

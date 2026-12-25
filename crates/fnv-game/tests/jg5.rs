@@ -220,7 +220,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -449,7 +449,7 @@ fn camera_shot_traits() {
     assert_eq!(n(&mut g, "GetCameraShotTraitNumeric TestShot 1"), 7.0);
     assert_eq!(n(&mut g, "GetCameraShotTraitNumeric TestShot 6"), 2.5);
     // The kill camera reads the changed shot, keeping the last valid location.
-    let shot = fnv_game::nvse_jg5::camera_shot(&g, FormId(CAMS)).unwrap();
+    let shot = fnv_extender::nvse_jg5::camera_shot(&g, FormId(CAMS)).unwrap();
     assert_eq!((shot.flags, shot.imod, shot.max_time), (33, Some(FormId(IMAD2)), 2.5));
     assert_eq!(shot.location, fnv_game::camera_paths::ShotActor::Target);
     q(&mut g, "SetCameraShotImageSpaceModifier TestShot TestThing");

@@ -222,7 +222,6 @@ pub struct Offer {
 /// equipped unit first when `equipped`): the mods on it and the carried mods that fit a
 /// slot not taken yet, by name. `None` for an item that is not a weapon with mod slots.
 pub fn offer(groups: &[(FormId, Extra, i32)], world: &World<'_>, w: &WeaponStats, item: FormId, at: Option<f32>, mods: u8, equipped: bool) -> Option<Offer> {
-    let forms = world.forms;
     if !w.mods.iter().any(|m| m.item.is_some() && mod_flag(m.slot) != 0) {
         return None;
     }
@@ -241,7 +240,7 @@ pub fn offer(groups: &[(FormId, Extra, i32)], world: &World<'_>, w: &WeaponStats
                 slot: m.slot,
                 name: crate::menu::model::display_name(world, id),
                 count,
-                icon: forms.item(id).and_then(|i| i.icon.clone()),
+                icon: world.item_icon(id),
                 attached,
                 effect: effect_text(m.effect.as_deref(), m.value_a),
             })
@@ -252,7 +251,7 @@ pub fn offer(groups: &[(FormId, Extra, i32)], world: &World<'_>, w: &WeaponStats
         item,
         extra: mine.1,
         name: crate::menu::model::modded_name(crate::menu::model::display_name(world, item), mine.1.mods),
-        icon: forms.item(item).and_then(|i| i.icon.clone()),
+        icon: world.item_icon(item),
         choices,
     })
 }
@@ -320,7 +319,7 @@ pub(crate) fn has_mod_pc_button_x(ui: &fnv_ui::Ui) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
     pip: Res<PipBoy>,
-    keys: crate::pad::PageKeys,
+    keys: crate::pad::TakingKeys,
     mut aid: MessageReader<ModInput>,
     mut menu: ResMut<PipItemMod>,
     repair: Res<super::repair::PipRepair>,
@@ -432,7 +431,14 @@ pub fn keys(
                 // The slot's flag goes on, or off for an attached mod.
                 let flags = o.extra.mods ^ mod_flag(ch.slot);
                 let sign = if ch.attached { '-' } else { '+' };
-                let done = sim.world.inventory_mut(FormId::PLAYER_REF).is_ok_and(|inv| if ch.attached { detach(inv, o.item, o.extra, ch.item, flags) } else { attach(inv, o.item, o.extra, ch.item, flags) });
+                // Through the game, which counts a Weapon Modifications for an attach
+                // (#9231); without a script runtime the inventory alone changes.
+                let done = match script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+                    Some(rt) => crate::script::with_world(rt, &mut sim, |rt| {
+                        if ch.attached { rt.game.player_detach_weapon_mod(o.item, o.extra, ch.item, flags) } else { rt.game.player_attach_weapon_mod(o.item, o.extra, ch.item, flags) }
+                    }),
+                    None => sim.world.inventory_mut(FormId::PLAYER_REF).is_ok_and(|inv| if ch.attached { detach(inv, o.item, o.extra, ch.item, flags) } else { attach(inv, o.item, o.extra, ch.item, flags) }),
+                };
                 if done {
                     info!("pipboy mod: {} {sign} {} (slot {}, flags {flags})", o.name, ch.name, ch.slot);
                     sounds.write(UiSound { menu: UiMenu::Repair, event: UiEvent::Picked });
@@ -466,25 +472,7 @@ pub fn keys(
     }
 }
 
-/// Attach: one unit of the mod leaves the inventory (no script of it runs [documented:
-/// GECK wiki Weapon Mods]) and the weapon's unit `unit` gets the flags. Nothing changes
-/// unless both are there.
-pub fn attach(inv: &mut fnv_sim::inventory::Inventory, weapon: FormId, unit: Extra, item_mod: FormId, flags: u8) -> bool {
-    if inv.count(item_mod) < 1 || !inv.set_mods_one(weapon, unit, flags) {
-        return false;
-    }
-    inv.remove(item_mod, 1) == 1
-}
-
-/// Remove: the weapon's unit `unit` gets the flags `flags` (the mod's taken away) and one
-/// unit of the mod comes back to the inventory. Nothing changes unless the unit is there.
-pub fn detach(inv: &mut fnv_sim::inventory::Inventory, weapon: FormId, unit: Extra, item_mod: FormId, flags: u8) -> bool {
-    if !inv.set_mods_one(weapon, unit, flags) {
-        return false;
-    }
-    inv.add(item_mod, 1);
-    true
-}
+pub use fnv_game::player_weapon_mods::{attach, detach};
 
 /// The figure a mod's effect changes, as a card's title and value, and as a number for
 /// the gain (`None` for one without: Silence).
@@ -663,7 +651,6 @@ mod tests {
     use super::*;
     use fnv_combat::data::WeaponMod;
     use fnv_sim::forms::{BaseData, BaseForm, Item, ItemKind};
-    use fnv_sim::inventory::Inventory;
 
     const GUN: FormId = FormId(0x100);
     const MAGS: FormId = FormId(0x201);
@@ -674,7 +661,7 @@ mod tests {
     fn store() -> fnv_sim::World<'static> {
         let mut f = fnv_sim::forms::FormStore::default();
         for (id, kind, name) in [(GUN, ItemKind::Weapon, "10mm Pistol"), (MAGS, ItemKind::ItemMod, "10mm Pistol Extended Mags"), (SIGHT, ItemKind::ItemMod, "10mm Pistol Laser Sight"), (SILENCER, ItemKind::ItemMod, "10mm Pistol Silencer")] {
-            let it = Item { kind, value: Some(10), money: None, weight: Some(1.0), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: Some(format!("{name}.dds")), placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None };
+            let it = Item { kind, value: Some(10), money: None, auto_worth: None, weight: Some(1.0), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: Some(format!("{name}.dds")), placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None };
             f.bases.insert(id, BaseForm { id, sig: *b"WEAP", edid: None, name: Some(name.into()), script: None, prompt: None, voice_filter: false, data: BaseData::Item(it) });
         }
         fnv_sim::World::new(Box::leak(Box::new(f)), Box::leak(Box::default()), fnv_sim::SimConfig::default())
@@ -708,7 +695,7 @@ mod tests {
         assert_eq!(offer(&bare, &forms, &WeaponStats::default(), GUN, Some(1.0), 0, true), None);
     }
 
-    /// The menu's two hints (#1896): "Modify [Enter]" over "Exit [E]", the Mod hint dim on the
+    /// The menu's two hints (#1896): "Mod Enter)" over "Exit E)", the Mod hint dim on the
     /// weapon's own row and bright on a mod; with a controller A and B.
     #[test]
     fn the_menu_shows_its_mod_and_exit_hints() {
@@ -717,48 +704,13 @@ mod tests {
         let groups = vec![(GUN, on, 1), (MAGS, Extra::default(), 1)];
         let mut s = Session { offer: offer(&groups, &forms, &pistol(), GUN, Some(1.0), 0, true).unwrap(), first: 0, selected: 0 };
         let shown = |s: &Session| menu_hints(s).iter().map(|h| (h.text(), h.dim)).collect::<Vec<_>>();
-        assert_eq!(shown(&s), [("Modify [Enter]".to_string(), true), ("Exit [E]".to_string(), false)]);
+        assert_eq!(shown(&s), [("Mod Enter)".to_string(), true), ("Exit E)".to_string(), false)]);
         s.selected = 1;
-        assert_eq!(shown(&s), [("Modify [Enter]".to_string(), false), ("Exit [E]".to_string(), false)]);
+        assert_eq!(shown(&s), [("Mod Enter)".to_string(), false), ("Exit E)".to_string(), false)]);
         crate::pad::set_labels(crate::pad::Labels::Xbox);
         let keys: Vec<String> = menu_hints(&s).iter().map(|h| h.key.clone()).collect();
         crate::pad::set_labels(crate::pad::Labels::Keys);
-        assert_eq!(keys, ["[A]", "[B]"]);
-    }
-
-    #[test]
-    fn attaching_uses_the_mod_up_and_marks_the_weapon() {
-        let mut inv = Inventory::new();
-        inv.add(GUN, 1);
-        assert!(inv.set_equipped(GUN));
-        inv.add(MAGS, 2);
-        let on = Extra { equipped: true, ..Extra::default() };
-        assert!(attach(&mut inv, GUN, on, MAGS, 1));
-        assert_eq!((inv.count(MAGS), inv.equipped_mods(GUN), inv.count(GUN)), (1, 1, 1));
-        // A second time with the old unit: it is gone, nothing changes.
-        assert!(!attach(&mut inv, GUN, on, MAGS, 1));
-        assert_eq!(inv.count(MAGS), 1);
-        // No mod carried: nothing changes.
-        let now = Extra { mods: 1, ..on };
-        assert!(!attach(&mut inv, GUN, now, SIGHT, 3));
-        assert_eq!(inv.equipped_mods(GUN), 1);
-    }
-
-    #[test]
-    fn removing_gives_the_mod_back_and_clears_the_flag() {
-        let mut inv = Inventory::new();
-        inv.add(GUN, 1);
-        assert!(inv.set_equipped(GUN));
-        inv.add(MAGS, 1);
-        let on = Extra { equipped: true, ..Extra::default() };
-        assert!(attach(&mut inv, GUN, on, MAGS, 1));
-        assert_eq!(inv.count(MAGS), 0);
-        let modded = Extra { mods: 1, ..on };
-        assert!(detach(&mut inv, GUN, modded, MAGS, 0));
-        assert_eq!((inv.count(MAGS), inv.equipped_mods(GUN), inv.count(GUN)), (1, 0, 1));
-        // The modded unit is gone: nothing changes.
-        assert!(!detach(&mut inv, GUN, modded, MAGS, 0));
-        assert_eq!(inv.count(MAGS), 1);
+        assert_eq!(keys, ["A)", "B)"]);
     }
 
     #[test]

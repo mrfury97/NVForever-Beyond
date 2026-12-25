@@ -9,11 +9,11 @@ args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
 run_seconds = 16
 order = [[
   { re = 'tutorial menu: page 1/1 "Healing Limbs"', label = "the tutorial opens with the keyboard" },
-  { re = 'tutorial menu: hints [^,]+ \[A\], [^,]+ \[S\], [^,]+ \[E\]', label = "its hints name the keys: Close [E]" },
+  { re = 'tutorial menu: hints [^,]+ A\), [^,]+ S\), [^,]+ E\)', label = "its hints name the keys: Close E)" },
   { text = "controls: input device Controller", label = "the controller is picked" },
   { re = 'tutorial menu: page 1/1 "Healing Limbs"', label = "the tutorial opens again" },
-  { re = 'tutorial menu: hints [^,]+ \[RT\], [^,]+ \[LT\], [^,]+ \[B\]', label = "its hints name the buttons: Close [B]" },
+  { re = 'tutorial menu: hints [^,]+ RT\), [^,]+ LT\), [^,]+ B\)', label = "its hints name the buttons: Close B)" },
 ]]
 expect = [
-  { re = 'tutorial menu: hints .*\b(?:[A-Z]|RT|LT)\)', max = 0, label = "no hint in the old X) shape (#4495)" },
+  { re = 'tutorial menu: hints .*\[', max = 0, label = "no hint in square brackets" },
 ]

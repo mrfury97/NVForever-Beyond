@@ -1,0 +1,14 @@
+[[scenario]]
+name = "glass-vault22-oxygen"
+source = "issue #8729 (player report R-VTCKUKA4, 0.10.0): Vault 22 - Oxygen Recycling (Vault22b), the window VRmWallWindowR01 (0x000EB4CF at x 1440, y 960, turned a quarter; vrmwallwindowr01.nif, shape `window`, flags 0x82200080: Environment_Mapping and Window_Environment_Mapping, VGlassR01.dds / VGlassR01_n.dds, ShinyDull_e.dds, blended) was covered in pale, hard-edged blotches: its reflection was read at the normal-mapped normal, and VGlassR01_n.dds is a bumpy grime map; docs/spec-notes/nif.md §6 \"Window glass and environment maps\" (the normal); one frame in target/smoke (glass_vault22_oxygen.png)"
+note = "the player stands where the reporter stood, east of the pane (which lies at x 1312, y 877-1043, z 8114-8190, facing east), close to it at the terminal desk, looking west through it into the plant room; most of the pane is seen at a slant, as in the report"
+areas = ["rendering"]
+paths = ["engine/nvf-assets/src/env_map.rs", "engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/model.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "8:glass_vault22_oxygen.png" }
+args = ["--play", "--cell", "Vault22b", "--pos=1349,1020,8049", "--heading", "270", "--no-voice", "--no-messages"]
+run_seconds = 10
+manual = "glass_vault22_oxygen.png: the window ahead shows grimy brown glass with a smooth, faint sheen over the plant room beyond, not a pattern of pale, hard-edged blotches"
+expect = [
+  { re = 'vrmwallwindowr01\.nif: 1 shape\(s\) with a window environment map \(textures.effects.ShinyDull_e\.dds, scale 1\.00, over the blend\): window', label = "the pane is drawn with its environment map, added over its blend" },
+  { re = 'test aid: screenshot .*glass_vault22_oxygen\.png', label = "the pane frame is saved" },
+]

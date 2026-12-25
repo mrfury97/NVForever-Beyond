@@ -199,6 +199,25 @@ pub enum VmError {
     TooDeep(&'static str),
 }
 
+impl VmError {
+    /// What a [`VmError::NotBuilt`] says is missing, for counting by name (#7896): the
+    /// function's name when the text names one (`the extender function GetFoo (tasks C,
+    /// D)` gives `GetFoo`), else the text without its task note (`arrays (B3)` gives
+    /// `arrays`). `None` for every other error. The texts are this crate's own [design].
+    pub fn not_built_name(&self) -> Option<&str> {
+        let VmError::NotBuilt(what) = self else { return None };
+        let what = what.trim();
+        let what = match what.rfind(" (") {
+            Some(i) if what.ends_with(')') => what[..i].trim_end(),
+            _ => what,
+        };
+        Some(match what.rfind(" function ") {
+            Some(i) => what[i + " function ".len()..].trim(),
+            None => what,
+        })
+    }
+}
+
 /// How deep the VM follows statements inside statements and expressions inside
 /// expressions before it stops the run with [`VmError::TooDeep`]: twice
 /// [`crate::MAX_NESTING`], so whatever the compiler and the decoder let through runs, and
@@ -246,6 +265,9 @@ pub trait Host {
     /// The statement whose run caused the skips reported since the last call: the
     /// innermost that holds them (for the mod log, which names the line).
     fn skipped_in(&mut self, _stmt: &Stmt) {}
+    /// Diagnostic only: `e` left no value or more than one, which stops the script
+    /// ([`VmError::Expression`]); told before the error is returned, on every run (#9619).
+    fn malformed(&mut self, _e: &Expr) {}
     /// Whether the last call ended the run the way `Return` does (a function such as
     /// `RemoveMe`, which "acts like a return" [documented: catalogue notes]). The VM
     /// asks after every statement; answering true also clears the request.
@@ -954,6 +976,9 @@ impl<'t, 'h> Vm<'t, 'h> {
         // script at `if GetStage Q 100 == 1` (GetStage given an extra argument, as three
         // INFO begin scripts of FalloutNV.esm are compiled), running neither arm
         // [observed 2026-10-30, capture o4_00_probe; observer-checks.md check 32].
+        if stack.len != 1 {
+            self.host.malformed(e);
+        }
         match stack.len {
             1 => Ok(stack.inline[0]),
             0 => Err(VmError::Expression("empty".into())),
@@ -4594,7 +4619,7 @@ fn format_at(lname: &str) -> Option<usize> {
     match lname {
         "addtilefromtemplate" => Some(0),
         // [documented: ShowTextInputMenu `callback width height "title" values…`,
-        // SetTextInputString `"text" values…`] (fnv_game::nvse_jip12).
+        // SetTextInputString `"text" values…`] (fnv_extender::nvse_jip12).
         "settextinputstring" => Some(0),
         "showtextinputmenu" => Some(3),
         "setuistringex" | "setuistringalt" | "injectuicomponent" | "attachuicomponent" | "modelhasblock" | "cccsetstring" => Some(1),
@@ -4628,7 +4653,7 @@ fn out_params(lname: &str) -> Option<&'static [usize]> {
         "getangleex" => &[0, 1, 2],
         // [documented: GetActorVelocityAlt, "placed into the 3 specified Script Variables"].
         "getactorvelocityalt" => &[0, 1, 2],
-        // JIP batch 13 (fnv_game::nvse_jip13).
+        // JIP batch 13 (fnv_extender::nvse_jip13).
         "getangularvelocityalt" | "getlinearvelocityalt" => &[1, 2, 3],
         "getreticleposalt" => &[0, 1, 2],
         "getanglesbetweenpoints" => &[6, 7],
@@ -4799,6 +4824,17 @@ pub fn blocks(p: &Program, event: u16) -> impl Iterator<Item = &Block> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_not_built_error_names_what_is_missing() {
+        let nb = |s: &str| VmError::NotBuilt(s.to_string());
+        assert_eq!(nb("the extender function FooBar (tasks C, D)").not_built_name(), Some("FooBar"));
+        assert_eq!(nb("the extender function foobar").not_built_name(), Some("foobar"));
+        assert_eq!(nb("the JIP LN function Baz (tasks J5–J10)").not_built_name(), Some("Baz"));
+        assert_eq!(nb("arrays (B3)").not_built_name(), Some("arrays"));
+        assert_eq!(nb("the extender's values in this host").not_built_name(), Some("the extender's values in this host"));
+        assert_eq!(VmError::Host("x".into()).not_built_name(), None);
+    }
+
     use super::*;
 
     /// `%` of a huge operand by -1 (i64::MIN % -1 overflows) gives 0, not a panic.

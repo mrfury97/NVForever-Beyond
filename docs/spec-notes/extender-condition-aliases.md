@@ -2,8 +2,8 @@
 
 [observed: portable baseline] Source-call `IsPlayerSwimming`, `GetPerkRank` and
 `GetPCUsingIronSights` already run through the named extender dispatcher in
-[nvse_actor](../../crates/fnv-game/src/nvse_actor.rs) and
-[nvse_jip2](../../crates/fnv-game/src/nvse_jip2.rs). CTDA evaluation in
+[nvse_actor](../../crates/fnv-extender/src/nvse_actor.rs) and
+[nvse_jip2](../../crates/fnv-extender/src/nvse_jip2.rs). CTDA evaluation in
 [game.rs](../../crates/fnv-game/src/game.rs) instead fell through to the opcode
 registry, where those entries are unhandled.
 

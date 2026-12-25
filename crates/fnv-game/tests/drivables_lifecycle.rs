@@ -87,7 +87,7 @@ fn with_game(test: impl for<'a> FnOnce(&mut Game<'a>, &'a FormStore, &'a RefTabl
     let forms = FormStore::build(&load, &schema);
     let refs = RefTable::build(&load, &schema);
     let data = GameData::build(&load, &schema, table, &json, &refs);
-    let mut game = Game::new(&data, World::new(&forms, &refs, Default::default()), GameConfig { strict: true, ..Default::default() });
+    let mut game = fnv_extender::new_game(&data, World::new(&forms, &refs, Default::default()), GameConfig { strict: true, ..Default::default() });
     game.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(cell_id));
     game.set_loaded([FormId(cell_id)].into_iter().collect());
     assert!(game.other.drivables.register_base(BASE, VehicleSpec {
@@ -320,7 +320,7 @@ fn reload_preserves_vehicle_state_and_flushes_named_drivables_handlers() {
         result(game, "DrvDamageVehicle 17.5 TestCar", 1.0);
 
         let world = World::restore(forms, refs, &game.world.snapshot()).unwrap();
-        let mut reloaded = Game::new(game.data, world, game.cfg);
+        let mut reloaded = fnv_extender::new_game(game.data, world, game.cfg);
         reloaded.put_session(game.take_session());
         assert_eq!(reloaded.other.drivables.vehicle(vehicle).unwrap().driver, Some(driver));
         let state = reloaded.other.drivables.vehicle(CAR).unwrap();
@@ -361,7 +361,7 @@ fn pre_spawn_reload_releases_missing_vehicles_and_drivers_before_id_reuse() {
         game.other.drivables.set_restrictions(vehicle, true, true);
 
         let world = World::restore(forms, refs, &pre_spawn).unwrap();
-        let mut reloaded = Game::new(game.data, world, game.cfg);
+        let mut reloaded = fnv_extender::new_game(game.data, world, game.cfg);
         reloaded.put_session(game.take_session());
         assert!(reloaded.other.drivables.vehicle(vehicle).is_none());
         assert_eq!(reloaded.other.drivables.vehicle(CAR).unwrap().driver, None);

@@ -11,10 +11,15 @@
 //! key, the same code (an online code taken back from the service with the lobby's
 //! secret, `host_again`) and the same choices when matchmaking state survives the restart,
 //! so the guests' sessions start again (`nvf_coop::noise`, a host started again) [design].
+//! Before it goes, the old run tells its guests it is loading a save (`Link::hand_over`,
+//! `nvf_coop::net::Msg::Restarting`): each guest's corner says so, it waits for the new
+//! run, and once welcomed back it is taken beside the host again (`super::rejoin`) (#5908).
 //!
 //! Log: `co-op: hosting on UDP port <p> (encrypted; this game's key <fp>)`, `co-op: lobby
 //! code <code> ...`, `co-op: joining ...`, `co-op: online: <note>`, `co-op: <name> asks to
 //! join ...`, `co-op: a load restarts the game: the lobby goes with it (port <p>)`, `co-op:
+//! the guests are told the host is loading a save`, `co-op: the lobby the load handed over
+//! could not be opened again: <why>`, `co-op:
 //! the online lobby <code> again, through <service>`, and the online checks' own `co-op
 //! connect: ...` line (`nvf_coop::online`).
 
@@ -73,11 +78,10 @@ pub const PUBLIC_ENV: &str = "NVF_COOP_PUBLIC";
 pub const TITLE_ENV: &str = "NVF_COOP_TITLE";
 pub const PASSWORD_ENV: &str = "NVF_COOP_PASSWORD";
 
-/// The load order's hash, given to the matchmaking service by a host and compared by a guest
-/// before it connects (`nvf_coop::online`), how many plugins it has (the browser's listing
-/// shows the count), and this game's store edition: both without the record-less store files
-/// at its end (`super::edition`, #8026).
-static LOAD_ORDER: std::sync::OnceLock<(String, u32, String)> = std::sync::OnceLock::new();
+/// The load order's hash and ordered plugin list, given to the matchmaking service and LAN
+/// pre-join diagnostics (`nvf_coop::online`, `nvf_coop::net`), plus the plugin count and this
+/// game's store edition: all without the record-less store files at its end (`super::edition`, #8026).
+static LOAD_ORDER: std::sync::OnceLock<(String, Vec<String>, String)> = std::sync::OnceLock::new();
 
 /// Note the load order (main.rs, once the plugins are opened).
 pub fn set_load_order(plugins: &[super::edition::LoadOrderEntry]) {
@@ -88,18 +92,13 @@ pub fn set_load_order(plugins: &[super::edition::LoadOrderEntry]) {
     for f in &c.kept {
         info!("co-op: {f} is a store edition's own file, but plugins load after it (their form IDs follow its slot): kept in the load-order check");
     }
-    let _ = LOAD_ORDER.set((load_order_hash(&c.plugins), c.plugins.len() as u32, c.edition));
+    let _ = LOAD_ORDER.set((load_order_hash(&c.plugins), c.plugins, c.edition));
 }
 
 /// FNV-1a (64-bit) of the plugins' names, lower case, one per line, in order, in hex: the same
 /// load order gives the same hash on every PC [design].
 fn load_order_hash(plugins: &[String]) -> String {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in plugins.iter().flat_map(|p| p.to_ascii_lowercase().into_bytes().into_iter().chain(std::iter::once(b'\n'))) {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("{h:016x}")
+    format!("{:016x}", nvf_coop::join_error::load_order_hash_u64(plugins))
 }
 
 /// This game's load order hash (empty before the plugins are opened).
@@ -109,7 +108,13 @@ pub(super) fn load_order() -> String {
 
 /// How many plugins this game's load order has.
 pub(super) fn plugin_count() -> u32 {
-    LOAD_ORDER.get().map_or(0, |(_, n, _)| *n)
+    LOAD_ORDER.get().map_or(0, |(_, p, _)| p.len() as u32)
+}
+
+/// Ordered plugin filenames compared by co-op (empty before plugins are opened; excludes
+/// trailing record-less store edition files per `super::edition`).
+pub(super) fn plugins() -> Vec<String> {
+    LOAD_ORDER.get().map(|(_, p, _)| p.clone()).unwrap_or_default()
 }
 
 /// This game's store edition (`super::edition`; `""` for none of the store files).
@@ -184,8 +189,16 @@ pub(super) fn hand_over(coop: &mut Coop) {
             None => std::env::remove_var(k),
         }
     }
+    let_go(coop);
+}
+
+/// The link of a host whose game starts again for a load: its guests are told the host is
+/// loading a save (`Link::hand_over`, so each says why it waits, #5908), and it goes
+/// without a goodbye; the lobby is this run's no longer.
+pub(super) fn let_go(coop: &mut Coop) {
     if let Some(link) = coop.link.take() {
-        link.abandon();
+        info!("co-op: the guests are told the host is loading a save");
+        link.hand_over();
     }
     coop.control = None;
     coop.handed_off = true;
@@ -200,7 +213,14 @@ pub(super) fn forget_lobby() {
 
 /// The online lobby's information for the service.
 fn host_info(name: &str, o: &HostOptions, place: &str, friendly_fire: bool) -> HostInfo {
-    HostInfo { name: name.into(), load_order_hash: load_order(), listing: super::browse::listing_for(o, name, place, friendly_fire, plugin_count()), password: o.password.clone(), edition: edition() }
+    HostInfo {
+        name: name.into(),
+        load_order_hash: load_order(),
+        plugins: plugins(),
+        listing: super::browse::listing_for(o, name, place, friendly_fire, plugin_count()),
+        password: o.password.clone(),
+        edition: edition(),
+    }
 }
 
 /// A host's link on `port`, every network, and its control, with the host's choices.
@@ -233,6 +253,7 @@ pub(super) fn host_link(port: u16, name: &str, o: &HostOptions, place: &str, fri
     info!("co-op: hosting on UDP port {port} (encrypted; this game's key {})", stack.identity().fingerprint());
     let admission = stack.admission();
     let link = Link::new(Session::host_on(Box::new(stack), Box::new(admission))).map_err(|e| e.to_string())?;
+    link.set_join_profile(nvf_build::describe(), &plugins());
     link.set_name(name);
     Ok((link, control))
 }
@@ -254,19 +275,28 @@ pub(super) fn network_side(service: &str, port: u16, name: &str, o: &HostOptions
 
 /// A guest's link to the host `at` names (an online code, an address code, or an address),
 /// with the lobby's password (empty: none; the service checks it for an online code).
-pub(super) fn guest_link(at: &str, name: &str, password: &str) -> Result<(Link, Control), String> {
+pub(super) fn guest_link(at: &str, name: &str, password: &str) -> Result<(Link, Control, Option<u16>), Box<nvf_coop::join_error::JoinError>> {
+    use nvf_coop::join_error::{AuthOrCodeKind, JoinError};
+
+    let my_plugins = plugins();
     if let Some(nvf_signal::code::JoinForm::Online(code)) = nvf_signal::code::JoinForm::parse(at) {
         let Some(service) = super::test_service::service() else {
-            return Err(tr("That is an online code, and Co-op connection is set to LAN only: change it in Settings to join.").into());
+            return Err(Box::new(JoinError::auth_or_code(
+                AuthOrCodeKind::LanOnlyOnlineCode,
+                tr("That is an online code, and Co-op connection is set to LAN only: change it in Settings to join."),
+            )));
         };
         let me = identity();
         let token = stack::token_of(&me.public());
         let fp = me.fingerprint();
-        let (stack, control) = Stack::join_online(&service, code, name, &load_order(), &edition(), password, me).map_err(|e| trf("Cannot open a connection: {e}", &[("e", &e)]).to_string())?;
+        let (stack, control) = Stack::join_online(&service, code, name, nvf_coop::online::GuestProfile { load_order_hash: &load_order(), plugins: &my_plugins, edition: &edition() }, password, me)
+            .map_err(|e| Box::new(JoinError::unreachable(trf("Cannot open a connection: {e}", &[("e", &e)]).to_string(), None)))?;
         info!("co-op: joining online code {at} through {service} as {name} (encrypted; this game's key {fp})");
         let admission = stack.admission();
         let s = Session::join_on(Box::new(stack), Box::new(admission), &[stack::ONLINE_HOST], 0, name, token);
-        return Ok((Link::new(s).map_err(|e| e.to_string())?, control));
+        let link = Link::new(s).map_err(|e| Box::new(JoinError::other(e.to_string())))?;
+        link.set_join_profile(nvf_build::describe(), &my_plugins);
+        return Ok((link, control, None));
     }
     let (candidates, key) = match Lobby::decode(at) {
         Some(l) => (l.candidates(reach::local_ip), l.key()),
@@ -274,16 +304,62 @@ pub(super) fn guest_link(at: &str, name: &str, password: &str) -> Result<(Link, 
         None => (Vec::new(), 0),
     };
     if candidates.is_empty() {
-        return Err(tr("That is not a lobby code: check it with the host.").into());
+        return Err(Box::new(JoinError::auth_or_code(
+            AuthOrCodeKind::InvalidCode,
+            tr("That is not a lobby code: check it with the host."),
+        )));
     }
-    let socks = Sockets::guest(&candidates).map_err(|e| trf("Cannot open a connection: {e}", &[("e", &e)]).to_string())?;
+    let lan_port = candidates.first().map(SocketAddr::port);
+    let socks = Sockets::guest(&candidates)
+        .map_err(|e| Box::new(JoinError::unreachable(trf("Cannot open a connection: {e}", &[("e", &e)]).to_string(), lan_port)))?;
     let me = identity();
     let token = stack::token_of(&me.public());
     info!("co-op: joining {candidates:?} as {name} (encrypted; this game's key {})", me.fingerprint());
     let (stack, control) = Stack::guest(socks, me, key);
     let admission = stack.admission();
     let s = Session::join_on(Box::new(stack), Box::new(admission), &candidates, key, name, token);
-    Ok((Link::new(s).map_err(|e| e.to_string())?, control))
+    let link = Link::new(s).map_err(|e| Box::new(JoinError::other(e.to_string())))?;
+    link.set_join_profile(nvf_build::describe(), &my_plugins);
+    Ok((link, control, lan_port))
+}
+
+/// How many times a guest's run that a load started tries for the local port the run before
+/// it held, a quarter of a second apart (that run lets its link go before this one starts,
+/// and may hold the port a moment longer).
+const OLD_PORT_TRIES: u32 = 12;
+
+/// A guest's link straight back to the host the run before it was with (a load restarted
+/// the game; `nvf_coop::stack::Resume`): from the same local port, so the routers on the
+/// way still know the path, and to no host but the one that proves the same key. Without
+/// that port (still held, or taken) it asks from another: enough on a network that lets the
+/// host's answers in from any of this PC's ports.
+pub(super) fn guest_link_again(r: &stack::Resume, name: &str) -> Result<(Link, Control), String> {
+    let to = [r.host];
+    let mut socks = Sockets::guest_on(&to, r.v4.unwrap_or(0), r.v6.unwrap_or(0));
+    for _ in 1..OLD_PORT_TRIES {
+        if socks.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        socks = Sockets::guest_on(&to, r.v4.unwrap_or(0), r.v6.unwrap_or(0));
+    }
+    let same_port = socks.is_ok();
+    let socks = socks.or_else(|_| Sockets::guest(&to)).map_err(|e| e.to_string())?;
+    let me = identity();
+    let token = stack::token_of(&me.public());
+    info!(
+        "co-op: going straight back to the host at {} as {name} (a load restarted the game; encrypted; this game's key {}; {})",
+        r.host,
+        me.fingerprint(),
+        if same_port { "from the local port the run before held" } else { "from another local port: the one the run before held is taken" }
+    );
+    let (stack, control) = Stack::guest_again(socks, me, r.host_key);
+    let admission = stack.admission();
+    let mut s = Session::join_on(Box::new(stack), Box::new(admission), &to, 0, name, token);
+    // The network thread can receive a welcome as soon as it starts.
+    s.set_join_profile(nvf_build::describe(), &plugins());
+    let link = Link::new(s).map_err(|e| e.to_string())?;
+    Ok((link, control))
 }
 
 /// An address typed in (a host name or IP, with or without the port).
@@ -383,9 +459,14 @@ pub(super) fn online_event(coop: &mut Coop, e: OnlineEvent, notes: &mut Vec<Stri
             }
         }
         OnlineEvent::Failed(why) => {
+            let detailed = coop.control.as_ref().and_then(Control::take_join_error);
             coop.link = None;
             coop.control = None;
-            coop.fail(&why);
+            if let Some(err) = detailed {
+                coop.fail_detailed(err);
+            } else {
+                coop.fail(&why);
+            }
         }
         // In the host's game until now: the session ended, not a join that failed.
         OnlineEvent::Dropped(why) => {

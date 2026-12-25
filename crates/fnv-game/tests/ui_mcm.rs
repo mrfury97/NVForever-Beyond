@@ -93,7 +93,7 @@ fn files() -> MemSource {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     g.new_game();
     let src = files();
     let paths = src.files.keys().cloned().collect::<Vec<_>>();
@@ -177,7 +177,7 @@ fn mcms_list_functions_set_its_rows_as_the_original_did() {
     use fnv_game::ui_functions::call;
     use fnv_script::vm::XVal;
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     g.new_game();
     let src = list_files();
     let paths = src.files.keys().cloned().collect::<Vec<_>>();
@@ -243,7 +243,7 @@ fn a_guide_style_page_by_place_reaches_its_rows() {
     use fnv_game::ui_functions::call;
     use fnv_script::vm::XVal;
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     g.new_game();
     let src = list_files();
     let paths = src.files.keys().cloned().collect::<Vec<_>>();
@@ -298,7 +298,7 @@ fn ccc_mod_index_global_is_its_load_index() {
     };
     let value = |name: &str, edid: &str| {
         let (data, forms, refs) = build(name, edid);
-        let g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+        let g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
         let (id, _) = g.world.forms.global_by_edid(edid).unwrap();
         g.world.global(id).unwrap()
     };
@@ -390,7 +390,7 @@ End
     let paths = mem.files.keys().cloned().collect::<Vec<_>>();
     let src = StringsSource { mem, strings: fnv_ui::GameStrings::from_settings(Vec::<(&str, &str)>::new()) };
 
-    let mut g = Game::new(&gdata, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&gdata, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     g.new_game();
     ui_loading::load(&mut g, Box::new(src), paths);
     g.menu = Some(menus::START);
@@ -486,7 +486,7 @@ End
         .with("uio/public/mcm_repeat.txt", "MCM\\MCM.xml::StartMenu\n?MCMRepeat.esp");
     let paths = src.files.keys().cloned().collect::<Vec<_>>();
 
-    let mut g = Game::new(&gdata, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&gdata, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     g.new_game();
     ui_loading::load(&mut g, Box::new(src), paths);
 
@@ -651,7 +651,7 @@ End
         .with("uio/public/mcm_repeat.txt", "MCM\\MCM.xml::StartMenu\n?MCMRepeat.esp");
     let paths = src.files.keys().cloned().collect::<Vec<_>>();
 
-    let mut g = Game::new(&gdata, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&gdata, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     g.new_game();
     ui_loading::load(&mut g, Box::new(src), paths);
 

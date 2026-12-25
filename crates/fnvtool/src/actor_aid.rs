@@ -303,7 +303,7 @@ fn find_perk(data: &GameData, name: &str) -> anyhow::Result<FormId> {
 /// The player in the authored game: damage, then each item used in turn, then
 /// `seconds` of play; the actor values the items touch at each step.
 fn simulate(data: &GameData, forms: &FormStore, refs: &RefTable, o: &Options) -> anyhow::Result<Value> {
-    let mut g = Game::new(data, World::new(forms, refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(data, World::new(forms, refs, SimConfig::default()), GameConfig::default());
     let p = FormId::PLAYER_REF;
     g.set_hardcore(o.hardcore);
     let mut codes: BTreeSet<u16> = BTreeSet::new();

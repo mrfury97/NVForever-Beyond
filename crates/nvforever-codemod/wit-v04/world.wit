@@ -403,9 +403,664 @@ interface motion-debug {
     label: func(at: vec3, text: string, color: rgba);
 }
 
+// Gated by `audio.radio` (api = "0.4"). Gameplay tier.
+// Zero-ESP Pip-Boy radio stations, in-world transmitter falloff, DJ hooks,
+// and adaptive phase-locked multi-stem music layers.
+interface radio-audio {
+    use nvforever:api/types@0.1.0.{vec3, error};
+
+    record radio-track {
+        id: string,
+        asset: string,
+        title: string,
+        artist: option<string>,
+        duration-secs: option<f32>,
+    }
+
+    record radio-transmitter {
+        world-id: u32,
+        position: vec3,
+        radius: f32,
+        static-falloff: f32,
+    }
+
+    record radio-station-spec {
+        key: string,
+        name: string,
+        transmitter: option<radio-transmitter>,
+        tracks: list<radio-track>,
+        shuffle: bool,
+        loop-playlist: bool,
+        initial-enabled: bool,
+    }
+
+    record music-stem {
+        name: string,
+        asset: string,
+        weight: f32,
+    }
+
+    record music-stems-spec {
+        key: string,
+        stems: list<music-stem>,
+        crossfade-ms: u32,
+        volume: f32,
+    }
+
+    register-radio-station: func(spec: radio-station-spec) -> result<u64, error>;
+    unregister-radio-station: func(handle: u64) -> result<bool, error>;
+    queue-radio-dj-line: func(
+        station: u64,
+        asset: string,
+        subtitle: option<string>,
+        interrupt: bool,
+    ) -> result<_, error>;
+    set-music-stems: func(spec: music-stems-spec) -> result<u64, error>;
+    update-music-stem-weights: func(
+        handle: u64,
+        weights: list<tuple<string, f32>>,
+        crossfade-ms: u32,
+    ) -> result<_, error>;
+    clear-music-stems: func(handle: u64, fade-ms: u32) -> result<bool, error>;
+}
+
+// Gated by `combat.vats` (api = "0.4"). Gameplay tier.
+// Custom VATS weakpoints bound to actor bones, vehicle sub-parts, or glTF rigs.
+interface combat-vats {
+    use nvforever:api/types@0.1.0.{ref-id, vec3, error};
+
+    variant vats-target {
+        actor-ref(ref-id),
+        vehicle(u64),
+        rig(u64),
+    }
+
+    record vats-part-spec {
+        part-id: string,
+        display-name: string,
+        bone-or-node: string,
+        local-offset: vec3,
+        hit-radius: f32,
+        hit-chance-mod: f32,
+        damage-mult: f32,
+        max-hp: f32,
+        destructible: bool,
+    }
+
+    register-vats-part: func(target: vats-target, spec: vats-part-spec) -> result<u64, error>;
+    unregister-vats-part: func(handle: u64) -> result<bool, error>;
+    get-vats-part-hp: func(handle: u64) -> result<f32, error>;
+}
+
+// Gated by `camera.cinematic` (api = "0.4"). Gameplay tier.
+// Declarative multi-track cutscene sequencer with guaranteed state restore on
+// skip (`Esc`), completion, cancel, or mod unload.
+interface camera-cinematic {
+    use nvforever:api/types@0.1.0.{ref-id, vec3, error};
+    use nvforever:api/input-camera-ext@0.3.1.{body-visibility};
+
+    record camera-keyframe {
+        time-secs: f32,
+        position: vec3,
+        look-at: vec3,
+        fov-deg: f32,
+        roll-deg: f32,
+    }
+
+    record actor-cue {
+        time-secs: f32,
+        actor: ref-id,
+        move-to: option<vec3>,
+        anim-group: option<string>,
+        look-at: option<vec3>,
+    }
+
+    record subtitle-cue {
+        time-secs: f32,
+        duration-secs: f32,
+        speaker: string,
+        text: string,
+        voice-asset: option<string>,
+    }
+
+    record cutscene-spec {
+        key: string,
+        duration-secs: f32,
+        camera-track: list<camera-keyframe>,
+        actor-cues: list<actor-cue>,
+        subtitles: list<subtitle-cue>,
+        letterbox: bool,
+        body-visibility: body-visibility,
+        skippable: bool,
+        lock-movement: bool,
+        priority: s32,
+    }
+
+    enum cutscene-state {
+        playing,
+        completed,
+        skipped,
+        cancelled,
+    }
+
+    play-cutscene: func(spec: cutscene-spec) -> result<u64, error>;
+    stop-cutscene: func(handle: u64) -> result<bool, error>;
+    cutscene-status: func(handle: u64) -> result<cutscene-state, error>;
+}
+
+// Gated by `world.destruct` (api = "0.4"). Gameplay tier.
+// Destructible props, fracture stages, bounded Rapier debris chunks, and
+// collision/navmesh updates on breach.
+interface world-destruct {
+    use nvforever:api/types@0.1.0.{ref-id, vec3, error};
+
+    variant destruct-target {
+        world-ref(ref-id),
+        prop-handle(u64),
+    }
+
+    record fracture-stage {
+        hp-threshold: f32,
+        replacement-asset: option<string>,
+        sound-asset: option<string>,
+        vfx-id: option<string>,
+    }
+
+    record debris-spec {
+        chunk-count: u32,
+        chunk-asset: option<string>,
+        impulse-scale: f32,
+        lifetime-secs: f32,
+    }
+
+    record destructible-spec {
+        max-hp: f32,
+        stages: list<fracture-stage>,
+        debris: option<debris-spec>,
+        invalidate-navmesh: bool,
+        disable-collision-on-breach: bool,
+    }
+
+    register-destructible: func(target: destruct-target, spec: destructible-spec) -> result<u64, error>;
+    unregister-destructible: func(handle: u64) -> result<bool, error>;
+    fracture-prop: func(
+        handle: u64,
+        impact-point: vec3,
+        impulse: vec3,
+        damage: f32,
+    ) -> result<bool, error>;
+    get-destructible-hp: func(handle: u64) -> result<f32, error>;
+}
+
+// Gated by `events` (api = "0.4"). Gameplay tier.
+interface events-v04 {
+    use nvforever:api/types@0.1.0.{form-id, vec3};
+    use camera-cinematic.{cutscene-state};
+
+    record radio-track-event {
+        station: u64,
+        station-key: string,
+        track-id: string,
+    }
+
+    record radio-quest-news-event {
+        station: u64,
+        station-key: string,
+        quest: form-id,
+        stage: u16,
+    }
+
+    record vats-part-hit-event {
+        part: u64,
+        part-id: string,
+        damage: f32,
+        remaining-hp: f32,
+        destroyed: bool,
+    }
+
+    record cutscene-finished-event {
+        cutscene: u64,
+        key: string,
+        state: cutscene-state,
+    }
+
+    record prop-fracture-event {
+        handle: u64,
+        stage-index: u32,
+        remaining-hp: f32,
+        breached: bool,
+        impact-point: vec3,
+    }
+
+    record net-http-response-event {
+        ticket: u64,
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+        error: option<string>,
+    }
+
+    variant net-ws-payload {
+        text(string),
+        binary(list<u8>),
+    }
+
+    record net-ws-message-event {
+        handle: u64,
+        payload: net-ws-payload,
+    }
+
+    record net-ws-closed-event {
+        handle: u64,
+        code: u16,
+        reason: string,
+    }
+
+    enum dialogue-close-reason {
+        choice-closed,
+        mod-closed,
+        escaped,
+        owner-retired,
+        interrupted,
+    }
+
+    record dialogue-choice-event {
+        scene: u64,
+        choice-id: string,
+    }
+
+    record dialogue-closed-event {
+        scene: u64,
+        reason: dialogue-close-reason,
+    }
+
+    enum event-v04-kind {
+        radio-track-finished,
+        radio-quest-news,
+        vats-part-hit,
+        vats-part-destroyed,
+        cutscene-finished,
+        prop-stage-changed,
+        prop-fractured,
+        net-http-response,
+        net-ws-message,
+        net-ws-closed,
+        dialogue-choice,
+        dialogue-closed,
+    }
+
+    variant event-v04 {
+        radio-track-finished(radio-track-event),
+        radio-quest-news(radio-quest-news-event),
+        vats-part-hit(vats-part-hit-event),
+        vats-part-destroyed(vats-part-hit-event),
+        cutscene-finished(cutscene-finished-event),
+        prop-stage-changed(prop-fracture-event),
+        prop-fractured(prop-fracture-event),
+        net-http-response(net-http-response-event),
+        net-ws-message(net-ws-message-event),
+        net-ws-closed(net-ws-closed-event),
+        dialogue-choice(dialogue-choice-event),
+        dialogue-closed(dialogue-closed-event),
+    }
+
+    subscribe-v04: func(kind: event-v04-kind);
+    unsubscribe-v04: func(kind: event-v04-kind);
+}
+
+// Gated by `vfx.procedural` (api = "0.4"). Gameplay tier (Wasm & Luau).
+// Dynamic RGBA8 canvas textures, 2D software drawing ops, live target binding
+// with guaranteed restoration, and procedural triangle meshes.
+interface procedural-gfx {
+    use nvforever:api/types@0.1.0.{vec3};
+
+    type handle-token = u64;
+
+    record rgba8 {
+        r: u8,
+        g: u8,
+        b: u8,
+        a: u8,
+    }
+
+    record vec2 {
+        x: f32,
+        y: f32,
+    }
+
+    record rect-op {
+        x: s32,
+        y: s32,
+        width: u32,
+        height: u32,
+        color: rgba8,
+        stroke-width: u32,
+    }
+
+    record line-op {
+        x0: s32,
+        y0: s32,
+        x1: s32,
+        y1: s32,
+        color: rgba8,
+        thickness: u32,
+    }
+
+    record circle-op {
+        cx: s32,
+        cy: s32,
+        radius: u32,
+        color: rgba8,
+        stroke-width: u32,
+    }
+
+    record blit-op {
+        dst-x: s32,
+        dst-y: s32,
+        src-width: u32,
+        src-height: u32,
+        pixels: list<u8>,
+    }
+
+    record text-op {
+        x: s32,
+        y: s32,
+        text: string,
+        color: rgba8,
+        scale: u32,
+    }
+
+    variant canvas-op {
+        clear(rgba8),
+        fill-rect(rect-op),
+        stroke-rect(rect-op),
+        line(line-op),
+        fill-circle(circle-op),
+        stroke-circle(circle-op),
+        blit(blit-op),
+        bitmap-text(text-op),
+    }
+
+    variant texture-bind-target {
+        prop-handle(handle-token),
+        procedural-mesh(handle-token),
+        hud-element(handle-token),
+    }
+
+    record procedural-mesh-spec {
+        positions: list<vec3>,
+        normals: list<vec3>,
+        uvs: list<vec2>,
+        indices: list<u32>,
+        world-pos: option<vec3>,
+        double-sided: bool,
+    }
+
+    create-dynamic-texture: func(width: u32, height: u32) -> result<handle-token, string>;
+    draw-canvas-ops: func(tex: handle-token, ops: list<canvas-op>) -> result<_, string>;
+    bind-dynamic-texture: func(target: texture-bind-target, tex: handle-token) -> result<_, string>;
+    create-procedural-mesh: func(spec: procedural-mesh-spec) -> result<handle-token, string>;
+    update-procedural-mesh: func(mesh: handle-token, spec: procedural-mesh-spec) -> result<_, string>;
+    destroy-dynamic-texture: func(tex: handle-token) -> result<_, string>;
+    destroy-procedural-mesh: func(mesh: handle-token) -> result<_, string>;
+}
+
+// Gated by `net.localhost` and `net.http` (api = "0.4"). Gameplay tier (Wasm & Luau).
+// STRICTLY OFF BY DEFAULT: every call is denied until the player explicitly opts in
+// and approves the mod's exact `[network].allow_hosts` set in Code Mods settings.
+interface external-bridge {
+    type handle-token = u64;
+
+    enum http-method {
+        get,
+        post,
+        put,
+        patch,
+        delete,
+        head,
+    }
+
+    record http-header {
+        name: string,
+        value: string,
+    }
+
+    record http-request-spec {
+        method: http-method,
+        url: string,
+        headers: list<http-header>,
+        body: list<u8>,
+        timeout-ms: u32,
+    }
+
+    variant ws-message {
+        text(string),
+        binary(list<u8>),
+    }
+
+    http-request: func(req: http-request-spec) -> result<u64, string>;
+    ws-connect: func(url: string) -> result<handle-token, string>;
+    ws-send: func(ws: handle-token, msg: ws-message) -> result<_, string>;
+    ws-close: func(ws: handle-token) -> result<_, string>;
+    telemetry-broadcast: func(channel: string, payload: list<u8>) -> result<_, string>;
+}
+
+// Gated by `world.build` (api = "0.4"). Gameplay tier (Wasm & Luau).
+// Streaming worlds, stable persistent place keys, static visual/collision chunks,
+// tiled heightfields with shared-edge consistency, and blending lighting volumes.
+interface world-builder-v04 {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use nvforever:api/weather-sky@0.2.0.{rgb};
+
+    record place-key {
+        mod-id: string,
+        world-key: string,
+        cell-key: string,
+        chunk-key: option<string>,
+    }
+
+    record worldspace-spec {
+        key: string,
+        name: string,
+        parent-world-key: option<string>,
+        climate: option<string>,
+        default-cell-key: option<string>,
+    }
+
+    record cell-def-spec {
+        world-key: string,
+        key: string,
+        aliases: list<string>,
+        name: string,
+        grid-x: s32,
+        grid-y: s32,
+        is-interior: bool,
+        spawn-pos: vec3,
+        spawn-yaw-deg: f32,
+    }
+
+    record static-chunk-spec {
+        world-key: string,
+        cell-key: string,
+        chunk-key: string,
+        placement-key: string,
+        visual-asset: string,
+        collision-asset: option<string>,
+        position: vec3,
+        rotation-deg: vec3,
+        scale: f32,
+        stream-radius: f32,
+    }
+
+    record heightfield-spec {
+        world-key: string,
+        cell-key: string,
+        chunk-key: string,
+        tile-x: s32,
+        tile-y: s32,
+        cols: u32,
+        rows: u32,
+        cell-size: f32,
+        origin: vec3,
+        heights: list<f32>,
+        register-collision: bool,
+    }
+
+    enum lighting-volume-shape {
+        box-volume,
+        sphere-volume,
+    }
+
+    record lighting-volume-spec {
+        key: string,
+        shape: lighting-volume-shape,
+        center: vec3,
+        half-extents: vec3,
+        radius: f32,
+        priority: s32,
+        feather: f32,
+        ambient-color: option<rgb>,
+        ambient-intensity: option<f32>,
+        fog-color: option<rgb>,
+        fog-near: option<f32>,
+        fog-far: option<f32>,
+        probe-tint: option<rgb>,
+        probe-intensity: option<f32>,
+    }
+
+    define-worldspace: func(spec: worldspace-spec) -> result<u64, error>;
+    define-cell: func(spec: cell-def-spec) -> result<u64, error>;
+    register-static-chunk: func(spec: static-chunk-spec) -> result<u64, error>;
+    register-heightfield: func(spec: heightfield-spec) -> result<u64, error>;
+    register-lighting-volume: func(spec: lighting-volume-spec) -> result<u64, error>;
+    current-place: func() -> place-key;
+}
+
+// Gated by `vfx.draw` / `render.material` / `assets.preload` (api = "0.4").
+// Static instanced/merged prop batching, reflection probes wired into
+// `reflection_sky`, and real GPU compressed texture capability queries.
+interface vfx-render-v04 {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use nvforever:api/weather-sky@0.2.0.{rgb};
+
+    record batch-instance {
+        position: vec3,
+        rotation-deg: vec3,
+        scale: f32,
+    }
+
+    record static-batch-spec {
+        key: string,
+        asset: string,
+        instances: list<batch-instance>,
+        cast-shadows: bool,
+        max-draw-distance: f32,
+    }
+
+    record reflection-probe-spec {
+        key: string,
+        center: vec3,
+        half-extents: vec3,
+        priority: s32,
+        feather: f32,
+        sky-tint: rgb,
+        ground-tint: rgb,
+        intensity: f32,
+    }
+
+    record texture-caps {
+        bc7: bool,
+        astc: bool,
+        etc2: bool,
+        ktx2: bool,
+        dds: bool,
+        max-texture-dim: u32,
+    }
+
+    spawn-static-batch: func(spec: static-batch-spec) -> result<u64, error>;
+    register-reflection-probe: func(spec: reflection-probe-spec) -> result<u64, error>;
+    texture-capabilities: func() -> texture-caps;
+}
+
+// Gated by `anim.rig` / `combat.vats` (api = "0.4"). Gameplay tier (Wasm & Luau).
+// Generation-tagged NavGraph rig locomotion with bounded replans and joint-bound
+// physics hit proxies wired into combat and VATS targeting.
+interface anim-ik-v04 {
+    use nvforever:api/types@0.1.0.{vec3, error};
+
+    enum proxy-shape {
+        box-shape,
+        capsule-shape,
+    }
+
+    record rig-proxy-spec {
+        part-id: string,
+        display-name: string,
+        joint: string,
+        shape: proxy-shape,
+        local-offset: vec3,
+        half-extents: vec3,
+        radius: f32,
+        half-height: f32,
+        damage-mult: f32,
+        hit-chance-mod: f32,
+        max-hp: f32,
+        vats-part: bool,
+    }
+
+    move-rig-to-navmesh: func(
+        rig: u64,
+        goal: vec3,
+        speed: f32,
+        max-replans: u32,
+    ) -> result<bool, error>;
+    stop-rig-locomotion: func(rig: u64) -> result<bool, error>;
+    attach-rig-proxy: func(rig: u64, spec: rig-proxy-spec) -> result<u64, error>;
+}
+
+// Gated by `dialogue.scene` (api = "0.4"). Gameplay tier (Wasm & Luau).
+// Authored modal dialogue scenes with list/wheel choices, optional 0.3.1 voice
+// lip-sync cues, and guaranteed modal input-lease cleanup.
+interface dialogue-v04 {
+    use nvforever:api/types@0.1.0.{ref-id, error};
+
+    enum dialogue-layout {
+        list-layout,
+        wheel-layout,
+    }
+
+    record dialogue-choice-spec {
+        id: string,
+        label: string,
+        enabled: bool,
+        closes-scene: bool,
+    }
+
+    record dialogue-stage-spec {
+        speaker: string,
+        lines: list<string>,
+        layout: dialogue-layout,
+        choices: list<dialogue-choice-spec>,
+        voice-asset: option<string>,
+        voice-actor: option<ref-id>,
+        voice-duration-secs: option<f32>,
+    }
+
+    record dialogue-scene-spec {
+        key: string,
+        stage: dialogue-stage-spec,
+        modal-input: bool,
+        allow-escape: bool,
+    }
+
+    open-dialogue-scene: func(spec: dialogue-scene-spec) -> result<u64, error>;
+    set-dialogue-stage: func(scene: u64, stage: dialogue-stage-spec) -> result<bool, error>;
+    close-dialogue-scene: func(scene: u64) -> result<bool, error>;
+}
+
 // Host link surface. Optional exports are resolved separately.
 world code-mod-host-v04 {
-    include nvforever:api/code-mod-host-v03@0.3.0;
+    include nvforever:api/code-mod-host-v031@0.3.1;
     import motion-types;
     import pose-control;
     import movement-control;
@@ -414,10 +1069,21 @@ world code-mod-host-v04 {
     import anim-events;
     import physical-rig;
     import motion-debug;
+    import radio-audio;
+    import combat-vats;
+    import camera-cinematic;
+    import world-destruct;
+    import procedural-gfx;
+    import external-bridge;
+    import world-builder-v04;
+    import vfx-render-v04;
+    import anim-ik-v04;
+    import dialogue-v04;
+    import events-v04;
 }
 
 world code-mod-v04 {
-    include nvforever:api/code-mod-v03@0.3.0;
+    include nvforever:api/code-mod-v031@0.3.1;
     import motion-types;
     import pose-control;
     import movement-control;
@@ -426,9 +1092,23 @@ world code-mod-v04 {
     import anim-events;
     import physical-rig;
     import motion-debug;
+    import radio-audio;
+    import combat-vats;
+    import camera-cinematic;
+    import world-destruct;
+    import procedural-gfx;
+    import external-bridge;
+    import world-builder-v04;
+    import vfx-render-v04;
+    import anim-ik-v04;
+    import dialogue-v04;
+    import events-v04;
     use motion-types.{actor-frame-in, motion-out, actor-post, pose-out};
+    use events-v04.{event-v04};
     // Motion tier (docs/design/code-mods-0.4-animation.md §4-5). Only called on
     // the motion instance, with every actor the mod holds a pose claim on.
     export on-motion-prepare: func(dt: f32, frames: list<actor-frame-in>) -> list<motion-out>;
     export on-pose-finalize: func(dt: f32, posts: list<actor-post>) -> list<pose-out>;
+    // Gameplay tier 0.4 extension events.
+    export on-event-v04: func(e: event-v04);
 }

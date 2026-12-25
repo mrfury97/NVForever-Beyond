@@ -84,6 +84,8 @@ pub(crate) struct RtgiGpu {
     pub(super) ended: Option<(Place, Why)>,
     /// The visit whose pipelines the log has.
     told_ready: Option<Place>,
+    /// The visit a texture was last bound for ([`Now::bound_before`]).
+    bound_before: Option<Place>,
     /// The cache size when the pipelines for that visit were last all ready.
     ready_pipeline_count: Option<usize>,
 }
@@ -109,6 +111,8 @@ struct Main<'w, 's> {
     /// The worldspace drawn, for a visit of the exterior (`super::exterior_place`).
     world: Option<Res<'w, crate::world::WorldData>>,
     loading: Option<Res<'w, nvf_play::loading::Loading>>,
+    /// A New Game or seamless arrival with no screen of its own (#8339, `entry::Arrival`).
+    arrival: Option<Res<'w, super::entry::Arrival>>,
     cams: Query<'w, 's, (RenderEntity, &'static Camera), crate::fly::WorldCamera>,
 }
 
@@ -154,6 +158,9 @@ fn extract(mut commands: Commands, main: Extract<Main>, mut bound: Query<(Entity
     let here = here(main.streamer.as_deref(), main.script.as_deref(), main.world.as_deref());
     // A travel under the start's screen settles before the start does: the start's own settle closes it.
     let open = state.latch.step(loading.is_some_and(|l| l.starting() || l.travelling()), loading.is_some_and(|l| l.settling() && !(l.starting() && l.travelling())), here);
+    // A seamless swap or New Game has no ordinary screen. Admit just its matching
+    // visit, through the same hook, capability, visibility and refusal checks below.
+    let open = open || main.arrival.as_deref().is_some_and(|a| a.admits(here));
     let request = main.request.as_deref();
     if request.is_none() && state.held.is_none() && bound.is_empty() {
         return;
@@ -166,11 +173,12 @@ fn extract(mut commands: Commands, main: Extract<Main>, mut bound: Query<(Entity
         (Some(r), Some(h)) if older(r.key(), h.key) => gpu.admission(&mut state.asked, h.atlas),
         (Some(r), _) => gpu.admission(&mut state.asked, r.atlas().0),
     };
-    let now = Now { here, hook: hook_state(), admission, open, views, ended: state.ended };
+    let now = Now { here, hook: hook_state(), admission, open, views, ended: state.ended, bound_before: state.bound_before };
     let plan = plan(request.map(RtgiRequest::key), &now, state.held.as_ref().map(|h| h.key));
     tell(state, request, plan);
     match (plan, request) {
         (Plan::Bind { new }, Some(request)) => {
+            state.bound_before = Some(request.place);
             let (device, queue) = gpu.device.as_deref().zip(gpu.queue.as_deref()).expect("a device that granted it");
             let uniform = request.uniform();
             if new {

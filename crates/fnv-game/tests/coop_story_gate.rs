@@ -197,7 +197,7 @@ fn fixture_of(bytes: Vec<u8>) -> Fixture {
 
 fn game(f: &Fixture, guest: bool) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.new_game();
     g.coop_guest = guest;
     g
@@ -254,7 +254,7 @@ fn a_host_keeps_its_story_gear_across_a_save_and_load() {
     // Through the save file's own form, as a load reads it.
     let s: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    let loaded = Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &s).unwrap();
+    let loaded = fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &s).unwrap();
     assert_eq!(loaded.story_gear(), vec![(suit, true)], "sent to the guests as before the load");
 }
 
@@ -400,6 +400,58 @@ fn an_npcs_held_greet_is_shown_only_at_first() {
     g.time += 0.5;
     assert!(g.story_gate(cashier));
     assert!(shown(&g));
+}
+
+/// What the story guard logs of an actor that has not greeted (#9673) names the wait for
+/// a far player, and reading it neither starts nor ends a wait.
+#[test]
+fn the_greeting_state_names_the_wait_for_a_far_player() {
+    let f = fixture_of(plugin_bytes_starting(false, "QCashier", Some("NVDLC02MQ01")));
+    let mut g = game(&f, false);
+    let cashier = FormId(CASHIER_REF);
+    let cell = Some(FormId(CELL));
+    g.world.get(cashier).unwrap().cell = cell;
+    let other = g.world.place(FormId::PLAYER_BASE, cell, [3000.0, 0.0, 0.0], [0.0; 3], 1).unwrap();
+    g.coop_actors.insert(other, "P2".into());
+    let said = g.greeting_state(cashier);
+    assert!(said.contains("1 of 1 other players not near it") && !said.contains("its greeting waits"), "{said}");
+    assert!(g.coop_story_wait.is_none(), "reading it asks no gate");
+    assert!(g.story_gate_npc(cashier));
+    let said = g.greeting_state(cashier);
+    assert!(said.contains("its greeting waits for 1 of the other players"), "{said}");
+    g.world.get(other).unwrap().pos = [100.0, 0.0, 0.0];
+    assert!(!g.story_gate_npc(cashier));
+    let said = g.greeting_state(cashier);
+    assert!(said.contains("0 of 1 other players not near it") && !said.contains("its greeting waits"), "{said}");
+}
+
+/// Party mode: an ordinary NPC's own greet of the host (a Dialogue package's force greet
+/// or Say To line) waits for every player too, as a story NPC's does; the host's own try
+/// to talk to it does not [design, 2026-12-11: with Party mode on, guests must be
+/// part of scripted conversations; Vulpes's Nipton greet, FalloutNV.esm PACK
+/// vNiptonVulpesDialogueForce 0x0016B119, is a line of VNipton, not of a main quest].
+#[test]
+fn party_mode_holds_any_npcs_own_greet_for_far_players() {
+    let f = fixture_of(plugin_bytes_quest(false, "QCashier"));
+    let mut g = game(&f, false);
+    let cashier = FormId(CASHIER_REF);
+    let cell = Some(FormId(CELL));
+    g.world.get(cashier).unwrap().cell = cell;
+    let other = g.world.place(FormId::PLAYER_BASE, cell, [3000.0, 0.0, 0.0], [0.0; 3], 1).unwrap();
+    g.coop_actors.insert(other, "P2".into());
+    assert!(!g.story_npc(cashier));
+    // Party mode off: an ordinary NPC is never held.
+    assert!(!g.story_gate_npc(cashier));
+    assert!(!g.story_gate(cashier));
+    // On: its own greet waits for the far player; the host's own try does not.
+    g.party.on = true;
+    assert!(g.story_gate_npc(cashier));
+    assert_eq!(g.coop_story_wait.as_ref().map(|w| w.far.clone()), Some(vec![other]));
+    assert!(!g.story_gate(cashier));
+    // The player comes near: the greet goes on.
+    g.world.get(other).unwrap().pos = [100.0, 0.0, 0.0];
+    assert!(!g.story_gate_npc(cashier));
+    assert!(g.coop_story_wait.is_none());
 }
 
 /// A player alone, and a guest's own game, are never held.

@@ -105,11 +105,8 @@ FalloutNV.esm: timer 2.0 s, freak-out 0.1 s [observed].
 - A placed weapon whose projectile has Explosion and Alt. Trigger goes live, one per unit.
   The timers run on the game clock [hypothesis], so they stand still while the menu is
   open and start when it closes.
-- **Not on a child or an essential actor.** Fallout 3 "just puts the explosive in a
-  child's inventory", with no explosion [documented: Fallout Wiki, Fallout 3 Pickpocket
-  page, owner's paste of 2026-11-05]. New Vegas is not described. NVForever does the same
-  for a child (its race has the Child flag) and for an essential actor: the item stays an
-  ordinary item and nothing goes off [hypothesis: observer check 98].
+- **Not on a child or an essential actor.** For a child (its race has the Child flag) and
+  for an essential actor the item stays an ordinary item and nothing goes off [hypothesis: observer check 98].
 - **The panic.** From the freak-out time to the blast the victim panics. The masters'
   only GetPlantedExplosive condition is on the IDLE root `PanicExplosivePlanted`
   (0x00042F24, folder `Characters\_Male\IdleAnims`, GetPlantedExplosive == 1). Its two
@@ -145,16 +142,17 @@ FalloutNV.esm: timer 2.0 s, freak-out 0.1 s [observed].
     (`GrenadeFragExplosion`, 125, Resist None) and a plasma grenade (225, Energy
     Resistance) kill anyone [observed: `fnvtool combat weapon`].
   A victim that lives stays alive; its explosion goes off as for any other.
-- **Crime and reputation.** "If the player stays hidden from the plant until the blast,
-  nobody turns hostile and no infamy is gained" [documented: Fallout Wiki, New Vegas
-  Pickpocket page, owner's paste of 2026-11-05]. The kill is the player's, judged as any
+- **Crime and reputation.** A player who stays hidden from the plant to the blast turns
+  nobody hostile and gains no infamy [hypothesis: observer check
+  9672-planted-explosive-kill]. The kill is the player's, judged as any
   kill (crime-karma.md: karma, murder, infamy, witnesses turning). Its witnesses are those
   who detect the player when it goes off, and also anyone who did while it was live: the
   witnesses are taken every frame from the plant to the blast
   (`Planted::seen_by`) [hypothesis: the sampling]. A player hidden all that time is seen
   by nobody, so the murder costs karma only.
 - **Always murder.** Some important faction NPCs (Caesar, Lucius, Ambassador Crocker)
-  always count as murder and give their faction infamy [documented: same page]. Nothing on
+  make enemies of their faction or give it infamy whoever saw [observed: their scripts,
+  below]. Nothing on
   the actors or factions marks them [observed: FalloutNV.esm: Caesar `FortCaesar`
   0x00121FEF has ACBS flags 0x04000010, Lucius `FortLucius` 0x0011FC9D 0x00000090,
   Crocker `VStreetDennisCrocker` 0x00112640 0x00000010; no shared flag, condition or
@@ -165,15 +163,15 @@ FalloutNV.esm: timer 2.0 s, freak-out 0.1 s [observed].
   whose result is `AddReputation 0x000F43DE 0 3`: NCR infamy [observed: `fnvtool script
   decompile`]. A planted kill is a kill (`Game::kill`), so these OnDeath blocks run
   whoever saw. NVForever has no rule or list of its own for them.
-- **Kill credit.** "The kill counts as a kill with the weapon type the player has
-  equipped, toward that weapon type's stats and challenges" [documented: same page]. The
+- **Kill credit.** The kill counts for the type of weapon the player holds, in the
+  statistics and the challenges [hypothesis: observer check 9672-planted-explosive-kill]. The
   victim's last hit is set to the player with the weapon the player holds (fists when
   none) before it dies, so the challenges' weapon filters (challenges.md) count that
   weapon, not the grenade and not an earlier hit's weapon.
 - GetPlantedExplosive is 1 from the freak-out time until it goes off.
-- **The live item** (#1640 item 5, first part). While it is live the item is "marked
-  'Live' in the pocket and the victim can't use it or drop it" [hypothesis for New Vegas,
-  from Fallout 3's behaviour: Fallout Wiki, Fallout 3 Pickpocket page]. NVForever's rule
+- **The live item** (#1640 item 5, first part). While it is live the item is marked in
+  the pocket, and the victim cannot use or drop it [hypothesis: observer check 98 (g) to
+  (i)]. NVForever's rule
   [design, #1640]:
   - Each plant that goes live reserves one unit of the item in the victim's inventory at
     once (before the freak-out time): a unit apart from the victim's own units of the same

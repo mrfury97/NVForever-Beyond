@@ -151,7 +151,7 @@ fn with_cast_fixture(name: &str, item: &str, run: impl FnOnce(&mut Game<'_>)) {
     let forms = FormStore::build(&order, &schema);
     let refs = RefTable::build(&order, &schema);
     let data = GameData::build(&order, &schema, FunctionTable::load(&functions).unwrap(), &catalogue, &refs);
-    let mut game = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut game = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     run(&mut game);
 }
 

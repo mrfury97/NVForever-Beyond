@@ -9,7 +9,7 @@ args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "
 run_seconds = 40
 expect = [
   "GoodspringsSettler03Ref: package VTerrifyingPresencePackage",
-  "GoodspringsSettler03Ref: is safe (VTerrifyingPresencePackage)",
+  { text = "GoodspringsSettler03Ref: is safe (VTerrifyingPresencePackage)", known_failing = "since #7606 (a3409af266, 2026-12-12; issue #7392) a Flee package's named target is its threat whoever it is, so the line names it: 'is safe from the player (VTerrifyingPresencePackage)'. He stays as before (the next line). The owner decides whether this line and the note's 'no enemy, so he stays' are rewritten (#8851)" },
   { text = "GoodspringsSettler03Ref: flees from", count = 0, label = "he does not run from the player, who is no enemy" },
   "EasyPeteRef: is safe (EasyPeteHideInSaloonPackage)",
 ]

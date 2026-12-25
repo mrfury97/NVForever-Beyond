@@ -24,7 +24,7 @@
 //! Test aid `NVF_PLAY_TEST_FLY=<units per second>`: the free camera flies forward (level)
 //! at that speed while it flies.
 //!
-//! **SUP's TFC functions** (`fnv_game::nvse_sup3`) read and set the camera's place in
+//! **SUP's TFC functions** (`fnv_extender::nvse_sup3`) read and set the camera's place in
 //! `Game::ui.camera.tfc`: [`take_requests`] writes the camera's own place there when it
 //! turns on and whenever the viewer has moved it since, and puts the camera where a
 //! script set it (`tfc_set`). A place a script set is kept exactly: the pitch is held to
@@ -308,12 +308,27 @@ fn hold_world(free: Res<FreeCam>, console: Res<Console>, paused: Res<crate::paus
 /// `tm`: hide the HUD (with the compass), the crosshair and the corner and quest
 /// messages; their own systems show them again when it is undone.
 /// [design, #2659] Include the independent enemy piece (`hud.rs::spawn_hud`).
+/// [design, #9271] And the HUD's other top-level roots: the crippled limbs, the need
+/// words, the XP meter, the breath meter and the radiation meter (the roots the tile
+/// switch hides too, `tiles::vanilla::hide_hand_built`). The tile HUD folds `tm` into
+/// what it shows (`tiles::menus_hidden`).
 #[allow(clippy::type_complexity)]
 fn hide_menus(
     hidden: Res<MenusHidden>,
     mut roots: Query<
         &mut Visibility,
-        Or<(With<crate::hud::HudRoot>, With<crate::tiles::vanilla::EnemyPiece>, With<crate::reticle::Root>, With<crate::corner_messages::AreaRoot>, With<crate::quest_messages::AreaRoot>)>,
+        Or<(
+            With<crate::hud::HudRoot>,
+            With<crate::tiles::vanilla::EnemyPiece>,
+            With<crate::reticle::Root>,
+            With<crate::corner_messages::AreaRoot>,
+            With<crate::quest_messages::AreaRoot>,
+            With<crate::tiles::vanilla::LimbRoot>,
+            With<crate::tiles::vanilla::WordsRoot>,
+            With<crate::tiles::vanilla::MeterRoot>,
+            With<crate::tiles::vanilla::BreathRoot>,
+            With<crate::radiation::MeterRoot>,
+        )>,
     >,
 ) {
     if hidden.0 {
@@ -374,6 +389,69 @@ mod tests {
         assert_bar(&app, false);
     }
 
+    /// `tm` hides the crippled-limb picture and the need words (LMB and the rest), which
+    /// stand outside `HudRoot`, and their drawers show them again when it is undone (#9271).
+    #[test]
+    fn tm_hides_and_restores_the_limbs_and_need_words() {
+        use crate::tiles::vanilla::{BreathRoot, LimbRoot, MeterRoot, WordsRoot};
+        use bevy::camera::visibility::{VisibilityPlugin, VisibilitySystems};
+
+        #[derive(Resource)]
+        struct Wanted(bool);
+        type Roots = Or<(With<LimbRoot>, With<WordsRoot>, With<MeterRoot>, With<BreathRoot>, With<crate::radiation::MeterRoot>)>;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, VisibilityPlugin))
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+            .init_resource::<MenusHidden>()
+            .insert_resource(Wanted(true))
+            .add_systems(
+                Update,
+                // [design: hud_limbs::draw, hud_needs::draw and the meters] Each drawer
+                // writes its root's visibility every frame.
+                |wanted: Res<Wanted>, mut roots: Query<&mut Visibility, Roots>| {
+                    for mut v in &mut roots {
+                        v.set_if_neq(if wanted.0 { Visibility::Inherited } else { Visibility::Hidden });
+                    }
+                },
+            )
+            .add_systems(PostUpdate, hide_menus.before(VisibilitySystems::VisibilityPropagate));
+        let screen = app.world_mut().spawn(Visibility::Inherited).id();
+        let roots = [
+            app.world_mut().spawn((LimbRoot, Visibility::Hidden, ChildOf(screen))).id(),
+            app.world_mut().spawn((WordsRoot, Visibility::Hidden, ChildOf(screen))).id(),
+            app.world_mut().spawn((MeterRoot, Visibility::Hidden, ChildOf(screen))).id(),
+            app.world_mut().spawn((BreathRoot, Visibility::Hidden, ChildOf(screen))).id(),
+            app.world_mut().spawn((crate::radiation::MeterRoot, Visibility::Hidden, ChildOf(screen))).id(),
+        ];
+        // A word or a limb under its root, as the drawers make them.
+        let pieces = roots.map(|root| app.world_mut().spawn((Visibility::Inherited, ChildOf(root))).id());
+        let assert_shown = |app: &App, shown: bool| {
+            for (root, piece) in roots.iter().zip(&pieces) {
+                assert_eq!(*app.world().get::<Visibility>(*root).unwrap(), if shown { Visibility::Inherited } else { Visibility::Hidden });
+                assert_eq!(app.world().get::<InheritedVisibility>(*piece).unwrap().get(), shown);
+            }
+        };
+
+        app.update();
+        assert_shown(&app, true);
+        app.world_mut().resource_mut::<MenusHidden>().0 = true;
+        for _ in 0..2 {
+            app.update();
+            assert_shown(&app, false);
+        }
+        app.world_mut().resource_mut::<MenusHidden>().0 = false;
+        app.update();
+        assert_shown(&app, true);
+        // Undone while the drawer does not want it: it stays hidden.
+        app.world_mut().resource_mut::<MenusHidden>().0 = true;
+        app.update();
+        app.world_mut().resource_mut::<Wanted>().0 = false;
+        app.world_mut().resource_mut::<MenusHidden>().0 = false;
+        app.update();
+        assert_shown(&app, false);
+    }
+
     #[test]
     fn ini_fov_overrides_update_live_camera_and_viewmodel_fov() {
         use fnv_script::vm::XVal;
@@ -406,7 +484,7 @@ mod tests {
         {
             let mut st = app.world_mut().resource_mut::<ScriptState>();
             let g = &mut st.rt.as_mut().unwrap().game;
-            let r = fnv_game::nvse::call(g, &Default::default(), "setnumericinisetting", None, &[XVal::Str("fDefaultWorldFOV:Display".into()), XVal::Num(90.0)]);
+            let r = fnv_extender::nvse::call(g, &Default::default(), "setnumericinisetting", None, &[XVal::Str("fDefaultWorldFOV:Display".into()), XVal::Num(90.0)]);
             assert_eq!(r, Some(Ok(XVal::Num(1.0))));
             assert_eq!(g.ui.camera.ini_fov, (Some(90.0), None));
         }
@@ -418,7 +496,7 @@ mod tests {
         {
             let mut st = app.world_mut().resource_mut::<ScriptState>();
             let g = &mut st.rt.as_mut().unwrap().game;
-            let r = fnv_game::nvse::call(g, &Default::default(), "setnumericinisetting", None, &[XVal::Str("fDefault1stPersonFOV:Display".into()), XVal::Num(60.0)]);
+            let r = fnv_extender::nvse::call(g, &Default::default(), "setnumericinisetting", None, &[XVal::Str("fDefault1stPersonFOV:Display".into()), XVal::Num(60.0)]);
             assert_eq!(r, Some(Ok(XVal::Num(1.0))));
             assert_eq!(g.ui.camera.ini_fov, (Some(90.0), Some(60.0)));
         }
@@ -430,7 +508,7 @@ mod tests {
         {
             let mut st = app.world_mut().resource_mut::<ScriptState>();
             let g = &mut st.rt.as_mut().unwrap().game;
-            let r = fnv_game::nvse::call(g, &Default::default(), "setnumericinisetting", None, &[XVal::Str("fDefaultWorldFOV:Display".into()), XVal::Num(f64::NAN)]);
+            let r = fnv_extender::nvse::call(g, &Default::default(), "setnumericinisetting", None, &[XVal::Str("fDefaultWorldFOV:Display".into()), XVal::Num(f64::NAN)]);
             assert_eq!(r, Some(Ok(XVal::Num(0.0))));
             assert_eq!(g.ui.camera.ini_fov, (Some(90.0), Some(60.0)));
         }
@@ -466,7 +544,7 @@ mod tests {
             let mut st = app.world_mut().resource_mut::<ScriptState>();
             let g = &mut st.rt.as_mut().unwrap().game;
             g.ui.camera.settings_fov = (Some(85.0), Some(55.0));
-            let r = fnv_game::nvse::call(g, &Default::default(), "setnumericinisetting", None, &[XVal::Str("fDefault1stPersonFOV:Display".into()), XVal::Num(60.0)]);
+            let r = fnv_extender::nvse::call(g, &Default::default(), "setnumericinisetting", None, &[XVal::Str("fDefault1stPersonFOV:Display".into()), XVal::Num(60.0)]);
             assert_eq!(r, Some(Ok(XVal::Num(1.0))));
         }
         app.update();

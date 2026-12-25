@@ -138,7 +138,7 @@ End
         &json,
         &refs,
     );
-    let mut g = Game::new(
+    let mut g = fnv_extender::new_game(
         &data,
         World::new(&forms, &refs, SimConfig::default()),
         GameConfig {

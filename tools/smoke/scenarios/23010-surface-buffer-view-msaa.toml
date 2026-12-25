@@ -9,7 +9,7 @@ env = { NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW = "roughness", NVF_PLAY_TEST_PBR_MOUN
 args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--msaa", "4", "--no-voice", "--no-messages", "--graphics-only", "authored-materials,authored-reflections"]
 run_seconds = 20
 timeout = 180
-manual = "surface_buffer_view_msaa.png in the run's folder: dark purple wherever nothing authored is drawn (all of Goodsprings with the generated sets), the HUD over it"
+manual = "surface_buffer_view_msaa.png in the run's folder: since #8634 slice a the roughness channel is drawn wherever a surface has the bounce light's kind, so grey over the landscape, the buildings, grass and trees; dark purple over the sky and the first-person shapes; the HUD over it"
 expect = [
   { text = "surface buffer view: roughness (developer aid NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW); stats every 3 s", count = 1, label = "the view says which channel" },
   { re = 'surface buffer: on \(MSAA 4x with resolve; targets Rgb10a2Unorm, Rgba8Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+;', count = 1, label = "the view puts the buffer on, multisampled" },
@@ -19,7 +19,7 @@ expect = [
 forbid = [
   { text = "surface buffer: off", label = "the view keeps the buffer on with multisampling" },
   { text = "surface buffer: a view's opaque pass drew nothing", label = "the buffer's textures fit the 4x view under the developer view" },
-  { text = "surface buffer stats: a readback of", label = "the count's readback has its 16 bytes" },
+  { text = "surface buffer stats: a readback of", label = "the count's readback has its 40 bytes" },
   { text = "Caught rendering error", label = "a rendering (validation) error in the resolve, count or view" },
   { text = "GPU validation error", label = "a validation error in the resolve, count or view" },
   { text = "Shader validation error", label = "a shader of the buffer that does not compile" },

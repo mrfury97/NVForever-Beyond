@@ -772,7 +772,7 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
             crate::pad::set_hint(s, &kit.body, &goodbye_hint(), hint.x - shift(&kit.body), hint.base, bright, glyphs);
         }
         for t in &l.text {
-            set_line(s, &kit.body, &t.line, t.x - shift(&kit.body), t.base, bright);
+            crate::interface::set_marked_with_fallback_halo(s, &kit.body, &t.line, t.x - shift(&kit.body), t.base, bright, ());
         }
         if touch && view.choices.is_empty() {
             if let Some([x,y,w,h]) = l.band {

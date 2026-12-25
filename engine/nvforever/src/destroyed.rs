@@ -15,6 +15,7 @@
 //! Log: `destroyed: <ref> drawn with <model> (destruction stage <n>)`, `… drawn intact
 //! again`; `damage stage: <ref> shape <name> shown/hidden at model stage <n>`.
 
+use fnv_extender::traits::*;
 use crate::world::{base_object_with_model, ref_affine, spawn_model, CellEntity, Streamer, WorldData};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
@@ -82,9 +83,10 @@ fn swap_models(
     drawn: Query<(Entity, &RefVisual, &ChildOf), crate::lights::NotLightSource>,
     cells: Query<&Transform, With<CellEntity>>,
     (ring_cells, mut ring): (Query<(&Transform, &crate::full_detail::RingCell)>, Option<ResMut<crate::full_detail::FullDetailRing>>),
-    (mut outer_gpu, shadow_cells): (
+    (mut outer_gpu, shadow_cells, seamless): (
         Option<ResMut<crate::outer_world_gpu::OuterWorldGpuState>>,
         Option<Res<crate::static_shadows_gpu::ActiveShadowCellTracker>>,
+        Option<Res<nvf_play::seamless::SeamlessSettings>>,
     ),
 ) {
     *wait -= time.delta_secs();
@@ -94,7 +96,7 @@ fn swap_models(
     *wait = LOOK_EVERY;
     let Some(game) = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game) else { return };
     let mut want: HashMap<u32, String> = game.damaged_refs().filter_map(|r| game.destruction_model(r).map(|m| (r.0, m.to_string()))).collect();
-    // SetRefrModelPath's models (`fnv_game::nvse_jip14`), before a destruction stage's.
+    // SetRefrModelPath's models (`fnv_extender::nvse_jip14`), before a destruction stage's.
     for (r, m) in game.ref_models() {
         if let Some(m) = m {
             want.insert(r.0, m.clone());
@@ -111,6 +113,7 @@ fn swap_models(
     if !changed.is_empty() {
         streamer.model_overrides = want.clone();
     }
+    let ajar_doors = crate::doors::ajar_drawn(seamless.as_deref());
     for &r in &changed {
         // The full-detail ring's copies are redrawn below, once their model is prepared.
         if let Some(ring) = ring.as_deref_mut().filter(|ring| ring.radius > 0 || !ring.cells.is_empty()) {
@@ -139,7 +142,7 @@ fn swap_models(
         };
         let rt = Affine3A::from_translation(-cell.translation) * ref_affine(&p);
         let Streamer { hide, stats, .. } = &mut *streamer;
-        spawn_model(&mut commands, cell_e, &world, &p, r, &base, rt, &mut models, &mut emittance, hide, stats, crate::world::SpawnMode::Full);
+        spawn_model(&mut commands, cell_e, &world, &p, r, &base, rt, &mut models, &mut emittance, hide, stats, crate::world::SpawnMode::Full, ajar_doors);
     }
     // The ring's copies (full_detail.rs, #2701): drawn only, never preparing a model on this
     // thread. A reference whose new model is not prepared stays pending (asked of the worker
@@ -177,7 +180,7 @@ fn swap_models(
         for (cell_e, old) in targets {
             let Ok((cell, _)) = ring_cells.get(cell_e) else { continue };
             let rt = Affine3A::from_translation(-cell.translation) * ref_affine(&p);
-            let drew = spawn_model(&mut commands, cell_e, &world, &p, r, &base, rt, &mut models, &mut emittance, &streamer.hide, ring.redraw_stats(), crate::world::SpawnMode::Scenery);
+            let drew = spawn_model(&mut commands, cell_e, &world, &p, r, &base, rt, &mut models, &mut emittance, &streamer.hide, ring.redraw_stats(), crate::world::SpawnMode::Scenery, false);
             if crate::full_detail::swap_outcome(true, Some(drew)) == crate::full_detail::SwapOutcome::Replaced {
                 for e in &old {
                     commands.entity(*e).try_despawn();

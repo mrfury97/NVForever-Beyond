@@ -5,7 +5,7 @@
 //!   sampling only"); an alpha map is a second texture, an "alpha mask texture", bound
 //!   beside the unchanged base texture and sampled "using the same UVs as the base
 //!   texture", clamped to its edge texels (`CLAMP_S_CLAMP_T`) [documented: GECK wiki
-//!   SetUITexOffset, SetUIAlphaMap]. The scripts' calls are kept by `fnv_game::nvse_itr1`
+//!   SetUITexOffset, SetUIAlphaMap]. The scripts' calls are kept by `fnv_extender::nvse_itr1`
 //!   per tile id (`ItrState::tex_offsets`, `ItrState::alpha_maps`), so a tile unloaded or
 //!   replaced at its path has neither [design; documented: the mask "persists until the
 //!   tile is destroyed or replaced"].
@@ -50,8 +50,8 @@
 //! - Direction [hypothesis: no page gives it]: the tile shows the texel at its texture
 //!   coordinate plus the offset, so an offset of 0.25 moves the picture a quarter of its
 //!   width to the left. The mask's path is under `textures\` [documented: SetUIAlphaMap,
-//!   "relative to Data\Textures\"] (`fnv_game::nvse_itr1::alpha_map_path`).
-//! - The script refuses a mask that is not in the data (`fnv_game::nvse_itr1`); a texture
+//!   "relative to Data\Textures\"] (`fnv_extender::nvse_itr1::alpha_map_path`).
+//! - The script refuses a mask that is not in the data (`fnv_extender::nvse_itr1`); a texture
 //!   whose texels cannot be read here (too large, or a format `fnv_dds` does not decode)
 //!   leaves the tile as it was without it, said once per texture in the log; the first
 //!   drawing of each tile's offset and mask is said once too [design].
@@ -69,7 +69,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use fnv_game::nvse_itr1::{alpha_map_path, wrap, ItrState};
+use fnv_extender::nvse_itr1::{alpha_map_path, wrap, ItrState};
 use fnv_ui::{TileId, Ui};
 use nvf_assets::GameData;
 use std::collections::{HashMap, HashSet};
@@ -826,6 +826,7 @@ mod tests {
             tex: None,
             turn: None,
             crop: None,
+            head: false,
         }
     }
 

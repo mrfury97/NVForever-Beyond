@@ -456,7 +456,8 @@ fn update_ripples(
     }
 
     rp.acc = (rp.acc + time.delta_secs()).min(STEP * 4.0);
-    let raining = sky.interior.is_none() && sky.weather.rainy && params.is_some();
+    // From the fade's start, or under a stretched fade from its rain's share (#5492).
+    let raining = sky.interior.is_none() && sky.rain_on_water() && params.is_some();
     let mut stepped = false;
     while rp.acc >= STEP {
         rp.acc -= STEP;

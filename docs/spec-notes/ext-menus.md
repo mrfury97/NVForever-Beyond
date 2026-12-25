@@ -1,7 +1,7 @@
 # Menu getters: GetMenuTargetRef and GetSelectedItemRef (#983)
 
 JIP's two functions that tell a script what an open menu is about and what it has
-highlighted. Code: `crates/fnv-game/src/nvse_jip3.rs` (the functions),
+highlighted. Code: `crates/fnv-extender/src/nvse_jip3.rs` (the functions),
 `crates/fnv-game/src/game.rs` (`MenuPick`, `MenuPicks`, `Game::set_menu_picks`),
 `engine/nvf-play/src/menu.rs` (`publish_menu_picks`, what the engine reports).
 

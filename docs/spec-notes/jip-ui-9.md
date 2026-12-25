@@ -7,7 +7,7 @@ the NIF block values (material properties; translation and rotation into script
 variables). The owner's mod lists call ToggleHUDCursor (20 calls) and
 SetMaterialPropertyValue (21) most of what JIP had left (xnvse-remaining.md §3).
 
-Game side: `crates/fnv-game/src/nvse_jip9.rs` (the switches, `Jip9State`) and
+Game side: `crates/fnv-extender/src/nvse_jip9.rs` (the switches, `Jip9State`) and
 `crates/fnv-game/src/nif_blocks.rs` (the NIF block values, on the scene mirror). Engine
 side: `engine/nvf-play/src/script_switches.rs` (the switches reach the controls, the
 engine tells the cursor, the window, the volumes and the health bar's actor) and
@@ -61,8 +61,9 @@ The NIF block values use the scene mirror (docs/design/nif-blocks.md): the tree 
 engine's, told once a script asks, so the first call on a reference reads 0. At the
 original implementation, pcModel was not read and the mirror held one model. A provisional
 implementation now separates JIP player-model selection; its checks and limitations
-are in [Player model selection](nif-player-model-selection.md). The world place turns the model by the
-reference's angles as a node's are turned [hypothesis]. A block name with a `:n` suffix
+are in [Player model selection](nif-player-model-selection.md). The world place turns the model as the
+engine draws the reference, `Rx(-x)·Ry(-y)·Rz(-z)` of its angles ([world.md](world.md) §4
+[observed]; #9109). A block name with a `:n` suffix
 the mirror gave a repeated name reads the material of its unsuffixed name in the file
 [hypothesis].
 

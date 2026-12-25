@@ -488,6 +488,16 @@ pub enum Phase2bCommand {
         target: u32,
         velocity: [f32; 3],
     },
+    /// Hold the player's heading for the next frame (`Some`, compass radians), or let go
+    /// (`None`) (`player-facing`, 0.3).
+    HoldFacing {
+        owner: OwnerScope,
+        yaw: Option<f32>,
+    },
+    /// Put the player's weapon away (`player-facing.put-weapon-away`, 0.3).
+    PutWeaponAway {
+        owner: OwnerScope,
+    },
     AddImpulse {
         owner: OwnerScope,
         target: u32,
@@ -622,7 +632,11 @@ pub enum Phase2bCommand {
         token: HandleToken,
         blend_out: f32,
     },
+    ConsumeAction { owner: OwnerScope, name: String, consumed: bool },
+    CameraTrauma { owner: OwnerScope, intensity: f32, duration: f32 },
+    BlendTimeScale { owner: OwnerScope, key: String, scale: f32, duration: f32 },
     AttachPropToBone {
+        first_person: bool,
         owner: OwnerScope,
         token: HandleToken,
         target: u32,

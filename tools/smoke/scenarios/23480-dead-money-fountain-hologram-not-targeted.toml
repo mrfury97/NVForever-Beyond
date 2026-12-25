@@ -1,0 +1,16 @@
+[[scenario]]
+name = "dead-money-fountain-hologram-not-targeted"
+source = "issue #9466: Elijah's hologram at the Villa's fountain could still be spoken to after the add-on sets its activator destroyed; its model has no collision, and the crosshair took it by its drawn box"
+note = "Dead Money's Villa, the player before the fountain (by its cell's marker), turned to the hologram 0x01013A5F at 4 s; the activator placed over it, 0x01013C86, is what the crosshair takes"
+areas = ["activation"]
+paths = ["engine/nvf-play/src/activate.rs", "engine/nvf-play/src/activate/pick.rs", "crates/fnv-phys/src/world.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_PICK_LOG = "1", NVF_PLAY_TEST_FACE = "4:01013A5F" }
+args = ["--world", "NVDLC01Villa", "--play", "--pos=-10324,10029,1040", "--no-voice", "--no-messages"]
+run_seconds = 10
+expect = [
+  { re = 'test aid: face 0x01013A5F', label = "the player faces the hologram" },
+  { re = 'target 0x01013C86 .* by Collision', label = "the activator over it is the target" },
+]
+forbid = [
+  { re = 'target 0x01013A5F', label = "the hologram itself is a target" },
+]

@@ -22,7 +22,7 @@
 - [documented: repository source] At `54830c0d`, main-menu/save handoff starts a
   process, vanilla Update3D is a no-op in `nvse_amata`, and player Update3DAlt may
   enqueue an appearance request without rebuilding an unchanged look. See
-  `engine/nvforever/src/main.rs` and `crates/fnv-game/src/nvse_amata.rs`. These are
+  `engine/nvforever/src/main.rs` and `crates/fnv-extender/src/nvse_amata.rs`. These are
   separate implementation limits, not native observations or fixes in this work.
 
 ## Compatibility and lifetime policy

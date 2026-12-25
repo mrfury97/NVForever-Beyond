@@ -1,0 +1,15 @@
+[[scenario]]
+name = "coop-far-guest-host-cost"
+source = "#9598 (co-op play): the host's frame grew by 7 to 14 ms while a guest was far away. The height of the land under each actor simulated for the guest was read from its LAND record twice a frame; it is kept now (fnv_world::land::HeightCache), and the host logs what those actors cost"
+note = "The host stands north of Goodsprings and a guest with no window (NVF_COOP_TEST_GUEST_AT) in Goodsprings, so the host simulates its residents and draws none of them. No limit on the times here: they are the machine's. To compare two builds, read the `co-op cost:` lines of both"
+areas = ["coop", "ai"]
+paths = ["engine/nvforever/src/coop/areas.rs", "engine/nvforever/src/coop/far_combat.rs", "engine/nvforever/src/coop.rs", "engine/nvforever/src/actor_feet.rs", "crates/fnv-world/src/land.rs"]
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27984", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_GUEST = "SmokeGuest", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit", NVF_COOP_TEST_GUEST_AT = "000DA726:-68375:4800:8352" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 60
+expect = [
+  { re = 'co-op test guest: SmokeGuest welcomed as player', label = "the test guest joins" },
+  { re = 'co-op areas: player 2 is away from the host, in ', label = "its surroundings are simulated on the host" },
+  { re = 'co-op cost: per frame: .* [1-9]\d* actors simulated undrawn', label = "residents are simulated undrawn, and their cost is logged" },
+]
+forbid = [{ text = "panicked", label = "no panic" }]

@@ -4,7 +4,9 @@
 //! - The killer earns 100 % of the kill's XP, as in the original. Each other player "in
 //!   combat with that target" earns [`COOP_KILL_XP_SHARE`] of it, rounded down, at least
 //!   1; in combat: the target had that player as a combat target, or that player hit it
-//!   within the last [`SHARE_WINDOW`] game seconds. Nobody else, whatever the distance.
+//!   within the last [`SHARE_WINDOW`] game seconds, or that player's hit began the fight
+//!   the target is still in (a long fight is one fight; see [`Game::in_combat_with`]).
+//!   Nobody else, whatever the distance.
 //! - The kill's XP is computed once ([`Game::kill_xp`]); its 40 % damage threshold
 //!   (`iXPDeathRewardHealthThreshold`) counts every player's damage together, with the
 //!   hired companions' as before.
@@ -85,12 +87,13 @@ pub struct CoopKills {
 }
 
 impl CoopKills {
-    /// `attacker` hit `target` for `dealt` health at game time `now`.
-    fn note_hit(&mut self, target: FormId, attacker: FormId, dealt: f64, now: f64) {
+    /// `attacker` hit `target` for `dealt` health at game time `now`. `fighting` says
+    /// whether a target is still in the fight its hits began (it is kept past the window).
+    fn note_hit(&mut self, target: FormId, attacker: FormId, dealt: f64, now: f64, fighting: impl Fn(FormId) -> bool) {
         // Targets that never die by a credited kill (a script's, a cell reset's) would
         // keep their entry for the whole session: drop what is out of combat by now.
         if self.hits.len() >= HITS_KEPT {
-            self.hits.retain(|_, m| m.values().any(|&(_, at)| now - at <= SHARE_WINDOW));
+            self.hits.retain(|t, m| fighting(*t) || m.values().any(|&(_, at)| now - at <= SHARE_WINDOW));
         }
         let e = self.hits.entry(target).or_default().entry(attacker).or_default();
         e.0 += dealt;
@@ -117,14 +120,25 @@ impl Game<'_> {
         if attacker == FormId::PLAYER_REF && self.is_pc_target_actor(target) && !self.is_dead(target) {
             self.awareness.player_hit_target = Some((target, now));
         }
-        self.coop_kills.note_hit(target, attacker, dealt, now);
+        let (awareness, extra) = (&self.awareness, &self.extra);
+        let fighting = |t: FormId| !extra.get(&t).is_some_and(|e| e.dead) && awareness.get(t).is_some_and(|a| a.state.in_combat());
+        self.coop_kills.note_hit(target, attacker, dealt, now, fighting);
     }
 
     /// Whether `player` was in combat with `target`: its combat target, or a hit within
-    /// [`SHARE_WINDOW`].
+    /// [`SHARE_WINDOW`], or a hit that began the fight `target` is still in: one at most
+    /// [`SHARE_WINDOW`] before its present combat state began, so a long fight, a target
+    /// that is kited or a kill after the window is the fight's players' together, not only
+    /// those who hit it in the last seconds [design: coop-shared-progress.md §4.2].
     pub fn in_combat_with(&self, player: FormId, target: FormId) -> bool {
-        let targets = self.awareness.get(target).is_some_and(|a| a.state.in_combat() && a.targets.contains_key(&player));
-        let hit = self.coop_kills.hits.get(&target).and_then(|m| m.get(&player)).is_some_and(|&(_, at)| self.time - at <= SHARE_WINDOW);
+        let awareness = self.awareness.get(target).filter(|a| a.state.in_combat());
+        let targets = awareness.is_some_and(|a| a.targets.contains_key(&player));
+        let hit = self
+            .coop_kills
+            .hits
+            .get(&target)
+            .and_then(|m| m.get(&player))
+            .is_some_and(|&(_, at)| self.time - at <= SHARE_WINDOW || awareness.is_some_and(|a| at >= a.since - SHARE_WINDOW));
         targets || hit
     }
 
@@ -163,6 +177,18 @@ impl Game<'_> {
             0.0
         };
         let guests: Vec<FormId> = self.coop_actors.keys().copied().collect();
+        if !guests.is_empty() {
+            // One line per kill, so a report of a kill without XP shows who was owed what.
+            let owed: Vec<String> = std::iter::once(FormId::PLAYER_REF)
+                .chain(guests.iter().copied())
+                .filter(|&p| p != killer && self.in_combat_with(p, target))
+                .map(|p| p.to_string())
+                .collect();
+            tracing::info!("co-op: {target} killed by {killer}: {xp} XP for the killer, a share of {share} for [{}]", owed.join(", "));
+            if xp <= 0.0 {
+                tracing::info!("co-op: {}", self.no_kill_xp_because(target));
+            }
+        }
         let base = crate::functions::base_of(self, target);
         let npc = base.and_then(|b| self.data.actors.get(&b)).is_some_and(|d| &d.sig == b"NPC_");
         for g in guests {
@@ -177,6 +203,19 @@ impl Game<'_> {
             }
         }
         crate::experience::award(self, crate::experience::Source::Kill, host)
+    }
+
+    /// Why `target`'s death is worth no XP, for the log: what [`Game::kill_xp`] reads.
+    fn no_kill_xp_because(&self, target: FormId) -> String {
+        let (players, all) = self.extra.get(&target).map_or((0.0, 0.0), |e| (e.player_damage, e.total_damage));
+        format!(
+            "no XP for {target}: {players:.1} of the {all:.1} damage it took was the players' ({:.0}% is asked), its level is {}, kill XP x{:.2}, the tweak by level {:+.2} from the host's level {}",
+            crate::combat::setting(self, "iXPDeathRewardHealthThreshold", 40.0),
+            self.actor_level(target),
+            self.kill_xp_mult(),
+            self.tweaks.kill_xp_per_level,
+            self.player_level()
+        )
     }
 
     /// The guests' kill credits since the last call, for the engine to send.
@@ -226,14 +265,21 @@ mod tests {
     fn hits_on_targets_that_never_die_do_not_pile_up() {
         let mut k = CoopKills::default();
         for i in 0..500u32 {
-            k.note_hit(FormId(0x9000 + i), FormId::PLAYER_REF, 1.0, f64::from(i) * 30.0);
+            k.note_hit(FormId(0x9000 + i), FormId::PLAYER_REF, 1.0, f64::from(i) * 30.0, |_| false);
         }
         assert!(k.hits.len() <= HITS_KEPT + 1, "{}", k.hits.len());
         // A target still in combat is kept.
         let mut k = CoopKills::default();
         for i in 0..HITS_KEPT as u32 + 5 {
-            k.note_hit(FormId(0x9000 + i), FormId::PLAYER_REF, 1.0, 1.0);
+            k.note_hit(FormId(0x9000 + i), FormId::PLAYER_REF, 1.0, 1.0, |_| false);
         }
         assert_eq!(k.hits.len(), HITS_KEPT + 5);
+        // A target still in its fight keeps its hits past the window.
+        let mut k = CoopKills::default();
+        for i in 0..HITS_KEPT as u32 {
+            k.note_hit(FormId(0x9000 + i), FormId::PLAYER_REF, 1.0, 1.0, |_| true);
+        }
+        k.note_hit(FormId(0x9999), FormId::PLAYER_REF, 1.0, 500.0, |t| t != FormId(0x9999));
+        assert_eq!(k.hits.len(), HITS_KEPT + 1);
     }
 }

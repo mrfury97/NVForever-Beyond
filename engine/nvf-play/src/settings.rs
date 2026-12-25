@@ -1057,6 +1057,46 @@ pub fn set_slider(world: &mut World, i: usize, v: f32) -> Option<f32> {
     Some(v)
 }
 
+/// The value of slider `s` that `text`, typed into its row, names (issue #6632) [design],
+/// fitted to the slider's range and steps ([`Slider::fit`]): a slider shown as a percentage
+/// takes the percent typed ("75" or "75%"); one showing words of its own ([`Slider::shown`]:
+/// degrees, "Off") goes by what its steps show, in English or as `page` draws them (the
+/// language shown): a step's words by name, else the step showing the number nearest the
+/// one typed (`nvf_settings_layout::menu::Step::parse`). `None`: nothing the slider takes.
+pub fn typed_slider(s: &Slider, text: &str, page: impl Fn(&str) -> String) -> Option<f32> {
+    use nvf_settings_layout::menu;
+    let v = match s.shown {
+        None => menu::typed_percent(text)?,
+        Some(_) => {
+            let mut steps: Vec<menu::Step> = Vec::new();
+            for value in slider_positions(s) {
+                let shown = s.text(value);
+                let drawn = page(&shown);
+                if drawn != shown {
+                    steps.push(menu::Step { value, label: drawn });
+                }
+                steps.push(menu::Step { value, label: shown });
+            }
+            menu::Step::parse(&steps, text)?
+        }
+    };
+    Some(s.fit(v))
+}
+
+/// Every value slider `s` reaches, from its least to 1 ([`Slider::fit`] of each step).
+pub fn slider_positions(s: &Slider) -> Vec<f32> {
+    let step = s.step.max(1e-3);
+    let (first, last) = ((s.min / step - 1e-4).ceil() as i64, (1.0 / step).round() as i64);
+    let mut out: Vec<f32> = Vec::new();
+    for k in first.min(last)..=last {
+        let value = s.fit(k as f32 * step);
+        if out.last() != Some(&value) {
+            out.push(value);
+        }
+    }
+    out
+}
+
 /// Put row `i` back to `v` (the page's Defaults): flip a switch, set a slider, pick a
 /// list's choice of that index.
 pub fn restore(world: &mut World, i: usize, v: f32) {
@@ -1120,6 +1160,26 @@ pub fn changed_rows(world: &World, baseline: &[f32]) -> Vec<usize> {
         .collect()
 }
 
+/// A warning line for each enabled plugin that does what one of NVForever's own features does
+/// while that feature is on (nvf_settings_layout `mod_overlap`, #8682): once, with the stored
+/// values applied. Warning only: nothing is turned off [design: the owner decides any
+/// pick-one rule, docs/owner-review.md].
+fn log_mod_overlaps(world: &mut World) {
+    for line in mod_overlap_lines(world) {
+        warn!("{line}");
+    }
+}
+
+/// [`log_mod_overlaps`]' lines: the load order's plugins against the rows as they are now.
+pub(crate) fn mod_overlap_lines(world: &World) -> Vec<String> {
+    let (Some(play), Some(settings)) = (world.get_resource::<crate::PlayWorld>(), world.get_resource::<Settings>()) else { return Vec::new() };
+    let row_on = |key: &str| settings.index(key).is_some_and(|i| (settings.list()[i].get)(world));
+    nvf_settings_layout::mod_overlap::find(play.lo.plugins.iter().map(|p| p.name.as_str()), row_on)
+        .iter()
+        .map(|f| format!("mod overlap ({}): {}", f.overlap.id, f.line()))
+        .collect()
+}
+
 /// The list rows' states as the INI keeps them now, for [`StartChoices`] when there is
 /// none (the page's first-shown Defaults, a run without [`apply_stored`]).
 pub fn choices_now(world: &World) -> StartChoices {
@@ -1134,6 +1194,7 @@ pub(crate) fn setup(app: &mut App) {
     app.add_systems(PostStartup, fix_ui_scale.after(apply_stored));
     app.add_systems(PostStartup, fix_smooth_terrain.after(apply_stored));
     app.add_systems(PostStartup, check_notes.after(apply_stored));
+    app.add_systems(PostStartup, log_mod_overlaps.after(apply_stored));
     // The page for the launcher, once every row is registered (crate::settings_menu).
     app.add_systems(PostStartup, crate::settings_menu::write_menu.after(check_notes));
     app.add_systems(Update, revert_unkept);
@@ -1214,7 +1275,22 @@ pub fn parse_switch(v: &str) -> Option<bool> {
 
 /// `text` (an INI, or empty) with every row's state, as kept there, in `[Settings]`.
 fn with_switches(text: &str, states: &[(&str, String)]) -> String {
-    states.iter().fold(text.to_string(), |t, (key, v)| ini_set(&t, SECTION, key, v))
+    let text = states.iter().fold(text.to_string(), |t, (key, v)| ini_set(&t, SECTION, key, v));
+    // Every row is written as it is now, so the two freed rows' own values count from here on.
+    if states.iter().any(|(key, _)| *key == crate::settings_layout::GLOBAL_TOGGLE_KEY) {
+        return ini_set(&text, SECTION, crate::settings_layout::FREED_MARK, "1");
+    }
+    text
+}
+
+/// An INI migration ([`add_ini_migration`]): an INI saved with the Global Toggle off while that
+/// switched Advanced Recoil and Weapon Inertia off too reads as both off
+/// (`settings_layout::freed_rows_off`; the launcher's `stored_rows` alike) [design, #9744].
+pub fn with_freed_rows(text: &str) -> String {
+    if !crate::settings_layout::freed_rows_off(|key| ini_get(text, SECTION, key)) {
+        return text.to_string();
+    }
+    crate::settings_layout::FREED_ROWS.iter().fold(text.to_string(), |t, key| ini_set(&t, SECTION, key, "0"))
 }
 
 /// The rows' states stored in `text`: (index in `list`, [`Setting::value`]); values that
@@ -1423,6 +1499,7 @@ pub fn save_if_present(world: &World) {
 }
 
 fn write(path: &Path, states: &[(&str, String)]) -> Result<(), String> {
+    let _inside = crate::waits::SETTINGS_FILE.enter();
     guard_write(path, None).map_err(|e| e.to_string())?;
     let old = match std::fs::read_to_string(path) {
         Ok(t) => t,
@@ -1438,6 +1515,38 @@ fn write(path: &Path, states: &[(&str, String)]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every shipped language's words keep the notes' budget (#9471): a translation of English
+    /// within [`NOTE_BUDGET`] characters stays within it too. Translations are written to the
+    /// English text's meaning, not its length, and the English notes are already near the
+    /// budget; the pause menu checks the two lines at the page's width in its fonts, which are
+    /// game data (the smoke scenario `settings-note-budget-languages`).
+    #[test]
+    fn every_languages_translations_keep_the_notes_budget() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lang");
+        let mut over = Vec::new();
+        let mut files = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "toml") {
+                continue;
+            }
+            files += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            let table: toml::Table = toml::from_str(&text).unwrap();
+            let Some(words) = table.get("words").and_then(|w| w.as_table()) else { continue };
+            for (english, shown) in words {
+                let Some(shown) = shown.as_str() else { continue };
+                if english.chars().count() <= NOTE_BUDGET {
+                    if let Some(reason) = note_over_budget(shown).filter(|r| r.contains("characters")) {
+                        over.push(format!("{}: \"{english}\": {reason}", path.file_name().unwrap().to_string_lossy()));
+                    }
+                }
+            }
+        }
+        assert!(files >= 8, "the shipped languages are in {}", dir.display());
+        assert!(over.is_empty(), "{} translations over the notes' budget:\n{}", over.len(), over.join("\n"));
+    }
 
     #[derive(Resource, Default)]
     struct ProbeEvents(Vec<(String, bool, bool)>);
@@ -1589,6 +1698,30 @@ mod tests {
         Setting { key, group, label: key, note: "", switches: "", get: |w| w.resource::<Lamp>().0, set: |w, on| w.resource_mut::<Lamp>().0 = on, slider: None }
     }
 
+    /// A made-up load order with a plugin of `nvf_settings_layout::mod_overlap`'s table: one
+    /// line while the overlapping row is on, none once it is off or without a load order (#8682).
+    #[test]
+    fn an_overlapping_mod_is_logged_while_its_feature_is_on() {
+        use crate::script_draw::tests::{record, sub};
+        let plugin = |name: &str| {
+            let hedr = [&1.34f32.to_le_bytes()[..], &0i32.to_le_bytes(), &0x800u32.to_le_bytes()].concat();
+            fnv_esm::Plugin::parse(&record(b"TES4", 0, 0, &[sub(b"HEDR", hedr)]), name.into()).unwrap()
+        };
+        let plugins: &'static [fnv_esm::Plugin] = Box::leak(vec![plugin("MadeUpBase.esm"), plugin("JustAssortedMods.esp")].into_boxed_slice());
+        let lo: &'static fnv_esm::LoadOrder<'static> = Box::leak(Box::new(fnv_esm::LoadOrder::new(plugins).unwrap()));
+        let play = crate::script_draw::tests::play_over(&[]);
+        let mut app = App::new();
+        app.insert_resource(Lamp(true));
+        add_setting(&mut app, setting("quick-loot", "Test"));
+        assert!(mod_overlap_lines(app.world()).is_empty(), "no load order, no line");
+        app.insert_resource(crate::PlayWorld(crate::PlayData { lo, ..play.0 }));
+        let lines = mod_overlap_lines(app.world());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("mod overlap (jlm-quick-loot): JustAssortedMods.esp is enabled"), "{}", lines[0]);
+        app.world_mut().resource_mut::<Lamp>().0 = false;
+        assert!(mod_overlap_lines(app.world()).is_empty(), "the player has picked the mod");
+    }
+
     #[derive(Resource)]
     struct Reach(f32);
 
@@ -1658,6 +1791,29 @@ mod tests {
         assert_eq!(stored(&text, &list, &[], &mut bad), [(1, 1.0), (2, 1.0)]);
         assert_eq!(bad, ["lamp=maybe"]);
         assert_eq!(parse_switch(" Off "), Some(false));
+    }
+
+    /// #9744: a Global Toggle saved off from before it left Advanced Recoil and Weapon Inertia
+    /// alone reads as both off; once the game has saved the rows, their own values count.
+    #[test]
+    fn a_global_toggle_saved_off_keeps_recoil_and_inertia_off_once() {
+        let rows = |t: &str| ["advanced-recoil", "weapon-inertia"].map(|k| ini_get(t, SECTION, k));
+        let off = [Some("0".to_string()), Some("0".to_string())];
+        let old = "[Settings]\nadvanced-movement=0\nadvanced-recoil=1\nweapon-inertia=1\n";
+        let read = with_freed_rows(old);
+        assert_eq!(rows(&read), off);
+        assert_eq!(with_freed_rows(&read), read, "the same when read again before a save");
+        // Weapon Inertia's older key, or no line at all.
+        assert_eq!(rows(&with_freed_rows("[Settings]\nadvanced-movement=off\nweapon-sway=1\n")), off);
+        // The toggle on or absent: as it is.
+        for ini in ["[Settings]\nadvanced-movement=1\nadvanced-recoil=1\n", "[Settings]\nadvanced-recoil=1\n", ""] {
+            assert_eq!(with_freed_rows(ini), ini);
+        }
+        // Saved by the game with recoil switched on again: it stays on.
+        let state = |k: &'static str, v: &str| (k, v.to_string());
+        let saved = with_switches(old, &[state("advanced-movement", "0"), state("advanced-recoil", "1"), state("weapon-inertia", "0")]);
+        assert_eq!(with_freed_rows(&saved), saved);
+        assert_eq!(rows(&saved), [Some("1".to_string()), Some("0".to_string())]);
     }
 
     #[test]
@@ -1997,6 +2153,35 @@ reach=0.5
         revert(w);
         assert_eq!(w.resource::<Size>().0, "800x600");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #6632: what the player types into a slider's row, fitted to its range and steps.
+    #[test]
+    fn a_typed_value_is_held_to_the_sliders_range_and_steps() {
+        let same = |t: &str| t.to_string();
+        // A percentage from 10% in steps of 5%.
+        let pct = Slider { get: |_| 0.0, set: |_, _| {}, min: 0.1, step: 0.05, shown: None };
+        assert_eq!(typed_slider(&pct, "75", same), Some(0.75));
+        assert_eq!(typed_slider(&pct, "75%", same), Some(0.75));
+        assert_eq!(typed_slider(&pct, "72", same), Some(0.7), "onto the nearest step");
+        assert_eq!(typed_slider(&pct, "3", same), Some(0.1), "under the least: the least");
+        assert_eq!(typed_slider(&pct, "250", same), Some(1.0), "over the most: the most");
+        assert_eq!((typed_slider(&pct, "", same), typed_slider(&pct, "loud", same), typed_slider(&pct, "-", same)), (None, None, None));
+        // Degrees of its own: 60 to 120 every 5, kept as a part.
+        let fov = Slider { get: |_| 0.0, set: |_, _| {}, min: 0.0, step: 1.0 / 12.0, shown: Some(|v| format!("{:.0}°", 60.0 + v * 60.0)) };
+        assert_eq!(typed_slider(&fov, "90", same), Some(fov.fit(0.5)));
+        assert_eq!(typed_slider(&fov, "118", same), Some(1.0));
+        assert_eq!(typed_slider(&fov, "10", same), Some(0.0));
+        // A word step, in English or as the page draws it in the language shown.
+        let lock = Slider { get: |_| 0.0, set: |_, _| {}, min: 0.0, step: 0.05, shown: Some(|v| if v <= 0.0 { "Off".to_string() } else { format!("{:.0}%", v * 100.0) }) };
+        let german = |t: &str| if t == "Off" { "Aus".to_string() } else { t.to_string() };
+        assert_eq!(typed_slider(&lock, "off", german), Some(0.0));
+        assert_eq!(typed_slider(&lock, "AUS", german), Some(0.0));
+        assert_eq!(typed_slider(&lock, "33", german), Some(0.35));
+        // Every value a slider reaches, once each.
+        assert_eq!(slider_positions(&pct).len(), 19);
+        assert_eq!((slider_positions(&pct)[0], *slider_positions(&pct).last().unwrap()), (0.1, 1.0));
+        assert_eq!(slider_positions(&fov).len(), 13);
     }
 
     #[test]

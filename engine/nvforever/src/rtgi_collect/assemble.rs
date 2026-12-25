@@ -453,7 +453,9 @@ pub(crate) fn assemble(seen: Observed, floor: Vec<[V3; 3]>, files: &impl Files, 
     }
     most("textures", wanted_textures.iter().filter(|w| **w).count(), limits.textures)?;
     let mut missing = vec![false; seen.textures.len()];
-    let mut textures: BTreeMap<usize, (TextureKey, Texture)> = BTreeMap::new();
+    // Each texture with its file and usage; its order's key borrows its texels rather than
+    // copying them (#8341: a copy in the key and another in the list held three times the bytes).
+    let mut textures: BTreeMap<usize, (&str, u8, Texture)> = BTreeMap::new();
     let mut wanted: Vec<_> = seen.textures.iter().enumerate().filter(|(t, _)| wanted_textures[*t]).collect();
     if !seen.emissive_blends.is_empty() {
         wanted.sort_by_key(|(_, t)| t.path());
@@ -496,20 +498,18 @@ pub(crate) fn assemble(seen: Observed, floor: Vec<[V3; 3]>, files: &impl Files, 
             };
             tally.bytes += texture_bytes(&texture);
             most("bytes of arrays and texels", tally.bytes, limits.bytes)?;
-            let key = TextureKey::of(path, usage, &texture);
-            textures.insert(t, (key, texture));
+            textures.insert(t, (path, usage, texture));
         }
         if let Some((path, file)) = path.zip(file) {
             shared.keep(path, file.ok());
         }
     }
-    let mut keys: Vec<&TextureKey> = textures.values().map(|(k, _)| k).collect();
-    keys.sort();
-    keys.dedup();
-    let texture_number = |t: usize| keys.binary_search(&&textures[&t].0).expect("a key of its own");
-    let mut texture_list: Vec<Option<Texture>> = vec![None; keys.len()];
-    for (t, (_, texture)) in &textures {
-        texture_list[texture_number(*t)].get_or_insert_with(|| texture.clone());
+    let tex_numbers = texture_numbers(textures.iter().map(|(t, (path, usage, texture))| (*t, TextureKey::of(path, *usage, texture))));
+    let texture_number = |t: usize| tex_numbers.of[&t];
+    // Moved, not copied: the first of equal ones (they are equal to the texel) kept.
+    let mut texture_list: Vec<Option<Texture>> = (0..tex_numbers.count).map(|_| None).collect();
+    for (t, (_, _, texture)) in textures {
+        texture_list[tex_numbers.of[&t]].get_or_insert(texture);
     }
 
     // Materials, merged only when all of it is equal.
@@ -632,21 +632,38 @@ pub(crate) fn light_of(ambient: [f32; 3], mut lamps: Vec<LampSeen>, mut directio
     (LightState { ambient: V3(ambient), directionals, lamps: lit, source: crate::rtgi_volume::light_source() }, lamps)
 }
 
-/// A texture's order: its file, usage, colour space, both wrap axes and its levels.
+/// A texture's order: its file, usage, colour space, both wrap axes and its levels, the texels
+/// borrowed from the texture (#8341).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct TextureKey {
-    path: String,
+pub(super) struct TextureKey<'a> {
+    path: &'a str,
     usage: u8,
     srgb: bool,
     wrap: [u8; 2],
-    levels: Vec<(usize, usize, Vec<[u8; 4]>)>,
+    levels: Vec<(usize, usize, &'a [[u8; 4]])>,
 }
 
-impl TextureKey {
-    fn of(path: &str, usage: u8, t: &Texture) -> TextureKey {
-        let levels = t.levels.iter().map(|l| (l.width, l.height, l.texels.clone())).collect();
-        TextureKey { path: path.into(), usage, srgb: t.srgb, wrap: t.wrap.map(|w| w as u8), levels }
+impl<'a> TextureKey<'a> {
+    pub(super) fn of(path: &'a str, usage: u8, t: &'a Texture) -> TextureKey<'a> {
+        let levels = t.levels.iter().map(|l| (l.width, l.height, l.texels.as_slice())).collect();
+        TextureKey { path, usage, srgb: t.srgb, wrap: t.wrap.map(|w| w as u8), levels }
     }
+}
+
+/// The scene's numbers of the textures seen: equal keys one number, in the keys' order.
+pub(super) struct TextureNumbers {
+    pub(super) of: BTreeMap<usize, usize>,
+    pub(super) count: usize,
+}
+
+/// [`TextureNumbers`] of the textures seen (by their number as seen) with their keys.
+pub(super) fn texture_numbers<'a>(keyed: impl Iterator<Item = (usize, TextureKey<'a>)>) -> TextureNumbers {
+    let keyed: Vec<(usize, TextureKey<'a>)> = keyed.collect();
+    let mut keys: Vec<&TextureKey<'a>> = keyed.iter().map(|(_, k)| k).collect();
+    keys.sort();
+    keys.dedup();
+    let of = keyed.iter().map(|(t, k)| (*t, keys.binary_search(&k).expect("a key of its own"))).collect();
+    TextureNumbers { of, count: keys.len() }
 }
 
 /// A material's order: its texture, its flags and all its numbers.

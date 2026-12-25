@@ -2,8 +2,8 @@
 name = "console-quest-info"
 source = "console info and quest-debug commands (docs/design/console.md): console-only functions registered by catalogue name (crates/fnv-game/src/functions/console.rs)"
 areas = ["console", "scripts", "quests"]
-paths = ["crates/fnv-game/src/functions/console.rs", "crates/fnv-script/src/table.rs", "engine/nvf-play/src/console.rs"]
-env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "10:startquest VCG02;10.5:setobjectivedisplayed VCG02 3 1;11:sq;11.5:sqt;12:sqs VCG02;12.5:sqv VCG02;13:prid SunnyRef;13.5:sv;14:inv;14.5:getavinfo health;15:player.inv;15.5:setgs fAVDCarryWeightsBase 200;16:set TimeScale to 30;16.5:GetINISetting fDefaultFOV:Display;17:caqs;18:movetoqt" }
+paths = ["crates/fnv-game/src/functions/console.rs", "crates/fnv-extender/src/nvse_console.rs", "crates/fnv-script/src/table.rs", "engine/nvf-play/src/console.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "10:startquest VCG02;10.5:setobjectivedisplayed VCG02 3 1;11:sq;11.5:sqt;12:sqs VCG02;12.5:sqv VCG02;13:prid SunnyRef;13.5:sv;14:inv;14.5:getavinfo health;15:player.inv;15.5:setgs fAVDCarryWeightsBase 200;16:set TimeScale to 30;16.5:GetINISetting fLandFriction:Landscape;16.6:SetINISetting fLandFriction:Landscape 3.5;16.7:GetINISetting fLandFriction:Landscape;17:caqs;18:movetoqt" }
 args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
 run_seconds = 30
 expect = [
@@ -18,7 +18,8 @@ expect = [
   { re = 'console: 0x00000014 player: \d+ stack\(s\)', label = "player.inv lists the player's items" },
   { re = 'console: fAVDCarryWeightsBase: \S+ -> 200', label = "setgs changes a game setting" },
   { re = 'console: TimeScale = 30', label = "set ... to sets a global" },
-  { re = 'console: GetINISetting: INI settings are not built', label = "GetINISetting says it is not built" },
+  { re = 'console: fLandFriction:Landscape = \d', label = "GetINISetting reads the INI store (the LAND default is always there)" },
+  { re = 'console: fLandFriction:Landscape = 3\.5$', label = "SetINISetting changes it (#9048)" },
   { re = 'console: \d+ stage\(s\) of \d+ quests marked done', label = "caqs marks the stages" },
   { re = 'console: travelling to VCG02 objective 3', label = "movetoqt travels to the target" },
 ]

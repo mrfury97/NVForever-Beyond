@@ -247,6 +247,7 @@ fn wait(done: &mpsc::Receiver<()>, cancel: Cancel, what: &str) -> Result<(), Str
 /// which is waited for; then the scratch reserved and the build submitted, waited for too. Each
 /// submitted part's allowances stay with the queue until it is done, also on a way out.
 fn on_device(gpu: &Gpu, tables: &Tables, budget: &Budget, watch_sources: bool, cancel: Cancel) -> Result<Built, String> {
+    let _inside = nvf_play::waits::RT_WINDOW.enter();
     let refused = |e: nvf_rtgi_live::Refusal| e.to_string();
     let charge = {
         let _gate = gate();

@@ -85,7 +85,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.new_game();
     g
 }
@@ -143,7 +143,7 @@ fn the_host_offers_side_stages_to_guests_with_joint_on_and_keeps_presence() {
     let json = serde_json::to_string(&host.snapshot()).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&json).unwrap();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let again = Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &back).unwrap();
+    let again = fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &back).unwrap();
     assert!(again.coop_presence.was_there(FormId(SIDE), 10, 77));
     // The debug console's view (`coop.presence`).
     let lines = again.coop_presence_lines(FormId(SIDE));
@@ -236,7 +236,7 @@ mod hand_over {
     use fnv_esm::raw::Subrecord;
     use fnv_esm::{LoadOrder, Plugin};
     use fnv_game::coop_joint::{ClaimedStage, REPLAY_SAY_DEPTH};
-    use fnv_game::game::{Game, GameConfig};
+    use fnv_game::game::GameConfig;
     use fnv_game::GameData;
     use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
 
@@ -378,7 +378,7 @@ mod hand_over {
         let refs = RefTable::build(&lo, &schema);
         let data = GameData::build(&lo, &schema, table, &j, &refs);
         let world = World::new(&forms, &refs, SimConfig::default());
-        let mut own = Game::new(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+        let mut own = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..GameConfig::default() });
         own.new_game();
         assert!(!own.is_teammate(FormId(DOG_REF)));
         let stages = own.player.claims.stages.entry(FormId(DOGQ)).or_default();
@@ -438,13 +438,86 @@ fn a_guests_quest_sync_choice_filters_per_line_and_saves_with_its_character() {
     let json = serde_json::to_string(&saved).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&json).unwrap();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let again = Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &back).unwrap();
+    let again = fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &back).unwrap();
     assert_eq!(again.player.quest_sync, guest.player.quest_sync);
     assert_eq!((again.player.quest_sync.on, again.player.quest_sync.mask()), (Some(false), bit(main)));
     // On to another host: the character carries it.
     let mut other = game(&f);
     fnv_game::coop::Character::of(&again.player).put_on(&mut other.player);
     assert_eq!(other.player.quest_sync, guest.player.quest_sync);
+}
+
+/// Quest sharing off still takes completion rewards (XP, caps, "Quest completed") and loose
+/// script XP, while stages and hand-outs stay off; a sat-out line with sharing on still gets
+/// none of it (docs/design/coop-quest-sync.md §3).
+#[test]
+fn quest_sharing_off_still_takes_completion_rewards_but_a_sat_out_line_does_not() {
+    use fnv_game::coop_questlines::index;
+    let f = fixture();
+    let mut guest = game(&f);
+    let main = index("main").unwrap();
+    // Not chosen yet: rewards follow coop_takes_quest.
+    assert!(guest.coop_takes_quest_reward(Some(FormId(MAIN))));
+    assert!(guest.coop_takes_quest_reward(Some(FormId(SIDE))));
+    assert!(guest.coop_takes_quest_reward(None));
+    // Sharing on, main line sat out: sat-out line gets no reward; normal quest and loose
+    // script XP do.
+    guest.player.quest_sync.on = Some(true);
+    guest.player.quest_sync.set_sat_out(main, true);
+    assert!(!guest.coop_takes_quest_reward(Some(FormId(MAIN))), "sat-out line with sync on");
+    assert!(guest.coop_takes_quest_reward(Some(FormId(SIDE))), "normal synced quest");
+    assert!(guest.coop_takes_quest_reward(None), "loose script XP with sync on");
+    // Sharing off: completion rewards and loose script XP are taken for every quest (even
+    // lines marked sat_out, which apply only when sync is on), while coop_takes_quest stays
+    // false for stages and hand-outs.
+    guest.player.quest_sync.on = Some(false);
+    assert!(guest.coop_takes_quest_reward(Some(FormId(SIDE))), "sync off still takes quest rewards");
+    assert!(guest.coop_takes_quest_reward(Some(FormId(MAIN))), "sat_out waits for sync on");
+    assert!(guest.coop_takes_quest_reward(None), "sync off still takes loose script XP");
+    assert!(!guest.coop_takes_quest(Some(FormId(SIDE))), "sync off still skips stages and hand-outs");
+    assert!(!guest.coop_takes_quest(Some(FormId(MAIN))));
+    assert!(!guest.coop_takes_quest(None));
+}
+
+/// The host's record of where each guest character was (shared progression): kept per
+/// character, refused for no character or a place that is not a place, and it replaces the
+/// character's own earlier place only.
+#[test]
+fn the_hosts_saved_places_are_per_character_and_refuse_what_is_not_a_place() {
+    use fnv_game::coop_joint::{SavedPlace, SavedPlaces};
+    let here = SavedPlace { interior: false, cell: 0x0013_B308, feet: [100.0, 200.0, 0.0], yaw: 0.25 };
+    let mut p = SavedPlaces::default();
+    assert!(p.is_empty());
+    assert!(p.remember(77, here));
+    assert!(p.remember(78, SavedPlace { interior: true, cell: 0x0010_4C2B, ..here }));
+    assert_eq!(p.get(77), Some(here));
+    assert_eq!(p.get(78).map(|s| s.interior), Some(true));
+    assert_eq!(p.get(79), None, "a character new to this save has none");
+    // Another place for 77 replaces only 77's.
+    let moved = SavedPlace { feet: [1.0, 2.0, 3.0], ..here };
+    assert!(p.remember(77, moved));
+    assert_eq!((p.get(77), p.get(78).map(|s| s.cell)), (Some(moved), Some(0x0010_4C2B)));
+    // No character, no cell, a number that is not one, or one past the limit: refused, nothing changes.
+    for (who, bad) in [
+        (0, here),
+        (77, SavedPlace { cell: 0, ..here }),
+        (77, SavedPlace { feet: [f32::NAN, 0.0, 0.0], ..here }),
+        (77, SavedPlace { feet: [0.0, f32::INFINITY, 0.0], ..here }),
+        (77, SavedPlace { feet: [0.0, 0.0, SavedPlace::LIMIT * 2.0], ..here }),
+        (77, SavedPlace { yaw: f32::NAN, ..here }),
+    ] {
+        assert!(!p.remember(who, bad), "{who} {bad:?}");
+    }
+    assert_eq!(p.get(77), Some(moved));
+    // It never grows without bound.
+    for c in 1000..1000 + 2 * SavedPlaces::MAX as u64 {
+        p.remember(c, here);
+    }
+    assert!(p.places.len() <= SavedPlaces::MAX);
+    // It saves and loads as it is, and an empty one writes nothing.
+    let text = serde_json::to_string(&p).unwrap();
+    assert_eq!(serde_json::from_str::<SavedPlaces>(&text).unwrap(), p);
+    assert_eq!(serde_json::to_string(&SavedPlaces::default()).unwrap(), "{}");
 }
 
 // The rule (docs/spec-notes/coop-solo-save-prereqs.md): a claimed stage reaches the solo save only when the

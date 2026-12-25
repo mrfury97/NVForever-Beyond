@@ -181,6 +181,8 @@ fn with_fight(test: impl FnOnce(&mut Pilot, &mut Hands<'_, '_>)) {
         activated: &mut activated,
         combat: None,
         object_hits: None,
+        hud: None,
+        next_state: None,
         dt: 1.0 / 60.0,
     };
     hands.phys.world.set_actor_volume(NPC.0, fnv_phys::HitVolume {

@@ -34,8 +34,14 @@ png = "0.18"
 qrcodegen = "1.8"
 # The runner's save_load op writes and reads the save container.
 fnv-save = { path = "../fnv-save" }
+# The capture plugin's job format and runner, without the plugin itself (no xNVSE, no
+# Win32): observe_job.rs runs the original's observer jobs in ours with it (#8759).
+nvf_capture = { path = "../../tools/capture/nvf_capture", default-features = false }
 
 [dev-dependencies]
+# For the integration tests, which make their games with it. The unit tests cannot use it (it
+# has its own copy of fnv-game): they build the extender's files with this crate's (lib.rs).
+fnv-extender = { path = "../fnv-extender" }
 # Finds the game data for the game-data tests: a counted skip line without it, a failure
 # with NVF_REQUIRE_GAME_DATA=1 (docs/game-data-tests.md).
 nvf-test-data = { path = "../nvf-test-data" }
@@ -92,6 +98,10 @@ path = "tests/itr_spawn_temp_particle.rs"
 [[test]]
 name = "array_file"
 path = "tests/array_file.rs"
+
+[[test]]
+name = "text_files_mo2"
+path = "tests/text_files_mo2.rs"
 
 [[test]]
 name = "script_runner"

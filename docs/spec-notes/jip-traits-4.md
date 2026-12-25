@@ -1,6 +1,6 @@
 # Spec note: JIP LN batch 4 (record traits and game-state getters)
 
-The fourth JIP batch (issue #955, `crates/fnv-game/src/nvse_jip4.rs`, 2026-10-30). The
+The fourth JIP batch (issue #955, `crates/fnv-extender/src/nvse_jip4.rs`, 2026-10-30). The
 census (`extender_census`) counted 390 of JIP LN's 768 functions unbuilt before it, and 344
 after. The owner's mod lists (docs/handoff/modlist-function-counts.json) call only 40 of the
 390 names, each a few times, and most of those need the engine: the cursor, NIF material
@@ -265,12 +265,18 @@ not decode yet.
   up (the engine's frame time changes every frame, so the frame count times the current
   one is no clock, #1297) [hypothesis: a loaded save does not start a new session].
 - `GetPCDetectionState` [documented: -1 n/a, 0 hidden, 1 caution, 2 detected, 3 danger]:
-  the highest band any actor has the player in (`detection::Detections::highest`): hidden 0,
-  noticed 1, detected 2, and 3 when any actor that has the player in the detected band
-  fights the player, not only the highest one (#7052)
+  the state the HUD's sneak word shows, by the same rule (`Game::player_sneak_state`,
+  hud.md §9, #9519) [hypothesis: the four names are the word's]: 3 when an actor fights the
+  player, else 1 when a hostile searches for the player (Alert, Lost), else 2 when an actor
+  not with the player detects the player, else 0. Caution follows the actor's state and not
+  its detection band [observed: alert_quick_drop_10, npc-behaviour-compare.md §17.2: 1 while
+  a lone Fiend was in Alert, and still 1 for 10.36 s after the player was hidden from it].
   [observed: jip4, 2 in the `nvftest` save, where Ringo, not hostile, stands near the
-  player; hypothesis: 3 in combat, not probed]. With no measure it reads 0. NVForever never reads
-  -1, because the function runs only in a game.
+  player; jip_alert, 3 with five Fiends fighting the player.] A neutral actor that only
+  notices the player leaves it 0 (until #9519 it read 1 while the word said `[HIDDEN]`)
+  [hypothesis: no capture has such an actor alone; observer check
+  9519-neutral-notices-the-player]. NVForever never reads -1, because the function runs
+  only in a game.
 - `GetRefType` [documented: the type code of the reference, not its base; observed: Fallout:
   New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-25, `GSDocMitchellHouse`
   (`0x00103DF9`), 10 official base masters, isolated clean-room staging copy (read-only probe;

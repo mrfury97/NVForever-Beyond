@@ -196,6 +196,45 @@ whole faction when a sniffer near the player starts fighting.
 - Reputation's hostility (Vilified NCR attacking on sight) is not built (reputation.md §4);
   when it is, the disguise's reset of the reputations to 0 is what hides it.
 
+## 6. Every faction disguise, and co-op
+
+- **The five outfits** [observed: FalloutNV.esm, FLST and FACT records by Editor ID
+  (`fnvtool esm inventory`) and the OnUnequip blocks of the outfit scripts (SCTX, read
+  for the function names and arguments only), 2026-12-11]. Each script ends its disguise
+  when no piece of its gear list is worn: SetEnemy between PlayerFaction and its armour
+  faction (flags 1 1) and RemoveFromFaction of the armour faction's `…Enemy` faction:
+
+  | outfit script | gear list | armour faction | `…Enemy` faction |
+  |---|---|---|---|
+  | CaesarsLegionFactionOutfitWarningScript 0x001264EB | FactionGearNVCaesar 0x000EE48D | ArmorVCaesarsLegionFaction 0x00134B6E | ArmorVCaesarsLegionFactionEnemy 0x00134B49 |
+  | NCRFactionOutfitWarningScript 0x0012B03C | FactionGearNVNCR 0x000EE69A | ArmorNCRFactionNV 0x00134B6C | ArmorNCRFactionNVEnemy 0x00134B47 |
+  | BrotherhoodFactionOutfitWarningScript 0x00134B6F | FactionGearNVBrotherhood 0x000EE9F9 | ArmorBrotherhoodSteelFaction 0x00134B6A | ArmorBrotherhoodSteelFactionEnemy 0x00134B4A |
+  | KhanFactionOutfitWarningScript 0x00134B70 | FactionGearNVGreatKhans 0x000EE699 | ArmorGreatKhansFactionNV 0x00134B6B | ArmorGreatKhansFactionNVEnemy 0x00134B48 |
+  | PowderGangOutfitWarningScript 0x00134B71 | FactionGearNVPowder 0x000EEA67 | ArmorPowderGangerFactionNV 0x00134B6D | ArmorPowderGangerFactionNVEnemy 0x00134B4B |
+
+  The White Glove Society's (VMS18WhiteGloveSocietyFactionOutfitWarningScript
+  0x00163116) tests two pieces together (VMS18WhiteGloveMask with OutfitFormalWear or
+  ArmorWhiteGloveSociety), has an armour faction (ArmorVWhiteGloveSocietyFaction
+  0x00163115) and no `…Enemy` faction. Its SetAlly and SetEnemy have the others' flags,
+  1 1 on and 1 1 off [observed: the script read by `tests/coop_disguises_data.rs` run on
+  the game data, 2026-12-24, #9809].
+- **Co-op, shared faction standing** [design, owner 2026-12-11]: the outfit scripts run
+  for the player only (`OnEquip Player`), so in the host's world only the host's player
+  is disguised. With the host's lobby row "Shared faction standing" on, another player's
+  actor is judged as the host's player with each disguise's two reactions and `…Enemy`
+  faction as that player's own gear has them: a piece of the gear list worn, or for the
+  White Glove Society the mask with either suit. The pulse that lets a sniffer see through
+  a disguise (§3) is still cast by the host's player only
+  (`crates/fnv-game/src/coop_standing.rs`).
+- **Outfits of other plugins** [design, #9674]: `crates/fnv-game/src/coop_disguises.rs`
+  reads them from the load order's item scripts: `OnEquip Player` makes PlayerFaction and a
+  faction allies or friends (SetAlly), `OnUnequip Player` undoes it (SetEnemy). The flags
+  give the two reactions, AddToFaction and RemoveFromFaction the `…Enemy` faction, and the
+  `player.GetEquipped` tests on the way to those calls what must be worn. The six above are
+  named in the code as well and counted whatever the rule finds. Over the base game and its
+  four story add-ons it reads each of the six the same and finds no others [observed:
+  `tests/coop_disguises_data.rs` run on the game data, 2026-12-24, #9809].
+
 ## Wave 6D-8 Live Observation (2026-11-25)
 
 - **Multi-faction PC enemy flag interaction (`SetPCEnemyOfFaction` / `GetFactionRelation`)** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d8_ai_crime_followers_pickpocket.json`; no DLL, PDB, or third-party source consulted, probes `w6d8_26_multifaction_precedence_and_disguise_override` (`PROBE|w6d8_26_multifaction_precedence_and_disguise_override|enAl=2 enFr=3 alFr=2 pcFlag=1 pcEnFr=1 pcEnAl=2 pcEnOnly=1 pcClr=0`) and `w6d8p2_26_multifaction_swap_order` (`PROBE|w6d8p2_26_multifaction_swap_order|frAl=2 frPcEn=3 alPcEn=2 sameAlPcEn=1`)]: across two distinct factions (`rF1`, `rF2`), `rF1` Neutral+PC-Enemy paired with `rF2` Friend returned `Enemy (1)` (`pcEnFr=1`), whereas swapping roles (`rF1` Friend, `rF2` Neutral+PC-Enemy) returned `Friend (3)` (`frPcEn=3`, faction-order-dependent); an `Ally (2)` pair on the other faction returned `Ally (2)` in both orders (`pcEnAl=2`, `alPcEn=2`), while setting `Ally` + PC-Enemy on the same faction `rF2` forced `Enemy (1)` (`sameAlPcEn=1`), and `ClearFactionPlayerEnemyFlag` cleared `GetPCEnemyOfFaction` back to `0` (`pcClr=0`).

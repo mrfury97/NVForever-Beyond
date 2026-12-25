@@ -1,0 +1,16 @@
+[[scenario]]
+name = "lakelurk-fires-closing-in"
+source = "issue #9851 (docs/design/combat-ai.md §19, Melee Only): a Melee Only creature fires its body gun from afar while it closes in and then strikes with its own attack. Before, the gun became fists: 0 shots"
+note = "NVCrLakelurk (the first created reference, 0xFF000000) put 2,000 units north of the god-mode player at 4 s and set on it at 5 s, the coyotes about (VERGSCoyote1-6REF) disabled first. The original's fired once in a fight begun at 1,000 units and three to five times in one begun at 2,000 [observed: #9851]. Begun at 1,400 the ground hid the player from it at 949, where its first shot was due (run of 2026-12-24)"
+areas = ["combat", "creatures"]
+paths = ["engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/body_weapons.rs", "crates/fnv-combat/src/body_weapon.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "2:call:VERGSCoyote1REF:Disable,2.1:call:VERGSCoyote2REF:Disable,2.2:call:VERGSCoyote3REF:Disable,2.3:call:VERGSCoyote4REF:Disable,2.4:call:VERGSCoyote5REF:Disable,2.5:call:VERGSCoyote6REF:Disable,3:call:player:PlaceAtMe:NVCrLakelurk:1,4:moveto:0xFF000000:player:0:2000:0,5:combat:0xFF000000:player" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+order = [[
+  { re = 'npc combat: .*fights the player with LakelurkSonic2HL \(gun\)', label = "it fights with its body gun as a gun" },
+  { re = 'npc combat: .*0xFF000000 opens fire on the player from ([7-9]\d|1\d\d)\d units', label = "it fires from afar, not from within 700 units" },
+  { re = 'body weapons: FF000000 switches from LakelurkSonic2HL to its own attack', label = "near, it takes up its own attack" },
+  { re = 'npc combat: (\S+ )?0xFF000000 swings at the player from', label = "and strikes" },
+]]
+forbid = [{ re = 'npc combat: .*fights the player with its fists', label = "a creature with an attack of its own has no fists" }]

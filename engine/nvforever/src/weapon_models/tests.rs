@@ -4,7 +4,7 @@ const PISTOL: FormId = FormId(0x0000_0E01);
 const STAT: FormId = FormId(0x0000_0E02);
 
 fn pistol() -> Weapon {
-    let mut w = Weapon { edid: None, model: Some("plain.nif".into()), anim_type: None, damage: 0, projectile: None, explosion_damage: 0.0, skill: None, embedded: false, non_playable: false, not_for_npcs: false, first_person: Some(STAT), first_person_model: Some("1st.nif".into()), mod_models: Default::default(), mod_first_person: [None; 7], mod_first_person_models: Default::default(), held_world_model: None, grip: None, hide_backpack: false, addons: Vec::new() };
+    let mut w = Weapon { edid: None, model: Some("plain.nif".into()), anim_type: None, damage: 0, projectile: None, explosion_damage: 0.0, skill: None, embedded: false, non_playable: false, not_for_npcs: false, first_person: Some(STAT), first_person_model: Some("1st.nif".into()), mod_models: Default::default(), mod_first_person: [None; 7], mod_first_person_models: Default::default(), held_world_model: None, grip: None, hide_backpack: false, no_first_person_is: false, addons: Vec::new() };
     w.mod_models[2] = Some("ext_scope.nif".into());
     w.mod_first_person[2] = Some(STAT);
     w.mod_first_person_models[2] = Some("1st_ext_scope.nif".into());

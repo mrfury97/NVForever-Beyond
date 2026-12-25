@@ -90,7 +90,7 @@ fn typography_clip(world:&bevy::prelude::World,e:Entity,window:Rect)->Option<(Re
 fn typography_row_metrics(app:&mut App,index:usize)->(Rect,f32,f32,f32) {
     let row=typography_row(app,Side::Container,index);
     let source=&model(app).list(Side::Container).rows[index];
-    let label=crate::menu::look::row_text(source);
+    let label=crate::menu::look::row_text(source, true);
     let price=source.price.map_or("--".to_string(),crate::menu::barter::price_text);
     let world=app.world();let name=typography_text(world,row,&label);let cost=typography_text(world,row,&price);
     let f=world.resource::<Fixture>().0;let height=f.size.y*f.density;

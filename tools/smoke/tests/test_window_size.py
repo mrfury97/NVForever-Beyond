@@ -79,7 +79,9 @@ class PlanTests(unittest.TestCase):
 
 
 def fake_program(d: Path, name: str) -> Path:
-    """A program that prints its arguments and the line a game run ends with."""
+    """A program that prints its arguments and the line a game run ends with. It records no
+    build commit, so the runs below pass --allow-stale (test_smoke.py's BuildCommitTests
+    test the check itself)."""
     script = d / f"{name}.py"
     script.write_text("import sys\nprint('argv', sys.argv[1:])\n"
                       "print('2026-10-11T10:00:10.000000Z  INFO nvforever: run finished after 5.0s: 1 cells loaded')\n")
@@ -136,7 +138,7 @@ class CommandLineTests(unittest.TestCase):
             sc, out = self.files(d), d / "out"
             exe, fnvtool = fake_program(d, "nvforever"), fake_program(d, "fnvtool")
             code, text, _ = self.main(["run", "--all", "--scenarios", str(sc), "--out", str(out), "--no-locks",
-                                       "--exe", str(exe), "--fnvtool", str(fnvtool), "--data", "D",
+                                       "--exe", str(exe), "--fnvtool", str(fnvtool), "--data", "D", "--allow-stale",
                                        "--size", "3840x2160", "--extra-args", "--graphics enhanced",
                                        "--extra-args=--no-music"])
             self.assertEqual(code, 0, text)
@@ -166,7 +168,7 @@ class CommandLineTests(unittest.TestCase):
             sc, out = self.files(d), d / "out"
             exe = fake_program(d, "nvforever")
             code, text, _ = self.main(["run", "--only", "c", "--scenarios", str(sc), "--out", str(out), "--no-locks",
-                                       "--exe", str(exe), "--data", "D"])
+                                       "--exe", str(exe), "--data", "D", "--allow-stale"])
             self.assertEqual(code, 0, text)
             self.assertNotIn("every game launch with", text)
             self.assertIn("--size=1280x720", (out / "c.cmd.txt").read_text())

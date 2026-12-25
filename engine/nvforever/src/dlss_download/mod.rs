@@ -16,7 +16,8 @@
 //!   credits"; 7.2(c), NVIDIA's marks need its approval]: while the four files are in the
 //!   DLSS folder (downloaded or copied by hand), the credits roll ends with a plain-text block
 //!   of our own words ([`ATTRIBUTION`]); no logo, and none of the names the licence lists as
-//!   NVIDIA's marks.
+//!   NVIDIA's marks. The folder is looked at off the main thread ([`FilesCheck`]): at the start,
+//!   when a download ends, when the credits open, and every [`RECHECK_SECS`].
 //!
 //! Test aid `NVF_PLAY_TEST_DLSS_DOWNLOAD=<item>[,…]` (only with `--data` / `NVFOREVER_DATA`):
 //! `clear` at the start deletes the eight
@@ -37,6 +38,7 @@
 mod dialog;
 
 use bevy::prelude::*;
+use bevy::tasks::{futures::check_ready, IoTaskPool, Task, TaskPool};
 use crate::dlss::download::{self, Phase};
 use fnv_util::words::{tr, trf};
 use std::sync::{Mutex, PoisonError};
@@ -330,7 +332,7 @@ fn clear_folder(folder: &std::path::Path) -> Result<usize, String> {
     Ok(cleared)
 }
 
-fn aid_clear(plan: Option<Res<dialog::Aid>>) {
+fn aid_clear(plan: Option<Res<dialog::Aid>>, mut check: ResMut<FilesCheck>) {
     if !plan.is_some_and(|p| p.0.clear) {
         return;
     }
@@ -343,20 +345,144 @@ fn aid_clear(plan: Option<Res<dialog::Aid>>) {
         Ok(n) => info!("test aid {AID}: clear: {n} of the listed files deleted from {}", std::path::Path::new(&dir).display()),
         Err(why) => warn!("test aid {AID}: clear: {why}"),
     }
+    // Files went: the credits' check looks again.
+    check.request();
 }
 
-/// The credits' extra block follows the DLSS folder: set while the four files are there,
-/// looked at every few seconds (cheap: four file checks).
-fn attribution(time: Res<Time<Real>>, mut next: Local<f64>, mut extra: ResMut<nvf_play::credits::ExtraCredits>) {
-    let now = time.elapsed_secs_f64();
-    if now < *next {
-        return;
+/// How long the DLSS folder is left alone after a check before the next, seconds [design].
+/// It catches files copied in or removed by hand. The check runs off the main thread, so this
+/// only sets how often the pool looks; the credits read the lines when they start, and opening
+/// them asks for a check anyway. Ten seconds rather than the old three: less disk work on a slow
+/// folder, and no change a player could see.
+const RECHECK_SECS: f64 = 10.0;
+
+/// Whether the four files are in the DLSS folder, checked off the main thread
+/// (`dlss::bundle_present`): one check at a time, and requests made while one runs fold into
+/// one check after it.
+///
+/// [observed: a Tracy capture of a modded scene, one frame of 703 ms of which 626 ms was the
+/// old `attribution` system calling `bundle_present` on the main thread.] Which part of the
+/// check was slow is not known, so none of it runs on the frame.
+#[derive(Resource, Debug)]
+struct FilesCheck {
+    /// The newest request's number.
+    asked: u64,
+    /// The request the last check started answers.
+    started: u64,
+    /// A check is running.
+    running: bool,
+    /// When the last check ended, real seconds.
+    idle_since: f64,
+    /// The newest answer: the files are there.
+    present: Option<bool>,
+    /// The answer and language the credits' lines were last made for.
+    shown: Option<(bool, u32)>,
+    /// A download was running last frame.
+    download_running: bool,
+    /// The credits were open last frame.
+    credits_open: bool,
+}
+
+/// Asked for at the start.
+impl Default for FilesCheck {
+    fn default() -> Self {
+        Self { asked: 1, started: 0, running: false, idle_since: 0.0, present: None, shown: None, download_running: false, credits_open: false }
     }
-    *next = now + 3.0;
-    let want = if crate::dlss::bundle_present() { attribution_lines() } else { Vec::new() };
-    if extra.0 != want {
-        info!("DLSS download: NVIDIA's attribution {} the credits", if want.is_empty() { "left out of" } else { "added to" });
-        extra.0 = want;
+}
+
+impl FilesCheck {
+    /// Ask for a check. One already running still ends, but its answer is dropped and one more
+    /// check follows it.
+    fn request(&mut self) {
+        self.asked += 1;
+    }
+
+    fn wanted(&self) -> bool {
+        self.asked > self.started
+    }
+
+    /// The check to start now, if any: the request it answers. None while one runs. Once
+    /// [`RECHECK_SECS`] passed since the last check ended, a new one is asked for.
+    fn next(&mut self, now: f64) -> Option<u64> {
+        if self.running {
+            return None;
+        }
+        if !self.wanted() && now - self.idle_since >= RECHECK_SECS {
+            self.request();
+        }
+        if !self.wanted() {
+            return None;
+        }
+        self.started = self.asked;
+        self.running = true;
+        Some(self.started)
+    }
+
+    /// A check for request `asked` ended with `present`. Whether the answer was taken: an
+    /// answer to an older request than the newest is dropped, so it never overwrites a newer one.
+    fn done(&mut self, asked: u64, present: bool, now: f64) -> bool {
+        self.running = false;
+        self.idle_since = now;
+        if asked != self.asked {
+            return false;
+        }
+        self.present = Some(present);
+        true
+    }
+
+    /// A download ending (installed, failed or cancelled) asks for a check.
+    fn saw_download(&mut self, running: bool) {
+        if self.download_running && !running {
+            self.request();
+        }
+        self.download_running = running;
+    }
+
+    /// The credits opening asks for a check.
+    fn saw_credits(&mut self, open: bool) {
+        if open && !self.credits_open {
+            self.request();
+        }
+        self.credits_open = open;
+    }
+
+    /// The credits' lines, when the answer or the language (`fnv_util::words::generation`)
+    /// changed since they were last made. None before the first answer.
+    fn lines(&mut self, language: u32) -> Option<Vec<String>> {
+        let present = self.present?;
+        if self.shown == Some((present, language)) {
+            return None;
+        }
+        self.shown = Some((present, language));
+        Some(if present { attribution_lines() } else { Vec::new() })
+    }
+}
+
+/// The credits' extra block follows the DLSS folder: set while the four files are there. The
+/// folder is looked at off the main thread ([`FilesCheck`]); the frame only polls the task.
+fn attribution(
+    time: Res<Time<Real>>,
+    mut check: ResMut<FilesCheck>,
+    mut task: Local<Option<(u64, Task<bool>)>>,
+    credits: Option<Res<nvf_play::credits::Credits>>,
+    mut extra: ResMut<nvf_play::credits::ExtraCredits>,
+) {
+    let now = time.elapsed_secs_f64();
+    check.saw_download(download::current().is_some_and(|h| !h.progress().phase.finished()));
+    check.saw_credits(credits.is_some_and(|c| c.is_open()));
+    let ended = task.as_mut().and_then(|(asked, running)| check_ready(running).map(|present| (*asked, present)));
+    if let Some((asked, present)) = ended {
+        *task = None;
+        check.done(asked, present, now);
+    }
+    if let Some(asked) = check.next(now) {
+        *task = Some((asked, IoTaskPool::get_or_init(TaskPool::default).spawn(async { crate::dlss::bundle_present() })));
+    }
+    if let Some(want) = check.lines(fnv_util::words::generation()) {
+        if extra.0 != want {
+            info!("DLSS download: NVIDIA's attribution {} the credits", if want.is_empty() { "left out of" } else { "added to" });
+            extra.0 = want;
+        }
     }
 }
 
@@ -375,7 +501,7 @@ pub fn add(app: &mut App) {
     // Staging folders an earlier run left beside the DLSS folder go at the start
     // (`dlss::download::clean_up_at_start`).
     crate::dlss::download::clean_up_at_start();
-    app.init_resource::<nvf_play::credits::ExtraCredits>().add_systems(Startup, aid_clear).add_systems(Update, attribution);
+    app.init_resource::<nvf_play::credits::ExtraCredits>().init_resource::<FilesCheck>().add_systems(Startup, aid_clear).add_systems(Update, attribution);
     dialog::add(app);
 }
 
@@ -533,5 +659,105 @@ mod tests {
             }
         }
         assert_eq!(attribution_lines()[0], "NVIDIA DLSS");
+    }
+
+    #[test]
+    fn a_slow_check_holds_no_frame_and_starts_no_second_check() {
+        let mut c = FilesCheck::default();
+        assert_eq!(c.next(0.0), Some(1), "the start asks for a check");
+        // The check takes 30 s: every frame meanwhile goes on and starts nothing.
+        for frame in 1..=1800 {
+            assert_eq!(c.next(frame as f64 / 60.0), None);
+            assert_eq!(c.lines(0), None, "no answer yet: the credits are left as they are");
+        }
+        assert!(c.done(1, true, 30.0));
+        assert_eq!(c.lines(0), Some(attribution_lines()));
+        assert_eq!(c.lines(0), None, "made once per answer");
+    }
+
+    #[test]
+    fn missing_or_partial_files_leave_the_attribution_out() {
+        // A partial bundle answers false (`dlss::bundle_present`), as an empty folder does.
+        let mut c = FilesCheck::default();
+        let asked = c.next(0.0).unwrap();
+        assert!(c.done(asked, false, 0.1));
+        assert_eq!(c.lines(0), Some(Vec::new()));
+    }
+
+    #[test]
+    fn an_install_during_a_check_gets_exactly_one_check_after_it() {
+        let mut c = FilesCheck::default();
+        assert_eq!(c.next(0.0), Some(1));
+        c.saw_download(true);
+        assert_eq!(c.next(0.5), None);
+        c.saw_download(false);
+        c.request();
+        assert_eq!(c.next(0.6), None, "still running: nothing more starts");
+        assert!(!c.done(1, false, 1.0), "the older answer is dropped");
+        assert_eq!(c.present, None);
+        let follow_up = c.next(1.0).expect("one follow-up check");
+        assert_eq!(c.next(1.0), None, "and only one");
+        assert!(c.done(follow_up, true, 1.2));
+        assert_eq!(c.lines(0), Some(attribution_lines()));
+        // A stale answer never overwrites a newer one taken before it.
+        c.request();
+        let asked = c.next(2.0).unwrap();
+        c.request();
+        assert!(!c.done(asked, false, 2.5));
+        assert_eq!(c.present, Some(true));
+    }
+
+    #[test]
+    fn removing_the_files_takes_the_attribution_out() {
+        let mut c = FilesCheck::default();
+        let asked = c.next(0.0).unwrap();
+        c.done(asked, true, 0.1);
+        assert_eq!(c.lines(0), Some(attribution_lines()));
+        c.request();
+        let asked = c.next(0.2).unwrap();
+        assert!(c.done(asked, false, 0.3));
+        assert_eq!(c.lines(0), Some(Vec::new()));
+    }
+
+    #[test]
+    fn opening_the_credits_or_ending_a_download_asks_for_a_check() {
+        let mut c = FilesCheck::default();
+        let asked = c.next(0.0).unwrap();
+        c.done(asked, false, 0.1);
+        c.saw_credits(false);
+        c.saw_download(false);
+        assert_eq!(c.next(0.2), None, "nothing asked");
+        c.saw_credits(true);
+        assert!(c.next(0.3).is_some(), "the credits opened");
+        c.done(c.started, false, 0.4);
+        c.saw_credits(true);
+        assert_eq!(c.next(0.5), None, "still open: no second check");
+        c.saw_credits(false);
+        c.saw_credits(true);
+        assert!(c.next(0.6).is_some(), "opened again");
+        c.done(c.started, false, 0.7);
+        c.saw_download(true);
+        assert_eq!(c.next(0.8), None, "a running download asks nothing");
+        c.saw_download(false);
+        assert!(c.next(0.9).is_some(), "the download ended");
+    }
+
+    #[test]
+    fn the_folder_is_looked_at_again_after_a_quiet_while() {
+        let mut c = FilesCheck::default();
+        let asked = c.next(0.0).unwrap();
+        c.done(asked, false, 5.0);
+        assert_eq!(c.next(5.0 + RECHECK_SECS - 0.01), None);
+        assert!(c.next(5.0 + RECHECK_SECS).is_some(), "files copied in by hand are found");
+    }
+
+    #[test]
+    fn a_language_change_makes_the_lines_again() {
+        let mut c = FilesCheck::default();
+        let asked = c.next(0.0).unwrap();
+        c.done(asked, true, 0.1);
+        assert!(c.lines(3).is_some());
+        assert_eq!(c.lines(3), None);
+        assert_eq!(c.lines(4), Some(attribution_lines()), "the second line in the new language");
     }
 }

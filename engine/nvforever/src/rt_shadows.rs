@@ -37,7 +37,7 @@
 //! **Slice S1b, the aid's `hard` arm**: hard shadows of the view's slotted lamps. A visibility pass
 //! after the depth prepass (pass.rs: half the main pass's resolution, its own view distances, one ray
 //! a slotted lamp a texel, alpha-tested candidates held against their cutoff), read by bevy_pbr's lamp
-//! loop as hook.rs patches it (only NIF surfaces' main passes, `NVF_RT_SHADOWS`), upsampled by depth
+//! loop's hook (pbr_functions.wesl under `NVF_LIGHTS_RT_SHADOWS`, which lights.rs sets for this arm; only NIF surfaces' main passes, `NVF_RT_SHADOWS`), upsampled by depth
 //! with fully lit fallbacks (no pass at this size, no agreeing texel); a slotted lamp counts as
 //! shadowed for the ambient occlusion's lamp factor (not darkened twice); ALC draws no maps for
 //! slotted lamps (light_shadows.rs, [`RtSlottedLamps`]). F6 (a developer's key) cycles hard, the
@@ -56,7 +56,6 @@ use std::sync::OnceLock;
 pub(crate) mod admit;
 pub(crate) mod choose;
 mod effects;
-pub(crate) mod hook;
 mod pass;
 mod render;
 mod spike;

@@ -1,0 +1,19 @@
+[[scenario]]
+name = "cottonwood-cove-disabled-actors"
+kind = "tool"
+source = "issue #6018: Game::set_loaded ran Begin OnLoad for disabled actors, so the initially-disabled Cottonwood Cove veterans (NVCCLegionaryVeteran4/5/7/8REF) disabled the early-game guards (NVCCLegionary4/5/7/8REF) on arrival. Disabled actor references run no OnLoad at the cell load; Enable runs it later [documented: GECK wiki OnLoad]"
+note = "headless new game moved to NVCCLegionary4REF in WastelandNV; each get_ref reads Game::GetDisabled. The four early guards must stay enabled (disabled false) and the four initially-disabled veterans must stay disabled (disabled true)"
+areas = ["scripts", "quests"]
+paths = ["crates/fnv-game/src/game.rs", "tools/smoke/actions/cottonwood-cove-disabled-actors.actions.json"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "tools/smoke/actions/cottonwood-cove-disabled-actors.actions.json"]]
+expect = [
+  { json = "observations.?label=early4.disabled", equals = false, label = "NVCCLegionary4REF 0x001364C0 stays enabled" },
+  { json = "observations.?label=early5.disabled", equals = false, label = "NVCCLegionary5REF 0x001364BC stays enabled" },
+  { json = "observations.?label=early7.disabled", equals = false, label = "NVCCLegionary7REF 0x001364BE stays enabled" },
+  { json = "observations.?label=early8.disabled", equals = false, label = "NVCCLegionary8REF 0x001364BF stays enabled" },
+  { json = "observations.?label=veteran4.disabled", equals = true, label = "NVCCLegionaryVeteran4REF stays initially disabled" },
+  { json = "observations.?label=veteran5.disabled", equals = true, label = "NVCCLegionaryVeteran5REF stays initially disabled" },
+  { json = "observations.?label=veteran7.disabled", equals = true, label = "NVCCLegionaryVeteran7REF stays initially disabled" },
+  { json = "observations.?label=veteran8.disabled", equals = true, label = "NVCCLegionaryVeteran8REF stays initially disabled" },
+  { json = "steps.*.error", count = 0, label = "no step fails" },
+]

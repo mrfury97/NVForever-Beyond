@@ -196,14 +196,19 @@ fn composed_production_blend_module_validates_with_key_on_and_off() {
     // dither and before every discard (alpha cut, holes, alpha_discard), as terrain.wesl
     // captures its own; only the blend variant has the capture. #2661 review: the world
     // position's derivatives are captured there (the steepness fade's geometric normal),
-    // and the game-xy derivatives are picked out of them.
+    // and the game-xy derivatives are picked out of them. #8261's siblings (re-pinned on
+    // purpose): the position they are taken of is the camera-relative rebuild `camera_p`
+    // (nif_material.wesl), not the absolute f32 `in.world_position`, whose steps at Mojave
+    // coordinates are a large share of a close-up pixel's footprint; the derivatives mean
+    // what they did (the camera's position cancels in a difference). In a shader with the
+    // ray-traced lighting compiled in `camera_p` is the absolute position (#8437).
     let fragment = material.find("fn nif_fragment(").expect("nif_fragment");
     // The function's body, after its own opening brace.
     let body = &material[fragment + material[fragment..].find('{').unwrap() + 1..];
     let at = |needle: &str| body.find(needle).unwrap_or_else(|| panic!("nif_fragment: {needle}"));
     let capture = [
-        "let terrain_wdx = dpdx(in.world_position.xyz);",
-        "let terrain_wdy = dpdy(in.world_position.xyz);",
+        "let terrain_wdx = dpdx(camera_p);",
+        "let terrain_wdy = dpdy(camera_p);",
         "let terrain_dx = vec2(terrain_wdx.x, -terrain_wdx.z);",
         "let terrain_dy = vec2(terrain_wdy.x, -terrain_wdy.z);",
     ];
@@ -217,16 +222,20 @@ fn composed_production_blend_module_validates_with_key_on_and_off() {
         assert!(pos < at("{"), "{statement}: before the first block (no branch)");
     }
     // The skin, eye and hair variants (part 6 of #3828's split, their own shader defs, never
-    // with the blend) take their own derivatives; every other variant takes them once.
+    // with the blend) take their own derivatives, and the landscape footprint (anti-tiling) takes
+    // the same two on its own line; every other variant takes them once.
     let shared = |needle: &str| {
         material
             .lines()
             .filter(|l| l.contains(needle))
-            .filter(|l| !["NVF_SKIN_SSS", "NVF_EYE", "NVF_HAIR", "NVF_OUTFIT"].iter().any(|d| l.trim_start().starts_with("@if(") && l.split(')').next().is_some_and(|gate| gate.contains(d))))
+            .filter(|l| !["NVF_SKIN_SSS", "NVF_EYE", "NVF_HAIR", "NVF_OUTFIT", "TERRAIN_ANTI_TILING"].iter().any(|d| l.trim_start().starts_with("@if(") && l.split(')').next().is_some_and(|gate| gate.contains(d))))
             .count()
     };
-    assert_eq!(shared("dpdx(in.world_position.xyz)"), 1, "the world-position derivatives are taken once");
-    assert_eq!(shared("dpdy(in.world_position.xyz)"), 1, "the world-position derivatives are taken once");
+    assert_eq!(shared("dpdx(camera_p)"), 1, "the position's derivatives are taken once");
+    assert_eq!(shared("dpdy(camera_p)"), 1, "the position's derivatives are taken once");
+    assert!(!material.contains("dpdx(in.world_position") && !material.contains("dpdy(in.world_position"), "#8261: no derivative of the absolute position");
+    assert!(at("let camera_p = parallax_camera_relative_position(in.position);") < at("let terrain_wdx = dpdx(camera_p);"), "the rebuild before the blend's capture");
+    assert!(at("let camera_p = in.world_position.xyz;") < at("let terrain_wdx = dpdx(camera_p);"), "#8437: the ray-traced shaders' absolute position before the blend's capture");
     assert!(at("mesh_terrain_face_up(terrain_wdx, terrain_wdy, pbr_input.world_normal)") > at("let terrain_inputs = MeshTerrainInputs("), "the face's steepness is one of the lookup's inputs");
     let inputs = at("let terrain_inputs = MeshTerrainInputs(distance(view.world_position, in.world_position.xyz), terrain_dx, terrain_dy, view.mip_bias,");
     assert!(inputs < at("let terrain = mesh_terrain_lookup("));

@@ -49,7 +49,7 @@ pub struct Tweaks {
     /// `iPerksPerLevel`: perks chosen at a level-up's perk page; 1 changes nothing.
     pub perks_per_level: usize,
     /// `bCustomSpecialPoints`/`iNumPointsToAllocate`: the S.P.E.C.I.A.L. menu's total
-    /// when no script set one; 40 changes nothing.
+    /// when no script set one, or when one asked for the default 40; 40 changes nothing.
     pub special_points: i32,
     // ---- locks, terminals, casinos ----
     /// `bPickLocksWithoutSkill`: a lock above the player's skill can be picked.
@@ -579,11 +579,19 @@ pub struct Tweaks {
     /// `bPlantingLiveGrenadesRequiresWeaponSkill`: an explosive placed in a pocket goes
     /// live only for a player who meets its skill requirement.
     pub planting_needs_skill: bool,
-    /// `bFastTravelCostsSpecialNukaBottles`: fast travel takes a Nuka-Cola Quantum,
-    /// Quartz or Victory, and is refused without one.
+    /// `bFastTravelCostsSpecialNukaBottles`: fast travel takes one of three bottles
+    /// (nvf-play `pipboy::data::travel::TRAVEL_BOTTLES`), and is refused without one.
     pub travel_costs_bottle: bool,
     /// `bAllowUnsafeFastTravel`: fast travel from places that forbid it (indoors).
     pub unsafe_fast_travel: bool,
+    /// `bDisableFastTravel`: fast travel is always refused.
+    pub disable_fast_travel: bool,
+    /// `bMidairFastTravel`: fast travel is not refused for being in the air.
+    pub midair_fast_travel: bool,
+    /// `bFastTravelWithEnemiesNearby`: fast travel is not refused for enemies nearby.
+    pub fast_travel_enemies_nearby: bool,
+    /// `bFastTravelOverencumbered`: fast travel is not refused for carrying too much.
+    pub fast_travel_overencumbered: bool,
     /// `bArmorCausesSinking`: medium and heavy body armour pull a swimmer down.
     pub armor_sinks: bool,
     /// `bRememberBobbyPinHealth`: the bobby pin keeps its wear from lock to lock.
@@ -843,7 +851,7 @@ impl crate::game::Game<'_> {
         if !self.tweaks.disarm_needs_skill {
             return None;
         }
-        let field = |g: &Self, path: &str| match crate::nvse::record_value(g, weapon, "DNAM", path) {
+        let field = |g: &Self, path: &str| match crate::live_reads::record_value(g, weapon, "DNAM", path) {
             Some(XVal::Num(x)) => x,
             _ => 0.0,
         };
@@ -868,7 +876,7 @@ impl crate::game::Game<'_> {
         if !self.tweaks.weapon_requirements_matter || self.world.forms.item(weapon).map(|i| i.kind) != Some(ItemKind::Weapon) {
             return None;
         }
-        let field = |g: &Self, path: &str| match crate::nvse::record_value(g, weapon, "DNAM", path) {
+        let field = |g: &Self, path: &str| match crate::live_reads::record_value(g, weapon, "DNAM", path) {
             Some(XVal::Num(x)) => x,
             _ => 0.0,
         };
@@ -1130,6 +1138,10 @@ impl Default for Tweaks {
             planting_needs_skill: false,
             travel_costs_bottle: false,
             unsafe_fast_travel: false,
+            disable_fast_travel: false,
+            midair_fast_travel: false,
+            fast_travel_enemies_nearby: false,
+            fast_travel_overencumbered: false,
             armor_sinks: false,
             remember_pin_health: false,
             force_spares_lock: false,

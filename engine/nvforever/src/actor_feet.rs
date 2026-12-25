@@ -4,6 +4,12 @@
 //! and, with `--play`, the collision under it and the drawn ground (the top of a model's
 //! drawn floors over that collision, `PhysState::ground_drawn`), so a floating or sunken
 //! actor shows in the log (docs/spec-notes/floating-actors.md).
+//!
+//! `NVF_TEST_ACTOR_POSE=<seconds>[+<seconds>…][:<range>]` logs at each of those times, for
+//! the same actors, how their body is held (#8299, heads sunk into chests): the height of
+//! the pelvis, spine, neck and head over the root in the skeleton's units, the bind pose's
+//! beside them, and the clips playing with their weights. Heights near the bind pose's
+//! under a sunken head mean that the drawn parts are off, not the pose.
 
 use crate::limbs::ActorRig;
 use crate::world::{bevy_to_game, WorldData};
@@ -44,6 +50,60 @@ pub fn from_env() -> Option<FeetProbe> {
     let at = it.next()?.trim().parse().ok()?;
     let range = it.next().and_then(|r| r.trim().parse().ok()).unwrap_or(3000.0);
     Some(FeetProbe { at, range, done: false })
+}
+
+/// `NVF_TEST_ACTOR_POSE`: the times still to come, the latest first, and the range.
+#[derive(Resource, Debug, PartialEq)]
+pub struct PoseProbe {
+    times: Vec<f32>,
+    range: f32,
+}
+
+/// The pose probe asked for by the environment, if any.
+pub fn pose_from_env() -> Option<PoseProbe> {
+    parse_pose(&std::env::var("NVF_TEST_ACTOR_POSE").ok()?)
+}
+
+fn parse_pose(v: &str) -> Option<PoseProbe> {
+    let (times, range) = v.split_once(':').unwrap_or((v, "3000"));
+    let mut times = times.split('+').map(|t| t.trim().parse().ok()).collect::<Option<Vec<f32>>>()?;
+    times.sort_by(|a, b| b.total_cmp(a));
+    Some(PoseProbe { times, range: range.trim().parse().ok()? })
+}
+
+/// The bones whose heights are logged [observed: the human skeleton's node names].
+const HELD_BONES: [&str; 6] = ["Bip01 Pelvis", "Bip01 Spine", "Bip01 Spine2", "Bip01 Neck", "Bip01 Neck1", "Bip01 Head"];
+
+/// Log how the drawn actors near the camera hold themselves (the module notes).
+pub fn pose_probe(
+    time: Res<Time>,
+    mut p: ResMut<PoseProbe>,
+    cams: Query<&GlobalTransform, crate::fly::WorldCamera>,
+    actors: Query<(&Name, &GlobalTransform, &InheritedVisibility, &ActorRig, Option<&nvf_assets::anim_play::BlendPlayer>)>,
+    nodes: Query<&GlobalTransform>,
+) {
+    let now = time.elapsed_secs();
+    if p.times.last().is_none_or(|t| now < *t) {
+        return;
+    }
+    p.times.pop();
+    let Some(cam) = cams.iter().next().map(GlobalTransform::translation) else { return };
+    for (name, root, vis, rig, player) in &actors {
+        if !vis.get() || root.translation().distance(cam) > p.range {
+            continue;
+        }
+        let to_root = root.affine().inverse();
+        let bones = HELD_BONES.iter().filter_map(|b| {
+            let i = *rig.skel.by_name.get(*b)?;
+            let z = to_root.transform_point3(nodes.get(*rig.nodes.get(i)?).ok()?.translation()).z;
+            Some(format!("{b} {z:.1} (bind {:.1})", rig.skel.bind_world.get(i)?.translation.z))
+        });
+        let bones = bones.collect::<Vec<_>>().join(", ");
+        let layers = player.iter().flat_map(|p| p.layers.iter().enumerate()).filter_map(|(k, l)| l.as_ref().map(|l| format!("{k}: {} {:.2} at {:.2}", l.clip.clip.name, l.weight, l.phase)));
+        let layers = layers.collect::<Vec<_>>().join(", ");
+        let scale = root.to_scale_rotation_translation().0.z;
+        info!("actor pose: {} at {now:.1} s, scale {scale:.2}, {}: {bones}; clips {layers}", name.as_str().trim_start_matches("Actor "), rig.skeleton);
+    }
 }
 
 #[allow(clippy::type_complexity)]
@@ -108,13 +168,14 @@ pub fn probe(
 }
 
 /// The landscape height at game (x, y) in worldspace `world` (FormID), whichever one is
-/// drawn here (a co-op host simulates actors in its guests' worldspaces too).
-pub(crate) fn land_height_in(data: &WorldData, world: u32, x: f32, y: f32) -> Option<f32> {
+/// drawn here (a co-op host simulates actors in its guests' worldspaces too). Asked for
+/// every such actor every frame, so the landscapes read are `kept` (#9598).
+pub(crate) fn land_height_in(kept: &fnv_world::land::HeightCache, data: &WorldData, world: u32, x: f32, y: f32) -> Option<f32> {
     let g = fnv_world::cell_of(x, y);
     let cell = data.index.worldspaces.get(&world).and_then(|w| w.grid.get(&g)).and_then(|c| data.index.cells.get(c))?;
-    let land = fnv_world::land::load_land(data.lo, data.schema, cell.land?, fnv_world::land::LandParts::HEIGHTS)?;
+    let heights = kept.heights(data.lo, data.schema, cell.land?)?;
     let (ox, oy) = (g.0 as f32 * fnv_world::CELL_SIZE, g.1 as f32 * fnv_world::CELL_SIZE);
-    Some(fnv_world::grass::height_at(land.heights.as_ref()?, x - ox, y - oy))
+    Some(fnv_world::grass::height_at(&heights, x - ox, y - oy))
 }
 
 /// How far below the land an undrawn actor's feet may be before they are put on it, game
@@ -139,4 +200,16 @@ fn land_height(world: &WorldData, x: f32, y: f32) -> Option<f32> {
     let surface = world.land_surface(g)?;
     let (ox, oy) = (g.0 as f32 * fnv_world::CELL_SIZE, g.1 as f32 * fnv_world::CELL_SIZE);
     Some(surface.height_at_clamped(x - ox, y - oy))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pose_probes_times_come_soonest_last() {
+        assert_eq!(parse_pose("4+2.5+9:500"), Some(PoseProbe { times: vec![9.0, 4.0, 2.5], range: 500.0 }));
+        assert_eq!(parse_pose("3"), Some(PoseProbe { times: vec![3.0], range: 3000.0 }));
+        assert_eq!(parse_pose("soon"), None);
+    }
 }

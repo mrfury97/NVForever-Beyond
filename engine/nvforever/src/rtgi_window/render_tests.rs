@@ -216,3 +216,32 @@ fn rebuilt_live_after_adjacent_atlas_refusal_reuploads_retained_non_identity_sch
     assert_eq!(pass2_batch0, 0..1);
     assert_eq!(&pass2_gpu_order[..per as usize], &retained_order[..per as usize]);
 }
+
+/// The install handed on is decided on and taken under one lock (#8341): where the decision is to
+/// take or drop it, the one decided on is the one taken out; a wait leaves it in place.
+#[test]
+fn the_install_is_decided_on_and_taken_at_once() {
+    let mut install = Some(7u32);
+    let (d, taken) = take_shared(&mut install, |i| {
+        assert_eq!(*i, 7);
+        Decide::Take
+    });
+    assert_eq!((d, taken, install), (Some(Decide::Take), Some(7), None));
+    let mut install = Some(8u32);
+    assert_eq!(take_shared(&mut install, |_| Decide::Drop), (Some(Decide::Drop), Some(8)));
+    assert_eq!(install, None, "a dropped install leaves the link");
+    let mut install = Some(9u32);
+    assert_eq!(take_shared(&mut install, |_| Decide::Wait), (Some(Decide::Wait), None));
+    assert_eq!(install, Some(9), "a waited-for install stays");
+    let mut none: Option<u32> = None;
+    assert_eq!(take_shared(&mut none, |_| unreachable!("nothing to decide on")), (None, None));
+}
+
+/// Refused points are tried again after a few frames where the last points' buffers were let go
+/// in the same frame (their bytes still on the queue), after the full wait otherwise (#8341).
+#[test]
+fn a_refusal_while_the_last_buffers_drain_is_tried_again_soon() {
+    assert!(retry_frames(true) < retry_frames(false));
+    assert_eq!(retry_frames(false), RETRY_FRAMES);
+    assert!(retry_frames(true) >= 1);
+}

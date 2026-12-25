@@ -22,6 +22,12 @@
 //!   present in the load order, `MCM` is start-enabled, and the restored save has `MCM`
 //!   stopped, restore restarts `MCM` via `Game::start_quest` while preserving existing
 //!   quest script variables.
+//! - **Caravan cards carried as items** [design]. The original never keeps the player's
+//!   cards as items: each card's script runs `AddCardToPlayer` when it is added and takes
+//!   it away (docs/spec-notes/caravan.md §2). Until 2026-10-23 RemoveAllItems ran no OnAdd,
+//!   so the cards of Ringo's Caravan Deck stayed in the inventory, and a save made then
+//!   lists each as a barter and Misc row. On load every card item the player carries goes
+//!   into `PlayerState::caravan.cards`, one entry per card form, and the items go.
 
 use crate::game::{Game, InstKey};
 use fnv_script::vm::Value;
@@ -38,7 +44,32 @@ pub fn after_restore(g: &mut Game) -> Vec<FormId> {
     if let Some(line) = stopped_mcm_quest(g) {
         tracing::info!("save repair: {line}");
     }
+    if let Some(line) = carried_caravan_cards(g) {
+        tracing::info!("save repair: {line}");
+    }
     changed
+}
+
+/// Caravan cards a save carries as items, see the module notes: each moves into the
+/// player's cards as the card's own script would have (`crate::caravan::add_card`, one per
+/// card form) and the items go. `None` when the player carries none.
+fn carried_caravan_cards(g: &mut Game) -> Option<String> {
+    use fnv_sim::forms::ItemKind;
+    let inv = g.world.peek(FormId::PLAYER_REF)?.inventory.as_ref()?;
+    let mut carried: Vec<(FormId, i32)> = Vec::new();
+    for (item, _, _) in inv.groups() {
+        let is_card = g.world.forms.item(item).is_some_and(|f| f.kind == ItemKind::CaravanCard) && g.data.caravan_cards.contains_key(&item);
+        if is_card && !carried.iter().any(|(i, _)| *i == item) {
+            carried.push((item, inv.count(item)));
+        }
+    }
+    let mut moved = 0;
+    for (item, n) in carried {
+        if n > 0 && g.world.remove_item(FormId::PLAYER_REF, item, n).is_ok() && crate::caravan::add_card(g, item) {
+            moved += 1;
+        }
+    }
+    (moved > 0).then(|| format!("{moved} Caravan cards carried as items moved into the player's cards: an earlier build left the cards Ringo's deck gave in the inventory, where the original's card scripts take them away"))
 }
 
 /// Restart a stopped start-enabled `MCM` quest when The Mod Configuration Menu (`MCM` +

@@ -3,7 +3,7 @@
 //! here for the tests: no game data.
 
 use super::assemble::{sample_sources, Files, MeshSeen, Observed, PartSeen, SamplerBudget, Seen, Stop};
-use super::capture::{Bounds, Capture, CaptureLimits, Census, Judged, WindowScope};
+use super::capture::{Bounds, Capture, CaptureLimits, Census, Judged, WindowScope, MAX_WATCHED_BLENDS};
 use super::land::{self, LandHeights};
 use crate::rtgi_window::collect::{build, Taken, WindowLimits, WindowShape, UNTEXTURED};
 use bevy::camera::primitives::Aabb;
@@ -140,6 +140,33 @@ fn a_window_takes_the_loaded_cells_shapes_in_its_box() {
     // No lamp or directional in this world; the ambient as a display value, as a room's capture has it.
     let e = bevy::camera::Exposure::default().exposure();
     assert!(o.lamps.is_empty() && o.directionals.is_empty() && o.rooms.is_empty() && o.ambient == [0.2 * e, 0.3 * e, 0.4 * e], "{:?}", o.ambient);
+}
+
+/// A solid shape in a loaded cell whose transform is no number is left out of a window and counted,
+/// not a refusal of the whole window (#8341); the rest is taken as ever.
+#[test]
+fn a_window_leaves_out_a_shape_whose_transform_is_no_number() {
+    let mut w = world();
+    let cell = w.spawn(crate::world::CellEntity).id();
+    let material = w.resource_mut::<Assets<NifMaterial>>().add(NifMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Opaque, ..default() }, extension: default() });
+    let big = mesh(&mut w, 100.0, true);
+    shape(&mut w, Some(cell), 0x100, &big, &material, 100.0);
+    shape(&mut w, Some(cell), 0x101, &big, &material, f32::NAN);
+    let window = scope([cell].into_iter().collect());
+    let (o, census) = w.run_system_once(move |c: Capture| c.take_box(&window, &CaptureLimits::default(), true)).unwrap().unwrap();
+    assert_eq!(o.instances.iter().map(|s| s.reference).collect::<Vec<_>>(), [0x100]);
+    assert_eq!((census.taken, census.unplaced), (1, 1));
+}
+
+/// A shape whose transform is no number: a sampled source passed over, a window's solid shape left
+/// out, an interior's solid shape refusing its scene (#8341).
+#[test]
+fn a_transform_that_is_no_number_refuses_only_an_interior() {
+    use super::capture::{unplaced, Unplaced};
+    assert_eq!(unplaced(true, true), Unplaced::Skip);
+    assert_eq!(unplaced(false, true), Unplaced::Skip);
+    assert_eq!(unplaced(true, false), Unplaced::LeftOut);
+    assert_eq!(unplaced(false, false), Unplaced::Refuse);
 }
 
 /// A lamp at `at` of `range` under `parent` (none: a script's), shown.
@@ -496,6 +523,48 @@ fn a_small_dark_translucent_shape_is_watched_until_it_lights() {
 }
 
 #[test]
+fn translucent_watch_retains_active_blends_ahead_of_inactive_blends() {
+    let mut w = world();
+    let cell = w.spawn(crate::world::CellEntity).id();
+    let inactive_mat = w.resource_mut::<Assets<NifMaterial>>().add(NifMaterial {
+        base: StandardMaterial { alpha_mode: AlphaMode::Blend, ..default() },
+        extension: default(),
+    });
+    let active_mat = w.resource_mut::<Assets<NifMaterial>>().add(NifMaterial {
+        base: StandardMaterial { alpha_mode: AlphaMode::Blend, emissive: LinearRgba::rgb(1.0, 0.5, 0.25), ..default() },
+        extension: default(),
+    });
+    let tiny = mesh(&mut w, 10.0, true);
+    for i in 0..(MAX_WATCHED_BLENDS + 16) {
+        shape(&mut w, Some(cell), 0x1000 + i as u32, &tiny, &inactive_mat, 350.0);
+    }
+    let mut active_ids = HashSet::new();
+    for i in 0..8 {
+        active_ids.insert(shape(&mut w, Some(cell), 0x5000 + i as u32, &tiny, &active_mat, 350.0));
+    }
+
+    let area = scope(HashSet::from([cell]));
+    let rows = w
+        .run_system_once(move |capture: Capture| capture.translucent_watch(&area, None, MAX_WATCHED_BLENDS + 64))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rows.len(), MAX_WATCHED_BLENDS);
+    assert!(rows[..8].iter().all(|row| row.active && active_ids.contains(&row.entity)), "active blends must not be evicted by inactive blends");
+    assert!(rows[8..].iter().all(|row| !row.active));
+
+    for i in 0..MAX_WATCHED_BLENDS {
+        shape(&mut w, Some(cell), 0x6000 + i as u32, &tiny, &active_mat, 350.0);
+    }
+    let area = scope(HashSet::from([cell]));
+    let overflow = w
+        .run_system_once(move |capture: Capture| capture.translucent_watch(&area, None, 3 * MAX_WATCHED_BLENDS))
+        .unwrap()
+        .unwrap();
+    assert_eq!(overflow.len(), MAX_WATCHED_BLENDS + 8);
+    assert!(overflow.iter().all(|row| row.active), "inactive blends must never displace active blends");
+}
+
+#[test]
 fn a_shared_live_mesh_pays_the_solid_allowance_in_either_capture_order() {
     let observe = |blend_first: bool, include_solid: bool, bytes: usize| {
         let mut w = world();
@@ -534,4 +603,20 @@ fn a_shared_live_mesh_pays_the_solid_allowance_in_either_capture_order() {
         assert!(observe(order, true, 0).unwrap_err().contains("arrays still on the CPU"));
     }
     assert_eq!(observe(true, false, 0).unwrap(), (0, 1, 1, 0));
+}
+
+/// Textures are numbered by their keys without their texels copied (#8341): equal ones (file,
+/// usage, colour space, wrap and every texel) one number, others in the keys' order whatever the
+/// order seen.
+#[test]
+fn textures_are_numbered_by_borrowed_keys() {
+    use super::assemble::{texture_numbers, TextureKey};
+    use nvf_rtgi::{Level, Texture, Wrap};
+    let tex = |texel: u8| Texture { levels: vec![Level { width: 1, height: 1, texels: vec![[texel; 4]] }], srgb: true, wrap: [Wrap::Repeat; 2] };
+    let (a, a_again, b, grey) = (tex(10), tex(10), tex(10), tex(128));
+    let seen = [(3, "b.dds", &b), (0, "a.dds", &a), (7, "a.dds", &a_again), (5, "a.dds", &grey)];
+    let numbers = texture_numbers(seen.iter().map(|(t, path, texture)| (*t, TextureKey::of(path, 0, texture))));
+    assert_eq!(numbers.count, 3, "the two equal ones are one");
+    assert_eq!(numbers.of[&0], numbers.of[&7]);
+    assert_eq!((numbers.of[&0], numbers.of[&5], numbers.of[&3]), (0, 1, 2), "by file, then texels");
 }

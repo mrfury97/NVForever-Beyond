@@ -282,7 +282,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, package_interval: Some(10.0), ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, package_interval: Some(10.0), ..GameConfig::default() })
 }
 
 fn call(g: &mut Game, opcode: u16, on: FormId, args: &[ArgValue]) -> Value {
@@ -608,7 +608,7 @@ fn temp_cloned_idles_admit_force_play_idle_and_preserve_clone_identity_and_paths
 
     // Clone an authored IDLE (`TempCloneForm LooseSit 1`) and verify `idle_def` and
     // `idle_animation_path` resolve through the clone while keeping the clone's own ID.
-    let XVal::Ref(clone_raw) = fnv_game::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(orig.0), XVal::Num(1.0)]).unwrap().unwrap() else {
+    let XVal::Ref(clone_raw) = fnv_extender::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(orig.0), XVal::Num(1.0)]).unwrap().unwrap() else {
         panic!("expected clone FormId");
     };
     let clone = FormId(clone_raw);
@@ -618,49 +618,49 @@ fn temp_cloned_idles_admit_force_play_idle_and_preserve_clone_identity_and_paths
 
     // Override the clone's animation path via SetIdleAnimPath: the clone reads its own
     // override, while the original IDLE keeps its authored path.
-    fnv_game::nvse::call(&mut g, &Default::default(), "setidleanimpath", None, &[XVal::Ref(clone.0), XVal::Str("Owned\\Inject.kf".into())]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "setidleanimpath", None, &[XVal::Ref(clone.0), XVal::Str("Owned\\Inject.kf".into())]).unwrap().unwrap();
     assert_eq!(g.idle_animation_path(clone), Some("Owned\\Inject.kf"));
     assert_eq!(g.idle_animation_path(orig), Some("Characters\\_Male\\IdleAnims\\Sit.kf"));
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(clone.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(clone.0)]).unwrap().unwrap(),
         XVal::Str("Owned\\Inject.kf".into()),
     );
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(orig.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(orig.0)]).unwrap().unwrap(),
         XVal::Str("Characters\\_Male\\IdleAnims\\Sit.kf".into()),
     );
 
     // ForcePlayIdle admits the clone and queues IdleRequest with the clone's exact FormID.
-    fnv_game::nvse::call(&mut g, &Default::default(), "forceplayidle", Some(actor), &[XVal::Ref(clone.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "forceplayidle", Some(actor), &[XVal::Ref(clone.0)]).unwrap().unwrap();
     assert_eq!(asked(&mut g), [(ACTOR, clone.0, IdleSource::Script)]);
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getplayedidle", Some(actor), &[]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getplayedidle", Some(actor), &[]).unwrap().unwrap(),
         XVal::Ref(clone.0),
     );
 
     // Once the animating layer reports the clone playing, IsIdlePlayingEx distinguishes
     // the clone from its original.
     g.set_idle_playing(actor, Some(clone));
-    assert_eq!(fnv_game::nvse::call(&mut g, &Default::default(), "isidleplayingex", Some(actor), &[XVal::Ref(clone.0)]).unwrap().unwrap(), XVal::Num(1.0));
-    assert_eq!(fnv_game::nvse::call(&mut g, &Default::default(), "isidleplayingex", Some(actor), &[XVal::Ref(orig.0)]).unwrap().unwrap(), XVal::Num(0.0));
+    assert_eq!(fnv_extender::nvse::call(&mut g, &Default::default(), "isidleplayingex", Some(actor), &[XVal::Ref(clone.0)]).unwrap().unwrap(), XVal::Num(1.0));
+    assert_eq!(fnv_extender::nvse::call(&mut g, &Default::default(), "isidleplayingex", Some(actor), &[XVal::Ref(orig.0)]).unwrap().unwrap(), XVal::Num(0.0));
 
     // Clone-of-clone inherits the parent clone's SetIdleAnimPath override unless it sets its own.
-    let XVal::Ref(clone2_raw) = fnv_game::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(clone.0), XVal::Num(1.0)]).unwrap().unwrap() else {
+    let XVal::Ref(clone2_raw) = fnv_extender::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(clone.0), XVal::Num(1.0)]).unwrap().unwrap() else {
         panic!("expected second-generation clone FormId");
     };
     let clone2 = FormId(clone2_raw);
     assert_eq!(g.idle_animation_path(clone2), Some("Owned\\Inject.kf"));
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(clone2.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(clone2.0)]).unwrap().unwrap(),
         XVal::Str("Owned\\Inject.kf".into()),
     );
-    fnv_game::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(clone2.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(clone2.0)]).unwrap().unwrap();
     // Same-frame IsIdlePlayingEx sees the just-requested idle before the animating layer drains idle_requests.
-    assert_eq!(fnv_game::nvse::call(&mut g, &Default::default(), "isidleplayingex", Some(actor), &[XVal::Ref(clone2.0)]).unwrap().unwrap(), XVal::Num(1.0));
+    assert_eq!(fnv_extender::nvse::call(&mut g, &Default::default(), "isidleplayingex", Some(actor), &[XVal::Ref(clone2.0)]).unwrap().unwrap(), XVal::Num(1.0));
     assert_eq!(asked(&mut g), [(ACTOR, clone2.0, IdleSource::Script)]);
 
     // Clearing the clone's animation path to an empty or non-.kf string causes ask_idle to refuse it.
-    fnv_game::nvse::call(&mut g, &Default::default(), "setidleanimpath", None, &[XVal::Ref(clone2.0), XVal::Str(String::new())]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "setidleanimpath", None, &[XVal::Ref(clone2.0), XVal::Str(String::new())]).unwrap().unwrap();
     assert!(!g.ask_idle(actor, clone2, IdleSource::Script));
     assert!(asked(&mut g).is_empty());
     let reason = g.events.iter().rev().find_map(|e| match &e.kind {
@@ -670,17 +670,17 @@ fn temp_cloned_idles_admit_force_play_idle_and_preserve_clone_identity_and_paths
     assert_eq!(reason, Some("names no animation file"));
 
     // Cloning an inner folder node (no .kf) stays refused until SetIdleAnimPath assigns a .kf file.
-    let XVal::Ref(folder_clone_raw) = fnv_game::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(IDLE_FOLDER), XVal::Num(1.0)]).unwrap().unwrap() else {
+    let XVal::Ref(folder_clone_raw) = fnv_extender::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(IDLE_FOLDER), XVal::Num(1.0)]).unwrap().unwrap() else {
         panic!("expected folder clone FormId");
     };
     let folder_clone = FormId(folder_clone_raw);
     assert!(!g.ask_idle(actor, folder_clone, IdleSource::Script));
-    fnv_game::nvse::call(&mut g, &Default::default(), "setidleanimpath", None, &[XVal::Ref(folder_clone.0), XVal::Str("Owned\\FromFolder.kf".into())]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "setidleanimpath", None, &[XVal::Ref(folder_clone.0), XVal::Str("Owned\\FromFolder.kf".into())]).unwrap().unwrap();
     assert!(g.ask_idle(actor, folder_clone, IdleSource::Script));
     assert_eq!(asked(&mut g), [(ACTOR, folder_clone.0, IdleSource::Script)]);
 
     // Cloning a non-IDLE form (an NPC) is still rejected as "not an idle animation".
-    let XVal::Ref(npc_clone_raw) = fnv_game::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(NPC), XVal::Num(1.0)]).unwrap().unwrap() else {
+    let XVal::Ref(npc_clone_raw) = fnv_extender::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(NPC), XVal::Num(1.0)]).unwrap().unwrap() else {
         panic!("expected non-idle clone FormId");
     };
     let npc_clone = FormId(npc_clone_raw);
@@ -692,7 +692,7 @@ fn temp_cloned_idles_admit_force_play_idle_and_preserve_clone_identity_and_paths
     assert_eq!(non_idle_reason, Some("not an idle animation"));
 
     // idle_allowed resolves conditions through the cloned IDLE's original definition.
-    let XVal::Ref(own_clone_raw) = fnv_game::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(IDLE_OWN), XVal::Num(1.0)]).unwrap().unwrap() else {
+    let XVal::Ref(own_clone_raw) = fnv_extender::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(IDLE_OWN), XVal::Num(1.0)]).unwrap().unwrap() else {
         panic!("expected conditioned idle clone FormId");
     };
     let own_clone = FormId(own_clone_raw);
@@ -710,72 +710,72 @@ fn tempclone_idle_snapshots_modl_path_and_shares_set_model_path() {
 
     // SetModelPath and SetIdleAnimPath mutate the same underlying MODL path.
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(orig.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(orig.0)]).unwrap().unwrap(),
         XVal::Str("Characters\\_Male\\IdleAnims\\Sit.kf".into()),
     );
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getmodelpath", None, &[XVal::Ref(orig.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getmodelpath", None, &[XVal::Ref(orig.0)]).unwrap().unwrap(),
         XVal::Str("Characters\\_Male\\IdleAnims\\Sit.kf".into()),
     );
-    fnv_game::nvse::call(&mut g, &Default::default(), "setmodelpath", None, &[XVal::Str("Owned\\PreIdle.kf".into()), XVal::Ref(orig.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "setmodelpath", None, &[XVal::Str("Owned\\PreIdle.kf".into()), XVal::Ref(orig.0)]).unwrap().unwrap();
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(orig.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(orig.0)]).unwrap().unwrap(),
         XVal::Str("Owned\\PreIdle.kf".into()),
     );
 
     // Clone inherits pre-clone MODL edit at creation time.
-    let XVal::Ref(cl1_raw) = fnv_game::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(orig.0), XVal::Num(1.0)]).unwrap().unwrap() else {
+    let XVal::Ref(cl1_raw) = fnv_extender::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(orig.0), XVal::Num(1.0)]).unwrap().unwrap() else {
         panic!("expected IDLE clone FormId");
     };
     let cl1 = FormId(cl1_raw);
     assert_eq!(g.idle_animation_path(cl1), Some("Owned\\PreIdle.kf"));
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(cl1.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(cl1.0)]).unwrap().unwrap(),
         XVal::Str("Owned\\PreIdle.kf".into()),
     );
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getmodelpath", None, &[XVal::Ref(cl1.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getmodelpath", None, &[XVal::Ref(cl1.0)]).unwrap().unwrap(),
         XVal::Str("Owned\\PreIdle.kf".into()),
     );
 
     // Post-clone SetIdleAnimPath edit on original does NOT bleed into existing clone.
-    fnv_game::nvse::call(&mut g, &Default::default(), "setidleanimpath", None, &[XVal::Ref(orig.0), XVal::Str("Owned\\PostOrig.kf".into())]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "setidleanimpath", None, &[XVal::Ref(orig.0), XVal::Str("Owned\\PostOrig.kf".into())]).unwrap().unwrap();
     assert_eq!(g.idle_animation_path(orig), Some("Owned\\PostOrig.kf"));
     assert_eq!(g.idle_animation_path(cl1), Some("Owned\\PreIdle.kf"));
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(cl1.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getidleanimpath", None, &[XVal::Ref(cl1.0)]).unwrap().unwrap(),
         XVal::Str("Owned\\PreIdle.kf".into()),
     );
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getmodelpath", None, &[XVal::Ref(cl1.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getmodelpath", None, &[XVal::Ref(cl1.0)]).unwrap().unwrap(),
         XVal::Str("Owned\\PreIdle.kf".into()),
     );
 
     // Clone-of-clone snapshots parent clone's path and stays isolated from later parent edits.
-    let XVal::Ref(cl2_raw) = fnv_game::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(cl1.0), XVal::Num(1.0)]).unwrap().unwrap() else {
+    let XVal::Ref(cl2_raw) = fnv_extender::nvse::call(&mut g, &Default::default(), "tempcloneform", None, &[XVal::Ref(cl1.0), XVal::Num(1.0)]).unwrap().unwrap() else {
         panic!("expected second-generation IDLE clone FormId");
     };
     let cl2 = FormId(cl2_raw);
     assert_eq!(g.idle_animation_path(cl2), Some("Owned\\PreIdle.kf"));
-    fnv_game::nvse::call(&mut g, &Default::default(), "setidleanimpath", None, &[XVal::Ref(cl1.0), XVal::Str("Owned\\PostCl1.kf".into())]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "setidleanimpath", None, &[XVal::Ref(cl1.0), XVal::Str("Owned\\PostCl1.kf".into())]).unwrap().unwrap();
     assert_eq!(g.idle_animation_path(cl1), Some("Owned\\PostCl1.kf"));
     assert_eq!(g.idle_animation_path(cl2), Some("Owned\\PreIdle.kf"));
     assert_eq!(
-        fnv_game::nvse::call(&mut g, &Default::default(), "getmodelpath", None, &[XVal::Ref(cl2.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g, &Default::default(), "getmodelpath", None, &[XVal::Ref(cl2.0)]).unwrap().unwrap(),
         XVal::Str("Owned\\PreIdle.kf".into()),
     );
 
     // Cloning an unedited IDLE stays on authored model even after the original is edited later.
     let mut g2 = game(&f);
-    let XVal::Ref(cl_unedited_raw) = fnv_game::nvse::call(&mut g2, &Default::default(), "tempcloneform", None, &[XVal::Ref(orig.0), XVal::Num(1.0)]).unwrap().unwrap() else {
+    let XVal::Ref(cl_unedited_raw) = fnv_extender::nvse::call(&mut g2, &Default::default(), "tempcloneform", None, &[XVal::Ref(orig.0), XVal::Num(1.0)]).unwrap().unwrap() else {
         panic!("expected unedited IDLE clone FormId");
     };
     let cl_unedited = FormId(cl_unedited_raw);
-    fnv_game::nvse::call(&mut g2, &Default::default(), "setidleanimpath", None, &[XVal::Ref(orig.0), XVal::Str("Owned\\AfterUnedited.kf".into())]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g2, &Default::default(), "setidleanimpath", None, &[XVal::Ref(orig.0), XVal::Str("Owned\\AfterUnedited.kf".into())]).unwrap().unwrap();
     assert_eq!(g2.idle_animation_path(orig), Some("Owned\\AfterUnedited.kf"));
     assert_eq!(g2.idle_animation_path(cl_unedited), Some("Characters\\_Male\\IdleAnims\\Sit.kf"));
     assert_eq!(
-        fnv_game::nvse::call(&mut g2, &Default::default(), "getmodelpath", None, &[XVal::Ref(cl_unedited.0)]).unwrap().unwrap(),
+        fnv_extender::nvse::call(&mut g2, &Default::default(), "getmodelpath", None, &[XVal::Ref(cl_unedited.0)]).unwrap().unwrap(),
         XVal::Str("Characters\\_Male\\IdleAnims\\Sit.kf".into()),
     );
 }
@@ -791,20 +791,20 @@ fn force_play_and_stop_idle_respect_player_pov_argument() {
     let idle = FormId(IDLE_SIT);
 
     // ForcePlayIdle with omitted POV keeps None (vanilla auto-routing); 1 -> Third, 2 -> First.
-    fnv_game::nvse::call(&mut g, &Default::default(), "forceplayidle", Some(me), &[XVal::Ref(idle.0)]).unwrap().unwrap();
-    fnv_game::nvse::call(&mut g, &Default::default(), "forceplayidle", Some(me), &[XVal::Ref(idle.0), XVal::Num(1.0)]).unwrap().unwrap();
-    fnv_game::nvse::call(&mut g, &Default::default(), "forceplayidle", Some(me), &[XVal::Ref(idle.0), XVal::Num(2.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "forceplayidle", Some(me), &[XVal::Ref(idle.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "forceplayidle", Some(me), &[XVal::Ref(idle.0), XVal::Num(1.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "forceplayidle", Some(me), &[XVal::Ref(idle.0), XVal::Num(2.0)]).unwrap().unwrap();
     let povs: Vec<Option<IdlePov>> = std::mem::take(&mut g.idle_requests).into_iter().map(|r| r.pov).collect();
     assert_eq!(povs, [None, Some(IdlePov::Third), Some(IdlePov::First)]);
 
     // ForceStopIdle with explicit playerPOV 1/2 records POV-scoped stops without queuing a full stop.
-    fnv_game::nvse::call(&mut g, &Default::default(), "forcestopidle", Some(me), &[XVal::Num(2.0)]).unwrap().unwrap();
-    fnv_game::nvse::call(&mut g, &Default::default(), "forcestopidle", Some(me), &[XVal::Num(1.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "forcestopidle", Some(me), &[XVal::Num(2.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "forcestopidle", Some(me), &[XVal::Num(1.0)]).unwrap().unwrap();
     assert_eq!(g.gaps.idle_stop_pov, vec![(me, IdlePov::First), (me, IdlePov::Third)]);
     assert!(g.gaps.idle_stops.is_empty());
 
     // ForceStopIdle without playerPOV (or StopIdle) queues a normal full stop.
-    fnv_game::nvse::call(&mut g, &Default::default(), "forcestopidle", Some(me), &[]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "forcestopidle", Some(me), &[]).unwrap().unwrap();
     assert_eq!(g.gaps.idle_stops, vec![me]);
 }
 
@@ -820,50 +820,50 @@ fn is_idle_playing_ex_tracks_same_frame_replacement_stop_and_drain() {
     let idle_b = FormId(IDLE_WAKE);
 
     let is_ex = |g: &mut Game, who: FormId, idle: FormId| {
-        fnv_game::nvse::call(g, &Default::default(), "isidleplayingex", Some(who), &[XVal::Ref(idle.0)]).unwrap().unwrap()
+        fnv_extender::nvse::call(g, &Default::default(), "isidleplayingex", Some(who), &[XVal::Ref(idle.0)]).unwrap().unwrap()
     };
 
     // Same-frame PlayIdleEx is visible to IsIdlePlayingEx before drain, while vanilla
     // idle_playing stays None until the animating layer drains the request.
-    fnv_game::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(idle_a.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(idle_a.0)]).unwrap().unwrap();
     assert_eq!(is_ex(&mut g, actor, idle_a), XVal::Num(1.0));
     assert_eq!(g.idle_playing(actor), None);
 
     // PlayIdleEx A -> PlayIdleEx B replaces A even if A was previously reported playing.
     g.set_idle_playing(actor, Some(idle_a));
-    fnv_game::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(idle_b.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(idle_b.0)]).unwrap().unwrap();
     assert_eq!(is_ex(&mut g, actor, idle_a), XVal::Num(0.0));
     assert_eq!(is_ex(&mut g, actor, idle_b), XVal::Num(1.0));
 
     // Actor-wide StopIdle clears only the subject's pending requests.
     g.set_idle_playing(actor, None);
     g.clear_pending_idle_requests(actor);
-    fnv_game::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(idle_a.0)]).unwrap().unwrap();
-    fnv_game::nvse::call(&mut g, &Default::default(), "playidleex", Some(other), &[XVal::Ref(idle_b.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(idle_a.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "playidleex", Some(other), &[XVal::Ref(idle_b.0)]).unwrap().unwrap();
     assert_eq!(is_ex(&mut g, actor, idle_a), XVal::Num(1.0));
     assert_eq!(is_ex(&mut g, other, idle_b), XVal::Num(1.0));
-    fnv_game::nvse::call(&mut g, &Default::default(), "stopidle", Some(actor), &[]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "stopidle", Some(actor), &[]).unwrap().unwrap();
     assert_eq!(is_ex(&mut g, actor, idle_a), XVal::Num(0.0));
     assert_eq!(is_ex(&mut g, other, idle_b), XVal::Num(1.0));
 
     // POV-scoped ForceStopIdle preserves pending requests; actor-wide ForceStopIdle clears them.
-    fnv_game::nvse::call(&mut g, &Default::default(), "forcestopidle", Some(other), &[XVal::Num(1.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "forcestopidle", Some(other), &[XVal::Num(1.0)]).unwrap().unwrap();
     assert_eq!(is_ex(&mut g, other, idle_b), XVal::Num(1.0));
-    fnv_game::nvse::call(&mut g, &Default::default(), "forcestopidle", Some(other), &[]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "forcestopidle", Some(other), &[]).unwrap().unwrap();
     assert_eq!(is_ex(&mut g, other, idle_b), XVal::Num(0.0));
 
     // StopIdle -> PlayIdleEx B reports B as active.
-    fnv_game::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(idle_b.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(idle_b.0)]).unwrap().unwrap();
     assert_eq!(is_ex(&mut g, actor, idle_b), XVal::Num(1.0));
 
     // RefreshIdle 1 clears the pending request too (while RefreshIdle 0 leaves it).
-    fnv_game::nvse::call(&mut g, &Default::default(), "refreshidle", Some(actor), &[XVal::Num(0.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "refreshidle", Some(actor), &[XVal::Num(0.0)]).unwrap().unwrap();
     assert_eq!(is_ex(&mut g, actor, idle_b), XVal::Num(1.0));
-    fnv_game::nvse::call(&mut g, &Default::default(), "refreshidle", Some(actor), &[XVal::Num(1.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "refreshidle", Some(actor), &[XVal::Num(1.0)]).unwrap().unwrap();
     assert_eq!(is_ex(&mut g, actor, idle_b), XVal::Num(0.0));
 
     // Post-drain clearing falls back to animating-layer idle_playing.
-    fnv_game::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(idle_b.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "playidleex", Some(actor), &[XVal::Ref(idle_b.0)]).unwrap().unwrap();
     assert_eq!(is_ex(&mut g, actor, idle_b), XVal::Num(1.0));
     let _ = std::mem::take(&mut g.idle_requests);
     assert_eq!(is_ex(&mut g, actor, idle_b), XVal::Num(0.0));
@@ -883,10 +883,10 @@ fn is_idle_playing_ex_sees_waiting_script_idles_without_affecting_vanilla_idle_q
     let idle_b = FormId(IDLE_WAKE);
 
     let is_ex = |g: &mut Game, who: FormId, idle: FormId| {
-        fnv_game::nvse::call(g, &Default::default(), "isidleplayingex", Some(who), &[XVal::Ref(idle.0)]).unwrap().unwrap()
+        fnv_extender::nvse::call(g, &Default::default(), "isidleplayingex", Some(who), &[XVal::Ref(idle.0)]).unwrap().unwrap()
     };
     let is_player_idle = |g: &mut Game, idle: FormId| {
-        fnv_game::nvse::call(g, &Default::default(), "isplayeridleplaying", Some(player), &[XVal::Ref(idle.0)]).unwrap().unwrap()
+        fnv_extender::nvse::call(g, &Default::default(), "isplayeridleplaying", Some(player), &[XVal::Ref(idle.0)]).unwrap().unwrap()
     };
     let is_vanilla_idle = |g: &mut Game, who: FormId| {
         // Condition index 0x0070 (opcode 0x1070) = IsIdlePlaying.
@@ -937,7 +937,7 @@ fn is_idle_playing_ex_sees_waiting_script_idles_without_affecting_vanilla_idle_q
     assert_eq!(is_player_idle(&mut g, idle_b), XVal::Num(0.0));
 
     // 3. Same-frame StopIdle clears the waiting script idle immediately.
-    fnv_game::nvse::call(&mut g, &Default::default(), "stopidle", Some(player), &[]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "stopidle", Some(player), &[]).unwrap().unwrap();
     assert_eq!(g.waiting_script_idle(player), None);
     assert_eq!(is_ex(&mut g, player, idle_b), XVal::Num(0.0));
 

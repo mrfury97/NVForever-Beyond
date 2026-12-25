@@ -47,7 +47,7 @@ macro_rules! value_fields {
 pub fn data_lines(d: &GameData) -> Vec<String> {
     let mut out = Vec::new();
     map_fields!(
-        out, d, scripts, infos, topics, shared_lines, linked_from, follow_up_targets, topic_defs, packages, patrol_scripts, package_defs, messages, terminals, notes,
+        out, d, scripts, infos, topics, shared_lines, linked_from, chain_continuations, topic_defs, packages, patrol_scripts, package_defs, messages, terminals, notes,
         form_lists, repair_lists, menu_icons, actors, combat_styles, leveled_actors, form_script, edids, edid_of, form_flags, item_order, object_bounds, full_names,
         sigs, reputations, reputation_names, challenges, challenge_thresholds, challenge_defs, regions, magic_effects, effect_items, ingestibles, spell_types,
         spell_flags, race_spells, voices_without_default, armor_enchantments, enchantment_types, child_races, race_older, race_younger, faction_reactions,

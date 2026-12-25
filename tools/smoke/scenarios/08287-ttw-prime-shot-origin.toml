@@ -1,0 +1,15 @@
+[[scenario]]
+name = "ttw-prime-shot-origin"
+source = "#8287 (owner playthrough, TTW Take It Back!): Liberty Prime's laser left from his feet and his nukes from his waist"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). MQ11LDPrimeREF (0x0A05FD25) (enabled with its enable parent 0x0A05FD27, disabled before the quest) is told by console to UseWeapon his laser (LibertyPrimeLaser, NNAM ProjectileNode_Laser: a node of his skeleton under Bip01 Head) and then his bomb (LibertyPrimeWeapBomb, thrown, held at the Weapon node, no projectile node) at the player (god mode, always hit, no damage). Both shots are drawn from those nodes, several hundred units over his feet; on main both were drawn from a man's eye height, 112 units up"
+areas = ["combat"]
+paths = ["engine/nvforever/src/use_weapon.rs"]
+data_files = ["Fallout3.esm", "BrokenSteel.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "3:0A05FD27.enable;3.5:0A05FD25.getdisabled;5:0A05FD25.useweapon 0A033FE2 0A05FD25 player 2 0 0 1 1;5.5:close;14:0A05FD25.useweapon 0A05932F 0A05FD25 player 1 0 0 1 1;14.5:close" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--world", "Wasteland", "--pos", "38250,-49100,11400", "--play", "--no-voice", "--no-messages"]
+run_seconds = 26
+timeout = 900
+expect = [
+  { re = "use weapon: .* 0x0A05FD25 draws its .*'s shots from its node ProjectileNode_Laser, ([3-9]\\d\\d|\\d{4}) units over its feet", label = "the laser leaves from Prime's head" },
+  { re = "use weapon: .* 0x0A05FD25 draws its .*'s shots from its node Weapon, ([2-9]\\d\\d|\\d{4}) units over its feet", label = "the bomb leaves from Prime's hand" },
+]

@@ -11,7 +11,7 @@
 
 use fnv_esm::raw::{write_subrecords, Subrecord};
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::game::{Game, GameConfig};
+use fnv_game::game::GameConfig;
 use fnv_game::trace::EventKind;
 use fnv_game::GameData;
 use fnv_script::compile::{Env, FormInfo};
@@ -167,7 +167,7 @@ fn fixture() -> Fixture {
 #[test]
 fn a_package_condition_asking_for_the_current_package_does_not_choose_again() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
     // No current package yet: GetIsCurrentPackage WhileCurrent is false, Default runs.
     assert_eq!(g.evaluate_package(FormId(REF_A)), Some(FormId(P_DEFAULT)));
     assert!(g.events.iter().any(|e| matches!(&e.kind, EventKind::Skipped { what, .. } if what.contains("asked by a package condition"))));

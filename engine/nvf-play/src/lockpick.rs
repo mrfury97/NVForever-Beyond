@@ -784,7 +784,8 @@ fn apply(
                     // The player's tweak: the lock holds, the pin broke [design: docs/design/tweaks.md].
                     Some(false) if g.phase != Phase::LockBroken => {
                         stats.pins_broken += 1;
-                        with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game));
+                        let lock = (!s.practice).then_some(reference);
+                        with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game, lock));
                         if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
                             q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner: None, forced: true, success: false, pin_broke: true });
                         }
@@ -910,7 +911,8 @@ fn step(
             rules::Event::PinBroke { left } => {
                 stats.pins_broken += 1;
                 if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
-                    with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game));
+                    let lock = (!s.practice).then_some(reference);
+                    with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game, lock));
                 }
                 info!("lockpick: the bobby pin broke, {left} left");
                 ui(UiEvent::Strain { on: false });

@@ -1,0 +1,27 @@
+{
+  "format": "fnv.dialogue.actions/1",
+  "title": "Cliff Briscoe's trade: his line is said, then the barter menu opens, once (#9764)",
+  "new_game": true,
+  "player_level": 1,
+  "given": [
+
+  ],
+  "actions": [
+    {"op": "talk", "actor": "CliffBriscoeREF"},
+    {"op": "wait_talk"},
+    {"op": "choose", "topic": "CliffBriscoeWhatDoYouSell"},
+    {"op": "wait_talk"},
+    {"op": "choose", "topic": "CliffBriscoeHaveGuns"},
+    {"op": "wait_talk"},
+    {"op": "choose", "topic": "CliffBriscoeOpenStore"},
+    {"op": "get_menus", "menus": [1053], "label": "while he speaks"},
+    {"op": "wait_talk"},
+    {"op": "get_menus", "menus": [1053], "label": "after his line"},
+    {"op": "close_menus"},
+    {"op": "wait_talk"},
+    {"op": "get_menus", "menus": [1053], "label": "closed"},
+    {"op": "wait_frames", "frames": 120},
+    {"op": "get_menus", "menus": [1053], "label": "still closed"},
+    {"op": "end_talk"}
+  ]
+}

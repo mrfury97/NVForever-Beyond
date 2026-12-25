@@ -13,11 +13,14 @@
 //! loading screen at every load door.
 //!
 //! This module holds the types every part shares (the contract):
-//! - [`SeamlessSettings`]: the `seamless-doors` settings row (NVF Features, off).
-//! - [`Staged`]: whether doors go through with no loading screen now, the staged place (its
-//!   door link and phase) and a crossing under way. Written by [`stage`] (the row, the
-//!   selection, readiness), activation (`activate.rs`: [`Staged::cross`]), [`fade`] and
-//!   [`swap`].
+//! - [`SeamlessSettings`]: the `seamless-doors` settings row (NVF Features, off) and the
+//!   `seamless-door-transition` row under it ([`DoorTransition`], Instant by default): a
+//!   faded choice fades every crossing to black and back, its third standing the door used
+//!   ajar ([`Ajar`]) [design, #8227].
+//! - [`Staged`]: whether doors go through with no loading screen now, the transition now,
+//!   the staged place (its door link and phase) and a crossing under way. Written by
+//!   [`stage`] (the rows, the selection, readiness), activation (`activate.rs`:
+//!   [`Staged::cross`]), [`fade`] and [`swap`].
 //! - [`StagedRender`]: what nvforever's render staging reports back (settled, or a place it
 //!   does not draw ahead). Written by nvforever only.
 //! - [`RenderWait`]: what the renderer still draws of the current place (pipelines, cells),
@@ -59,13 +62,82 @@ use bevy::prelude::*;
 use fnv_sim::refs::LinkKind;
 use fnv_world::doorway::DoorFrame;
 
-use crate::settings::{add_setting, Setting};
+use crate::settings::{add_choice_list, add_setting, ChoiceList, Setting};
 use crate::Location;
 
 /// The settings row (`seamless-doors`, NVF Features › World Interaction), off by default.
 #[derive(Resource, Default, Debug, Clone, Copy)]
 pub struct SeamlessSettings {
     pub on: bool,
+    /// The `seamless-door-transition` row: how a crossing looks (#8227).
+    pub transition: DoorTransition,
+}
+
+/// How a seamless crossing looks, the `seamless-door-transition` row (NVF Features › World
+/// Interaction) [design, #8227; the owner, 2026-12-15, from the video's comments].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum DoorTransition {
+    /// As before the row: a ready door cuts in the next frame; a held one fades to black
+    /// over [`fade::FADE_OUT`] and clears over [`fade::FADE_IN`].
+    #[default]
+    Cut,
+    /// Every crossing, a cut too, fades to black and back in around the swap.
+    Fade,
+    /// A fade, and the door used opens a little while the screen goes dark ([`Ajar`]).
+    FadeAjar,
+}
+
+impl DoorTransition {
+    /// Every choice, the default first, as the page lists them.
+    pub const ALL: [DoorTransition; 3] = [DoorTransition::Cut, DoorTransition::Fade, DoorTransition::FadeAjar];
+
+    /// As the page lists it, the words the INI keeps.
+    pub fn name(self) -> &'static str {
+        match self {
+            DoorTransition::Cut => "Instant",
+            DoorTransition::Fade => "Fade",
+            DoorTransition::FadeAjar => "Fade, door opens a little",
+        }
+    }
+
+    pub fn by_name(name: &str) -> Option<DoorTransition> {
+        DoorTransition::ALL.into_iter().find(|t| t.name().eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// Whether every crossing fades to black and back around its swap, a cut too.
+    pub fn faded(self) -> bool {
+        self != DoorTransition::Cut
+    }
+
+    /// Whether the door used stands ajar for the crossing.
+    pub fn ajar(self) -> bool {
+        self == DoorTransition::FadeAjar
+    }
+}
+
+/// The door a crossing has open a little, and how far (0 closed, 1 as far as it goes): drawn
+/// by nvforever (`doors.rs`) as a pose of the door's own "Open" sequence, nothing else
+/// changed: not its open state, its body or the simulation [design, #8227].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ajar {
+    pub door: u32,
+    pub progress: f32,
+}
+
+impl Crossing {
+    /// The door ajar `now` (`Time<Real>::elapsed_secs`), while the crossing waits for its
+    /// swap: it is closed again from the swap on, in the place left that is staged behind
+    /// the door arrived at [design, #8227].
+    pub fn ajar_at(&self, now: f32) -> Option<Ajar> {
+        (self.ajar && self.swapped.is_none()).then(|| Ajar { door: self.link.door, progress: fade::ajar_progress(now - self.began) })
+    }
+}
+
+impl Staged {
+    /// The door a crossing under way has ajar, if any ([`Crossing::ajar_at`]).
+    pub fn ajar(&self, now: f32) -> Option<Ajar> {
+        self.crossing.as_ref()?.ajar_at(now)
+    }
 }
 
 /// A door whose far side can be staged, and the place it leads to, from the current place's
@@ -170,17 +242,29 @@ pub struct Crossing {
     /// `Activate` moved the simulation's player and ran the arrival ([`Staged::cross_scripted`]);
     /// the swap only moves the engine's player.
     pub completed: bool,
+    /// How this crossing looks: the `seamless-door-transition` row at E ([`Staged::cross`]
+    /// takes it from [`Staged::transition`]) [design, #8227].
+    pub transition: DoorTransition,
+    /// The door stands ajar until the swap ([`Ajar`]): the `FadeAjar` transition (set by
+    /// [`Staged::cross`] from the row).
+    pub ajar: bool,
+    /// `Time::elapsed_secs` when its far side was first found staged and ready: at E
+    /// ([`Staged::cross`]) or the frame [`fade::run`] sees it; `None` while it is not.
+    /// Under a faded transition the black is full [`fade::FADE_QUICK`] after it at the
+    /// latest [design, #8227; the owner, 2026-12-20: a ready door's fade is quick].
+    pub ready_at: Option<f32>,
 }
 
 impl Crossing {
     fn new(link: DoorLink, mode: SwapMode, why: &'static str, now: f32) -> Crossing {
-        Crossing { link, mode, why, began: now, frames: 0, swapped: None, swap_frames: 0, drawn: None, late: None, most: (0, 0), told: 0.0, completed: false }
+        Crossing { link, mode, why, began: now, frames: 0, swapped: None, swap_frames: 0, drawn: None, late: None, most: (0, 0), told: 0.0, completed: false, transition: DoorTransition::Cut, ajar: false, ready_at: None }
     }
 
-    /// Whether the screen is black for it: a held crossing, or a cut whose place turned out
-    /// not drawn yet.
+    /// Whether the screen is black for it: a held crossing, every crossing under a faded
+    /// transition ([`DoorTransition::faded`], a cut too, from E [design, #8227]), or a cut
+    /// whose place turned out not drawn yet.
     pub fn black(&self) -> bool {
-        self.mode == SwapMode::Held || self.late.is_some()
+        self.transition.faded() || self.mode == SwapMode::Held || self.late.is_some()
     }
 
     /// Whether it holds the game as a loading screen does: its screen black and the place
@@ -206,6 +290,10 @@ pub struct Staged {
     /// The row is on and no co-op session keeps classic doors: activation and the scripts
     /// send doors through with no loading screen. [`stage::stage`] writes it every frame.
     pub on: bool,
+    /// The `seamless-door-transition` row now ([`stage::stage`] writes it every frame from
+    /// [`SeamlessSettings`], like `on`): a crossing begun takes the value at E
+    /// ([`Staged::cross`]) [design, #8227].
+    pub transition: DoorTransition,
     pub place: Option<StagedPlace>,
     pub crossing: Option<Crossing>,
     /// The places drawn as the current place in this run ([`stage::stage`]): their meshes'
@@ -262,9 +350,13 @@ impl Staged {
     /// E took `link.door`, its teleport deferred: a cut when its far side is staged and ready
     /// and a place drawn before in this run ([`Staged::seen`]), else the black held until it
     /// is in and drawn ([`stage::stage`] stages it at once). `now`: `Time<Real>::elapsed_secs`.
+    /// The crossing remembers [`Staged::transition`] now, its door ajar only under
+    /// `FadeAjar` [design, #8227].
     pub fn cross(&mut self, link: DoorLink, now: f32) -> SwapMode {
         let mode = if self.ready_door(link.door) && self.seen.contains(&link.dest) { SwapMode::Cut } else { SwapMode::Held };
-        self.crossing = Some(Crossing::new(link, mode, self.why_held(link.door, link.dest), now));
+        let mut c = Crossing::new(link, mode, self.why_held(link.door, link.dest), now);
+        (c.transition, c.ajar, c.ready_at) = (self.transition, self.transition.ajar(), self.ready_door(link.door).then_some(now));
+        self.crossing = Some(c);
         mode
     }
 
@@ -289,9 +381,10 @@ impl Staged {
         Some(mode)
     }
 
-    /// While a crossing's black is up after its swap (a held black, or a cut whose place was
-    /// not drawn yet): whether the place entered is drawn, its black clearing. `None` before
-    /// the swap, for a cut drawn at once and with no crossing.
+    /// While a crossing's black is up after its swap (a held or faded black, or a cut
+    /// whose place was not drawn yet): whether the place entered is drawn, its black
+    /// clearing. `None` before the swap, for an Instant cut drawn at once and with no
+    /// crossing.
     pub fn arrival_black(&self) -> Option<bool> {
         let c = self.crossing.as_ref().filter(|c| c.swapped.is_some() && c.black())?;
         Some(c.drawn.is_some())
@@ -418,12 +511,27 @@ pub struct PlaceSwap {
     /// there in degrees; the pitch is kept.
     pub feet: [f32; 3],
     pub heading_deg: f32,
+    /// Whether the far side was staged and ready at E. A faded cut keeps `Cut` here: its
+    /// black is the crossing's own ([`Crossing::black`], [`fade`]), and the place entered
+    /// was drawn ahead, so the render side treats it as a cut (its exterior cells around
+    /// the arrival already drawn) [design, #8227].
     pub mode: SwapMode,
 }
 
 /// Seamless crossings so far: a camera cut for every temporal history.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SwapCount(pub u32);
+
+/// Take the `seamless-door-transition` row's choice by its name.
+fn pick_transition(w: &mut World, name: &str) -> bool {
+    match DoorTransition::by_name(name) {
+        Some(t) => {
+            w.resource_mut::<SeamlessSettings>().transition = t;
+            true
+        }
+        None => false,
+    }
+}
 
 pub struct SeamlessPlugin;
 
@@ -455,6 +563,30 @@ impl Plugin for SeamlessPlugin {
                 slider: None,
             },
         );
+        // NVF Features › World Interaction, right after Seamless doors, Instant by default:
+        // the row changes nothing unless another choice is picked [design, #8227; the owner,
+        // 2026-12-15].
+        add_choice_list(
+            app,
+            Setting {
+                key: "seamless-door-transition",
+                group: crate::pause::GROUP_MENUS,
+                label: "Door transition",
+                note: "Instant: a ready door cuts at once; an unready one fades to black. Fade: every door fades to black and back. Fade, door opens a little: the door opens a little as it fades.",
+                switches: "",
+                get: |_| false,
+                set: |_, _| {},
+                slider: None,
+            },
+            ChoiceList {
+                names: |_| DoorTransition::ALL.iter().map(|t| t.name().to_string()).collect(),
+                chosen: |w| w.resource::<SeamlessSettings>().transition.name().to_string(),
+                pick: pick_transition,
+                save: |w| w.resource::<SeamlessSettings>().transition.name().to_string(),
+                load: pick_transition,
+                ask_keep: false,
+            },
+        );
     }
 }
 
@@ -478,7 +610,7 @@ mod tests {
     /// `link`'s far side staged in `phase`, every place drawn before.
     fn staged(link: DoorLink, phase: Phase) -> Staged {
         let seen = [OUTSIDE, SALOON, SHACK].into_iter().collect();
-        Staged { on: true, place: Some(StagedPlace { link, phase, since: 0.0, away_since: None }), crossing: None, seen, declined: default() }
+        Staged { on: true, transition: DoorTransition::Cut, place: Some(StagedPlace { link, phase, since: 0.0, away_since: None }), crossing: None, seen, declined: default() }
     }
 
     /// #5771: after a crossing the place left is staged through the door arrived at: the
@@ -614,5 +746,48 @@ mod tests {
         s.release("a travel behind a loading screen", &mut |e| sent.push(e));
         assert_eq!(sent, vec![StageEvent::Release { dest: SHACK }]);
         assert!(s.place.is_none() && !s.crossing(), "the crossing ends with its place");
+    }
+
+    /// #8227: the transition choices read back by their page names, Instant (the default)
+    /// first; only FadeAjar stands the door ajar, and only the faded choices black a cut.
+    #[test]
+    fn the_transition_names_read_back_and_only_fade_ajar_is_ajar() {
+        assert_eq!(DoorTransition::default(), DoorTransition::Cut);
+        assert_eq!(DoorTransition::ALL.map(|t| t.name()), ["Instant", "Fade", "Fade, door opens a little"]);
+        for t in DoorTransition::ALL {
+            assert_eq!(DoorTransition::by_name(t.name()), Some(t));
+            assert_eq!(t.ajar(), t == DoorTransition::FadeAjar);
+            assert_eq!(t.faded(), t != DoorTransition::Cut);
+        }
+        assert_eq!(DoorTransition::by_name(" fade "), Some(DoorTransition::Fade));
+        assert_eq!(DoorTransition::by_name("Slow"), None);
+    }
+
+    /// #8227: a crossing remembers the transition at E and stands its door ajar only under
+    /// FadeAjar, until its swap; a faded cut is black and holds the world from E, a plain
+    /// cut neither.
+    #[test]
+    fn cross_remembers_the_transition_and_only_fade_ajar_stands_the_door_ajar() {
+        let saloon = link(0x10, SALOON);
+        for (transition, ajar) in [(DoorTransition::Cut, false), (DoorTransition::Fade, false), (DoorTransition::FadeAjar, true)] {
+            let mut s = staged(saloon, Phase::Ready);
+            s.transition = transition;
+            assert_eq!(s.cross(saloon, 10.0), SwapMode::Cut);
+            let c = s.crossing.as_ref().expect("crossing");
+            assert_eq!((c.transition, c.ajar, c.black(), c.holds_world()), (transition, ajar, transition.faded(), transition.faded()), "{transition:?}");
+            let at = |t, c: &Crossing| c.ajar_at(t).map(|a| (a.door, a.progress));
+            if ajar {
+                assert_eq!(at(10.0, c), Some((0x10, 0.0)), "closed at E");
+                assert!(at(10.15, c).is_some_and(|(_, p)| p > 0.0 && p < 1.0), "opening");
+                assert_eq!(at(10.0 + fade::AJAR_SECS, c), Some((0x10, 1.0)), "as far as it goes");
+            } else {
+                assert_eq!(at(10.15, c), None, "{transition:?} stands no door ajar");
+            }
+        }
+        let mut s = staged(saloon, Phase::Ready);
+        s.transition = DoorTransition::FadeAjar;
+        s.cross(saloon, 10.0);
+        s.crossing.as_mut().expect("crossing").swapped = Some(10.3);
+        assert_eq!(s.ajar(10.31), None, "closed again from the swap on");
     }
 }

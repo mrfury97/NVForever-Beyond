@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mods-page-value-load"
+source = "issue #7901, the cause of #2298, #2944 (docs/spec-notes/mcm.md 6): the second half: the save mods-page-value-save made keeps the mod in MCM's list and the option's value"
+note = "needs no mod in Data: the plugins, menu files and UIO list are the fixture home (its README.md). Run on 2026-12-24; engine/nvf-play/src/pause/mods_page_smoke_fixture.rs plays the same mod and clicks headless"
+areas = ["ui", "menus", "scripts", "save"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/mods_page_smoke_fixture.rs", "engine/nvf-play/src/script.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-game/src/ui_functions.rs", "crates/fnv-ui/src/**", "tools/smoke/fixtures/mods-page-home/**", "tools/smoke/smoke/esp.py"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/mods-page-home", NVF_PLAY_TEST_MOD_LOG = "1", NVF_PLAY_TEST_PAUSE = "10:24", NVF_PLAY_TEST_PAUSE_MENU = "11:mods,19:shot,21:back", NVF_PLAY_TEST_POINTER = "13:340:218,13.5:340:218:click,16:900:900" }
+args = ["--play", "--load", "mods-page-value", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "NVFModsPage.esp", "NVFModsPageMod.esp"]
+run_seconds = 26
+expect = [
+  { re = 'load: restored .*mods-page-value\.nvfsave', label = "the save is loaded" },
+  { re = 'pause menu: the column draws Continue, Save, Load, .*Mods, Quit', label = "the pause column is drawn, the Mods entry in it" },
+  { text = "tiles: MCM's window is open on the Mods page", count = 1, label = "MCM's window opens" },
+  { re = "MCM's list: .*rows on: Mod1 \"Smoke Mod\"", label = "the mod's row is on the page" },
+  { re = '_ActiveMod 2,.*2 rows on: Option1 "Smoke option" x \S+ y \S+ visible 1 title y \S+ _type 5 _value 1 shown "1"', label = "the option is still on after the load" },
+  { text = "MCM's window did not open", count = 0, label = "no click is lost" },
+]

@@ -3,6 +3,7 @@
 //! Covers consolidated Wave 6D Draft PRs for JohnnyGuitar lighting-template RGB wrap
 //! and weapon world-model path `TempCloneForm` isolation.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -74,7 +75,7 @@ fn set_lighting_template_rgb_channels_truncate_and_wrap_mod_256() {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut g = Game::new(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..GameConfig::default() });
 
     // [observed: w6d3p2_27_lighting_template_and_interior_lighting_wrap: trait 1 300->44, 25.5->25, -10->246; traits 2..=9 hypothesis]
     run(
@@ -118,7 +119,7 @@ fn set_weapon_world_model_path_returns_one_and_isolates_temp_clone() {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut g = Game::new(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..GameConfig::default() });
 
     assert_eq!(
         run(&mut g, "SetFunctionValue (GetWeaponWorldModelPath OwnWorldWeapon)"),

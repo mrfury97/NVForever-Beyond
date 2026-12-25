@@ -401,7 +401,7 @@ impl TableHost {
 
     /// The tables that changed, as every game at them is told; an empty table is let go.
     pub fn tells(&mut self) -> Vec<(u32, View)> {
-        let out = self.tables.iter_mut().filter_map(|(&id, t)| t.take_dirty().then(|| (id, t.view()))).collect();
+        let out = self.tables.iter_mut().flat_map(|(&id, t)| t.take_views().into_iter().map(move |v| (id, v))).collect();
         self.tables.retain(|_, t| !t.is_empty());
         out
     }
@@ -449,9 +449,13 @@ impl BlackjackNet {
 
     /// The menu leaves its table.
     pub fn leave(&mut self) {
-        if let Some(t) = self.at.take() {
-            self.out.push((t, Intent::Leave));
-        }
+        self.ask(Intent::Leave);
+        self.detach();
+    }
+
+    /// Stop following a table whose host has already been told we left.
+    pub fn detach(&mut self) {
+        self.at = None;
         self.view = None;
         self.queue.clear();
         self.refused = None;

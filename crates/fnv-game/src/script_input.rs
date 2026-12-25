@@ -199,7 +199,7 @@ fn yes(b: bool) -> XVal {
 }
 
 /// The input functions [documented: ext-input.md §2–3]; `None` for any other name.
-pub(crate) fn call(input: &mut ScriptInput, name: &str, args: &[XVal]) -> Option<XVal> {
+pub fn call(input: &mut ScriptInput, name: &str, args: &[XVal]) -> Option<XVal> {
     let code = u16::try_from(int(args, 0, -1)).ok();
     // Treat `ignoreStatus` as a bitmask testing bit 2 (disabled keys/controls) [hypothesis].
     let ignore = (int(args, 1, 0) & 2) != 0;

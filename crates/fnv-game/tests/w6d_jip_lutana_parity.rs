@@ -34,7 +34,7 @@ where
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut g = Game::new(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..GameConfig::default() });
     f(&mut g);
 }
 
@@ -228,8 +228,8 @@ fn set_ammo_casing_explicit_null_is_noop_and_omitted_arg_clears() {
         run(g, "ref rNull\nlet rNull := 0\nSetAmmoCasing OwnedAmmoA rNull");
         assert_eq!(run(g, "SetFunctionValue (GetAmmoCasing OwnedAmmoA)"), XVal::Ref(CASING_A));
         assert_eq!(g.ammo_traits(FormId(AMMO_A)).unwrap().casing, Some(FormId(CASING_A)));
-        fnv_game::nvse::call(g, &RunCtx::default(), "setammocasing", None, &[XVal::Ref(AMMO_A), XVal::Ref(0)]).unwrap().unwrap();
-        fnv_game::nvse::call(g, &RunCtx::default(), "setammocasing", None, &[XVal::Ref(AMMO_A), XVal::Num(0.0)]).unwrap().unwrap();
+        fnv_extender::nvse::call(g, &RunCtx::default(), "setammocasing", None, &[XVal::Ref(AMMO_A), XVal::Ref(0)]).unwrap().unwrap();
+        fnv_extender::nvse::call(g, &RunCtx::default(), "setammocasing", None, &[XVal::Ref(AMMO_A), XVal::Num(0.0)]).unwrap().unwrap();
         assert_eq!(g.ammo_traits(FormId(AMMO_A)).unwrap().casing, Some(FormId(CASING_A)));
 
         // Omitting the optional 2nd argument clears the casing to 0.

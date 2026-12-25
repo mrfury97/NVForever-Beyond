@@ -53,6 +53,30 @@ const SAY_AGAIN: Duration = Duration::from_secs(10);
 const LAMP_SCAN: Duration = Duration::from_millis(500);
 /// Limit the entities visited by a periodic scan as well as the fixtures it keeps.
 const LAMP_CANDIDATES: usize = 16_384;
+/// Perceptual thresholds for fixture display colour drift before repacking the lamp grid.
+const LAMP_DISPLAY_ABS_STEP: f32 = 0.01;
+const LAMP_DISPLAY_REL_STEP: f32 = 0.02;
+
+fn lamp_component_equivalent(a: f32, b: f32) -> bool {
+    if !a.is_finite() || !b.is_finite() {
+        return a.to_bits() == b.to_bits();
+    }
+    if (a > 0.0) != (b > 0.0) {
+        return false;
+    }
+    (a - b).abs() <= LAMP_DISPLAY_ABS_STEP.max(LAMP_DISPLAY_REL_STEP * a.abs().max(b.abs()))
+}
+
+fn lamps_equivalent(a: &[LampSeen], b: &[LampSeen]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            let LampSeen { position, display, range, cone } = x;
+            *position == y.position
+                && *range == y.range
+                && *cone == y.cone
+                && display.iter().zip(y.display).all(|(&c, d)| lamp_component_equivalent(c, d))
+        })
+}
 
 /// Main world: the visit and its window.
 #[derive(Resource)]
@@ -126,7 +150,7 @@ impl LampScan {
     }
 
     fn changed(&mut self, rows: Vec<LampSeen>, mut light: LightState, origin: Vec3) -> bool {
-        if rows == self.rows {
+        if lamps_equivalent(&self.rows, &rows) {
             return false;
         }
         self.rows = rows;
@@ -284,9 +308,14 @@ pub(super) fn drive(mut commands: Commands, mut driver: ResMut<Driver>, frame: F
     }
     // A pause (a write refused, the request taken away): the workers looked at, nothing asked for.
     if d.pausing(Instant::now()) {
+        // Points that come in are kept for after it, not handed on: no request is written in a
+        // pause (#8341).
         poll(d, here, &mut commands);
         return;
     }
+    // After a pause (the request taken away let the render world's visit go), the visit is the
+    // render world's again (#8341).
+    d.resume(here);
     // The request: the empty texture while none of this visit's is there (under the visit's screen
     // its readers are made then, plan.rs); one taken away after a solved one was written pauses the
     // window, which then starts again.
@@ -328,7 +357,7 @@ pub(super) fn drive(mut commands: Commands, mut driver: ResMut<Driver>, frame: F
     let mut changed = None;
     if let Some((watch, bounds)) = d.scene.as_mut().filter(|_| !replace).and_then(|s| Some((s.sources.as_mut()?, s.gathered))) {
         if watch.due(now) {
-            match watch.poll(now, &capture, &collect::scope(streamer, bounds)) {
+            match watch.poll(now, &capture, &collect::scope(streamer, bounds), &d.source_budget) {
                 Ok(()) => {
                     changed = watch.decision(now, &d.source_budget);
                     if changed == Some(Refresh::Relight) {
@@ -649,7 +678,7 @@ fn poll(d: &mut Driver, here: Place, commands: &mut Commands) {
             d.emission_retry = None;
             d.scene = Some(SceneCpu { gen, centre, scene, origin, tables, gathered: boxes[1], lamps: LampScan::new(lamps), sources: d.pending_watch.take() });
             d.handed = None;
-            publish(d, here, points, commands);
+            hand_on(d, here, points, commands);
         }
         Polled::Done(Ok((gen, _, take_ms, Err(why)))) => {
             d.pending_watch = None;
@@ -664,9 +693,19 @@ fn poll(d: &mut Driver, here: Place, commands: &mut Commands) {
         Polled::Stale | Polled::Idle | Polled::Busy => {}
     }
     match d.points.poll(Some(here)) {
-        Polled::Done(Ok(points)) => publish(d, here, points, commands),
+        Polled::Done(Ok(points)) => hand_on(d, here, points, commands),
         Polled::Done(Err(panic)) => d.say("points", format!("rtgi window: a panic in the points' worker, {panic}")),
         Polled::Stale | Polled::Idle | Polled::Busy => {}
+    }
+}
+
+/// Points that came in: handed on ([`publish`]), or kept for after a pause (the newest replacing
+/// any kept), as nothing is written in one (#8341).
+fn hand_on(d: &mut Driver, here: Place, p: PointsDone, commands: &mut Commands) {
+    if d.paused.is_some() {
+        d.pending = Some(p);
+    } else {
+        publish(d, here, p, commands);
     }
 }
 
@@ -881,6 +920,16 @@ impl Driver {
         }
         self.paused = None;
         false
+    }
+
+    /// The render world told of the visit `here` again where it was let go (a pause after the
+    /// request was taken away, [`Driver::taken_away`]): else it would drop every install handed on
+    /// for the rest of the visit (#8341).
+    fn resume(&mut self, here: Place) {
+        let mut s = self.link.lock();
+        if s.visit != Some(here) {
+            s.visit = Some(here);
+        }
     }
 
     /// This visit's request taken away after one of its was written: everything of the window let

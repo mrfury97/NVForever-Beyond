@@ -1655,7 +1655,30 @@ struct Hands<'a, 'w> {
     combat: Option<&'a nvf_play::combat::Combat>,
     /// The player's shots on objects that ran their hit scripts, by object.
     object_hits: Option<&'a std::collections::BTreeMap<u32, u32>>,
+    hud: Option<&'a nvf_play::script_hud::ScriptHud>,
+    next_state: Option<&'a mut NextState<PlayState>>,
     dt: f32,
+}
+
+/// Closes all script/game menus and, when the engine is in `PlayState::Menu`,
+/// transitions `NextState<PlayState>` back to `PlayState::Playing` so `OnExit(PlayState::Menu)`
+/// cleans up active UI menus (such as `LockPickMenu`) and `drive` is not stranded in `Menu`.
+fn close_menu_state(h: &mut Hands) {
+    h.game(|g| g.close_all_menus());
+    if h.in_menu {
+        if let Some(next) = h.next_state.as_deref_mut() {
+            next.set(PlayState::Playing);
+        }
+    }
+}
+
+fn close_menu_or_fail(p: &Pilot, h: &mut Hands, why: &str) -> Option<Option<String>> {
+    close_menu_state(h);
+    if h.game(|g| g.menu.is_some() || g.front_box().is_some()) == Some(true) {
+        Some(Some(format!("step {}: menus stayed open after {why}", p.i)))
+    } else {
+        Some(None)
+    }
 }
 
 impl Hands<'_, '_> {
@@ -2638,7 +2661,7 @@ fn walk_inner(
                 return Walked::Going;
             } else if timed_out && try_beside(p, &mut w.poked, &mut w.side, &mut w.errand, h, door, feet, w.target, &w.switch_ancestors) {
                 // Not locked, but opened from elsewhere: the Fort's Securitron Vault hatch
-                // opens from the weather station's console ("Insert the Platinum Chip"),
+                // opens from the weather station's console (its entry for the chip),
                 // whose script names the hatch.
                 restart_in_place_door_attempt(w, p.now);
                 return Walked::Going;
@@ -2969,6 +2992,9 @@ fn pick_lock(p: &mut Pilot, h: &mut Hands, door: u32, stand_in: bool) -> bool {
                 info!("pilot: step {}: picks door {door:08X}'s lock ({what}): the lockpicking game stood in", p.i);
             }
             p.headless("lockpick (the minigame stood in)");
+            if h.game(|g| g.menu == Some(nvf_play::lockpick::MENU_LOCKPICK)) == Some(true) {
+                close_menu_state(h);
+            }
             true
         }
         None => false,
@@ -3203,6 +3229,9 @@ fn door_switch(g: &Game, index: &crate::world::WorldData, door: u32, used: &[(u3
     let mut through: Vec<u32> = Vec::new();
     for u in g.data.scripts.values() {
         let unit = g.data.unit(*u);
+        if !unit.is_enabled() {
+            continue;
+        }
         if unit.unit.refs.iter().any(|s| matches!(s, RefSlot::Form(f) if *f == door)) {
             through.extend(unit.unit.refs.iter().filter_map(|s| match s {
                 RefSlot::Form(f) if *f != door && *f != FormId::PLAYER_REF.0 => Some(*f),
@@ -3465,7 +3494,7 @@ mod switch_detour_tests {
         data.sigs.insert(ALT_DOOR, *b"REFR");
         let source = "Begin OnActivate\nAlternateDoorRef.Enable\nEnd";
         let compiled = {
-            let g = Game::new(&data, fnv_sim::World::new(forms, refs, Default::default()), Default::default());
+            let g = fnv_extender::new_game(&data, fnv_sim::World::new(forms, refs, Default::default()), Default::default());
             fnv_script::compile::compile_runtime(source, &data.table, &GameEnv { g: &g })
         };
         assert!(compiled.errors().next().is_none(), "{:?}", compiled.diags);
@@ -3509,7 +3538,7 @@ mod switch_detour_tests {
             doors: &nvf_play::doors::Doors::default(), in_menu: false,
             wait_menu: &nvf_play::wait::WaitMenu::default(), wait_open: &mut wait_open, wait_input: &mut wait_input,
             terminal: &nvf_play::terminal::TerminalScreen::default(), terminal_input: &mut terminal_input,
-            travel: &mut travel, activated: &mut activated, combat: None, object_hits: None, dt: 0.0,
+            travel: &mut travel, activated: &mut activated, combat: None, object_hits: None, hud: None, next_state: None, dt: 0.0,
         };
         test(&mut h);
     }
@@ -4398,7 +4427,7 @@ mod say_info_completion_tests {
         data.topics.insert(TOPIC, vec![INFO]);
         let source = format!("DisablePlayerControls\nPrintC \"{END_MARKER}\"");
         let (unit, program) = {
-            let g = Game::new(&data, world(), Default::default());
+            let g = fnv_extender::new_game(&data, world(), Default::default());
             let compiled = fnv_script::compile::compile_runtime(&source, &data.table, &GameEnv { g: &g });
             assert!(compiled.errors().next().is_none(), "{:?}", compiled.diags);
             let decoded = fnv_script::decode(&compiled.bytes, &data.table);
@@ -4416,7 +4445,7 @@ mod say_info_completion_tests {
             responses: (1..=responses).map(|number| Response { number, text: "Test line.".into(), ..Default::default() }).collect(),
             ..Default::default()
         });
-        let mut g = Game::new(Box::leak(Box::new(data)), world(), Default::default());
+        let mut g = fnv_extender::new_game(Box::leak(Box::new(data)), world(), Default::default());
         let actor = FormId::PLAYER_REF;
         g.world.get(actor).unwrap();
         g.dialogue = Some(Conversation {
@@ -4513,7 +4542,7 @@ mod say_info_completion_tests {
                 doors: &nvf_play::doors::Doors::default(), in_menu: false,
                 wait_menu: &nvf_play::wait::WaitMenu::default(), wait_open: &mut wait_open, wait_input: &mut wait_input,
                 terminal: &nvf_play::terminal::TerminalScreen::default(), terminal_input: &mut terminal_input,
-                travel: &mut travel, activated: &mut activated, combat: None, object_hits: None, dt: 0.25,
+                travel: &mut travel, activated: &mut activated, combat: None, object_hits: None, hud: None, next_state: None, dt: 0.25,
             };
             let mut pilot = Pilot::new(Vec::new(), None, true);
             pilot.actions.push(Action::SayInfo { info: "0x00000001".into(), speaker: Some(speaker.to_string()), force: false });
@@ -4702,7 +4731,7 @@ mod say_info_dialogue_tests {
         let mut data = GameData::build(&order, &schema, fnv_script::FunctionTable::load(&functions).unwrap(), &catalogue, &refs);
         data.infos.insert(OTHER, InfoDef { topic: Some(TOPIC), add_topics: vec![TARGET_TOPIC], response_chars: vec![12], ..Default::default() });
         data.infos.insert(WANTED, InfoDef { topic: Some(TARGET_TOPIC), response_chars: vec![12], ..Default::default() });
-        let mut g = Game::new(&data, fnv_sim::World::new(&forms, &refs, Default::default()), Default::default());
+        let mut g = fnv_extender::new_game(&data, fnv_sim::World::new(&forms, &refs, Default::default()), Default::default());
         g.dialogue_serial = SERIAL;
         g.dialogue = Some(Conversation {
             actor: SPEAKER, through: None, line: None, topic_list: true, lines: 1, then: None, ending: false,
@@ -5365,8 +5394,9 @@ fn npc_trigger_sample(g: &Game, trigger: FormId, inside: bool) -> (bool, Option<
 /// Check the non-player trigger's occupancy after the runtime runs its scripts.
 fn npc_trigger_reached(leave: bool, seen_inside: &mut bool, inside: Option<bool>) -> bool {
     let Some(inside) = inside else {
-        // The runtime drops occupancy without firing NPC OnTriggerLeave when
-        // the trigger unloads or is disabled or deleted.
+        // The runtime fires no NPC OnTriggerLeave while the trigger is not loaded
+        // (the actor is kept as inside until it is, #8724), nor when it is disabled
+        // or deleted.
         *seen_inside = false;
         return false;
     };
@@ -6390,23 +6420,42 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
         // its Done, as a player leaves it: closed from outside, the menu's end never reached
         // Doc Mitchell's script and VCG01 stayed at 36 (stage 45 never came, 2026-12-01
         // [observed]). A message box, or no script menu, is closed the headless way.
-        Action::CloseMenus { .. } if p.part == 0 && h.game(|g| g.menu.is_some_and(|m| m != fnv_game::game::menus::MESSAGE)) == Some(true) => {
-            let menu = h.game(|g| g.menu).flatten();
-            let done = h.script.answer(None, "the quest pilot's Done");
-            info!("pilot: step {}: menu {menu:?} left by its Done ({})", p.i, if done { "answered" } else { "not taken" });
-            if done {
-                p.part = 1;
-                return None;
-            }
-            h.game(|g| g.close_all_menus());
-            Some(None)
-        }
-        // The Done's answer is taken once the menu is down.
-        Action::CloseMenus { .. } if p.part == 1 => {
-            if h.game(|g| g.menu.is_none()) == Some(true) || p.now - p.step_from > 5.0 {
+        Action::CloseMenus { .. } => {
+            const MAX_PASSES: u8 = 8;
+            const WAITING_DONE: u8 = 100;
+            if h.game(|g| g.menu.is_none() && g.front_box().is_none()) == Some(true) {
+                if h.in_menu {
+                    close_menu_state(h);
+                }
                 return Some(None);
             }
-            None
+            if p.now - p.step_from > 5.0 || (p.part != WAITING_DONE && p.part >= MAX_PASSES) {
+                return close_menu_or_fail(p, h, "CloseMenus limit");
+            }
+            if p.part == WAITING_DONE {
+                return None;
+            }
+            let (menu, has_box) = h.game(|g| (g.menu, g.front_box().is_some())).unwrap_or((None, false));
+            if menu == Some(fnv_game::game::menus::MESSAGE) || (menu.is_none() && has_box) {
+                if h.game(|g| g.front_box_state().is_some_and(|b| b.pressed.is_some())) == Some(true) {
+                    return None;
+                }
+                if let Some(choice) = h.hud.and_then(|hud| answer_unwaited_box(h.script, hud)) {
+                    info!("pilot: step {}: message box left by {:?} (exit button)", p.i, choice);
+                    p.part += 1;
+                    return None;
+                }
+                return close_menu_or_fail(p, h, "CloseMenus fallback");
+            }
+            if p.part == 0 {
+                let done = h.script.answer(None, "the quest pilot's Done");
+                info!("pilot: step {}: menu {menu:?} left by its Done ({})", p.i, if done { "answered" } else { "not taken" });
+                if done {
+                    p.part = WAITING_DONE;
+                    return None;
+                }
+            }
+            close_menu_or_fail(p, h, "CloseMenus fallback")
         }
         Action::GetMenus { menus, label } => {
             let read = h.game(|g| menus.iter().map(|c| (format!("menu.{c}"), json!(g.menu_open(*c)))).collect::<Map<String, Json>>()).unwrap_or_default();
@@ -7185,7 +7234,7 @@ mod fight_dialogue_tests {
                 doors: &nvf_play::doors::Doors::default(), in_menu: false,
                 wait_menu: &WaitMenu::default(), wait_open: &mut messages.wait_open, wait_input: &mut messages.wait_input,
                 terminal: &TerminalScreen::default(), terminal_input: &mut messages.terminal_input,
-                travel: &mut messages.travel, activated: &mut messages.activated, combat: None, object_hits: None, dt: 0.125,
+                travel: &mut messages.travel, activated: &mut messages.activated, combat: None, object_hits: None, hud: None, next_state: None, dt: 0.125,
             };
             let target = FormId(0x100);
             let w = walk_to(h.here(), Some(target), FIGHT_RANGE, 0.0, h.feet());
@@ -8040,6 +8089,319 @@ End"#,
     }
 
     #[test]
+    fn close_menus_uses_exit_buttons_for_message_box() {
+        use bevy::ecs::system::{RunSystemOnce, SystemParam};
+        #[derive(SystemParam)]
+        struct Writers<'w> {
+            wait_open: MessageWriter<'w, nvf_play::wait::OpenWait>,
+            wait_input: MessageWriter<'w, nvf_play::wait::WaitInput>,
+            terminal_input: MessageWriter<'w, nvf_play::terminal::TerminalInput>,
+            travel: MessageWriter<'w, TravelRequest>,
+            activated: MessageWriter<'w, nvf_play::world_sounds::Activated>,
+        }
+        let mut app = App::new();
+        app.add_message::<nvf_play::wait::OpenWait>()
+            .add_message::<nvf_play::wait::WaitInput>()
+            .add_message::<nvf_play::terminal::TerminalInput>()
+            .add_message::<TravelRequest>()
+            .add_message::<nvf_play::world_sounds::Activated>();
+        app.world_mut().run_system_once(|mut w: Writers| {
+                let mut script = nvf_play::script::fixtures::over_plugins(&[]);
+                {
+                    let game = &mut script.rt.as_mut().unwrap().game;
+                    game.cfg.modal_message_boxes = true;
+                    game.run_query(
+                        r#"Begin Function {}
+MessageBoxEx "Revise?|Edit Name|Rebuild Character|Cancel"
+End"#,
+                        Default::default(),
+                    ).unwrap();
+                    assert_eq!(game.menu, Some(fnv_game::game::menus::MESSAGE));
+                    assert_eq!(game.front_box_state().unwrap().pressed, None);
+                }
+                let (forms, refs) = {
+                    let game = &script.rt.as_ref().unwrap().game;
+                    (game.world.forms, game.world.placed)
+                };
+                let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+                let world = crate::outfits::tests::empty_world_data();
+                let mut phys = PhysState::default();
+                let mut player = Player {
+                    heading: 0.0, pitch: 0.0, eye_height: 64.0,
+                    feet: [0.0; 3], body_eye: None, body_view: None, placed: None,
+                };
+                let location = Location { world: 1, interior: None };
+                let mut control = PlayerControl::default();
+                let hud = nvf_play::script_hud::ScriptHud::default();
+                let mut h = Hands {
+                    script: &mut script, sim: &mut sim, phys: &mut phys, player: &mut player,
+                    intent: &mut MoveIntent::default(), control: &mut control, locks: &ControlLocks::default(),
+                    location: &location, target: &Target::default(), nav: None, world: &world,
+                    doors: &nvf_play::doors::Doors::default(), in_menu: true,
+                    wait_menu: &nvf_play::wait::WaitMenu::default(), wait_open: &mut w.wait_open, wait_input: &mut w.wait_input,
+                    terminal: &nvf_play::terminal::TerminalScreen::default(), terminal_input: &mut w.terminal_input,
+                    travel: &mut w.travel, activated: &mut w.activated, combat: None, object_hits: None,
+                    hud: Some(&hud), next_state: None, dt: 0.125,
+                };
+                let mut p = Pilot::new(Vec::new(), None, false);
+                p.actions.push(Action::CloseMenus {});
+                assert_eq!(step(&mut p, &mut h), None);
+                assert_eq!(p.part, 1);
+                assert_eq!(h.game(|g| g.front_box_state().and_then(|b| b.pressed)), Some(Some(2)));
+            },
+        ).unwrap();
+    }
+
+    #[test]
+    fn close_menus_answers_two_queued_message_boxes_without_stall() {
+        use bevy::ecs::system::{RunSystemOnce, SystemParam};
+        #[derive(SystemParam)]
+        struct Writers<'w> {
+            wait_open: MessageWriter<'w, nvf_play::wait::OpenWait>,
+            wait_input: MessageWriter<'w, nvf_play::wait::WaitInput>,
+            terminal_input: MessageWriter<'w, nvf_play::terminal::TerminalInput>,
+            travel: MessageWriter<'w, TravelRequest>,
+            activated: MessageWriter<'w, nvf_play::world_sounds::Activated>,
+        }
+        let mut app = App::new();
+        app.add_message::<nvf_play::wait::OpenWait>()
+            .add_message::<nvf_play::wait::WaitInput>()
+            .add_message::<nvf_play::terminal::TerminalInput>()
+            .add_message::<TravelRequest>()
+            .add_message::<nvf_play::world_sounds::Activated>();
+        app.world_mut().run_system_once(|mut w: Writers| {
+            let mut script = nvf_play::script::fixtures::over_plugins(&[]);
+            {
+                let game = &mut script.rt.as_mut().unwrap().game;
+                game.cfg.modal_message_boxes = true;
+                game.run_query(
+                    r#"Begin Function {}
+MessageBoxEx "First?|Edit Name|Rebuild Character|Cancel"
+MessageBoxEx "Second?|Continue|Done"
+End"#,
+                    Default::default(),
+                ).unwrap();
+                assert_eq!(game.queued.len(), 2);
+            }
+            let (forms, refs) = {
+                let game = &script.rt.as_ref().unwrap().game;
+                (game.world.forms, game.world.placed)
+            };
+            let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+            let world = crate::outfits::tests::empty_world_data();
+            let mut phys = PhysState::default();
+            let mut player = Player {
+                heading: 0.0, pitch: 0.0, eye_height: 64.0,
+                feet: [0.0; 3], body_eye: None, body_view: None, placed: None,
+            };
+            let location = Location { world: 1, interior: None };
+            let mut control = PlayerControl::default();
+            let hud = nvf_play::script_hud::ScriptHud::default();
+            let mut h = Hands {
+                script: &mut script, sim: &mut sim, phys: &mut phys, player: &mut player,
+                intent: &mut MoveIntent::default(), control: &mut control, locks: &ControlLocks::default(),
+                location: &location, target: &Target::default(), nav: None, world: &world,
+                doors: &nvf_play::doors::Doors::default(), in_menu: true,
+                wait_menu: &nvf_play::wait::WaitMenu::default(), wait_open: &mut w.wait_open, wait_input: &mut w.wait_input,
+                terminal: &nvf_play::terminal::TerminalScreen::default(), terminal_input: &mut w.terminal_input,
+                travel: &mut w.travel, activated: &mut w.activated, combat: None, object_hits: None,
+                hud: Some(&hud), next_state: None, dt: 0.125,
+            };
+            let mut p = Pilot::new(Vec::new(), None, false);
+            p.actions.push(Action::CloseMenus {});
+            // First box answered (button 2: Cancel).
+            assert_eq!(step(&mut p, &mut h), None);
+            assert_eq!(p.part, 1);
+            assert_eq!(h.game(|g| g.front_box_state().and_then(|b| b.pressed)), Some(Some(2)));
+            // While first box is still dismissing, CloseMenus waits without advancing p.part.
+            assert_eq!(step(&mut p, &mut h), None);
+            assert_eq!(p.part, 1);
+            // First box closes; second queued box surfaces and is answered (button 1: Done).
+            h.script.rt.as_mut().unwrap().finish_answer();
+            h.game(|g| g.open_menu(fnv_game::game::menus::MESSAGE));
+            assert_eq!(step(&mut p, &mut h), None);
+            assert_eq!(p.part, 2);
+            assert_eq!(h.game(|g| g.front_box_state().and_then(|b| b.pressed)), Some(Some(1)));
+            // Second box closes; CloseMenus finishes immediately with no 5s stall.
+            h.script.rt.as_mut().unwrap().finish_answer();
+            assert_eq!(step(&mut p, &mut h), Some(None));
+            assert_eq!(h.game(|g| g.menu), Some(None));
+        }).unwrap();
+    }
+
+    #[test]
+    fn close_menus_fails_explicitly_when_queued_boxes_exceed_pass_limit() {
+        use bevy::ecs::system::{RunSystemOnce, SystemParam};
+        #[derive(SystemParam)]
+        struct Writers<'w> {
+            wait_open: MessageWriter<'w, nvf_play::wait::OpenWait>,
+            wait_input: MessageWriter<'w, nvf_play::wait::WaitInput>,
+            terminal_input: MessageWriter<'w, nvf_play::terminal::TerminalInput>,
+            travel: MessageWriter<'w, TravelRequest>,
+            activated: MessageWriter<'w, nvf_play::world_sounds::Activated>,
+        }
+        let mut app = App::new();
+        app.add_message::<nvf_play::wait::OpenWait>()
+            .add_message::<nvf_play::wait::WaitInput>()
+            .add_message::<nvf_play::terminal::TerminalInput>()
+            .add_message::<TravelRequest>()
+            .add_message::<nvf_play::world_sounds::Activated>();
+        app.world_mut().run_system_once(|mut w: Writers| {
+            let mut script = nvf_play::script::fixtures::over_plugins(&[]);
+            let mut body = String::from("Begin Function {}\n");
+            for i in 1..=10 {
+                body.push_str(&format!("MessageBoxEx \"Box {i}?|Continue|Done\"\n"));
+            }
+            body.push_str("End\n");
+            {
+                let game = &mut script.rt.as_mut().unwrap().game;
+                game.cfg.modal_message_boxes = true;
+                game.run_query(&body, Default::default()).unwrap();
+                assert_eq!(game.queued.len(), 10);
+            }
+            let (forms, refs) = {
+                let game = &script.rt.as_ref().unwrap().game;
+                (game.world.forms, game.world.placed)
+            };
+            let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+            let world = crate::outfits::tests::empty_world_data();
+            let mut phys = PhysState::default();
+            let mut player = Player {
+                heading: 0.0, pitch: 0.0, eye_height: 64.0,
+                feet: [0.0; 3], body_eye: None, body_view: None, placed: None,
+            };
+            let location = Location { world: 1, interior: None };
+            let mut control = PlayerControl::default();
+            let hud = nvf_play::script_hud::ScriptHud::default();
+            let mut h = Hands {
+                script: &mut script, sim: &mut sim, phys: &mut phys, player: &mut player,
+                intent: &mut MoveIntent::default(), control: &mut control, locks: &ControlLocks::default(),
+                location: &location, target: &Target::default(), nav: None, world: &world,
+                doors: &nvf_play::doors::Doors::default(), in_menu: true,
+                wait_menu: &nvf_play::wait::WaitMenu::default(), wait_open: &mut w.wait_open, wait_input: &mut w.wait_input,
+                terminal: &nvf_play::terminal::TerminalScreen::default(), terminal_input: &mut w.terminal_input,
+                travel: &mut w.travel, activated: &mut w.activated, combat: None, object_hits: None,
+                hud: Some(&hud), next_state: None, dt: 0.125,
+            };
+            let mut p = Pilot::new(Vec::new(), None, false);
+            p.actions.push(Action::CloseMenus {});
+            for pass in 1..=8 {
+                assert_eq!(step(&mut p, &mut h), None);
+                assert_eq!(p.part, pass);
+                h.script.rt.as_mut().unwrap().finish_answer();
+                h.game(|g| g.open_menu(fnv_game::game::menus::MESSAGE));
+            }
+            // Box 9 is still open at the 8-pass limit; close_all_menus() drops only the front box,
+            // leaving box 10 queued, so CloseMenus reports failure instead of false Some(None).
+            assert!(matches!(step(&mut p, &mut h), Some(Some(_))));
+            assert!(h.game(|g| g.front_box().is_some()) == Some(true));
+        }).unwrap();
+    }
+
+    fn run_close_menus_fallback_case(
+        setup: impl FnOnce(&mut fnv_game::game::Game<'static>) + Send + Sync + 'static,
+        check: impl FnOnce(&mut Pilot, &mut Hands) + Send + Sync + 'static,
+    ) {
+        use bevy::ecs::system::{RunSystemOnce, SystemParam};
+        #[derive(SystemParam)]
+        struct Writers<'w> {
+            wait_open: MessageWriter<'w, nvf_play::wait::OpenWait>,
+            wait_input: MessageWriter<'w, nvf_play::wait::WaitInput>,
+            terminal_input: MessageWriter<'w, nvf_play::terminal::TerminalInput>,
+            travel: MessageWriter<'w, TravelRequest>,
+            activated: MessageWriter<'w, nvf_play::world_sounds::Activated>,
+        }
+        let mut app = App::new();
+        app.add_message::<nvf_play::wait::OpenWait>()
+            .add_message::<nvf_play::wait::WaitInput>()
+            .add_message::<nvf_play::terminal::TerminalInput>()
+            .add_message::<TravelRequest>()
+            .add_message::<nvf_play::world_sounds::Activated>();
+        let mut setup = Some(setup);
+        let mut check = Some(check);
+        app.world_mut().run_system_once(move |mut w: Writers| {
+            let mut script = nvf_play::script::fixtures::over_plugins(&[]);
+            if let Some(setup) = setup.take() {
+                setup(&mut script.rt.as_mut().unwrap().game);
+            }
+            let (forms, refs) = {
+                let game = &script.rt.as_ref().unwrap().game;
+                (game.world.forms, game.world.placed)
+            };
+            let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+            let world = crate::outfits::tests::empty_world_data();
+            let mut phys = PhysState::default();
+            let mut player = Player {
+                heading: 0.0, pitch: 0.0, eye_height: 64.0,
+                feet: [0.0; 3], body_eye: None, body_view: None, placed: None,
+            };
+            let location = Location { world: 1, interior: None };
+            let mut control = PlayerControl::default();
+            let hud = nvf_play::script_hud::ScriptHud::default();
+            let mut h = Hands {
+                script: &mut script, sim: &mut sim, phys: &mut phys, player: &mut player,
+                intent: &mut MoveIntent::default(), control: &mut control, locks: &ControlLocks::default(),
+                location: &location, target: &Target::default(), nav: None, world: &world,
+                doors: &nvf_play::doors::Doors::default(), in_menu: true,
+                wait_menu: &nvf_play::wait::WaitMenu::default(), wait_open: &mut w.wait_open, wait_input: &mut w.wait_input,
+                terminal: &nvf_play::terminal::TerminalScreen::default(), terminal_input: &mut w.terminal_input,
+                travel: &mut w.travel, activated: &mut w.activated, combat: None, object_hits: None,
+                hud: Some(&hud), next_state: None, dt: 0.125,
+            };
+            let mut p = Pilot::new(Vec::new(), None, false);
+            p.actions.push(Action::CloseMenus {});
+            if let Some(check) = check.take() {
+                check(&mut p, &mut h);
+            }
+        }).unwrap();
+    }
+
+    #[test]
+    fn close_menus_message_fallback_fails_when_queued_box_remains_open() {
+        run_close_menus_fallback_case(
+            |game| {
+                game.cfg.modal_message_boxes = true;
+                game.run_query(
+                    r#"Begin Function {}
+MessageBoxEx "First?|Continue|Done"
+MessageBoxEx "Second?|Continue|Done"
+End"#,
+                    Default::default(),
+                ).unwrap();
+                assert_eq!(game.queued.len(), 2);
+                game.queued[0].formless.as_mut().unwrap().state.hidden = vec![0, 1];
+                assert_eq!(game.menu, Some(fnv_game::game::menus::MESSAGE));
+            },
+            |p, h| {
+                assert!(matches!(step(p, h), Some(Some(_))));
+                assert!(h.game(|g| g.front_box().is_some()) == Some(true));
+            },
+        );
+    }
+
+    #[test]
+    fn close_menus_non_message_fallback_fails_when_queued_box_remains_open() {
+        run_close_menus_fallback_case(
+            |game| {
+                game.cfg.modal_message_boxes = true;
+                game.run_query(
+                    r#"Begin Function {}
+MessageBoxEx "Queued?|Continue|Done"
+End"#,
+                    Default::default(),
+                ).unwrap();
+                assert_eq!(game.queued.len(), 1);
+                game.open_menu(nvf_play::lockpick::MENU_LOCKPICK);
+            },
+            |p, h| {
+                assert!(matches!(step(p, h), Some(Some(_))));
+                assert_eq!(h.game(|g| g.menu), Some(Some(fnv_game::game::menus::MESSAGE)));
+                assert!(h.game(|g| g.front_box().is_some()) == Some(true));
+            },
+        );
+    }
+
+    #[test]
     fn acknowledges_single_button_boxes_normally() {
         assert_eq!(pick(&["OK"], &[]), Some(None));
         assert_eq!(pick(&[], &[]), Some(None));
@@ -8060,7 +8422,7 @@ type Places<'w> = (Res<'w, Location>, Res<'w, Target>, Option<Res<'w, crate::nav
 #[allow(clippy::too_many_arguments)]
 fn drive(
     real: Res<Time<Real>>,
-    state: Res<State<PlayState>>,
+    (state, mut next_state): (Res<State<PlayState>>, ResMut<NextState<PlayState>>),
     (loading, paused): (Res<Loading>, Res<nvf_play::pause::Paused>),
     mut pilot: ResMut<Pilot>,
     (mut script, mut sim, mut phys): (ResMut<ScriptState>, ResMut<SimState>, ResMut<PhysState>),
@@ -8109,6 +8471,8 @@ fn drive(
         activated: &mut activated,
         combat: combat.as_deref(),
         object_hits: stats.as_deref().map(|c| &c.player_object_hits),
+        hud: Some(&hud),
+        next_state: Some(&mut next_state),
         dt,
     };
     // A dead player plays no more of the chain: a player would load a save here. Played
@@ -8216,7 +8580,7 @@ fn drive(
                 }
                 p.menu_since = None;
             } else if up > MENU_SECS {
-                h.game(|g| g.close_all_menus());
+                close_menu_state(&mut h);
                 p.finding("menu_closed", format!("menu {m} was up for {MENU_SECS:.0} s with no step waiting for it: closed"));
                 p.menu_since = None;
             }
@@ -9196,3 +9560,117 @@ mod in_place_door_progress_tests {
 #[cfg(test)]
 #[path = "pilot/loot_tests.rs"]
 mod loot_tests;
+
+#[cfg(test)]
+mod lockpick_menu_state_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use nvf_play::{
+        terminal::{TerminalInput, TerminalScreen},
+        wait::{OpenWait, WaitInput, WaitMenu},
+        world_sounds::Activated,
+    };
+
+    #[derive(bevy::ecs::system::SystemParam)]
+    struct TestMessages<'w> {
+        wait_open: MessageWriter<'w, OpenWait>,
+        wait_input: MessageWriter<'w, WaitInput>,
+        terminal_input: MessageWriter<'w, TerminalInput>,
+        travel: MessageWriter<'w, TravelRequest>,
+        activated: MessageWriter<'w, Activated>,
+        next_state: ResMut<'w, NextState<PlayState>>,
+    }
+
+    fn door_fixture() -> (ScriptState, FormId) {
+        use fnv_esm::raw::{Subrecord, write_subrecords};
+        let sub = |sig: [u8; 4], data: Vec<u8>| Subrecord { sig, data, extended: false };
+        let rec = |sig: &[u8; 4], id: u32, subs: &[Subrecord]| {
+            let body = write_subrecords(subs);
+            [sig.as_slice(), &(body.len() as u32).to_le_bytes(), &[0; 4], &id.to_le_bytes(), &[0; 8], &body].concat()
+        };
+        let grp = |label: [u8; 4], kind: u32, body: &[u8]| {
+            [b"GRUP".as_slice(), &((24 + body.len()) as u32).to_le_bytes(), &label, &kind.to_le_bytes(), &[0; 8], body].concat()
+        };
+        let door_base: u32 = 0x802;
+        let door_ref: u32 = 0x803;
+        let cell_id: u32 = 0x801;
+        let transform: Vec<u8> = [0.0f32; 6].into_iter().flat_map(f32::to_le_bytes).collect();
+        let refr = rec(b"REFR", door_ref, &[sub(*b"NAME", door_base.to_le_bytes().to_vec()), sub(*b"DATA", transform)]);
+        let cell = [rec(b"CELL", cell_id, &[]), grp(cell_id.to_le_bytes(), 6, &grp(cell_id.to_le_bytes(), 9, &refr))].concat();
+        let hedr = [1.34f32.to_le_bytes(), [0; 4], 0x800u32.to_le_bytes()].concat();
+        let bytes = [
+            rec(b"TES4", 0, &[sub(*b"HEDR", hedr)]),
+            grp(*b"DOOR", 0, &rec(b"DOOR", door_base, &[])),
+            grp(*b"CELL", 0, &grp(0u32.to_le_bytes(), 2, &cell)),
+        ].concat();
+        let plugin = fnv_esm::Plugin::parse(&bytes, "PilotLockpickTest.esm".into()).unwrap();
+        (nvf_play::script::fixtures::over_plugins(&[plugin]), FormId(door_ref))
+    }
+
+    fn run_with_menu_hands(test: impl FnOnce(&mut Pilot, &mut Hands, FormId) + Send + Sync + 'static) {
+        let mut app = App::new();
+        app.insert_resource(NextState::<PlayState>::default())
+            .add_message::<OpenWait>()
+            .add_message::<WaitInput>()
+            .add_message::<TerminalInput>()
+            .add_message::<TravelRequest>()
+            .add_message::<Activated>();
+        let mut test = Some(test);
+        app.world_mut().run_system_once(move |mut messages: TestMessages| {
+            let (mut script, door) = door_fixture();
+            {
+                let game = &mut script.rt.as_mut().unwrap().game;
+                game.open_menu(nvf_play::lockpick::MENU_LOCKPICK);
+            }
+            let (forms, refs) = {
+                let game = &script.rt.as_ref().unwrap().game;
+                (game.world.forms, game.world.placed)
+            };
+            let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+            let world = crate::outfits::tests::empty_world_data();
+            let mut phys = PhysState::default();
+            let mut player = Player {
+                heading: 0.0, pitch: 0.0, eye_height: 64.0,
+                feet: [0.0; 3], body_eye: None, body_view: None, placed: None,
+            };
+            let location = Location { world: 1, interior: None };
+            let mut control = PlayerControl::default();
+            let mut h = Hands {
+                script: &mut script, sim: &mut sim, phys: &mut phys, player: &mut player,
+                intent: &mut MoveIntent::default(), control: &mut control, locks: &ControlLocks::default(),
+                location: &location, target: &Target::default(), nav: None, world: &world,
+                doors: &nvf_play::doors::Doors::default(), in_menu: true,
+                wait_menu: &WaitMenu::default(), wait_open: &mut messages.wait_open, wait_input: &mut messages.wait_input,
+                terminal: &TerminalScreen::default(), terminal_input: &mut messages.terminal_input,
+                travel: &mut messages.travel, activated: &mut messages.activated, combat: None, object_hits: None,
+                hud: None, next_state: Some(&mut messages.next_state), dt: 0.125,
+            };
+            let mut pilot = Pilot::new(Vec::new(), None, false);
+            h.game(|g| {
+                g.world.attach_cell(FormId(0x801)).unwrap();
+                g.world.lock(door, Some(50)).unwrap();
+            });
+            if let Some(f) = test.take() {
+                f(&mut pilot, &mut h, door);
+            }
+        }).unwrap();
+        assert!(matches!(*app.world().resource::<NextState<PlayState>>(), NextState::Pending(PlayState::Playing)));
+    }
+
+    #[test]
+    fn pick_lock_closes_open_lockpick_menu_and_restores_playing_state() {
+        run_with_menu_hands(|pilot, h, door| {
+            assert!(pick_lock(pilot, h, door.0, true));
+            assert_eq!(h.game(|g| g.world.peek(door).and_then(|s| s.lock.map(|l| l.locked))), Some(Some(false)));
+            assert_eq!(h.game(|g| g.menu), Some(None));
+        });
+    }
+
+    #[test]
+    fn close_menu_state_restores_playing_when_menu_closed_fires() {
+        run_with_menu_hands(|_, h, _| {
+            close_menu_state(h);
+            assert_eq!(h.game(|g| g.menu), Some(None));
+        });
+    }
+}

@@ -320,6 +320,11 @@ fn plugin_bytes() -> Vec<u8> {
 
 /// A flat navmesh of 20 × 20 squares of side 100 at the origin.
 fn nav() -> NavGraph {
+    nav_split(None)
+}
+
+/// [`nav`], without the column of squares `gap` (no way from one side to the other).
+fn nav_split(gap: Option<usize>) -> NavGraph {
     let n = 20usize;
     let vid = |i: usize, j: usize| (j * (n + 1) + i) as u16;
     let mut vertices = Vec::new();
@@ -329,7 +334,7 @@ fn nav() -> NavGraph {
         }
     }
     let tri = |i: isize, j: isize, h: usize| -> i16 {
-        if i < 0 || j < 0 || i >= n as isize || j >= n as isize {
+        if i < 0 || j < 0 || i >= n as isize || j >= n as isize || gap == Some(i as usize) {
             -1
         } else {
             ((j as usize * n + i as usize) * 2 + h) as i16
@@ -342,6 +347,14 @@ fn nav() -> NavGraph {
             let (ii, jj) = (i as isize, j as isize);
             triangles.push(Triangle { v: [a, b, c], edges: [tri(ii, jj - 1, 1), tri(ii + 1, jj, 1), tri(ii, jj, 1)], flags: 0, cover: 0 });
             triangles.push(Triangle { v: [a, c, d], edges: [tri(ii, jj, 0), tri(ii, jj + 1, 0), tri(ii - 1, jj, 0)], flags: 0, cover: 0 });
+        }
+    }
+    // A square of the gap keeps its triangles (their numbers count) but shrunk to nothing
+    // beside the floor: no neighbour leads there and no actor stands on it.
+    for j in 0..gap.map_or(0, |_| n) {
+        let t = (j * n + gap.unwrap()) * 2;
+        for h in 0..2 {
+            triangles[t + h] = Triangle { v: [0, 0, 0], edges: [-1; 3], flags: 0, cover: 0 };
         }
     }
     let m = NavMeshRecord { form_id: 1, vertices, triangles, ..Default::default() };
@@ -374,7 +387,7 @@ struct Sim<'a> {
 
 fn sim<'a>(f: &'a Fixture, actors: &[u32]) -> Sim<'a> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let game = Game::new(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
+    let game = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
     let mut ai = Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() });
     for a in actors {
         ai.add(&game, FormId(*a)).unwrap();
@@ -531,6 +544,21 @@ fn a_find_package_goes_to_the_item_and_takes_it() {
     assert!(s.goal_met(R_FINDER), "the count is found");
     // GetIsUsedItem sees what it took.
     assert_eq!(s.game.extra[&FormId(R_FINDER)].used_item, Some(FormId(BOTTLE)));
+}
+
+/// No way to what it looks for: the log says so, with the reason, before it finds nothing
+/// more (#9338: Mister Crowley's armour behind a locked door read as nothing there).
+#[test]
+fn a_find_package_says_when_no_way_leads_to_the_item() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_FINDER]);
+    s.nav = nav_split(Some(4));
+    s.run(15.0);
+    let ev = s.events(R_FINDER);
+    let no_way = ev.iter().position(|e| matches!(e, AiEvent::FindNoWay { object, why, .. } if object.0 == R_BOTTLE && why.contains("cannot be reached")));
+    let nothing = ev.iter().position(|e| matches!(e, AiEvent::NothingFound { found: 0, .. }));
+    assert!(no_way.is_some() && no_way < nothing, "{ev:?}");
+    assert!(s.game.present(FormId(R_BOTTLE)));
 }
 
 #[test]
@@ -810,6 +838,33 @@ fn a_flee_package_boxed_in_its_location_area_stands_and_its_goal_is_met() {
     assert!(dist(s.feet(R_HOMEBODY), feet) < 1.0);
     assert_eq!(s.ai.agents[&FormId(R_HOMEBODY)].activity, Activity::There);
     assert!(s.goal_met(R_HOMEBODY));
+}
+
+/// A flee package located "near current location" has its actor at its destination
+/// wherever it stands: it stays beside its target, reading FLEE, instead of running as a
+/// package without a location does [observed: GoodspringsSettler03Ref on
+/// VTerrifyingPresencePackage (flee the player to 768; near the current location, 2,000),
+/// 200 units from the player, did not move in 0.4 game hours, procedure FLEE,
+/// packages.md §4; #8851].
+#[test]
+fn a_flee_package_near_its_current_location_stays_beside_its_target() {
+    use fnv_game::package::{Location, LocationKind};
+    let mut f = fixture();
+    f.data.package_defs.get_mut(&FormId(P_FLEE)).unwrap().location = Some(Location { kind: LocationKind::NearCurrent, radius: 2000 });
+    let mut s = sim(&f, &[R_COWARD]);
+    let feet = s.feet(R_COWARD);
+    // The guest, the package's target and no enemy, is 300 off, within the 600.
+    assert!(dist(feet, [150.0, 150.0, 0.0]) < 600.0);
+    s.run(10.0);
+    let ev = s.events(R_COWARD);
+    assert!(!ev.iter().any(|e| matches!(e, AiEvent::FleeRuns { .. })), "it does not run: {ev:?}");
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::FleeSafe { from: Some(from), .. } if from.0 == R_GUEST)), "{ev:?}");
+    assert!(dist(s.feet(R_COWARD), feet) < 1.0, "{:?}", s.feet(R_COWARD));
+    assert_eq!(s.ai.agents[&FormId(R_COWARD)].activity, Activity::There);
+    assert!(s.goal_met(R_COWARD));
+    // Its target at hand, it reads the run-time flee package (the settler: 10 / 16).
+    assert_eq!(reads(&mut s, "CowardRef"), [10.0, 16.0, 1.0]);
+    assert!(!s.game.awareness.state(FormId(R_COWARD)).in_combat(), "it does not fight");
 }
 
 /// A flee package whose location is its own interior cell keeps away from the threat

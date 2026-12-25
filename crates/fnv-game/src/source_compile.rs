@@ -116,6 +116,36 @@ pub fn declares_extender_vars(src: &str) -> bool {
     })
 }
 
+/// Whether the source declares a `Begin Function` (or `Begin _Function`) block: a
+/// source-only `SCPT` UDF (`comp_sz == 0`, without compiled `SCDA`) has no decoded
+/// bytecode to signal extender usage, so `auto` mode picks it from its `SCTX` block
+/// header.
+pub fn declares_function_block(src: &str) -> bool {
+    let mut long = Vec::new();
+    let mut paren_depth = 0usize;
+    for l in fnv_script::compile::lex::lines(src, &mut long) {
+        if paren_depth == 0
+            && l.toks.first().is_some_and(|t| t.is_word("begin"))
+            && l.toks.get(1).is_some_and(|t| {
+                t.kind == fnv_script::compile::lex::Kind::Word
+                    && t.text.trim_start_matches('_').eq_ignore_ascii_case("function")
+            })
+        {
+            return true;
+        }
+        let mut quoted = false;
+        for ch in l.text.chars() {
+            match ch {
+                '"' => quoted = !quoted,
+                '(' if !quoted => paren_depth += 1,
+                ')' if !quoted => paren_depth = paren_depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
 /// A unit's new bytes, program, undecodable pieces, references and variables.
 type Done = (Vec<u8>, Program, usize, Vec<fnv_script::unit::RefSlot>, Vec<fnv_script::VarDecl>);
 
@@ -187,9 +217,18 @@ pub(crate) fn compile_picked(lo: &LoadOrder<'_>, schema: &Schema, table: &Functi
         .into_par_iter()
         .filter(|&i| {
             let c = &units[i];
-            c.unit.has_scda
-                && c.unit.source.is_some()
-                && (m == Mode::Always || calls_unknown(&c.program, table) || c.raw > 0 || declares_extender_vars(c.unit.source.as_deref().unwrap_or("")))
+            let Some(src) = c.unit.source.as_deref() else {
+                return false;
+            };
+            let source_only_udf = matches!(c.unit.owner, UnitOwner::Script { .. })
+                && c.unit.bytes.is_empty()
+                && declares_function_block(src);
+            source_only_udf
+                || (c.unit.has_scda
+                    && (m == Mode::Always
+                        || calls_unknown(&c.program, table)
+                        || c.raw > 0
+                        || declares_extender_vars(src)))
         })
         .collect();
     tracing::info!("script build: source compile: {} of {} units picked, mode {m:?}", picked.len(), units.len());
@@ -311,5 +350,15 @@ mod tests {
         let units = [unit("a", &["SetThing", "GetOther"]), unit("b", &["setthing"]), unit("c", &[])];
         assert_eq!(unknown_functions(&units), [("SetThing".to_string(), 2), ("GetOther".to_string(), 1)]);
         assert!(unknown_functions(&[]).is_empty());
+    }
+
+    #[test]
+    fn declares_function_block_matches_code_not_comments_strings_or_multiline_lambdas() {
+        assert!(declares_function_block("scn MyUdf\nint x\nBegin Function {x}\nEnd\n"));
+        assert!(declares_function_block("scn MyUdf\nbegin _function {}\nend\n"));
+        assert!(!declares_function_block("scn MyQuest\n; Begin Function {}\n/* Begin Function {} */\nBegin GameMode\nPrintC \"Begin Function\"\nEnd\n"));
+        assert!(!declares_function_block(
+            "scn MyQuest\nref cb\nBegin GameMode\n  let cb := (\n    Begin Function { int x }\n      SetFunctionValue (x + 1)\n    End\n  )\nEnd\n"
+        ));
     }
 }

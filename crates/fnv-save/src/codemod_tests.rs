@@ -36,6 +36,28 @@ fn legacy_header_and_body_load_and_code_mods_round_trip() {
 }
 
 #[test]
+fn world_place_and_mod_data_round_trip_together() {
+    let mut body = SaveBody::new((), EngineSnapshot::new());
+    let place = CodeModSaveState {
+        version: "1".into(),
+        storage: BTreeMap::from([("place_v1".into(), vec![1, 0, 0])]),
+        rng: CodeModRngState { seed: [0; 32], stream: 0, word_pos: 0 },
+    };
+    let mut mod_state = place.clone();
+    mod_state.version = "0.4.0".into();
+    mod_state.storage = BTreeMap::from([("key:example".into(), b"value".to_vec())]);
+    body.codemods.insert("example-mod".into(), mod_state);
+    body.codemods.insert("__nvf_world_v04__".into(), place.clone());
+    let read = |b: &SaveBody<()>| serde_json::from_slice::<SaveBody<()>>(&serde_json::to_vec(b).unwrap());
+    assert_eq!(read(&body).unwrap().codemods, body.codemods);
+    body.codemods.insert("__nvf_fake__".into(), place);
+    assert!(read(&body).is_err());
+    body.codemods.remove("__nvf_fake__");
+    body.codemods.get_mut("__nvf_world_v04__").unwrap().storage.clear();
+    assert!(read(&body).is_err());
+}
+
+#[test]
 fn save_body_bounds_code_mod_deserialization() {
     let state = CodeModSaveState {
         version: "1.0.0".into(),

@@ -219,7 +219,7 @@ impl CoopStory {
         for h in &self.hand_outs {
             match h.kind {
                 HandOutKind::Note => {
-                    if s.player.notes.remove(&h.item) {
+                    if s.player.remove_note(h.item) {
                         done.push(format!("note {} the story filed taken back", h.item));
                     }
                 }

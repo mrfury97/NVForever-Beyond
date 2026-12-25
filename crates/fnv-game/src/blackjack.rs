@@ -6,7 +6,7 @@
 use crate::game::Game;
 use fnv_sim::FormId;
 
-pub use crate::casino::{add_earnings, opening, winnings_level, CasinoDef, Closed};
+pub use crate::casino::{add_earnings, bans_at_max, opening, winnings_level, CasinoDef, Closed};
 
 use rand_chacha::ChaCha8Rng;
 use rand_core::RngCore;

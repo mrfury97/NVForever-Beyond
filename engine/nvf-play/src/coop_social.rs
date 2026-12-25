@@ -308,6 +308,7 @@ pub struct CoopSocialPlugin;
 
 impl Plugin for CoopSocialPlugin {
     fn build(&self, app: &mut App) {
+        crate::player::MoveStep::SocialHold.configure(app);
         app.init_resource::<Social>()
             .init_resource::<Tables>()
             .init_resource::<SocialMates>()
@@ -316,7 +317,7 @@ impl Plugin for CoopSocialPlugin {
             .add_systems(Update, sweep_shots)
             .add_systems(Update, social_aid_trigger.in_set(PlaySet::Input).after(crate::control::read_controls))
             .add_systems(Update, input.in_set(PlaySet::Input).after(crate::weapon_wheel::WheelRead).after(crate::flashlight::menu_key).before(crate::control::read_controls))
-            .add_systems(Update, hold.after(crate::control::enforce_locks).after(PlaySet::Input).before(PlaySet::Physics))
+            .add_systems(Update, hold.in_set(crate::player::MoveStep::SocialHold).after(crate::control::enforce_locks))
             .add_systems(Update, target.in_set(PlaySet::Activation).after(crate::activate::find_target).before(crate::activate::activate))
             .add_systems(Update, (talk, duel_step, trade_step, caravan_bridge).chain().in_set(PlaySet::Ui).run_if(Tables::coop_active))
             .add_systems(Update, trade_screen.in_set(PlaySet::Ui).after(crate::menu::MenuSystems).after(trade_step).run_if(Tables::coop_active))
@@ -616,10 +617,11 @@ fn caps_of(sim: &SimState) -> u32 {
 fn my_stock(sim: &SimState) -> Vec<Line> {
     let Some(inv) = sim.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()) else { return Vec::new() };
     // One line per row of the barter menu (an item's units at one condition and mods,
-    // `menu::model::listing`), a worn group and a planted charge left out.
+    // `menu::model::listing`), a worn group, a planted charge and an entry that is no item
+    // (#9520) left out.
     let items = inv
         .groups()
-        .filter(|(f, e, _)| !e.equipped && !e.live && !sim.forms.item(*f).is_some_and(|i| i.quest_item))
+        .filter(|(f, e, _)| !e.equipped && !e.live && !sim.forms.is_not_an_item(*f) && !sim.forms.item(*f).is_some_and(|i| i.quest_item))
         .map(|(f, e, n)| (f.0, units_of(sim, f, &e), n))
         .collect::<Vec<_>>();
     let mut out = trade::tradeable(items, fnv_game::caravan::CAPS.0);
@@ -676,7 +678,7 @@ fn start(s: &mut Social, with: u8, kind: Kind, nonce: u16, inviter: bool, mates:
         }
         Kind::Trade => {
             s.stats.trades += 1;
-            let book = Trade::new(with, nonce);
+            let book = Trade::new(with, nonce).numbered_from(nvf_coop::net::new_token() as u32);
             out.push((with, book.browse()));
             let puppet = mate(mates, with).map_or(0, |m| m.reference);
             s.trade = Some(TradeUi { book, name, puppet, opened: false, event: None, closing: None, last_stock: f32::MIN });
@@ -1430,12 +1432,31 @@ mod tests {
     const GUN: u32 = 0x0001_4EA9;
     const GUN_MOD: u32 = 0x0001_4EAA;
 
+    /// A guest's load starts its invitations' count again while the host still knows the
+    /// deals of before: two trades under one nonce do not number their buys alike.
+    #[test]
+    fn a_trade_after_a_load_does_not_reuse_the_deals_of_the_one_before() {
+        let first_deal = || {
+            let mut s = Social::default();
+            start(&mut s, 1, Kind::Trade, 1 << 12 | 1, true, &SocialMates::default(), 0.0, &mut Vec::new());
+            let mut book = s.trade.expect("the trade is open").book;
+            book.asks.push(trade::Ask { item: GUN, units: Default::default(), count: 1, state: trade::AskState::Priced(10), deal: 0, got: Vec::new() });
+            match book.buy(0, 10) {
+                Ok((_, Msg::TradeBuy { deal, .. })) => deal,
+                other => panic!("no buy: {other:?}"),
+            }
+        };
+        // Four runs: all alike by chance once in 2^96.
+        let deals = [first_deal(), first_deal(), first_deal(), first_deal()];
+        assert!(deals.iter().any(|d| *d != deals[0]), "{deals:?}");
+    }
+
     /// A world that knows one weapon, with a first mod slot, and the two players' inventories
     /// are made by the tests.
     fn gun_sim() -> SimState {
         use fnv_sim::forms::{ActorBase, BaseData, BaseForm, Item, ItemKind, WeaponTraits};
         let item = |kind, traits| {
-            BaseData::Item(Item { kind, value: Some(100), money: None, weight: Some(3.0), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: traits })
+            BaseData::Item(Item { kind, value: Some(100), money: None, auto_worth: None, weight: Some(3.0), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: traits })
         };
         let mut forms = fnv_sim::forms::FormStore::default();
         let traits = WeaponTraits { mods: [Some(FormId(GUN_MOD)), None, None], ..Default::default() };
@@ -1451,6 +1472,19 @@ mod tests {
 
     fn gun_groups(sim: &SimState) -> Vec<(fnv_sim::inventory::Extra, i32)> {
         sim.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).map_or_else(Vec::new, |i| i.groups().filter(|g| g.0 == FormId(GUN)).map(|g| (g.1, g.2)).collect())
+    }
+
+    /// #9520: a carried entry naming a record that is no item (the player's NPC_ here) is not
+    /// offered; one the load order does not define is, as in the other menus.
+    #[test]
+    fn a_trade_offers_no_entry_that_is_no_item() {
+        let mut sim = gun_sim();
+        for id in [GUN, 7, 0xABC] {
+            sim.world.inventory_mut(FormId::PLAYER_REF).unwrap().add(FormId(id), 1);
+        }
+        let mut offered: Vec<u32> = my_stock(&sim).iter().map(|l| l.0).collect();
+        offered.sort_unstable();
+        assert_eq!(offered, [fnv_game::caravan::CAPS.0, 0xABC, GUN]);
     }
 
     /// What the host would drop is not committed by the owner: a sale of units whose owner
@@ -1675,7 +1709,7 @@ mod caravan_link_tests {
         let rt = script.rt.as_ref().unwrap();
         let (forms, refs) = (rt.game.world.forms, rt.game.world.placed);
         let sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) };
-        let mate = |id| Mate { id, name: format!("P{id}"), reference: 0x1000 + u32::from(id), here: true, feet: [0.0; 3], yaw: 0.0, down: false, body: None, lost: false };
+        let mate = |id| Mate { id, name: format!("P{id}"), reference: 0x1000 + u32::from(id), here: true, feet: [0.0; 3], yaw: 0.0, down: false, body: None, lost: false, ..Mate::default() };
         let mut app = App::new();
         app.init_resource::<Time<Real>>()
             .init_resource::<Social>()

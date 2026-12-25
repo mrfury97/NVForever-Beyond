@@ -723,7 +723,8 @@ owner to add to its pull request or issue (owner, 2026-10-29).
       **Review safeguards** [design]: every model-written path and `MM_ButtonTemplate`
       (its row and text) is required; missing paths warn once and keep the whole
       hand-built menu. Message rows totalling more than the file's 420-unit list cap
-      also warn once and keep the whole hand-built box; list scrolling is a follow-up.
+      also warn once and keep the whole hand-built box (since #8267 the five shown of a
+      longer list, which scrolls).
       Hotrect alpha inheritance uses `tiles::interface_screen`'s T15 gate, preserving
       default mod HUD drawing. Unconditional hotrect alpha is a candidate for its own
       PR. The observed interface `screen()` units stay gated too; their unconditional

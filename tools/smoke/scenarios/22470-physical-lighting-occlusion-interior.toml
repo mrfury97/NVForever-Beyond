@@ -1,8 +1,8 @@
 [[scenario]]
 name = "physical-lighting-occlusion-interior"
-source = "[design, #3827 part 2] docs/design/graphics-enhanced.md §3.25 (engine/nvforever/src/ssao_lighting/hook.rs `PHYSICAL_HOOK_EDITS`, ssao_lighting.wesl `nvf_physical_occlusion`): with --graphics-only physical-pbr,ambient-occlusion in the Prospector Saloon, lit by lamps, the occlusion goes into the physical light loop (the local occlusion, the sky visibility and the sun's contact shadow), every material that reads it compiles and draws, and the RTGI hook goes into the physical loop too. Whether the look is right is checked in pictures by hand"
+source = "[design, #3827 part 2] docs/design/graphics-enhanced.md §3.25 (the `NVF_LIGHTS_PHYSICAL` and `NVF_AMBIENT_OCCLUSION` hooks in vendored pbr_functions.wesl (#6219), ssao_lighting.wesl `nvf_physical_occlusion`): with --graphics-only physical-pbr,ambient-occlusion in the Prospector Saloon, lit by lamps, the occlusion goes into the physical light loop (the local occlusion, the sky visibility and the sun's contact shadow), every material that reads it compiles and draws, and the RTGI hook goes into the physical loop too. Whether the look is right is checked in pictures by hand"
 areas = ["renderer", "graphics"]
-paths = ["engine/nvforever/src/ssao*", "engine/nvforever/src/ssao_lighting/**", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/nvf-shader-tests/**", "engine/nvforever/src/rtgi_volume/hook.rs"]
+paths = ["engine/nvforever/src/ssao*", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/nvf-shader-tests/**", "engine/vendor/bevy_pbr/src/render/pbr_functions.wesl"]
 args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages", "--graphics-only", "physical-pbr,ambient-occlusion"]
 run_seconds = 16
 order = [[

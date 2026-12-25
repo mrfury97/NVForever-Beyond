@@ -1,7 +1,7 @@
 [[scenario]]
 name = "mq-old-world-blues-sink"
 kind = "tool"
-source = "the headless add-on walkthrough crates/fnv-game/walkthrough/old-world-blues-sink.actions.json (OldWorldBlues.esm): the Think Tank's chip line (Topic001 answered with its line that is no follow-up, dialogue.md 3.4), All My Friends Have Off Switches (nine personality modules), Influencing People (the upgrades) and Field Research (seeds and sound samples), each to 100"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/old-world-blues-sink.actions.json (OldWorldBlues.esm): the Think Tank's talk as the data lays it out (Topic001 answered with the technologies chain, a closing choice opening the Sonic Emitter scene, the closing choice after it saying the plain line that offers the chip; dialogue.md 3.4, #8178), All My Friends Have Off Switches (nine personality modules), Influencing People (the upgrades) and Field Research (seeds and sound samples), each to 100"
 areas = ["quests", "scripts", "dialogue"]
 paths = ["crates/fnv-game/walkthrough/old-world-blues-sink.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/data.rs", "crates/fnv-game/src/functions/refs.rs"]
 commands = [["script", "run", "{data}", "FalloutNV.esm", "OldWorldBlues.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/old-world-blues-sink.actions.json"]]
@@ -19,6 +19,7 @@ expect = [
   { json = "observations.?label=Biological Research Station talks after the install.state", equals = "choosing", label = "old-world-blues-sink: the station's bare Activate in GameMode opens its conversation (#1111)" },
   { json = "observations.?label=Biological Research Station talks after the install.actor", equals = "0x0100F05B", label = "old-world-blues-sink: the station speaks for its talking actor (#1111)" },
   { json = "observations.?label=Jukebox talks after the install.state", equals = "choosing", label = "old-world-blues-sink: the Jukebox's install opens its conversation (#1111)" },
+  { json = "observations.?label=Sonic Emitter handed over.count", equals = 1, label = "old-world-blues-sink: the Think Tank hands over the Sonic Emitter on the way to the chip (#8178)" },
   { json = "steps.*.error", count = 0, label = "old-world-blues-sink: no step fails" },
   { json = "given_errors.*", count = 0, label = "old-world-blues-sink: no given fails" },
 ]

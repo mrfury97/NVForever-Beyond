@@ -452,6 +452,31 @@ impl refs::Host for Data {
     }
 }
 
+impl super::v031::actor_query::Host for Data {
+    async fn get_position(&mut self, r: u32) -> HostResult<GuestResult<types::Vec3>> {
+        Ok(self.inspect(move |g| {
+            actor(g, r)?;
+            Ok(vec3(ref_pose(g, r)?.1))
+        }).await)
+    }
+
+    async fn get_heading(&mut self, r: u32) -> HostResult<GuestResult<f32>> {
+        Ok(self.inspect(move |g| {
+            actor(g, r)?;
+            Ok(ref_pose(g, r)?.2[2].to_degrees().rem_euclid(360.0))
+        }).await)
+    }
+
+    async fn get_equipped_weapon(&mut self, r: u32) -> HostResult<GuestResult<Option<u32>>> {
+        Ok(self.inspect(move |g| {
+            let id = actor(g, r)?;
+            Ok(g.world.inspect_inventory(id).ok().and_then(|inv| {
+                inv.equipped_iter().find(|&w| g.data.sig(w).as_ref() == Some(b"WEAP")).map(|w| w.0)
+            }))
+        }).await)
+    }
+}
+
 impl actors::Host for Data {
     async fn get_av(&mut self, a: u32, name: String) -> HostResult<GuestResult<f64>> {
         Ok(self

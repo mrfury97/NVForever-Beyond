@@ -447,7 +447,7 @@ impl Plugin for MinigamesPlugin {
             .init_resource::<FilletStage>()
             .init_resource::<DartsOpponent>()
             .add_message::<PlayFile>()
-            .add_systems(Update, open.after(PlaySet::Activation).before(PlaySet::Ui))
+            .add_systems(Update, open.after(PlaySet::Activation).before(PlaySet::Scripts))
             .add_systems(
                 Update,
                 (

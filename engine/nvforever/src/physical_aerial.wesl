@@ -12,6 +12,13 @@ struct NvfPhysicalAerialUniform {
     weather_range: vec4<f32>,
     mist: vec4<f32>,
     preset: vec4<f32>,
+    // The air's description (physical_aerial.rs `PhysicalAerialUniform`, #6469): read by the
+    // aerial table and the cloud trace, not here.
+    air_haze: vec4<f32>,
+    air_mie: vec4<f32>,
+    air_beam: vec4<f32>,
+    air_sun: vec4<f32>,
+    air_floor: vec4<f32>,
 }
 
 @group(0) @binding(53) var<uniform> nvf_aerial: NvfPhysicalAerialUniform;

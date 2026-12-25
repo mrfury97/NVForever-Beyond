@@ -274,6 +274,25 @@ impl SceneMirror {
         self.note_watched(r);
     }
 
+    /// Queue a base-form runtime attachment replay (e.g. a base-`WEAP` `AttachModel`
+    /// replayed onto `PLAYER_REF` when equipped) without pinning `captured` to whatever
+    /// pre-rebuild rig identity happened to be mirrored during `Update` [design].
+    /// Hotkey/input equips rebuild `PlayerBody` in `PlaySet::Physics` before
+    /// `PlaySet::Scripts` runs this replay, while `nif_mirror` publishes the new rig root
+    /// in `PostUpdate`; capturing the stale pre-rebuild root would make `nif_attachments`
+    /// mark the newly equipped weapon's attachment permanently `stale`.
+    pub(crate) fn replay_attachment_change(&mut self, r: FormId, view: ModelView, target: &str, model: &str, mode: u8) {
+        self.attachment_changes.push(AttachmentChange {
+            reference: r,
+            view: self.resolve_view(r, view),
+            target: target.into(),
+            model: model.into(),
+            mode,
+            captured: SceneTarget::Legacy,
+        });
+        self.note_watched(r);
+    }
+
     fn note_watched(&mut self, r: FormId) {
         if self.watched.insert(r) {
             static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -774,7 +793,7 @@ impl Game<'_> {
     /// A model's nodes attached at once under a node of a reference's drawn tree (its
     /// root when `target` is `None`), for the engine (JIPPPLN's AttachFormModel); false
     /// when the tree or the node is not known.
-    pub(crate) fn attach_model_now(&mut self, r: FormId, target: Option<&str>, model: &str) -> bool {
+    pub fn attach_model_now(&mut self, r: FormId, target: Option<&str>, model: &str) -> bool {
         let Some(t) = self.scene.tree(r) else { return false };
         let node = match target {
             Some(n) => find(t, n).map(|i| t[i].name.clone()),
@@ -788,7 +807,7 @@ impl Game<'_> {
     /// A light under a node of a reference's drawn tree, shown in the mirror at once as a
     /// node of its own named `name` (JIP's AttachLight); false when the tree or the node
     /// is not known.
-    pub(crate) fn attach_light_now(&mut self, r: FormId, target: &str, light: FormId, name: &str, offset: [f32; 3]) -> bool {
+    pub fn attach_light_now(&mut self, r: FormId, target: &str, light: FormId, name: &str, offset: [f32; 3]) -> bool {
         let Some(t) = self.scene.tree(r) else { return false };
         let Some(i) = find(t, target) else { return false };
         let target = t[i].name.clone();
@@ -799,7 +818,7 @@ impl Game<'_> {
 
     /// A node of a reference's drawn tree taken away, for the engine (JIPPPLN's
     /// ClearRuntimeNodes); the mirror forgets it at once.
-    pub(crate) fn remove_node_now(&mut self, r: FormId, node: &str) {
+    pub fn remove_node_now(&mut self, r: FormId, node: &str) {
         crate::nif_blocks::call(self, "removenifblock", Some(r), &[XVal::Str(node.to_string())]);
     }
 }
@@ -1062,9 +1081,9 @@ fn outputs(g: &mut Game, ret: f64, vals: &[f64]) -> XVal {
     XVal::Array(g.ext.new_array(ArrayKind::List, entries))
 }
 
-pub(crate) type Mat = [[f32; 3]; 3];
+pub type Mat = [[f32; 3]; 3];
 
-pub(crate) fn mul(a: &Mat, b: &Mat) -> Mat {
+pub fn mul(a: &Mat, b: &Mat) -> Mat {
     let mut o = [[0.0; 3]; 3];
     for (i, row) in o.iter_mut().enumerate() {
         for (j, c) in row.iter_mut().enumerate() {
@@ -1074,13 +1093,13 @@ pub(crate) fn mul(a: &Mat, b: &Mat) -> Mat {
     o
 }
 
-pub(crate) fn apply(m: &Mat, v: [f32; 3]) -> [f32; 3] {
+pub fn apply(m: &Mat, v: [f32; 3]) -> [f32; 3] {
     [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
 }
 
 /// The rotation of X Y Z angles (radians) taken about the fixed axes in that order,
 /// Rz·Ry·Rx: the mirror's convention (`SceneNode::rotation`, the engine's `EulerRot::ZYX`).
-pub(crate) fn rotation(a: [f32; 3]) -> Mat {
+pub fn rotation(a: [f32; 3]) -> Mat {
     let (sx, cx) = a[0].sin_cos();
     let (sy, cy) = a[1].sin_cos();
     let (sz, cz) = a[2].sin_cos();
@@ -1090,25 +1109,35 @@ pub(crate) fn rotation(a: [f32; 3]) -> Mat {
     mul(&rz, &mul(&ry, &rx))
 }
 
-/// The rotation a node of those angles (radians, [`SceneNode::rotation`]) is drawn with.
-pub(crate) fn drawn(a: [f32; 3]) -> Mat {
+/// The rotation a node of those angles (radians, [`SceneNode::rotation`]) is drawn with, and
+/// a reference of those angles too: `fnv_world::transform::ref_rotation`,
+/// Rx(-x)·Ry(-y)·Rz(-z), is this transpose [observed: docs/spec-notes/world.md §4].
+pub fn drawn(a: [f32; 3]) -> Mat {
     transpose(&rotation(a))
 }
 
-pub(crate) fn transpose(m: &Mat) -> Mat {
+pub fn transpose(m: &Mat) -> Mat {
     [[m[0][0], m[1][0], m[2][0]], [m[0][1], m[1][1], m[2][1]], [m[0][2], m[1][2], m[2][2]]]
 }
 
-/// [`rotation`]'s angles back, in degrees.
-pub(crate) fn extrinsic_angles(m: &Mat) -> [f32; 3] {
+/// [`rotation`]'s angles back, in degrees. A drawn rotation's angles ([`drawn`]) are those
+/// of its transpose ([`drawn_angles`]).
+pub fn extrinsic_angles(m: &Mat) -> [f32; 3] {
     let y = (-m[2][0]).clamp(-1.0, 1.0).asin();
     [m[2][1].atan2(m[2][2]), y, m[1][0].atan2(m[0][0])].map(f32::to_degrees)
 }
 
+/// [`drawn`]'s angles back, in degrees: those a node or a reference keeps for the rotation
+/// it is drawn with.
+pub(crate) fn drawn_angles(m: &Mat) -> [f32; 3] {
+    extrinsic_angles(&transpose(m))
+}
+
 /// A node's translation and drawn rotation ([`drawn`]): as its parent holds it, or
 /// (`world`) in the world, through the nodes above it and the reference's own position
-/// and angles. `None` without the tree or the node.
-pub(crate) fn node_place(g: &mut Game, r: FormId, node: &str, world: bool) -> Option<([f32; 3], Mat)> {
+/// and angles, turned as the engine draws the reference (#9109). `None` without the tree
+/// or the node.
+pub fn node_place(g: &mut Game, r: FormId, node: &str, world: bool) -> Option<([f32; 3], Mat)> {
     node_place_for(g, r, node, world, ModelView::Reference)
 }
 
@@ -1128,14 +1157,14 @@ fn node_place_for(g: &mut Game, r: FormId, node: &str, world: bool, view: ModelV
         i = p;
     }
     let (rp, ra) = g.ref_pos_rot(r)?;
-    let rr = rotation(ra);
+    let rr = drawn(ra);
     let p = apply(&rr, pos);
     Some(([p[0] + rp[0], p[1] + rp[1], p[2] + rp[2]], mul(&rr, &rot)))
 }
 
 /// A node's place in the world (the reference's own place, and the nodes above it), for
 /// JohnnyGuitar's distances (`crate::nvse_jg_nif`); `None` without the tree or the node.
-pub(crate) fn node_world(g: &mut Game, r: FormId, node: &str) -> Option<[f32; 3]> {
+pub fn node_world(g: &mut Game, r: FormId, node: &str) -> Option<[f32; 3]> {
     node_place(g, r, node, true).map(|(p, _)| p)
 }
 
@@ -1143,7 +1172,7 @@ pub(crate) fn node_world(g: &mut Game, r: FormId, node: &str) -> Option<[f32; 3]
 /// children), each child addressed by its place under the node, not by its name; the
 /// engine gets one [`SceneEdit::ChildFlags`] per child. `false` without the tree or the
 /// node.
-pub(crate) fn show_one_child(g: &mut Game, r: FormId, node: &str, show: Option<usize>) -> bool {
+pub fn show_one_child(g: &mut Game, r: FormId, node: &str, show: Option<usize>) -> bool {
     let Some(t) = g.scene.tree(r) else { return false };
     let Some(i) = find(t, node) else { return false };
     let kids: Vec<usize> = (0..t.len()).filter(|&k| t[k].parent == Some(i) && k != i).collect();
@@ -1158,22 +1187,30 @@ pub(crate) fn show_one_child(g: &mut Game, r: FormId, node: &str, show: Option<u
 }
 
 /// The mirror's node of that name and its children, for JohnnyGuitar's NIF functions.
-pub(crate) fn node_and_children(g: &mut Game, r: FormId, node: &str) -> Option<(SceneNode, Vec<String>)> {
+pub fn node_and_children(g: &mut Game, r: FormId, node: &str) -> Option<(SceneNode, Vec<String>)> {
     let t = g.scene.tree(r)?;
     let i = find(t, node)?;
     let kids = t.iter().enumerate().filter(|(k, n)| n.parent == Some(i) && *k != i).map(|(_, n)| n.name.clone()).collect();
     Some((t[i].clone(), kids))
 }
 
+impl Game<'_> {
+    /// Whether the engine has published the reference's drawn model nodes (asking marks it
+    /// watched, so the engine publishes them).
+    pub(crate) fn scene_has_tree(&mut self, r: FormId) -> bool {
+        self.scene.tree(r).is_some()
+    }
+}
+
 /// The name of the reference's root node in the mirror (the first without a parent).
-pub(crate) fn root_name(g: &mut Game, r: FormId) -> Option<String> {
+pub fn root_name(g: &mut Game, r: FormId) -> Option<String> {
     g.scene.tree(r)?.iter().find(|n| n.parent.is_none()).map(|n| n.name.clone())
 }
 
 /// The model file of a base form (MODL), under meshes.
 pub fn model_of(g: &Game, f: FormId) -> Option<String> {
     let b = crate::functions::base_of(g, f).unwrap_or(f);
-    match crate::nvse::record_value(g, b, "MODL", "").or_else(|| crate::nvse::record_value(g, b, "MODL", "model")) {
+    match crate::live_reads::record_value(g, b, "MODL", "").or_else(|| crate::live_reads::record_value(g, b, "MODL", "model")) {
         Some(XVal::Str(s)) if !s.is_empty() => Some(s),
         _ => None,
     }
@@ -1333,7 +1370,7 @@ impl<'t> NifCallFinder<'t> {
 }
 
 /// The functions of this file; `None` for any other name.
-pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
+pub fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
     let zero = XVal::Num(0.0);
     let list = |g: &mut Game, items: Vec<XVal>| {
         let entries = items.into_iter().enumerate().map(|(i, v)| (XKey::Num(i as f64), v)).collect();
@@ -1536,7 +1573,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
                 None => return Some(Ok(zero)),
             };
             // JIPPPLN's runtime node lists (`crate::nvse_jippp`) keep every well-formed call.
-            crate::nvse_jippp::record(g, target_ref, name == "attachmodel", &spec, mode);
+            (crate::ext_calls::EXTENDER.record_runtime_node)(g, target_ref, name == "attachmodel", &spec, mode);
             let player_both = target_ref == FormId::PLAYER_REF && g.scene.uses_separate_player_models();
             if name == "attachmodel" && mode.is_finite() && (0.0..=3.0).contains(&mode) && mode.fract() == 0.0 {
                 if add {
@@ -1646,8 +1683,8 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
         }
         // `block [getWorld] [pcModel]` (the three variables taken out by the VM): 1 and
         // the translation, or 0 and the variables unchanged [documented]. The world
-        // position adds the nodes above and the reference's own place [hypothesis: the
-        // reference's angles turn its model as a node's do]. The selected player
+        // position adds the nodes above and the reference's own place, turned as it is
+        // drawn (`node_place`). The selected player
         // model uses its own mirror.
         "getnifblocktranslationalt" => {
             let world = num(args, 1, 0.0) != 0.0;
@@ -1665,7 +1702,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
         "getnifblockrotationalt" => {
             let which = num(args, 1, 0.0) as i64;
             let Some((_, m)) = node_place_for(g, r, &text(args, 0), which == 1 || which == 3, view) else { return Some(Ok(outputs(g, 0.0, &[]))) };
-            let a = if which >= 2 { extrinsic_angles(&m) } else { extrinsic_angles(&transpose(&m)) };
+            let a = if which >= 2 { extrinsic_angles(&m) } else { drawn_angles(&m) };
             outputs(g, 1.0, &a.map(f64::from))
         }
         // `form block` (formatted by the VM): the form's model has a node of that exact name [observed:
@@ -1678,10 +1715,25 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             // base-form InsertNode entries) for base forms and references awaiting their
             // first publication.
             let reference = f == FormId::PLAYER_REF
-                || crate::nvse_jg_nif::is_camera_overlay_ref(f)
+                || crate::ext_state::nvse_jg_nif::is_camera_overlay_ref(f)
                 || g.world.placed.get(f).is_some()
                 || g.world.peek(f).is_some();
-            let published = if reference { g.scene.tree(f).map(|nodes| !want.is_empty() && nodes.iter().any(|node| node.name == want)) } else { None };
+            // On the player with separate 1st/3rd-person models, follow the active
+            // camera view (`g.senses.first_person`), matching omitted-`pcModel` JIP
+            // queries (`w4d_43_nif_selector_and_ui_entities`) so 1st-person scripts
+            // gating on `PC1st && ModelHasBlock Player "..."` after 1st-person renames
+            // (`pcModel = 2`) observe the 1st-person rig rather than untouched 3rd-person
+            // nodes [hypothesis: nif-player-model-selection.md].
+            let block_view = if f == FormId::PLAYER_REF && g.scene.uses_separate_player_models() {
+                if g.senses.first_person { ModelView::FirstPerson } else { ModelView::ThirdPerson }
+            } else {
+                ModelView::Reference
+            };
+            let published = if reference {
+                g.scene.tree_for(f, block_view).map(|nodes| !want.is_empty() && nodes.iter().any(|node| node.name == want))
+            } else {
+                None
+            };
             let found = published.unwrap_or_else(|| {
                 (!want.is_empty() && g.jippp.has_inserted_node(f, &want))
                     || model_of(g, f).is_some_and(|m| mesh_file_has_block(&format!("meshes\\{m}"), &want))

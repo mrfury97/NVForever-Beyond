@@ -60,6 +60,10 @@ are baked); farther chunks stay the game's own (levels 4 to 32), where their res
 screen size. `--lodgen-res` (default 1024) and `--lodgen-step` (default 2) set the texture
 resolution and mesh step; `--no-lodgen` turns generation off.
 
+A chunk whose level-4 diffuse texture comes from a mod (a loose file, or an archive the
+game does not ship, as a modlist's LODGen output) is not generated: the mod's chunk is
+drawn there (from forever-sunset 67bb0db74). `--lodgen-over-mods` generates it anyway.
+
 ## 3. Cache layout
 
 ```

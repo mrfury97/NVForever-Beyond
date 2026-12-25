@@ -47,14 +47,18 @@ pub struct Invites {
     pub out: Option<Invite>,
     /// The others' invitations, the first shown.
     pub asked: VecDeque<Invite>,
-    count: u16,
+    /// The last nonce's count; the first starts at random ([`Invites::nonce`]).
+    count: Option<u16>,
 }
 
 impl Invites {
-    /// A nonce no other player makes: the player's id in the top bits.
-    fn nonce(&mut self, me: u8) -> u16 {
-        self.count = (self.count + 1) & 0x0FFF;
-        ((me as u16 & 0xF) << 12) | self.count
+    /// Keep the sender in the high nibble. Answers echo the whole nonce, so give
+    /// each activity its own range even when a reload repeats the random count.
+    fn nonce(&mut self, me: u8, kind: Kind) -> u16 {
+        let last = self.count.unwrap_or_else(|| nvf_coop::net::new_token() as u16);
+        let count = last.wrapping_add(1) & 0x03FF;
+        self.count = Some(count);
+        ((me as u16 & 0xF) << 12) | (u16::from(kind.code()) << 10) | count
     }
 
     /// Ask `to` for `kind`. Refused while an invitation of this player's waits.
@@ -62,7 +66,7 @@ impl Invites {
         if self.out.is_some() {
             return Err(tr("waiting for an answer"));
         }
-        let nonce = self.nonce(me);
+        let nonce = self.nonce(me, kind);
         self.out = Some(Invite { with: to, kind, nonce, since: now });
         out.push((to, Msg::Invite { kind, nonce }));
         Ok(nonce)
@@ -230,6 +234,53 @@ mod tests {
         assert!(b.shown().is_none());
         let (s, _) = deliver(1, back, &mut a, 1.2, false);
         assert_eq!(s, vec![Settled::Declined { with: 1, kind: Kind::Trade }]);
+    }
+
+    #[test]
+    fn a_stale_yes_cannot_accept_another_activity_after_a_load() {
+        for old in Kind::ALL {
+            for new in Kind::ALL.into_iter().filter(|&kind| kind != old) {
+                // Force identical starts, including a wrap of the counter.
+                let restart = || Invites { count: Some(0x03FF), ..Invites::default() };
+                let mut peer = Invites::default();
+                let mut out = Vec::new();
+                restart().send(1, 0, old, 0.0, &mut out).unwrap();
+                deliver(1, out.clone(), &mut peer, 0.1, false);
+                let mut current = restart();
+                let mut next = Vec::new();
+                let nonce = current.send(1, 0, new, 5.0, &mut next).unwrap();
+                let mut stale = Vec::new();
+                assert!(matches!(peer.answer(true, &mut stale), Some(Settled::Accepted { kind, .. }) if kind == old));
+                let (accepted, _) = deliver(0, stale, &mut current, 5.1, false);
+                assert!(accepted.is_empty());
+                assert_eq!(current.out.map(|i| i.kind), Some(new));
+                assert_eq!(nonce >> 12, 1);
+                // If the new offer arrives first, it replaces the old prompt.
+                deliver(1, out, &mut peer, 0.1, false);
+                deliver(1, next, &mut peer, 5.1, false);
+                assert_eq!(peer.asked.len(), 1);
+                assert_eq!(peer.shown().map(|i| i.kind), Some(new));
+                let mut yes = Vec::new();
+                assert!(matches!(peer.answer(true, &mut yes), Some(Settled::Accepted { kind, .. }) if kind == new));
+                assert_eq!(deliver(0, yes, &mut current, 5.2, false).0, vec![Settled::Accepted { with: 0, kind: new, nonce, inviter: true }]);
+            }
+        }
+    }
+
+    /// A guest that loaded asks for something else while its last run's invitation is still
+    /// shown: the new one takes its place.
+    #[test]
+    fn an_invitation_after_a_load_is_not_a_copy_of_the_one_before() {
+        let first = || Invites::default().send(1, 0, Kind::Trade, 0.0, &mut Vec::new()).unwrap();
+        // Five runs: all alike by chance once in 2^40.
+        let nonces = [first(), first(), first(), first(), first()];
+        assert!(nonces.iter().all(|n| n >> 12 == 1), "{nonces:?}");
+        assert!(nonces.iter().any(|n| *n != nonces[0]), "{nonces:?}");
+        let mut b = Invites::default();
+        b.heard(0, 1, Kind::Duel, 1 << 12 | 7, 0.0, false, &mut Vec::new());
+        b.heard(0, 1, Kind::Trade, 1 << 12 | 8, 5.0, false, &mut Vec::new());
+        assert_eq!(b.asked.len(), 1);
+        assert_eq!(b.shown().map(|i| i.kind), Some(Kind::Trade));
     }
 
     #[test]

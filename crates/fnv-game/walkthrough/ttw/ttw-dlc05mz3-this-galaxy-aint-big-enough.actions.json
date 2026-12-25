@@ -26,7 +26,7 @@
     {"op": "get_quest", "quest": "DLC05MZ3", "fields": ["stage", "var.DLC05MZ3ViewscreenSpeechStep"], "label": "milestone: DLC05MZ3 10"},
     {"op": "note", "text": "Travel stand-in: through the teleporter to the Experimental Lab (DLC05ExLab01), Sally along (her teleport and follow: put by the player)."},
     {"op": "go_to_cell", "cell": "DLC05ExLab01"},
-    {"op": "note", "text": "In the game Sally comes through the teleporter after the player by her own follow package and goes at once to the first door's crawlspace (DLC05MZ3SallyUseCrawlspace1 at DLC05MZ3ExLabSallyFurn01; round 15 [observed]: she says 'I'll get the door!' and sits there while a MoveTo-player wait looked for her beside the player). Her coming is to that seat: the player goes there and finds her at it."},
+    {"op": "note", "text": "In the game Sally comes through the teleporter after the player by her own follow package and goes at once to the first door's crawlspace (DLC05MZ3SallyUseCrawlspace1 at DLC05MZ3ExLabSallyFurn01; round 15 [observed]: she says her line about getting the door and sits there while a MoveTo-player wait looked for her beside the player). Her coming is to that seat: the player goes there and finds her at it."},
     {"op": "call", "line": "DLC05SallyREF.MoveTo DLC05MZ3ExLabSallyFurn01"},
     {"op": "advance_seconds", "seconds": 15},
     {"op": "get_quest", "quest": "DLC05MZ3", "fields": ["var.DLC05MZ3SallyOpenDoor1"], "label": "Sally at the first door (2)"},

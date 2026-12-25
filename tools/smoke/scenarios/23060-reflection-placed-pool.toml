@@ -1,0 +1,14 @@
+[[scenario]]
+name = "reflection-placed-pool"
+source = "issue #5125: outdoor reflecting placed water (PWAT with Reflects) with no cell water within two cells gives the mirror camera its plane (engine/nvforever/src/reflection.rs placed_reflection_height); the Monticello Park pool, WastelandNV ref 00153C6D (MonticelloParkWaterP2048x2048), its surface at about game z 7336"
+note = "written without game data (a cloud session, #5125): never run yet; the spot (south of the pool's centre, outside its 2048-unit square, facing north and down) is from the issue's coordinates, not checked. If the player lands elsewhere, move --pos, never loosen the line"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/reflection.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_LOOK = "4:0:-12", NVF_PLAY_TEST_SHOTS = "10:monticello_pool.png" }
+args = ["--play", "--pos=-38252,-72300,7600", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+manual = "monticello_pool.png: the pool shows what stands above it beyond its far edge (bank, rocks, sky) mirrored and moving with the waves, not a flat beige sheet with a jagged edge (#5125's first try)"
+expect = [
+  { text = "water reflection: on (placed water 00153C6D on screen)", label = "the pool gives the mirror its plane" },
+  { re = 'test aid: screenshot .*monticello_pool\.png', label = "the frame is saved" },
+]

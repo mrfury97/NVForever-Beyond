@@ -51,7 +51,7 @@ fn files() -> MemSource {
 
 pub(super) fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     let src = files();
     g.ui_tree.load_menu(&src, "menus\\hud.xml").unwrap();
     g.ui_tree.update();
@@ -125,9 +125,10 @@ fn deferred_hud_writes_are_made_before_a_script_reads_the_tree() {
         xp_label: "XP".into(),
         xp_level_up: "LEVEL UP".into(),
         needs: ["H20", "FOD", "SLP", "RAD", "LMB"].map(String::from),
-        sneak: None,
+        sneak: None, sneak_warning: false,
         prompt_key: None,
         prompt_verb: None,
+        target_crime: false,
         frame: Default::default(),
     };
     // Nothing read the tree: the frame's writes wait, the tree keeps the file's text.
@@ -161,9 +162,10 @@ fn deferred_hud_writes_carry_the_measured_text_widths() {
         xp_label: "XP".into(),
         xp_level_up: "LEVEL UP".into(),
         needs: ["H20", "FOD", "SLP", "RAD", "LMB"].map(String::from),
-        sneak: None,
+        sneak: None, sneak_warning: false,
         prompt_key: None,
         prompt_verb: Some("Talk".into()),
+        target_crime: false,
         frame: Default::default(),
     };
     // A stand-in for the engine's fonts: 13.5 units a letter in font 7, so "Talk" is 54
@@ -194,9 +196,10 @@ fn deferred(f: &Fixture) -> Game<'_> {
         xp_label: "XP".into(),
         xp_level_up: "LEVEL UP".into(),
         needs: ["H20", "FOD", "SLP", "RAD", "LMB"].map(String::from),
-        sneak: None,
+        sneak: None, sneak_warning: false,
         prompt_key: None,
         prompt_verb: None,
+        target_crime: false,
         frame: Default::default(),
     };
     ui_hud::defer(&mut g, Shown { root: true, ..Default::default() }, texts, None);
@@ -398,9 +401,10 @@ fn a_click_on_the_hud_makes_its_deferred_writes() {
         xp_label: String::new(),
         xp_level_up: String::new(),
         needs: Default::default(),
-        sneak: None,
+        sneak: None, sneak_warning: false,
         prompt_key: None,
         prompt_verb: None,
+        target_crime: false,
         frame: Default::default(),
     };
     ui_hud::defer(&mut g, Shown::default(), texts, None);
@@ -593,8 +597,8 @@ End) 0 1053"#,
 
     // Game restore flushes session-only JohnnyGuitar handlers.
     let saved = g.snapshot();
-    let restored = Game::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default(), &saved).unwrap();
-    assert!(!restored.jg8_listening(fnv_game::nvse_jg8::Ev::KeyboardSelection));
+    let restored = fnv_extender::restore(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default(), &saved).unwrap();
+    assert!(!restored.jg8_listening(fnv_extender::nvse_jg8::Ev::KeyboardSelection));
 }
 
 #[test]

@@ -72,9 +72,9 @@ fn step(dt: f32) -> f32 {
     held(dt, 0.0, LONGEST_STEP)
 }
 
-/// How far the weather has faded in, 0..1.
+/// How far the weather has faded in on screen (the drawn fade, `sky::Look`), 0..1.
 fn progress(sky: &SkyState) -> f32 {
-    held(sky.fade, 0.0, 1.0)
+    held(sky.look.fade, 0.0, 1.0)
 }
 
 /// The strength (0..[`MOST`]) a wind speed byte asks for; it need not be whole (two weathers'
@@ -94,12 +94,18 @@ pub fn strength_from_wind(byte: f32) -> f32 {
 /// `tree::wind_vector` has it, but not rounded to its thousandths and the same in an
 /// interior. The weather outside goes on while the player is inside and the dust with it, so
 /// it stands where it should when they come out [design].
+/// The dust's, by the drawn fade (`sky::Look`).
 pub fn wind_byte(sky: &SkyState) -> f32 {
+    wind_byte_by(sky, sky.look.prev.as_ref(), progress(sky))
+}
+
+/// [`wind_byte`] faded from `prev` at `progress` (0..1).
+fn wind_byte_by(sky: &SkyState, prev: Option<&Weather>, progress: f32) -> f32 {
     let now = f32::from(sky.weather.wind_speed);
-    match &sky.prev {
+    match prev {
         Some(p) => {
             let old = f32::from(p.wind_speed);
-            old + (now - old) * progress(sky)
+            old + (now - old) * progress
         }
         None => now,
     }
@@ -122,7 +128,7 @@ pub fn dry_share(w: &Weather) -> f32 {
 pub fn precipitation_falls(sky: &SkyState) -> bool {
     let t = progress(sky);
     let falls = |w: &Weather, role| w.precipitation_model.is_some() && fade_share_on(w.precipitation_fade, role);
-    match &sky.prev {
+    match &sky.look.prev {
         Some(p) => falls(&sky.weather, Role::Incoming(t)) || falls(p, Role::Outgoing(t)),
         None => falls(&sky.weather, Role::Steady),
     }
@@ -136,7 +142,7 @@ pub fn precipitation_falls(sky: &SkyState) -> bool {
 /// come at once, as the rain does; [`Follow`] then still lets it come back slowly.
 pub fn dry_through_fade(sky: &SkyState) -> f32 {
     let now = dry_share(&sky.weather);
-    let Some(p) = &sky.prev else { return now };
+    let Some(p) = &sky.look.prev else { return now };
     if precipitation_falls(sky) {
         return 0.0;
     }
@@ -168,7 +174,7 @@ pub struct Asked {
 /// [`Asked`] by the sky as it is.
 pub fn asked(sky: &SkyState) -> Asked {
     let dry = dry_through_fade(sky);
-    let cut = precipitation_falls(sky) || (sky.prev.is_none() && dry <= 0.0);
+    let cut = precipitation_falls(sky) || (sky.look.prev.is_none() && dry <= 0.0);
     Asked { strength: strength_from_wind(wind_byte(sky)), dry, cut }
 }
 
@@ -224,17 +230,28 @@ impl Follow {
 /// The wind's velocity now (Bevy world x and z, units a second): the trees' direction
 /// (`tree::wind_vector`: fixed, or a script's SetWindDirection, the angle the wind blows to
 /// [documented: GECK wiki SetWindDirection]) at the speed of [`wind_byte`]; `None` for a
-/// direction that is not a finite number.
+/// direction that is not a finite number. As drawn (the dust's drift): by the drawn fade.
 pub fn wind_velocity(sky: &SkyState) -> Option<Vec2> {
+    wind_velocity_by(sky, crate::tree::wind_vector(sky), wind_byte(sky))
+}
+
+/// [`wind_velocity`] by the game's weather fade: the Code Mods' wind (the weather snapshot, the
+/// fold's base, the visual API's `wind`), the same with the graphics rows on or off [design, #5492: the pull request author's decisions, 15 Dec 2026, after the maintainer's decision on #8079].
+pub fn game_wind_velocity(sky: &SkyState) -> Option<Vec2> {
+    wind_velocity_by(sky, crate::tree::game_wind_vector(sky), wind_byte_by(sky, sky.prev.as_ref(), held(sky.fade, 0.0, 1.0)))
+}
+
+/// The wind's velocity from the trees' direction `tree` (`tree::wind_vector`) at the speed of the
+/// wind speed byte `byte`, or a Code Mod's wind.
+fn wind_velocity_by(sky: &SkyState, tree: Vec4, byte: f32) -> Option<Vec2> {
     if sky.interior.is_none() {
         if let Some(wind_game) = sky.codemod_override.as_deref().and_then(|o| o.wind_vector_game) {
             let v = Vec2::new(wind_game[0], -wind_game[1]);
             return v.is_finite().then_some(v);
         }
     }
-    let d = crate::tree::wind_vector(sky);
-    let d = Vec2::new(d.x, d.z).try_normalize()?;
-    let v = d * (wind_byte(sky) / 255.0 * SPEED_AT_FULL);
+    let d = Vec2::new(tree.x, tree.z).try_normalize()?;
+    let v = d * (byte / 255.0 * SPEED_AT_FULL);
     v.is_finite().then_some(v)
 }
 
@@ -378,15 +395,15 @@ mod tests {
     fn sky(w: Weather) -> SkyState {
         let mut sky = SkyState::default();
         sky.weather = w;
-        sky.fade = 1.0;
+        sky.look.fade = 1.0;
         sky.hour = 12.0;
         sky
     }
 
     fn fading(from: Weather, to: Weather, fade: f32) -> SkyState {
         let mut s = sky(to);
-        s.prev = Some(from);
-        s.fade = fade;
+        s.look.prev = Some(from);
+        s.look.fade = fade;
         s
     }
 
@@ -470,8 +487,8 @@ mod tests {
             let mut last = f32::INFINITY;
             for i in 0..=255 {
                 let s = fading(weather(127), wet((byte, 128)), i as f32 / 255.0);
-                if fade_share_on((byte, 128), Role::Incoming(s.fade)) {
-                    assert!(asked(&s).cut && asked(&s).dry == 0.0, "byte {byte}: rain falls at {}", s.fade);
+                if fade_share_on((byte, 128), Role::Incoming(s.look.fade)) {
+                    assert!(asked(&s).cut && asked(&s).dry == 0.0, "byte {byte}: rain falls at {}", s.look.fade);
                 }
                 let a = target(&s);
                 assert!(a <= last, "byte {byte}: falls only");
@@ -483,8 +500,8 @@ mod tests {
             let mut last = 0.0;
             for i in 0..=255 {
                 let s = fading(wet((128, byte)), weather(127), i as f32 / 255.0);
-                if fade_share_on((128, byte), Role::Outgoing(s.fade)) {
-                    assert!(asked(&s).cut && asked(&s).dry == 0.0, "byte {byte}: rain still falls at {}", s.fade);
+                if fade_share_on((128, byte), Role::Outgoing(s.look.fade)) {
+                    assert!(asked(&s).cut && asked(&s).dry == 0.0, "byte {byte}: rain still falls at {}", s.look.fade);
                 }
                 let a = target(&s);
                 assert!(a >= last, "byte {byte}: rises only");
@@ -635,11 +652,11 @@ mod tests {
         let mut w = WindDust::default();
         assert!(w.advance(&s, false, DRY, DT).amount > 2.9);
         s.script_weather(Weather { rainy: true, form_id: 0x77, ..weather(127) }, [None; 6], true, true);
-        assert!(s.prev.is_none() && s.weather.rainy);
+        assert!(s.look.prev.is_none() && s.weather.rainy);
         let f = w.advance(&s, false, DRY, DT);
         assert!(f.amount == 0.0 && f.wet, "wet at once, gone at once");
         s.script_weather(Weather { form_id: 0x78, ..weather(127) }, [None; 6], true, true);
-        assert!(s.prev.is_none() && !s.weather.rainy);
+        assert!(s.look.prev.is_none() && !s.weather.rainy);
         let a = w.advance(&s, false, DRY, DT).amount;
         assert!(a > 0.0 && a <= RISE_RATE * DT + 1e-6, "dry at once, back slowly: {a}");
     }

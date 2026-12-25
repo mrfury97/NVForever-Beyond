@@ -96,8 +96,11 @@ ui-sounds) are all Rewrite: the engine changed on purpose and nobody rewrote the
 ## Follow-ups this audit does not do
 
 - One issue per "needs an issue" group (about a dozen), then put its number in each reason.
-- The self-test the issue asks for (a `known_failing` without an issue number fails) can
-  only land once those issues exist; until then it would fail on 30 marks.
+- The self-test the issue asks for (a `known_failing` without an issue number fails) landed
+  on 2026-12-23: `tools/smoke/tests/test_known_failing.py`. Of the 29 marks without a number
+  then, 7 got one (#2104, #2980, #7901); the other 22 are in
+  `tools/smoke/known-failing-no-issue.toml` with what each waits for, and leave it as they
+  get their issue or go.
 - A monthly sweep: `python tools/smoke run --all` on a machine with the game, then drop
   each mark whose "now passes" line repeats as its row asks.
 

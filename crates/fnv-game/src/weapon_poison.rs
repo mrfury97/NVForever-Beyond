@@ -19,6 +19,10 @@
 //!   observer check 189]. A second poison on the same weapon replaces the first.
 //! - Kept with the save, for each weapon (`PlayerState::weapon_poisons`); the scripts'
 //!   GetEquippedWeaponPoison answers it for the player's weapon in hand.
+//! - **A script's poison** (JohnnyGuitar's ApplyWeaponPoison, on any actor's weapon) is
+//!   given by that actor's hits for the same [`POISON_HITS`] hits
+//!   ([`Game::take_hit_poison`]) [hypothesis: ext-jg10.md §1]; it is the session's, not
+//!   saved.
 
 use crate::game::Game;
 use crate::data::MagicEffectDef;
@@ -101,6 +105,28 @@ impl Game<'_> {
             tracing::info!("poison: the player's {} has used its {}", self.data.name(weapon), self.data.name(poison));
         }
         Some(poison)
+    }
+
+    /// A hit by `attacker` with `weapon` landed: the poison it gives, one hit fewer left.
+    /// A poison a script put on the weapon (JohnnyGuitar's ApplyWeaponPoison, kept by
+    /// (attacker, weapon)) comes first and lasts [`POISON_HITS`] hits as the player's does
+    /// [hypothesis: ext-jg10.md §1]; the player's own poison ([`Game::take_poison_hit`])
+    /// otherwise. Any actor's hit, not the player's only.
+    pub fn take_hit_poison(&mut self, attacker: FormId, weapon: FormId) -> Option<FormId> {
+        let key = (attacker, weapon);
+        if let Some(w) = self.other.jg10.poisons.get_mut(&key) {
+            let poison = w.poison;
+            w.hits = w.hits.saturating_sub(1);
+            if w.hits == 0 {
+                self.other.jg10.poisons.remove(&key);
+                tracing::info!("poison: {attacker}'s {} has used its {} (a script's)", self.data.name(weapon), self.data.name(poison));
+            }
+            return Some(poison);
+        }
+        if attacker == FormId::PLAYER_REF {
+            return self.take_poison_hit(weapon);
+        }
+        None
     }
 
     /// Any other use of the inventory forgets a pending question (a poison used once).

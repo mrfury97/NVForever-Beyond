@@ -30,14 +30,14 @@ Every one of the nine files is 14 632 bytes [observed]. Numbers are little-endia
 | 12 to 295 | the texture's name, ended by a zero byte, the rest zero: the texture file's name without folder and extension (`Monofonto_Large_0_Lod_A` for `textures\fonts\monofonto_large_0_lod_a.dds`) | [observed] |
 | 296 to the end | 256 glyphs of 56 bytes, one per character code | [observed: 256 x 56 is what is left] |
 
-The parser refuses a file of another size, or one whose second number is not 1: where a
-second texture's name would stand is not known.
+A file whose second number is more than 1 is read as §2.4 says; the parser refuses a size
+that fits neither of its layouts.
 
 A glyph is 14 floats [observed]:
 
 | Number | What | Tag |
 |---|---|---|
-| 0 | zero in every glyph of all nine fonts | unknown |
+| 0 | zero in every glyph of all nine fonts. Read as the texture the picture is on (§2.4) | [hypothesis] |
 | 1 to 8 | four corners of the glyph's picture on the texture, each a pair from 0 to 1 across and down: top left, top right, bottom left, bottom right | [observed: cutting these rectangles out of the texture gives the letters] |
 | 9, 10 | the picture's width and height; equal to the rectangle's size in texels | [observed] |
 | 11 | room before the picture. Zero in eight fonts; 0 to 3 in `fixedsys_comp_uniform_width` | [hypothesis, not checked on a picture] |
@@ -81,7 +81,14 @@ Russian install showed is in "Seen in a Russian install" below.
   letters there; 1251 is chosen when such plugins hold more of those bytes than the
   others [design; hypothesis: one Russian install looked at]. The UTF-8 check below
   runs first, followed by the simplified Chinese check when its plugins hold most
-  of the sampled non-ASCII text [design]. Windows-1250 is still set by hand. The start's log says when the
+  of the sampled non-ASCII text [design]. Windows-1250 (#8450) is chosen after these
+  when plugins holding most of the sampled non-ASCII bytes are Polish by their marks: a
+  byte right after a letter that 1250 reads as a letter and 1252 as a symbol (ł ą ż Ł Ą Ż
+  are ³ ¹ ¿ £ ¥ ¯ there) or as æ Ÿ Æ (ć ź Ć), at least a quarter of the plugin's
+  non-ASCII bytes and 30 or more [documented: WHATWG windows-1250/1252 indexes; design;
+  hypothesis: the strings of one Polish player report, no Polish plugin looked at].
+  Czech and Hungarian text has too few such bytes; their page comes from Steam's
+  language (`fnv_util::words::for_steam_language`) or the setting. The start's log says when the
   plugins chose it. The game's language plugins (`<master>_lang.esp`) are turned on in
   NVForever's plugin list when it first lists them (`fnv_install::plugins`).
   NVForever's own words (`lang/`) follow: a run whose code page is Windows-1251 starts
@@ -241,8 +248,49 @@ when no font provides the character. When the font is ready, visible text is mea
 and redrawn. The same cached glyph supplies the advance and image on the primary
 face's baseline, preserving line spacing.
 
+[design] Text drawn by Bevy rather than laid out from a font table can take the same
+fallback (`FallbackText`; the report form does, #9748): the sharp font first, then the
+fonts read so far, the next file queued when a CJK letter has none. Its own missing-letter
+mark shows while waiting. Of a collection, the face preferred is the raster fallback's.
+
 [design] The same outline fallback can supply U+2605 BLACK STAR and U+2606 WHITE
 STAR when the original font has no slot for these item-name symbols.
+
+### 2.4 Fonts of more than one texture (#8612)
+
+[observed: one player's log, 0.10.0 log audit, the Polish install of #8450] An install's
+`glow_monofonto_medium.fnt` gives 2 as its second number (bytes 4 to 7). Its numbers and
+textures were not seen: what follows is read from the nine one-texture files alone, and
+observer check 8612-two-texture-font asks for the real file.
+
+- **Where the further names stand** [hypothesis, two readings]. In the one-texture
+  files, the integer at bytes 8 to 11 (1) and the name's 284 bytes are 288 bytes. Either
+  every texture is such a pair (*records*: name n at 12 + 288 n, the glyphs at 8 + 288 x
+  the count), or the integer is there once and the names follow one another (*names*:
+  name n at 12 + 284 n, the glyphs at 12 + 284 x the count). With 256 glyphs of 56 bytes
+  after them, the two give file sizes that differ for every count from 2 to 16 (14 920
+  and 14 916 bytes for two textures), so NVForever takes the one the file's size fits and
+  refuses a size that fits neither, naming both [design]. Counts above 16 are refused
+  [design: a bound, no file seen has more than 2].
+- **Which texture a glyph is on** [hypothesis]: its number 0, zero in every glyph of the
+  nine one-texture files, as the texture's place in the list. Whether a file writes it
+  as a float or an integer is not known; a whole float below the count is read first,
+  then an integer below the count [design]. A glyph with a picture and any other value
+  makes the file refused (its code and value in the log); a glyph without one is put on
+  the first texture. If the real file keeps the number 0 at zero, every glyph reads as on
+  the first texture and the further textures are read but unused. A one-texture file's
+  number 0 is not read at all: every glyph is on its one texture, whatever the number
+  holds, so a modded or tool-made file with another value there is drawn as before [design].
+- **The `_0_lod_a` names** [hypothesis]: the `0` may be the texture's place, so a second
+  texture would be `<name>_1_lod_a`. NVForever does not rely on it: each texture is looked
+  up by the name the file gives it.
+- **How NVForever draws one** [design, `fnv_font::Paged`, `nvf_play::interface::
+  font_picture`]: each texture is read as a one-texture font's is (its `.tex` first,
+  else its `.dds`'s largest level, §2.2), the pictures are stacked top to bottom in one,
+  each at the left, and every glyph's corners are moved onto its own texture's place in
+  the stack. The text drawers keep one picture a font. When a texture cannot be read the
+  font is drawn with the stand-in, and the log names the texture. A one-texture font is
+  read and drawn as before.
 
 ## 3. Setting text
 
@@ -458,3 +506,25 @@ NVForever uses these defaults; it does not read the player's own INI for them ye
   baseline (`max(max_ascent_0x20_0x7e, font.size * 0.75)`, matching `interface::line_base`)
   for slots `>= 10` so taller extended fonts (such as MAPMO's 76.7-unit fonts) do not
   clip above their tile top. `line_pitch` uses `font.size` for slots `>= 10`.
+
+### 4.2 Caps-only bitmap fonts (`Glow_Futura_Caps_Large`, font 8)
+
+- [observed: `quest-messages.md §4` for font 8 having no small letters; direct
+  inspection of vanilla `Textures\Fonts\Glow_Futura_Caps_Large.fnt`] Font `8`
+  (`Glow_Futura_Caps_Large.fnt`) populates ASCII uppercase `A..=Z` (`65..=90`) and
+  upper-range uppercase slots above `0xC0`, while leaving ASCII lowercase `a..=z`
+  (`97..=122`) at `0 x 0` picture dimensions (`after = 2.0`).
+- [observed: MAPMO - Main and Pause Menus Overhaul (Nexus `#74365`, preset `MAPMOVER=621`),
+  `Main And Pause Menus Overhaul.ini` (`bFontDialogMenuNPCName=1`), and
+  `MAPMOCallbackMenuModeSCRIPT`] Mod setups can switch mixed-case tile `<string>` values
+  (such as `DialogMenu`'s `DM_SpeakerNameLabel`) to `<font>8</font>`; reading unpopulated
+  `a..=z` slots draws only the uppercase initials.
+- [design: `fnv_font::Font::caps_only` / `resolve_display_char`; hypothesis: whether the
+  original bitmap font renderer folds mixed-case strings globally on every caps-only `.fnt`
+  has not been captured directly] Globally across all bitmap `Font` instances whose
+  `A..=Z` glyphs have pictures and none of `a..=z` are drawn (including unmodded vanilla
+  UI if lowercase text reaches such a font), `glyph_of`, `width`, and `lines` fold
+  unpopulated lowercase characters to their uppercase glyph only when that uppercase
+  character maps to a drawn slot in the active code page (`Placed.code` /
+  `bitmap_glyph`), while leaving raw `Font::glyphs` untouched so
+  `nvf_play::interface::x_height` continues to detect caps-only fonts from `0x61..=0x7A`.

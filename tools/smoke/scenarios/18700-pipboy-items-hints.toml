@@ -7,14 +7,14 @@ env = { NVF_PLAY_TEST_TILE_MENUS = "", NVFOREVER_HOME = "pipboy-items-hints-home
 args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--size", "1280x720"]
 run_seconds = 26
 expect = [
-  { re = 'pipboy hints: items Weapons: (Repair|Maintain) \[R\]( \(dim\))?, Modify \[X\]$', label = "Weapons: Repair, then Mod, nothing else" },
-  { re = 'pipboy hints: items Apparel: (Repair|Maintain) \[R\]( \(dim\))?$', label = "Apparel: the repair hint alone" },
-  { re = 'pipboy hints: items Aid: Repair \[R\] \(dim\)$', label = "Aid: Repair alone, dim" },
-  { re = 'pipboy hints: items Misc: Repair \[R\] \(dim\)$', label = "Misc: Repair alone, dim" },
-  { re = 'pipboy hints: items Ammo: Repair \[R\] \(dim\)$', label = "Ammo: Repair alone, dim" },
-  { re = 'pipboy hints: items \w+: .*(\[Enter\]|\[Right Mouse\]|\[1-8\])', max = 0, label = "no equip, drop or hotkey hint with the keyboard" },
-  { text = "pipboy hints: mod menu: Modify [Enter] (dim), Exit [E]", label = "the mod menu on the weapon's row: Mod dim, and Exit under it" },
-  { re = 'pipboy hints: mod menu: Modify \[Enter\](?! \(dim), Exit \[E\]', label = "the mod menu on a mod: Mod bright" },
-  { re = 'pipboy items: 10mm Pistol Modify \[X\](?! \(dim)', label = "the pistol's own Modify [X] line, bright" },
+  { re = 'pipboy hints: items Weapons: (Repair|Maintain) R\)( \(dim\))?, Mod X\)$', label = "Weapons: Repair, then Mod, nothing else" },
+  { re = 'pipboy hints: items Apparel: (Repair|Maintain) R\)( \(dim\))?$', label = "Apparel: the repair hint alone" },
+  { re = 'pipboy hints: items Aid: Repair R\) \(dim\)$', label = "Aid: Repair alone, dim" },
+  { re = 'pipboy hints: items Misc: Repair R\) \(dim\)$', label = "Misc: Repair alone, dim" },
+  { re = 'pipboy hints: items Ammo: Repair R\) \(dim\)$', label = "Ammo: Repair alone, dim" },
+  { re = 'pipboy hints: items \w+: .*(Enter\)|Right Mouse\)|1-8\))', max = 0, label = "no equip, drop or hotkey hint with the keyboard" },
+  { text = "pipboy hints: mod menu: Mod Enter) (dim), Exit E)", label = "the mod menu on the weapon's row: Mod dim, and Exit under it" },
+  { re = 'pipboy hints: mod menu: Mod Enter\)(?! \(dim), Exit E\)', label = "the mod menu on a mod: Mod bright" },
+  { re = 'pipboy items: 10mm Pistol Mod X\)(?! \(dim)', label = "the pistol's own Mod X) line, bright" },
 ]
-order = [["pipboy hints: items Weapons", "pipboy hints: items Aid", "pipboy hints: items Ammo", "pipboy hints: mod menu: Modify [Enter] (dim), Exit [E]"]]
+order = [["pipboy hints: items Weapons", "pipboy hints: items Aid", "pipboy hints: items Ammo", "pipboy hints: mod menu: Mod Enter) (dim), Exit E)"]]

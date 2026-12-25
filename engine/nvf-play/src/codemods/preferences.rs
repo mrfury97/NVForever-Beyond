@@ -2,6 +2,7 @@
 
 use fnv_codemod::{ConfigKey, ConfigValue};
 use fnv_vfs::anchored::{AnchoredDir, PackageIdentity};
+use nvf_settings_layout::codemod_dev;
 use std::{
     ffi::OsStr,
     io::{self, Write},
@@ -14,6 +15,7 @@ const MAX_INI_BYTES: usize = 256 * 1024;
 const MAX_TEXT_BYTES: usize = 4096;
 const ENABLED: &str = "CodeMods";
 const APPROVED: &str = "CodeModPermissions";
+const NET_APPROVED: &str = "CodeModNetworkApproved";
 
 pub(super) struct Home {
     pub(super) path: PathBuf,
@@ -122,12 +124,45 @@ impl Ini {
         self.get(ENABLED, id) == Some("1") && self.get(APPROVED, id) == Some(permissions)
     }
 
+    /// Switched on, with an approval of some permissions on record: what developer mode's
+    /// refresh takes without asking again (#8186).
+    pub(super) fn approved_before(&self, id: &str) -> bool {
+        self.switched_on(id) && self.get(APPROVED, id).is_some()
+    }
+
+    /// The mod's own on/off row says on, approved or not.
+    pub(super) fn switched_on(&self, id: &str) -> bool {
+        self.get(ENABLED, id) == Some("1")
+    }
+
+    /// The developer's refresh key, as the file names it.
+    pub(super) fn refresh_key(&self) -> Option<&str> {
+        self.get(ENABLED, codemod_dev::REFRESH_KEY).filter(|key| !key.is_empty())
+    }
+
+    /// "Reload when files change": on unless the file says `0`.
+    pub(super) fn file_reload(&self) -> bool {
+        self.get(ENABLED, codemod_dev::FILE_RELOAD) != Some("0")
+    }
+
     pub(super) fn enable(home: &Home, id: &str, approved: Option<&str>) -> io::Result<Self> {
         if let Some(permissions) = approved {
             home.edit(&[(ENABLED, id, "1"), (APPROVED, id, permissions)])
         } else {
             home.edit(&[(ENABLED, id, "0")])
         }
+    }
+
+    pub(super) fn network_approved(&self, id: &str, expected_sig: &str) -> bool {
+        !expected_sig.is_empty() && self.get(NET_APPROVED, id) == Some(expected_sig)
+    }
+
+    pub(super) fn set_network_approved(
+        home: &Home,
+        id: &str,
+        approved_sig: Option<&str>,
+    ) -> io::Result<Self> {
+        home.edit(&[(NET_APPROVED, id, approved_sig.unwrap_or(""))])
     }
 
     pub(super) fn value(&self, id: &str, key: &str, row: &ConfigKey) -> String {
@@ -173,5 +208,46 @@ pub(super) fn validated_text(row: &ConfigKey, text: &str) -> Option<String> {
             (text.len() <= MAX_TEXT_BYTES && text.trim() == text && !text.contains(['\r', '\n']))
                 .then(|| text.to_owned())
         }
+    }
+}
+
+#[cfg(test)]
+mod launcher_tests {
+    use super::Ini;
+
+    /// The text the launcher writes on turning mods on (nvf-launcher `codemods/needs/tests.rs`,
+    /// `WRITTEN`) is read as on and approved.
+    #[test]
+    fn what_the_launcher_writes_turns_the_mods_on() {
+        let ini = Ini("; kept\n[CodeMods]\nRefresh_Key=F9\nother-mod=1\ndep-mod=1\ntop-mod=1\n[dep-mod]\nspeed=2\n[CodeModPermissions]\ndep-mod=\ntop-mod=events, game.read\n".into());
+        assert!(ini.enabled("dep-mod", ""));
+        assert!(ini.enabled("top-mod", "events, game.read"));
+        assert!(!ini.enabled("top-mod", "events"));
+        assert!(!ini.enabled("other-mod", ""));
+    }
+
+    /// The approval text is the game's `permissions()`; the launcher's twin
+    /// (nvf-launcher `codemods/needs/tests.rs`, `the_approval_is_written_in_the_games_order`)
+    /// holds its own to the same text.
+    #[test]
+    fn the_approval_is_written_in_the_games_order() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("codemods/twin-mod");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("mod.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
+        std::fs::write(
+            folder.join("codemod.toml"),
+            concat!(
+                "id = \"twin-mod\"\nname = \"Twin\"\nversion = \"1.0.0\"\napi = \"0.1\"\n",
+                "component = \"mod.wasm\"\nfunction-prefix = \"Twin_\"\nauthors = [\"A\"]\n",
+                "license = \"MIT\"\ndescription = \"Twin\"\n",
+                "permissions = [\"save\", \"game.read\", \"events\"]\n",
+            ),
+        )
+        .unwrap();
+        let found =
+            fnv_codemod::discover_with_home(Some(home.path()), None, &Default::default()).unwrap();
+        let package = found.packages.get("twin-mod").expect("discovered");
+        assert_eq!(crate::codemods::permissions(package), "events, game.read, save");
     }
 }

@@ -8,7 +8,7 @@ use crate::common;
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig, RunCtx};
-use fnv_game::nvse_sup6::LockpickView;
+use fnv_extender::nvse_sup6::LockpickView;
 use fnv_game::GameData;
 use fnv_script::vm::XVal;
 use fnv_script::FunctionTable;
@@ -45,7 +45,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g
 }
@@ -165,7 +165,7 @@ fn the_screen_fonts_plugins_and_the_hud() {
     assert_eq!(n(&mut g, "GetFontTrait 1 1"), 31.0);
     assert_eq!(n(&mut g, "GetFontTrait 2 1"), 26.0);
     assert_eq!(n(&mut g, "GetFontTrait 9 0"), 0.0);
-    assert_eq!(fnv_game::nvse_sup6::font_line_height(&31f32.to_le_bytes()), 31.0);
+    assert_eq!(fnv_extender::nvse_sup6::font_line_height(&31f32.to_le_bytes()), 31.0);
     // TES4 CNAM and SNAM [documented: GetModTraitSTR].
     assert_eq!(s(&mut g, "GetModTraitSTR 0 0"), "An Author");
     assert_eq!(s(&mut g, "GetModTraitSTR 0 1"), "What it does");

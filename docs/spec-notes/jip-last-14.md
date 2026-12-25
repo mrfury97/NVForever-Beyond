@@ -4,7 +4,7 @@ Effects added to magic items, primitives, the auxiliary-variable condition,
 IsSpellTargetList, DismemberLimb, FireWeaponEx, PlayIdleEx, PlaySound3DNode,
 per-reference models, texture slots, VATS targets, the gun wobble, the projectiles' fuses
 and weapons, GetSelfAsInventoryRef, animation sequence frequencies, and six nothing values
-by decision, in `crates/fnv-game/src/nvse_jip14.rs`. Sources: the GECK wiki export, each
+by decision, in `crates/fnv-extender/src/nvse_jip14.rs`. Sources: the GECK wiki export, each
 function's page [documented: the page named]; SetNoGunWobble's page is ToggleNoGunWobble.
 The probe set `jip14` (`tools/capture/jip_probes.py`, lab `L5.ext.jip14`) asks the
 original what the [hypothesis] values below leave open.
@@ -82,5 +82,3 @@ original what the [hypothesis] values below leave open.
 - GetVATSTargets from the engine's VATS.
 - Actor `.kf` animation sequence frequency playback (drawn object sequences are played by `nvforever::object_anims`).
 - Texture slots other than the diffuse map; GetBlockTextureSet.
-- SetNoGunWobble's argument: the catalogue's parameter has no name and does not reach
-  the function.

@@ -11,5 +11,5 @@ order = [[
   { re = 'pause menu: inspect: Gameplay,', label = "the Gameplay tab is inspected" },
   { re = 'pause menu: inspect: back Back$', label = "Back alone with the keyboard" },
   { text = "controls: input device Controller", label = "the controller is picked" },
-  { re = 'pause menu: inspect: back \S+  \[B\]', label = "Back names the controller's B" },
+  { re = 'pause menu: inspect: back \S+  B\)', label = "Back names the controller's B" },
 ]]

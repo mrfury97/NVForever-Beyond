@@ -669,6 +669,6 @@ pub(super) fn meter_fixture_hit(world:&mut World,frame:Frame,point:Vec2)->Option
 pub struct Dispatch;
 pub(super) fn install(app:&mut App){
     app.init_resource::<NormalBarter>().add_systems(Update,
-        dispatch.in_set(Dispatch).before(super::MenuSystems).before(crate::tiles::input::feed)
+        dispatch.in_set(Dispatch).after(crate::PlaySet::Physics).before(super::MenuSystems).before(crate::tiles::input::feed)
             .run_if(resource_exists::<ActiveMenu>));
 }

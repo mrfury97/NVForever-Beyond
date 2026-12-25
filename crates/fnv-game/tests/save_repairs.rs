@@ -64,7 +64,7 @@ fn fixture() -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
+    fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
 }
 
 fn door_open(g: &mut Game<'_>) -> bool {
@@ -223,4 +223,49 @@ fn stopped_mcm_quest_repair_respects_all_negative_guards() {
         assert!(g.quest_state(MCM_QUEST).running);
         assert_eq!(mcm_started_events(&g), 0);
     }
+}
+
+const CARD_A: FormId = FormId(0xA00);
+const CARD_B: FormId = FormId(0xA01);
+const JUNK: FormId = FormId(0xA02);
+
+/// Two cards (INTV: suit, value), and a misc item that is no card.
+fn card_fixture() -> Fixture {
+    let player = record(b"NPC_", 0, 7, &[sub(b"EDID", z("Player"))]);
+    let card = |id: FormId, name: &str, suit: u32, rank: u32| {
+        record(b"CCRD", 0, id.0, &[sub(b"EDID", z(name)), sub(b"FULL", z(name)), sub(b"INTV", suit.to_le_bytes().to_vec()), sub(b"INTV", rank.to_le_bytes().to_vec())])
+    };
+    let junk = record(b"MISC", 0, JUNK.0, &[sub(b"EDID", z("TestJunk")), sub(b"FULL", z("Junk")), sub(b"DATA", [5i32.to_le_bytes(), 1f32.to_le_bytes()].concat())]);
+    let bytes = [tes4(), top(b"NPC_", &player), top(b"CCRD", &[card(CARD_A, "TestCardA", 1, 8), card(CARD_B, "TestCardB", 4, 9)].concat()), top(b"MISC", &junk)].concat();
+    let plugins = vec![Plugin::parse(&bytes, "SaveRepairsCards.esm".into()).unwrap()];
+    let order = LoadOrder::new(&plugins).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+    let schema = Schema::load_dir(root.join("fnv")).unwrap();
+    let path = root.join("script/functions.json");
+    let catalogue = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let forms = FormStore::build(&order, &schema);
+    let refs = RefTable::build(&order, &schema);
+    let data = GameData::build(&order, &schema, FunctionTable::load(&path).unwrap(), &catalogue, &refs);
+    Fixture { data, forms, refs }
+}
+
+/// A save an earlier build made after Ringo's gift: the cards are items. The load moves
+/// them into the player's cards, one per card form, and leaves everything else.
+#[test]
+fn cards_a_save_carries_as_items_move_into_the_players_cards_once() {
+    let f = card_fixture();
+    let mut g = game(&f);
+    g.world.add_item(FormId::PLAYER_REF, CARD_A, 2).unwrap();
+    g.world.add_item(FormId::PLAYER_REF, CARD_B, 1).unwrap();
+    g.world.add_item(FormId::PLAYER_REF, JUNK, 3).unwrap();
+    assert!(save_repairs::after_restore(&mut g).is_empty());
+    let mut cards = g.player.caravan.cards.clone();
+    cards.sort();
+    assert_eq!(cards, vec![CARD_A, CARD_B]);
+    assert_eq!(g.world.item_count(FormId::PLAYER_REF, CARD_A).unwrap(), 0);
+    assert_eq!(g.world.item_count(FormId::PLAYER_REF, CARD_B).unwrap(), 0);
+    assert_eq!(g.world.item_count(FormId::PLAYER_REF, JUNK).unwrap(), 3, "other items stay");
+    // Made once: a second load adds nothing.
+    save_repairs::after_restore(&mut g);
+    assert_eq!(g.player.caravan.cards.len(), 2);
 }

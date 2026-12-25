@@ -1,0 +1,20 @@
+[[scenario]]
+name = "ttw-prime-gate-idle-in-combat"
+source = "#8288: at the fourth gate of Liberty Prime's march the idle LPpylonShake (0x0008F7BD) is asked for as his package 0x0A078828 ends, while he is in combat; it plays to its end and only then does he walk on"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). MQ11LDPrimeREF (0x0A05FD25), enabled with its enable parent 0x0A05FD27, is put 600 units from the gate's marker MarkerMQ11PylonFinal (0x0A09AC8E), set on the player (1,200 units from the marker, god mode, so the fight lasts), then given the package. In the run of 2026-12-24 the idle started and he walked on 15.7 s later, the clip's length. The idle's line does not end in ', its legs held': by idles.md §15 it does not pose his legs (which part of that rule leaves it out was not looked up in the data), so neither combat nor a walk breaks it off. He leaves combat 0.15 s after the idle starts, so this says nothing of a fight that goes on"
+areas = ["animation", "packages", "combat"]
+paths = ["engine/nvforever/src/idles.rs"]
+data_files = ["Fallout3.esm", "BrokenSteel.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:enable:0x0A05FD27,6:moveto:0x0A05FD25:0x0A09AC8E:0:-600:0,9:combat:0x0A05FD25:player,12:call:0x0A05FD25:AddScriptPackage:0x0A078828" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--world", "Wasteland", "--pos", "54000,-65000,11000", "--play", "--no-voice", "--no-messages", "--npc-packages", "0A05FD25"]
+run_seconds = 60
+timeout = 900
+order = [[
+  { re = 'alert: .*0A05FD25.* → Combat', label = "Prime fights the player" },
+  { re = 'idle: .* plays LPpylonShake .*\(PackageEnd\)', label = "his package's end idle starts" },
+  { re = 'package MQ11PrimeToLastStandPatrol', label = "he goes on with the march" },
+]]
+expect = [
+  { gap = ["plays LPpylonShake ", "package MQ11PrimeToLastStandPatrol"], range = [15, 20], label = "the 15.7 s idle plays out first" },
+]
+forbid = [{ re = 'idle hold: .*0A05FD25\) breaks out of its idle', label = "the idle is broken off" }]

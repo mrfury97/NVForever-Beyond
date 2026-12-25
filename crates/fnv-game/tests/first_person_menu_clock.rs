@@ -1,9 +1,10 @@
 //! Authored source-compiler fixture for the Pip-Boy's first-person animation clock.
 //! File availability is an interface seam; no animation decoding is claimed here.
+use fnv_extender::traits::*;
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{menus, Game, GameConfig};
-use fnv_game::nvse_knvse::SequenceInfo;
+use fnv_extender::nvse_knvse::SequenceInfo;
 use fnv_game::GameData;
 use fnv_script::{vm::XVal, FunctionTable};
 use fnv_sim::{FormId, FormStore, RefTable, World};
@@ -140,7 +141,7 @@ fn pipboy_menu_advances_only_player_first_person_samples_and_lifecycle() {
     );
     let _availability = Availability::install();
     let fixture = fixture();
-    let mut game = Game::new(
+    let mut game = fnv_extender::new_game(
         &fixture.data,
         World::new(&fixture.forms, &fixture.refs, Default::default()),
         GameConfig {
@@ -351,7 +352,7 @@ fn pipboy_menu_advances_only_player_first_person_samples_and_lifecycle() {
         0.125,
         "NPC resumes",
     );
-    let mut fresh = Game::new(
+    let mut fresh = fnv_extender::new_game(
         &fixture.data,
         World::new(&fixture.forms, &fixture.refs, Default::default()),
         GameConfig {
@@ -388,7 +389,7 @@ fn cold_third_person_global_does_not_freeze_first_person_menu_sequence() {
     assert!(args.iter().any(|arg| arg == "--exact") && args.iter().any(|arg| arg == SELF_TEST));
     let _availability = Availability::install();
     let fixture = fixture();
-    let mut game = Game::new(
+    let mut game = fnv_extender::new_game(
         &fixture.data,
         World::new(&fixture.forms, &fixture.refs, Default::default()),
         GameConfig {
@@ -501,7 +502,7 @@ fn cold_third_person_global_does_not_freeze_first_person_menu_sequence() {
 #[test]
 fn device_clip_reports_its_pose_and_scopes_a_seek_to_the_held_opening() {
     let fixture = fixture();
-    let mut game = Game::new(
+    let mut game = fnv_extender::new_game(
         &fixture.data,
         World::new(&fixture.forms, &fixture.refs, Default::default()),
         GameConfig { frame_seconds: 0.125, ..Default::default() },

@@ -1,6 +1,5 @@
-//! The reflection gate (nvforever lights/reflection_gate.rs, #2981 reflections slice 1):
-//! `pbr_functions` with the display-value patch, the ambient occlusion's hook and the gate,
-//! composed through Bevy's shader cache and validated by Naga. No render device is created.
+//! The reflection gate (#2981 reflections slice 1; in the vendored `pbr_functions.wesl`
+//! under `NVF_LIGHTS_DISPLAY`, #6219): `pbr_functions` in the display-value run, composed through Bevy's shader cache and validated by Naga. No render device is created.
 //!
 //! In a view with an environment map (`ENVIRONMENT_MAP`) the specular cube (group 1,
 //! binding 1, the single-map layout) is read only by the NIF fragment that opts in with

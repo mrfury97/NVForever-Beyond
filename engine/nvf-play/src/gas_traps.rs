@@ -32,6 +32,8 @@
 //!   model, projectile or damage, sits in `ExplodesGasTrapsOnHit` and carries a FormID
 //!   below 0x800, as forms the engine names itself do; observer check pending, #2687].
 //!   Through the burning cloud's own explosion, a blast also chains to the clouds beside it.
+//!   A thrown (lobbed) shot is not a weapon fired inside: it leaves no muzzle fire
+//!   [design, #9035, TTW's pitching machine in the Jury Street grocery].
 
 use crate::script::Runtime;
 use crate::script_events::TriggerShape;

@@ -86,12 +86,14 @@ pub fn run(cmd: SaveCmd) -> anyhow::Result<Value> {
             let table = FunctionTable::load(&fp).with_context(|| fp.display().to_string())?;
 
             let plugins = open_load_order(&lo)?;
-            let plugin_entries: Vec<PluginEntry> = lo
-                .plugins
+            // The names the arguments stand for (a load-order text file expanded), so the
+            // header lists every plugin the save loads, not just the first argument (#8446).
+            let names = lo.resolved()?;
+            let plugin_entries: Vec<PluginEntry> = names
                 .iter()
                 .zip(&plugins)
-                .map(|(arg_name, plugin)| {
-                    let path = lo.data_dir.join(arg_name);
+                .map(|(name, plugin)| {
+                    let path = lo.data_dir.join(name);
                     let size = std::fs::metadata(&path).map_or(0, |m| m.len());
                     PluginEntry { name: plugin.name.clone(), size }
                 })
@@ -144,6 +146,92 @@ pub fn run(cmd: SaveCmd) -> anyhow::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A minimal valid FO3SAVEGAME with no changed forms (the shape `inspect_fos` tests
+    /// build), for command-level conversion tests.
+    fn minimal_fos_bytes() -> Vec<u8> {
+        let mut h = Vec::new();
+        h.extend(0x30u32.to_le_bytes());
+        h.push(0x7C);
+        h.extend([0u8; 64]);
+        h.push(0x7C);
+        for v in [0u32, 0, 1] {
+            h.extend(v.to_le_bytes());
+            h.push(0x7C);
+        }
+        for s in ["Test", "Drifter"] {
+            h.extend((s.len() as u16).to_le_bytes());
+            h.push(0x7C);
+            h.extend(s.as_bytes());
+            h.push(0x7C);
+        }
+        h.extend(2u32.to_le_bytes());
+        h.push(0x7C);
+        h.extend(4u16.to_le_bytes());
+        h.push(0x7C);
+        h.extend(b"Room");
+        h.push(0x7C);
+        h.extend(9u16.to_le_bytes());
+        h.push(0x7C);
+        h.extend(b"000.01.00");
+        let mut b = b"FO3SAVEGAME".to_vec();
+        b.extend((h.len() as u32).to_le_bytes());
+        b.extend(&h);
+        let mut pl = vec![1u8, 0x7C];
+        let name = b"FalloutNV.esm";
+        pl.extend((name.len() as u16).to_le_bytes());
+        pl.push(0x7C);
+        pl.extend(name);
+        pl.push(0x7C);
+        b.push(27);
+        b.extend((pl.len() as u32).to_le_bytes());
+        b.extend(&pl);
+        let table_at = b.len();
+        b.extend([0u8; 32 + 78]);
+        let g1 = b.len();
+        let cf = b.len();
+        let g2 = b.len();
+        b.extend(1000u32.to_le_bytes());
+        b.extend(0u32.to_le_bytes());
+        let fid = b.len();
+        b.extend(0u32.to_le_bytes());
+        b.extend(0u32.to_le_bytes());
+        let tail = b.len();
+        b.extend([5, 0, 0, 0, 0, 0, 0, 0, 0x7C]);
+        for (i, v) in [fid, tail, g1, cf, g2, 0, 1, 0].iter().enumerate() {
+            b[table_at + 4 * i..table_at + 4 * i + 4].copy_from_slice(&(*v as u32).to_le_bytes());
+        }
+        b
+    }
+
+    /// #8446: `save convert` given a load-order text file writes every plugin it lists into
+    /// the converted save's header, in order, not just the text file's own name. Runs the
+    /// command itself, so a regression in `save_cmd`'s header build is caught.
+    #[test]
+    fn convert_lists_every_plugin_of_a_load_order_text_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Base.esm"), crate::esm_cmd::tests::minimal_plugin()).unwrap();
+        std::fs::write(dir.path().join("Addon.esp"), crate::esm_cmd::tests::minimal_plugin()).unwrap();
+        std::fs::write(dir.path().join("plugins.txt"), "Base.esm\nAddon.esp\n").unwrap();
+        let fos = dir.path().join("in.fos");
+        std::fs::write(&fos, minimal_fos_bytes()).unwrap();
+        let out = dir.path().join("out.nvfsave");
+        let schema = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/fnv");
+        let doc = run(SaveCmd::Convert {
+            input: fos,
+            out: out.clone(),
+            lo: LoadOrderArgs { data_dir: dir.path().to_path_buf(), plugins: vec!["plugins.txt".into()] },
+            schema,
+            functions: None,
+            no_thumbnail: true,
+            no_cosave: true,
+        })
+        .unwrap();
+        assert_eq!(doc["output"]["plugins"], 2, "{doc}");
+        let written = fnv_save::read_header(&out).unwrap();
+        let got: Vec<&str> = written.header.plugins.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(got, ["Base.esm", "Addon.esp"], "the header lists every plugin of the list");
+    }
 
     #[test]
     fn inspect_fos_refuses_non_fos_file() {

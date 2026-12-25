@@ -17,16 +17,29 @@
 //!   off apparel, use one aid item. Of the units with the slot's mods the one whose
 //!   condition is closest to the slot's is equipped (the hotkeyed one, worn a little
 //!   since); with another copy of the same weapon in hand it is swapped for that one
-//!   [design, #6173]. A slot whose item is no longer carried stays, drawn at half strength on the wheel, and does nothing [design until a capture says].
+//!   [design, #6173].
+//! - **Item gone** ([`clear_gone`], #9283): once the player carries none of a slot's item
+//!   (sold, dropped, used up, taken by a script) the slot is emptied, so the wheel, the
+//!   HUD and the Pip-Boy's panel show it empty [hypothesis: the original clears it then;
+//!   observer check `docs/handoff/observer-checks/9283-hotkey-gone-item.md`]. The slot
+//!   remembers the item ([`GoneHotkeys`], saved too): when the player carries it again (a
+//!   script that took the player's things gives them back) it is back in its slot, unless
+//!   the player has put something else there or that item in another slot since [the
+//!   owner 2026-12-21, base game behaviour as they know it; the observer check asks].
+//!   Checked once a frame, after the frame's other systems ([`ClearGone`] in `Last`): a
+//!   count that reaches 0 and comes back within one frame (a script's RemoveItem then
+//!   AddItem, a stack moved to new extra data) keeps the slot [design].
 //!   A weapon equipped from a slot (a key or the wheel) comes in holstered: one in hand
 //!   is put away first, and the player draws the new one with Ready Item [design, the
 //!   owner 2026-10-31, #1106; it may not match the original]. With a weapon drawn the
 //!   equip waits until its holster clip has run, so the old weapon is the one seen and
 //!   heard going away (`crate::weapon_wheel`'s `SwapWait`).
-//! - **Saved** under `hotkeys` in the engine's part of a save ([`SAVE_HOOK`]).
+//! - **Saved** under `hotkeys` in the engine's part of a save ([`SAVE_HOOK`]); the
+//!   remembered slots of gone items under `hotkeys_gone` ([`GONE_SAVE_HOOK`]).
 //!
 //! Log lines: `hotkeys: slot <n> holds <name> (<form>)`, `hotkeys: slot <n>: <outcome>`.
 
+use fnv_extender::traits::*;
 use crate::bindings::Control;
 use crate::save::SaveHook;
 use bevy::prelude::*;
@@ -189,6 +202,84 @@ impl Used {
 
 const PLAYER: FormId = FormId::PLAYER_REF;
 
+/// The slots emptied because their item was gone, by slot (module notes): each is put
+/// back when the player carries its item again.
+#[derive(Resource, Debug, Clone, Default, PartialEq)]
+pub struct GoneHotkeys(pub [Option<Slot>; SLOTS]);
+
+/// What [`clear_gone`] did to one slot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GoneChange {
+    /// Its item is no longer carried: emptied, and remembered.
+    Emptied(usize, Slot),
+    /// Its remembered item is carried again: back in the slot.
+    Restored(usize, Slot),
+}
+
+/// Empty every slot whose item the player carries none of, remembering it in `gone`, and
+/// put a remembered item back in its slot once the player carries it again (module notes);
+/// what changed. A remembered item is forgotten when its slot holds something else now or
+/// the item is in another slot. Nothing when the player has no inventory (no game yet).
+pub fn clear_gone(hotkeys: &mut Hotkeys, gone: &mut GoneHotkeys, world: &mut World<'_>) -> Vec<GoneChange> {
+    let Ok(inv) = world.inventory_mut(PLAYER) else { return Vec::new() };
+    let mut changes = Vec::new();
+    for i in 0..SLOTS {
+        match (hotkeys.0[i], gone.0[i]) {
+            (Some(s), _) if inv.count(FormId(s.item)) <= 0 => {
+                hotkeys.0[i] = None;
+                gone.0[i] = Some(s);
+                changes.push(GoneChange::Emptied(i, s));
+            }
+            (Some(_), Some(_)) => gone.0[i] = None,
+            (None, Some(s)) => {
+                let elsewhere = hotkeys.0.iter().flatten().any(|h| h.item == s.item && h.mods == s.mods);
+                if elsewhere || hotkeys.is_ammo_swap(i) {
+                    gone.0[i] = None;
+                } else if inv.count(FormId(s.item)) > 0 {
+                    hotkeys.0[i] = Some(s);
+                    gone.0[i] = None;
+                    changes.push(GoneChange::Restored(i, s));
+                }
+            }
+            _ => {}
+        }
+    }
+    changes
+}
+
+/// The once-a-frame check that empties the slots of items no longer carried
+/// ([`clear_gone`]).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ClearGone;
+
+/// [`clear_gone`] as a system: not while a save is being put back (the old game's slots
+/// would be checked against the new game's inventory).
+pub(crate) fn clear_gone_items(mut hotkeys: ResMut<Hotkeys>, mut gone: ResMut<GoneHotkeys>, sim: Option<ResMut<crate::sim::SimState>>, pending: Option<Res<crate::save::PendingEngine>>) {
+    let Some(mut sim) = sim else { return };
+    if pending.is_some() || (hotkeys.0.iter().all(Option::is_none) && gone.0.iter().all(Option::is_none)) {
+        return;
+    }
+    let sim = &mut *sim;
+    // Only a slot emptied or put back marks the resources changed.
+    let before = gone.0;
+    let changes = clear_gone(hotkeys.bypass_change_detection(), gone.bypass_change_detection(), &mut sim.world);
+    if gone.0 != before {
+        gone.set_changed();
+    }
+    if changes.is_empty() {
+        return;
+    }
+    hotkeys.set_changed();
+    for c in changes {
+        let (i, s, what) = match c {
+            GoneChange::Emptied(i, s) => (i, s, "no longer carried, emptied"),
+            GoneChange::Restored(i, s) => (i, s, "carried again, back in its slot"),
+        };
+        let name = sim.name(FormId(s.item)).as_deref().unwrap_or("?").to_string();
+        info!("hotkeys: slot {}: {name} ({}) {what}", i + 1, FormId(s.item));
+    }
+}
+
 /// How many of a slot's item the player carries: of its units with the slot's mods, else
 /// of any; and the units using the slot takes: with the slot's mods and, when the slot
 /// has a condition, at the condition closest to it among them (#6173).
@@ -294,21 +385,41 @@ pub const SAVE_HOOK: SaveHook = SaveHook {
         // The Hotkey 2 tweak is the player's setting, not the save's.
         let two = w.get_resource::<Hotkeys>().is_some_and(|h| h.1);
         w.insert_resource(Hotkeys(slots, two));
+        // The game before's remembered slots go; the save's own come with its
+        // `hotkeys_gone` part (loaded after this one).
+        w.insert_resource(GoneHotkeys::default());
     },
-    // Items by FormID: moved to the current load order; those of plugins no longer loaded
-    // leave their slot empty.
-    remap: Some(|v, r| {
-        if let Some(a) = v.as_array_mut() {
-            for s in a.iter_mut() {
-                let id = s.get("item").and_then(serde_json::Value::as_u64).map(|n| n as u32);
-                match id.and_then(|id| r.map(id)) {
-                    Some(new) => s["item"] = serde_json::Value::from(new),
-                    None => *s = serde_json::Value::Null,
-                }
+    remap: Some(remap_slots),
+};
+
+/// The remembered slots of gone items in a save ([`GoneHotkeys`]): eight entries, `null`
+/// for none. Registered after [`SAVE_HOOK`].
+pub const GONE_SAVE_HOOK: SaveHook = SaveHook {
+    key: "hotkeys_gone",
+    save: |w| {
+        let g = w.get_resource::<GoneHotkeys>()?;
+        g.0.iter().any(Option::is_some).then(|| serde_json::to_value(g.0).ok()).flatten()
+    },
+    load: |w, v| {
+        let slots: [Option<Slot>; SLOTS] = serde_json::from_value(v.clone()).unwrap_or_default();
+        w.insert_resource(GoneHotkeys(slots));
+    },
+    remap: Some(remap_slots),
+};
+
+/// Items by FormID: moved to the current load order; those of plugins no longer loaded
+/// leave their slot empty.
+fn remap_slots(v: &mut serde_json::Value, r: &fnv_save::PluginRemap) {
+    if let Some(a) = v.as_array_mut() {
+        for s in a.iter_mut() {
+            let id = s.get("item").and_then(serde_json::Value::as_u64).map(|n| n as u32);
+            match id.and_then(|id| r.map(id)) {
+                Some(new) => s["item"] = serde_json::Value::from(new),
+                None => *s = serde_json::Value::Null,
             }
         }
-    }),
-};
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -378,6 +489,150 @@ mod tests {
         // A slot from an older save (no condition): any copy will do, the one in hand stays.
         assert_eq!(use_slot(w, Some(Slot::new(gun.0, 0))), Used::InHand);
         assert_eq!(w.item_count(PLAYER, gun).unwrap(), 2);
+    }
+
+    /// A sim with a weapon (0x100), an aid item (0x101), a book (0x102) and apparel
+    /// (0x103), two of each carried, all four hotkeyed (slots 1, 3, 4, 5).
+    fn carried_four() -> (crate::sim::SimState, Hotkeys) {
+        use crate::sim::test_world;
+        use fnv_sim::forms::BaseData;
+        let bases = [(0x100, ItemKind::Weapon), (0x101, ItemKind::Aid), (0x102, ItemKind::Book), (0x103, ItemKind::Armor)].map(|(id, kind)| {
+            let mut b = test_world::item_base(id);
+            let BaseData::Item(item) = &mut b.data else { unreachable!() };
+            item.kind = kind;
+            b
+        });
+        let mut sim = test_world::sim(bases.to_vec(), Vec::new());
+        let mut h = Hotkeys::default();
+        for (n, (i, b)) in [0, 2, 3, 4].into_iter().zip(bases.iter().enumerate()) {
+            sim.world.add_item(PLAYER, b.id, 2).unwrap();
+            let kind = [ItemKind::Weapon, ItemKind::Aid, ItemKind::Book, ItemKind::Armor][i];
+            assert_eq!(h.assign(n, slot(b.id.0), Some(kind)), Ok(None));
+        }
+        (sim, h)
+    }
+
+    /// #9283: the last unit sold, dropped or used up empties its slot, and only its slot;
+    /// one of two going keeps it.
+    #[test]
+    fn the_last_unit_gone_empties_its_slot_and_no_other() {
+        let (mut sim, mut h) = carried_four();
+        let mut g = GoneHotkeys::default();
+        let w = &mut sim.world;
+        let before = h.clone();
+        // One of two: the slots stay.
+        w.remove_item(PLAYER, FormId(0x100), 1).unwrap();
+        assert!(matches!(use_slot(w, h.0[2]), Used::UsedUp(_)));
+        assert!(clear_gone(&mut h, &mut g, w).is_empty());
+        assert_eq!(h, before);
+        // Sold (the vendor takes it): slot 1 empties, the others stay.
+        w.remove_item(PLAYER, FormId(0x100), 1).unwrap();
+        assert_eq!(clear_gone(&mut h, &mut g, w), vec![GoneChange::Emptied(0, slot(0x100))]);
+        assert_eq!(h.0[0], None);
+        assert_eq!(&h.0[1..], &before.0[1..]);
+        // Used up: the second aid item through its own hotkey.
+        assert!(matches!(use_slot(w, h.0[2]), Used::UsedUp(_)));
+        assert_eq!(clear_gone(&mut h, &mut g, w), vec![GoneChange::Emptied(2, slot(0x101))]);
+        // Dropped: both books at once.
+        w.drop_item(PLAYER, FormId(0x102), 2).unwrap();
+        assert_eq!(clear_gone(&mut h, &mut g, w), vec![GoneChange::Emptied(3, slot(0x102))]);
+        assert_eq!(h.0.iter().flatten().copied().collect::<Vec<_>>(), vec![slot(0x103)], "the apparel's slot is untouched");
+        // The weapon given back (a script returning the player's things): back in slot 1.
+        w.add_item(PLAYER, FormId(0x100), 1).unwrap();
+        assert_eq!(clear_gone(&mut h, &mut g, w), vec![GoneChange::Restored(0, slot(0x100))]);
+        assert_eq!(h.0[0], Some(slot(0x100)));
+        assert_eq!(g.0[0], None);
+        // The book's slot given something else meanwhile: the book is forgotten there.
+        assert_eq!(h.assign(3, slot(0x100), Some(ItemKind::Weapon)), Ok(Some(0)));
+        assert_eq!(clear_gone(&mut h, &mut g, w), vec![]);
+        assert_eq!(g.0[3], None, "slot 4 holds the weapon now");
+        w.add_item(PLAYER, FormId(0x102), 1).unwrap();
+        assert_eq!(clear_gone(&mut h, &mut g, w), vec![]);
+        assert_eq!(h.0[3], Some(slot(0x100)));
+        // The aid item hotkeyed again in another slot before it came back: forgotten in slot 3.
+        w.add_item(PLAYER, FormId(0x101), 1).unwrap();
+        assert_eq!(h.assign(6, slot(0x101), Some(ItemKind::Aid)), Ok(None));
+        assert_eq!(clear_gone(&mut h, &mut g, w), vec![]);
+        assert_eq!((h.0[2], g.0[2]), (None, None));
+    }
+
+    /// #9283, the owner 2026-12-21: a script that takes all the player's things and gives
+    /// them back later leaves every hotkey as it was.
+    #[test]
+    fn items_taken_and_given_back_return_to_their_slots() {
+        let (mut sim, mut h) = carried_four();
+        let mut g = GoneHotkeys::default();
+        let before = h.clone();
+        let w = &mut sim.world;
+        for id in 0x100..=0x103 {
+            w.remove_item(PLAYER, FormId(id), 2).unwrap();
+        }
+        assert_eq!(clear_gone(&mut h, &mut g, w).len(), 4);
+        assert!(h.0.iter().all(Option::is_none));
+        // Frames pass with nothing carried: still remembered.
+        assert!(clear_gone(&mut h, &mut g, w).is_empty());
+        for id in 0x100..=0x103 {
+            w.add_item(PLAYER, FormId(id), 2).unwrap();
+        }
+        assert_eq!(clear_gone(&mut h, &mut g, w).len(), 4);
+        assert_eq!(h, before);
+        assert_eq!(g, GoneHotkeys::default());
+    }
+
+    /// A modded unit hotkeyed and gone while a plain one of the same item is carried: the
+    /// slot stays (using it takes the plain one, as `carried` says).
+    #[test]
+    fn another_unit_of_the_item_keeps_the_slot() {
+        let (mut sim, mut h) = carried_four();
+        h.0[0] = Some(Slot::new(0x100, 1));
+        assert!(clear_gone(&mut h, &mut GoneHotkeys::default(), &mut sim.world).is_empty());
+        assert_eq!(carried(&mut sim.world, h.0[0].unwrap()).0, 2);
+    }
+
+    /// The check as it runs: at the frame's end, not while a save is being put back, and a
+    /// save made after it keeps the slot empty.
+    #[test]
+    fn the_frame_check_empties_gone_slots_and_the_save_keeps_them_empty() {
+        let (sim, h) = carried_four();
+        let mut app = App::new();
+        app.insert_resource(sim).insert_resource(h.clone()).init_resource::<GoneHotkeys>().add_systems(Last, clear_gone_items.in_set(ClearGone));
+        // Gone and back within one frame (outside the frame's systems): the slot stays [design].
+        {
+            let w = &mut app.world_mut().resource_mut::<crate::sim::SimState>().into_inner().world;
+            w.remove_item(PLAYER, FormId(0x100), 2).unwrap();
+            w.add_item(PLAYER, FormId(0x100), 1).unwrap();
+        }
+        app.update();
+        assert_eq!(*app.world().resource::<Hotkeys>(), h);
+        // Gone while a save is being put back: left for after it.
+        app.world_mut().resource_mut::<crate::sim::SimState>().world.remove_item(PLAYER, FormId(0x101), 2).unwrap();
+        app.world_mut().insert_resource(crate::save::PendingEngine(crate::save::EngineSnapshot::default(), "pending.nvfsave".into(), None));
+        app.update();
+        assert_eq!(*app.world().resource::<Hotkeys>(), h);
+        app.world_mut().remove_resource::<crate::save::PendingEngine>();
+        app.update();
+        let now = app.world().resource::<Hotkeys>().clone();
+        assert_eq!(now.0[2], None);
+        assert_eq!(now.0.iter().flatten().count(), 3, "the other slots are untouched");
+        // Saved and loaded: still empty, and the aid item still remembered for slot 3.
+        let v = (SAVE_HOOK.save)(app.world()).expect("slots saved");
+        assert!(v[2].is_null());
+        let gv = (GONE_SAVE_HOOK.save)(app.world()).expect("remembered slots saved");
+        (SAVE_HOOK.load)(app.world_mut(), &v);
+        assert_eq!(*app.world().resource::<GoneHotkeys>(), GoneHotkeys::default(), "the hotkeys part clears the game before's");
+        (GONE_SAVE_HOOK.load)(app.world_mut(), &gv);
+        assert_eq!(*app.world().resource::<Hotkeys>(), now);
+        assert_eq!(app.world().resource::<GoneHotkeys>().0[2], Some(slot(0x101)));
+        // An older save that still holds a gone item: emptied on the first frame.
+        let mut old = now.clone();
+        old.0[2] = Some(slot(0x101));
+        (SAVE_HOOK.load)(app.world_mut(), &serde_json::to_value(old.0).unwrap());
+        app.update();
+        assert_eq!(*app.world().resource::<Hotkeys>(), now);
+        // The aid item given back after the load: in slot 3 again.
+        app.world_mut().resource_mut::<crate::sim::SimState>().world.add_item(PLAYER, FormId(0x101), 1).unwrap();
+        app.update();
+        assert_eq!(*app.world().resource::<Hotkeys>(), h);
     }
 
     #[test]

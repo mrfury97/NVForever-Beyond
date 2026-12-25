@@ -263,7 +263,7 @@
     {"op": "kill", "actor": "NVDLC02WLTribalMQ05b3REF", "killer": "player"},
     {"op": "wait_quest", "quest": "NVDLC02MQ05b", "field": "stage", "value": 100, "max_frames": 900, "label": "milestone: Sanctity of the Dead done"},
     {"op": "note", "text": "Retake the Bridge (NVDLC02MQ05c) is left: Flight from Zion's stage 100 fails it (255)."},
-    {"op": "note", "text": "Pine Creek: the ambush trigger (30); then the player talks to Salt-Upon-Wounds. Speech 75 is a stand-in for a character build (the [SUCCEEDED] line of Topic000 needs it). 'Go back to your tribe' (Topic004): its end script sets NVDLC02MQ05 35 (White Legs peace), whose result sets 40."},
+    {"op": "note", "text": "Pine Creek: the ambush trigger (30); then the player talks to Salt-Upon-Wounds. Speech 75 is a stand-in for a character build (the [SUCCEEDED] line of Topic000 needs it). Telling him to go back to his tribe (Topic004): its end script sets NVDLC02MQ05 35 (White Legs peace), whose result sets 40."},
     {"op": "move_player", "to": "0x010093C2"},
     {"op": "trigger_enter", "trigger": "scripted:0x0100F8D3"},
     {"op": "advance_seconds", "seconds": 1},

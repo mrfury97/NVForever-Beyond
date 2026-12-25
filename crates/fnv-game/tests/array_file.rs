@@ -36,7 +36,7 @@ fn read_array_from_file_takes_strings_forms_and_skips_comments() {
     let j: Json = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
     let (forms, refs) = (FormStore::build(&lo, &schema), RefTable::build(&lo, &schema));
     let data = GameData::build(&lo, &schema, FunctionTable::load(&p).unwrap(), &j, &refs);
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     let ask = |g: &mut Game, expr: &str| {
         g.run_query(&format!("array_var a\nBegin Function {{ }}\nlet a := ReadArrayFromFile \"scraps.txt\"\nSetFunctionValue ({expr})\nEnd\n"), Default::default()).unwrap()
     };

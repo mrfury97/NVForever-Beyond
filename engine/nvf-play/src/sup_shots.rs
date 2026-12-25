@@ -1,4 +1,4 @@
-//! SUP's screenshots (`fnv_game::nvse_sup5`; docs/spec-notes/ext-sup5.md): the requests
+//! SUP's screenshots (`fnv_extender::nvse_sup5`; docs/spec-notes/ext-sup5.md): the requests
 //! scripts leave in `Game::ui.screenshots` are taken after the frame's scripts as a
 //! picture of the window, cut to CaptureScreenshotAlt's part of the screen, encoded
 //! (`fnv_game::image_files`) and written through the game's `mod_files` into NVForever's

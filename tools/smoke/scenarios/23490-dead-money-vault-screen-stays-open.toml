@@ -1,0 +1,14 @@
+[[scenario]]
+name = "dead-money-vault-screen-stays-open"
+source = "issue #9466: Dead Money's vault screen shut again while Elijah still spoke through the intercom"
+note = "Dead Money's vault, the talk's conditions set by the console at 5 s; the add-on's terminal script then plays the screen's Left and opens the conversation through the intercom, which holds the screen open"
+areas = ["dialogue", "animation"]
+paths = ["engine/nvforever/src/object_anims.rs", "engine/nvf-assets/src/anim_play.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "2:player.setpos x -930;2:player.setpos y 2368;2:player.setpos z 10170;2:player.setangle z 270;2:startquest NVDLC01ElijahDialogue;2:setstage NVDLC01MQ03 30;2.3:close;5:set VaultCodeBox.bVaultOpen to 1;5:set VaultCodeBox.bTreasureFound to 1;5:set VaultMainTerminalREF.iDownloaded to 3;5.1:close" }
+args = ["--cell", "NVDLC01Vault", "--play", "--no-voice"]
+run_seconds = 16
+expect = [
+  { re = 'playgroup: VaultMainScreenREF plays Left \(once', label = "the screen opens" },
+  { re = 'dialogue: the player talks to VaultMainElijahIntercomREF', label = "the talk through the intercom opens" },
+  { re = 'playgroup: [1-9]\d* group\(s\) stand still for the conversation', label = "the screen stands still for the talk" },
+]

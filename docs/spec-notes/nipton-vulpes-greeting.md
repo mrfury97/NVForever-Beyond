@@ -9,7 +9,7 @@ tagged otherwise.
 ## 1. The objective
 
 - Quest vMojaveGhost (QUST 0x00144124, "Keep Your Eyes on the Prize"). Stage 10's result
-  script shows objective 10, "Recon the Nipton Town Hall for Ranger Ghost.", whose target is
+  script shows objective 10 (to scout Nipton's town hall), whose target is
   XMarker 0x00144B8A, placed at (-33142, -91434, 6804) in WastelandNV, in front of Nipton's
   town hall. Stage 20's result script completes objective 10 and shows objective 20, "Return
   to Ranger Ghost at Mojave Outpost."

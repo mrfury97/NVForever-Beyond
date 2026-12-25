@@ -195,7 +195,7 @@ impl Plugin for RumblePlugin {
             .add_message::<ShotFired>()
             .add_message::<ActorHit>()
             .add_message::<ExplosionFx>()
-            .add_systems(Update, rumble);
+            .add_systems(Update, rumble.after(crate::PlaySet::Sync).after(crate::combat::draw_marks));
     }
 }
 

@@ -96,7 +96,7 @@ fn load(dir: &Path) -> Loaded {
 
 fn game(l: &Loaded) -> Game<'_> {
     let world = World::new(&l.forms, &l.refs, SimConfig::default());
-    let mut g = Game::new(&l.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&l.data, world, GameConfig::default());
     g.new_game();
     g
 }
@@ -512,7 +512,7 @@ fn dead_moneys_gear_stays_in_the_sierra_madre() {
     assert!(back.coop_checked.contains_key(&DM_CHECKPOINT), "the save keeps what the checkpoint holds");
     assert!(!back.coop_checkpoint_gear.is_empty(), "the save keeps the checkpoint's gear handed out");
     let world = World::restore(&l.forms, &l.refs, &back.sim).unwrap();
-    let mut loaded = Game::restore(&l.data, world, saver.cfg, &back).unwrap();
+    let mut loaded = fnv_extender::restore(&l.data, world, saver.cfg, &back).unwrap();
     assert_eq!(held(&mut loaded, pistol), 0, "loaded: the pistol is still in the checkpoint");
     assert!(held(&mut loaded, collar) > 0, "loaded: the collar is still on");
     loaded.follow_story_gear(&gear);

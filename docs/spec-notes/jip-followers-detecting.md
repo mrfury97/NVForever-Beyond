@@ -8,7 +8,7 @@
 - [documented: GECK wiki, [GetDetectingActors](https://geckwiki.com/index.php?title=GetDetectingActors)]
   `actorRef.GetDetectingActors` takes no arguments and returns an `array_var` of
   all actors currently detecting the calling actor.
-- [observed: `gaps7` capture, `crates/fnv-game/src/nvse_gaps.rs`]
+- [observed: `gaps7` capture, `crates/fnv-extender/src/nvse_gaps.rs`]
   When no actors match (e.g. player with no followers or no detecting actors),
   both functions return `ar_Null` (`0` / `ar_Size == -1`) rather than an empty
   allocated array.

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import itertools
 import json
 import os
@@ -36,8 +37,19 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import ttw_catalog  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[3]
 CHAINS = REPO / "crates" / "fnv-game" / "walkthrough"
+TTW_CHAINS_DEFAULT = CHAINS / "ttw"
+DEFAULT_SCHEMAS = (
+    Path(os.environ["NVF_SCHEMAS_DIR"])
+    if os.environ.get("NVF_SCHEMAS_DIR")
+    else (REPO / "schemas" / "fnv")
+)
 AIDS = {
     "NVF_PLAY_TEST_SCRIPT_MENUS": "900",
     "NVF_PLAY_AIDS_FROM_SCRIPTS": "1",
@@ -68,12 +80,47 @@ WEIGHTS = {
 }
 
 
-def chains(only: list[str], extra: list[str] | None = None) -> list[Path]:
+def chains(
+    only: list[str],
+    extra: list[str] | None = None,
+    *,
+    ttw_only: bool = False,
+    ttw_scope: str = "all",
+) -> list[Path]:
     """The chain files, all or the named ones (name = file name without `.actions.json`):
-    the New Vegas ones, and those of each `--chains-dir` (the TTW ones in `walkthrough/ttw`)."""
-    every = sorted(CHAINS.glob("*.actions.json"))
+    the New Vegas ones, or TTW ones (`walkthrough/ttw` + `tools/smoke/pilot`) plus `--chains-dir`."""
+    ttw_mode = ttw_only or ttw_scope != "all"
+    every: list[Path] = []
+    seen_paths: set[Path] = set()
+    seen_names: set[str] = set()
+
+    def add_path(path: Path) -> None:
+        stem = name_of(path)
+        if ttw_mode:
+            if not ttw_catalog.is_ttw_chain(stem):
+                return
+            if ttw_scope != "all":
+                classified = ttw_catalog.classify_chain(stem)
+                if classified is None or classified[0] != ttw_scope:
+                    return
+            resolved = path.resolve()
+            if resolved in seen_paths or stem in seen_names:
+                return
+            seen_paths.add(resolved)
+            seen_names.add(stem)
+        every.append(path)
+
+    if ttw_mode:
+        for path in ttw_catalog.discover_ttw_chains():
+            add_path(path)
+    elif CHAINS.is_dir():
+        for path in sorted(CHAINS.glob("*.actions.json")):
+            add_path(path)
     for d in extra or []:
-        every += sorted(Path(d).glob("*.actions.json"))
+        dir_path = Path(d)
+        if dir_path.is_dir():
+            for path in sorted(dir_path.glob("*.actions.json")):
+                add_path(path)
     if not only:
         return every
     names = {n.removesuffix(".actions.json") for n in only}
@@ -105,24 +152,48 @@ def in_order(todo: list[Path]) -> list[Path]:
 _WORD = re.compile(r"(?<![0-9A-Za-z])(0x)?([0-9A-Fa-f]{8})(?![0-9A-Za-z])")
 
 
-def remap_ids(value, index: list[int | None]):
+def remap_ids(value, index: list[int | None], own: list[str] | None = None, strict: bool = False):
     """Each 8-hex-digit word whose top byte is a chain plugin's index gets that plugin's
     index in the run's load order (the pilot's `remap_ids`, for the headless trace)."""
     if isinstance(value, str):
         def sub(m: re.Match) -> str:
             word = int(m.group(2), 16)
             top = word >> 24
-            to = index[top] if 0 < top < len(index) else None
-            return m.group(0) if to is None else (m.group(1) or "") + f"{(to << 24) | (word & 0xFFFFFF):08X}"
+            if top == 0 or top == 0xFF:
+                return m.group(0)
+            if top >= len(index):
+                if strict:
+                    raise ValueError(
+                        f"FormID 0x{word:08X} references undeclared plugin slot 0x{top:02X} "
+                        f"(declared: {len(index)})"
+                    )
+                return m.group(0)
+            to = index[top]
+            if to is None:
+                if strict:
+                    plugin = own[top] if own and top < len(own) else f"slot 0x{top:02X}"
+                    raise ValueError(f"FormID 0x{word:08X} requires missing plugin {plugin}")
+                return m.group(0)
+            return (m.group(1) or "") + f"{(to << 24) | (word & 0xFFFFFF):08X}"
         return _WORD.sub(sub, value)
     if isinstance(value, list):
-        return [remap_ids(v, index) for v in value]
+        return [remap_ids(v, index, own, strict) for v in value]
     if isinstance(value, dict):
-        return {k: remap_ids(v, index) for k, v in value.items()}
+        return {k: remap_ids(v, index, own, strict) for k, v in value.items()}
     return value
 
 
-def for_load_order(chain: Path, out: Path, order: list[str]) -> Path:
+def is_strict_remap(chain: Path, args: argparse.Namespace) -> bool:
+    """Return True when FormID remapping must reject missing or out-of-range plugin slots."""
+    return bool(
+        getattr(args, "ttw_only", False)
+        or getattr(args, "ttw_core", False)
+        or getattr(args, "ttw_scope", "all") != "all"
+        or ttw_catalog.is_ttw_chain(name_of(chain))
+    )
+
+
+def for_load_order(chain: Path, out: Path, order: list[str], strict: bool = False) -> Path:
     """The chain with its FormIDs moved to `order` (a mod list's: Tale of Two Wastelands
     puts the DLC masters at other indexes), written under `out/chains`; `plugins` is the
     whole order, so the headless run and the game read it the same way."""
@@ -130,7 +201,7 @@ def for_load_order(chain: Path, out: Path, order: list[str]) -> Path:
     own = raw.get("plugins") or ["FalloutNV.esm"]
     low = [o.lower() for o in order]
     index = [low.index(n.lower()) if n.lower() in low else None for n in own]
-    moved = remap_ids(raw, index)
+    moved = remap_ids(raw, index, own=own, strict=strict)
     moved["plugins"] = order
     dst = out / "chains" / chain.name
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -189,28 +260,76 @@ def pilot_options(args: argparse.Namespace, home: Path) -> list[str]:
     return options
 
 
-def headless_trace(chain: Path, out: Path, fnvtool: Path, data: Path, low_load: bool = False) -> Path | None:
-    """The chain's headless trace, made again when the chain or fnvtool is newer."""
+def resolve_schemas(args: argparse.Namespace) -> Path:
+    explicit = getattr(args, "schemas", None)
+    return (Path(explicit) if explicit else DEFAULT_SCHEMAS).resolve()
+
+
+def _schema_fingerprint(schema_dir: Path) -> tuple[float, str]:
+    h = hashlib.sha256()
+    h.update(str(schema_dir).encode("utf-8"))
+    newest = 0.0
+    if schema_dir.is_dir():
+        newest = schema_dir.stat().st_mtime
+        for p in sorted(schema_dir.rglob("*")):
+            if p.is_file():
+                st = p.stat()
+                newest = max(newest, st.st_mtime)
+                rel = p.relative_to(schema_dir).as_posix()
+                h.update(f"\0{rel}:{st.st_mtime_ns}:{st.st_size}".encode("utf-8"))
+    return newest, h.hexdigest()
+
+
+def headless_trace(
+    chain: Path,
+    out: Path,
+    fnvtool: Path,
+    data: Path,
+    low_load: bool = False,
+    schemas: Path | None = None,
+) -> Path | None:
+    """The chain's headless trace, made again when the chain, fnvtool, or schemas change."""
+    schema_dir = (schemas or DEFAULT_SCHEMAS).resolve()
+    newest_schema, schema_hash = _schema_fingerprint(schema_dir)
+    chain_stat = chain.stat()
+    fnvtool_stat = fnvtool.stat()
+    newest = max(chain_stat.st_mtime, fnvtool_stat.st_mtime, newest_schema)
     trace = out / "traces" / f"{name_of(chain)}.trace.json"
-    newest = max(chain.stat().st_mtime, fnvtool.stat().st_mtime)
-    if trace.exists() and trace.stat().st_mtime >= newest:
-        return trace
+    meta_path = trace.with_suffix(".meta.json")
+    expected_meta = {
+        "schemas_dir": str(schema_dir),
+        "schemas_hash": schema_hash,
+        "chain_mtime_ns": chain_stat.st_mtime_ns,
+        "fnvtool_mtime_ns": fnvtool_stat.st_mtime_ns,
+    }
+    if trace.exists() and trace.stat().st_mtime >= newest and meta_path.is_file():
+        try:
+            if json.loads(meta_path.read_text(encoding="utf-8")) == expected_meta:
+                return trace
+        except (OSError, ValueError):
+            pass
     trace.parent.mkdir(parents=True, exist_ok=True)
     # The chain's own plugins (a DLC chain's FormIDs count from them), the base game alone
     # otherwise.
     plugins = json.loads(chain.read_text(encoding="utf-8")).get("plugins") or ["FalloutNV.esm"]
-    cmd = [str(fnvtool), "script", "run", str(data), *plugins, "--schema", str(REPO / "schemas" / "fnv"), "--actions", str(chain)]
+    cmd = [str(fnvtool), "script", "run", str(data), *plugins, "--schema", str(schema_dir), "--actions", str(chain)]
     cmd, priority = launch_command(cmd, low_load)
     with open(trace, "w", encoding="utf-8") as f:
         code = subprocess.run(cmd, stdout=f, stderr=subprocess.DEVNULL, cwd=REPO, **priority).returncode
-    return trace if code == 0 else None
+    if code == 0:
+        meta_path.write_text(json.dumps(expected_meta, sort_keys=True), encoding="utf-8")
+        return trace
+    meta_path.unlink(missing_ok=True)
+    return None
 
 
 def load_order(args: argparse.Namespace) -> list[str]:
-    """`--plugins-file`'s plugins in order, or none (each chain's own)."""
-    if not getattr(args, "plugins_file", None):
-        return []
-    return [line.strip() for line in Path(args.plugins_file).read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
+    """`--plugins-file`'s plugins in order, `--ttw-core`'s 18 ESMs, or none (each chain's own)."""
+    if getattr(args, "plugins_file", None):
+        return ttw_catalog.resolve_plugins_order(Path(args.plugins_file))
+    if getattr(args, "ttw_core", False):
+        return list(ttw_catalog.CORE_TTW_PLUGINS)
+    return []
 
 
 def chain_start(chain: Path, args: argparse.Namespace) -> Path | None:
@@ -317,6 +436,19 @@ def file_identity(path: Path) -> tuple[int, int] | None:
     return info.st_dev, info.st_ino
 
 
+def resolve_known(args: argparse.Namespace) -> Path | None:
+    explicit = getattr(args, "known", None)
+    if explicit:
+        p = Path(explicit)
+        if not p.is_file():
+            raise FileNotFoundError(f"known-differences file not found: {p}")
+        return p
+    if getattr(args, "ttw_only", False) and (HERE / "known-differences-ttw.json").exists():
+        return HERE / "known-differences-ttw.json"
+    p = Path(__file__).with_name("known-differences.json")
+    return p if p.exists() else None
+
+
 def run_chunk(start: Path | None, chains: list[Path], args: argparse.Namespace, slot: int) -> list[dict]:
     if start is None:
         try:
@@ -335,14 +467,15 @@ def run_chunk(start: Path | None, chains: list[Path], args: argparse.Namespace, 
     for folder in ("reports", "logs", "manifests"):
         (out / folder).mkdir(parents=True, exist_ok=True)
     order = load_order(args)
+    schemas = resolve_schemas(args)
     jobs = []
     results = []
     for chain in chains:
         name = name_of(chain)
         report = out / "reports" / f"{name}.report.json"
         try:
-            resolved = for_load_order(chain, out, order) if order else chain
-            trace = headless_trace(resolved, out, Path(args.fnvtool), Path(args.data), args.low_load)
+            resolved = for_load_order(chain, out, order, strict=is_strict_remap(chain, args)) if order else chain
+            trace = headless_trace(resolved, out, Path(args.fnvtool), Path(args.data), args.low_load, schemas)
             jobs.append(ReuseJob(name, resolved.resolve(), trace, report))
         except (OSError, ValueError, AttributeError) as error:
             results.append({"chain": name, "exit": None, "seconds": 0, "trace": False,
@@ -355,14 +488,14 @@ def run_chunk(start: Path | None, chains: list[Path], args: argparse.Namespace, 
         cmd += ["--plugins", *order]
     if args.save_load:
         cmd += ["--pilot-save-load"]
-    known = Path(__file__).with_name("known-differences.json")
+    known = resolve_known(args)
     inputs = [start, source, *chains]
     for job in jobs:
         inputs.append(job.chain)
         if job.expect is not None:
             inputs.append(job.expect)
         inputs.append(out / "manifests" / f"reuse-{slot}-{job.name}.json")
-    if known.exists():
+    if known:
         cmd += ["--pilot-known", str(known)]
         inputs.append(known)
     protected_paths = {path.resolve() for path in inputs}
@@ -401,15 +534,16 @@ def run_one(chain: Path, args: argparse.Namespace, slot: int) -> dict:
     log.parent.mkdir(parents=True, exist_ok=True)
     order = load_order(args)
     if order:
-        chain = for_load_order(chain, out, order)
+        chain = for_load_order(chain, out, order, strict=is_strict_remap(chain, args))
     low_load = getattr(args, "low_load", False)
-    trace = headless_trace(chain, out, Path(args.fnvtool), Path(args.data), low_load)
+    schemas = resolve_schemas(args)
+    trace = headless_trace(chain, out, Path(args.fnvtool), Path(args.data), low_load, schemas)
     # A home of its own for each slot, with the start save in it.
     home = Path(args.home) / (f"batch-low-load-{slot}" if low_load else f"batch-{slot}")
     saves = home / "saves"
     saves.mkdir(parents=True, exist_ok=True)
-    start = Path(args.home) / "saves" / f"{args.start}.nvfsave"
-    if start.exists():
+    start = Path(args.home) / "saves" / f"{args.start}.nvfsave" if args.start else None
+    if start and start.exists():
         shutil.copy2(start, saves / start.name)
     cmd = [str(args.exe), "--data", str(args.data), "--play", "--no-voice", "--no-music", "--run-seconds", str(args.minutes * 60)]
     # A small window, placed, so several batches can be watched side by side.
@@ -426,16 +560,16 @@ def run_one(chain: Path, args: argparse.Namespace, slot: int) -> dict:
             shutil.copy2(mine, saves / mine.name)
         cmd += ["--load", own] if mine.exists() else ["--new-game"]
     else:
-        cmd += ["--load", args.start] if start.exists() else ["--new-game"]
+        cmd += ["--load", args.start] if (start and start.exists()) else ["--new-game"]
     if order:
         cmd += ["--plugins", *order]
     cmd += ["--pilot", str(chain), "--pilot-campaign", "--pilot-given", "--pilot-out", str(report), "--pilot-minutes", str(args.minutes)]
     if trace:
         cmd += ["--pilot-expect", str(trace)]
-    if args.save_load:
+    if getattr(args, "save_load", False):
         cmd += ["--pilot-save-load"]
-    known = Path(__file__).with_name("known-differences.json")
-    if known.exists():
+    known = resolve_known(args)
+    if known:
         cmd += ["--pilot-known", str(known)]
     env = job_environment(home)
     report.unlink(missing_ok=True)
@@ -472,7 +606,7 @@ def summarise(results: list[dict]) -> list[dict]:
         weight = softlocks * WEIGHTS["softlock"] + sum(WEIGHTS.get(k, 1) * n for k, n in kinds.items()) + 2 * failed + 3 * len(rep.get("divergences", []))
         if "error" in r:
             weight += 100
-        rows.append({
+        row = {
             "chain": r["chain"],
             "weight": weight,
             "steps": len(steps),
@@ -484,24 +618,40 @@ def summarise(results: list[dict]) -> list[dict]:
             "seconds": r.get("seconds"),
             "error": r.get("error"),
             "first": [f"{f['kind']} (step {f.get('step')}): {f.get('text', '')[:200]}" for f in findings if f["kind"] in ("no_way_out", "unreachable", "target_unreachable", "never_came", "chain_abandoned", "player_died", "pilot_held")][:3],
-        })
+        }
+        classified = ttw_catalog.classify_chain(r["chain"])
+        if classified is not None:
+            row["scope"], row["plugin"] = classified
+        rows.append(row)
     rows.sort(key=lambda x: (-x["weight"], x["chain"]))
     return rows
 
 
 def markdown(rows: list[dict]) -> str:
+    has_ttw = any("scope" in r or "plugin" in r for r in rows)
     lines = [
         "# Quest pilot batch",
         "",
         f"{len(rows)} chains. Worst first; weight = soft locks and findings that stop a quest above the pilot's own trouble.",
         "",
-        "| chain | weight | steps | failed | divergences | soft locks | findings | done the headless way |",
-        "|---|---|---|---|---|---|---|---|",
     ]
+    if has_ttw:
+        lines += [
+            "| chain | scope | plugin | weight | steps | failed | divergences | soft locks | findings | done the headless way |",
+            "|---|---|---|---|---|---|---|---|---|---|",
+        ]
+    else:
+        lines += [
+            "| chain | weight | steps | failed | divergences | soft locks | findings | done the headless way |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
     for r in rows:
         kinds = ", ".join(f"{k} {n}" for k, n in sorted(r["findings"].items())) or "-"
         headless = ", ".join(f"{k} {n}" for k, n in sorted(r["headless"].items())) or "-"
-        lines.append(f"| {r['chain']} | {r['weight']} | {r['steps']} | {r['failed']} | {r['divergences']} | {r['softlocks']} | {kinds} | {headless} |")
+        if has_ttw:
+            lines.append(f"| {r['chain']} | {r.get('scope', '-')} | {r.get('plugin', '-')} | {r['weight']} | {r['steps']} | {r['failed']} | {r['divergences']} | {r['softlocks']} | {kinds} | {headless} |")
+        else:
+            lines.append(f"| {r['chain']} | {r['weight']} | {r['steps']} | {r['failed']} | {r['divergences']} | {r['softlocks']} | {kinds} | {headless} |")
     lines += ["", "## What stops a quest", ""]
     for r in rows:
         if r["error"] or r["first"]:
@@ -509,12 +659,25 @@ def markdown(rows: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def resolve_start(args: argparse.Namespace) -> str:
+    if args.start is not None:
+        return args.start
+    if args.ttw_only:
+        if not args.home:
+            return ""
+        ttw_save = Path(args.home) / "saves" / "ttw-after-vault101.nvfsave"
+        return "ttw-after-vault101" if ttw_save.exists() else ""
+    return "pilot-after-intro"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--exe", required=True)
-    ap.add_argument("--data", required=True)
-    ap.add_argument("--fnvtool", required=True)
-    ap.add_argument("--home", required=True, help="the pilot's NVForever home (never the player's): holds the start save")
+    ap.add_argument("--exe")
+    ap.add_argument("--data")
+    ap.add_argument("--fnvtool")
+    ap.add_argument("--home", help="the pilot's NVForever home (never the player's): holds the start save")
+    ap.add_argument("--schemas", help="Layer 1 schema dir (default: NVF_SCHEMAS_DIR or <repo>/schemas/fnv)")
+    ap.add_argument("--known", help="known-differences JSON file")
     ap.add_argument("--size", help="window size, WxH (default 640x360, or 320x180 with --low-load); empty for the game's own")
     ap.add_argument("--low-load", action="store_true", help="reduce rendering settings and lower game and trace process priority")
     ap.add_argument("--fast-voice", action="store_true", help="shorten the pilot's silent dialogue")
@@ -522,7 +685,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--speed", type=pilot_speed, help=f"pilot simulation multiplier from 1 to {MAX_SPEED}")
     ap.add_argument("--fast", action="store_true", help="enable low load, fast voice, low render and 2x speed (overridable with --speed)")
     ap.add_argument("--window-at", default="", help="where the game window's top-left corner goes, X,Y on the desktop (a batch each its own place)")
-    ap.add_argument("--start", default="pilot-after-intro", help="save to start each chain from (in <home>/saves); empty for a new game. A named save that is missing stops the batch")
+    ap.add_argument("--start", default=None, help="save to start each chain from (in <home>/saves); empty for a new game. A named save that is missing stops the batch")
     ap.add_argument("--out", default=str(REPO / "target" / "pilot-batch"))
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--minutes", type=int, default=40)
@@ -532,9 +695,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-fail", action="store_true", help="leave out the fail-* chains (a quest's failure paths)")
     ap.add_argument("--save-load", action="store_true", help="the game's state through a save and a load before each milestone")
     ap.add_argument("--chains-dir", action="append", default=[], help="another folder of chains, beside crates/fnv-game/walkthrough (e.g. its ttw/ folder for Tale of Two Wastelands)")
+    ap.add_argument("--ttw-only", action="store_true", help="run only TTW chains (excludes vanilla FNV Mojave chains)")
+    ap.add_argument("--ttw-scope", choices=ttw_catalog.SCOPES, default="all", help="filter TTW chains by category")
+    ap.add_argument("--ttw-core", action="store_true", help="use the canonical 18-ESM core TTW load order")
     ap.add_argument("--plugins-file", help="a load order of its own, one plugin a line (a mod list merged by mo2_merge.py: Tale of Two Wastelands); the chains' FormIDs are moved to it")
     ap.add_argument("--resume", action="store_true", help="keep the chains that already have a report in --out; run the others")
+    ap.add_argument("--dry-run", action="store_true", help="validate load order and print selected chains without executing")
     args = ap.parse_args(argv)
+    if not args.dry_run:
+        missing = [
+            flag for flag, attr in (("--exe", "exe"), ("--data", "data"), ("--fnvtool", "fnvtool"), ("--home", "home"))
+            if not getattr(args, attr)
+        ]
+        if missing:
+            ap.error(f"the following arguments are required: {', '.join(missing)}")
+    args.start = resolve_start(args)
     if args.reuse_process and (args.chunk_size < 1 or args.minutes < 1):
         ap.error("--reuse-process requires positive --chunk-size and --minutes")
     if args.fast:
@@ -543,14 +718,72 @@ def main(argv: list[str] | None = None) -> int:
             args.speed = 2.0
     # A missing start save once let a batch fall back to a new game without a word: every
     # chain then began in Doc Mitchell's house with the controls held (2026-11-17).
-    if args.start and not (Path(args.home) / "saves" / f"{args.start}.nvfsave").exists():
+    if args.start and args.home and not (Path(args.home) / "saves" / f"{args.start}.nvfsave").exists():
         print(f"pilot batch: no start save {Path(args.home) / 'saves' / (args.start + '.nvfsave')}: copy one in, or pass --start '' for a new game", file=sys.stderr)
         return 2
-    todo = [c for c in chains(args.only, args.chains_dir) if not (args.skip_fail and c.name.startswith("fail-"))]
+    try:
+        resolve_known(args)
+        explicit_order = load_order(args)
+    except FileNotFoundError as exc:
+        print(f"pilot batch: {exc}", file=sys.stderr)
+        return 2
+    if getattr(args, "schemas", None):
+        schema_dir = resolve_schemas(args)
+        if not schema_dir.is_dir():
+            print(f"pilot batch: schemas directory not found: {schema_dir}", file=sys.stderr)
+            return 2
+        args.schemas = str(schema_dir)
+    todo = [
+        c for c in chains(args.only, args.chains_dir, ttw_only=args.ttw_only, ttw_scope=args.ttw_scope)
+        if not (args.skip_fail and c.name.startswith("fail-"))
+    ]
     if args.reuse_process and len({name_of(c) for c in todo}) != len(todo):
         ap.error("--reuse-process requires unique chain names")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    todo = in_order(todo)
+    if args.dry_run:
+        if not todo:
+            print(
+                f"pilot batch (dry-run): no chains selected (ttw_only={args.ttw_only}, scope={args.ttw_scope})",
+                file=sys.stderr,
+            )
+            return 1
+        schema_dir = resolve_schemas(args)
+        if not schema_dir.is_dir():
+            print(f"pilot batch (dry-run): schemas directory not found: {schema_dir}", file=sys.stderr)
+            return 2
+        order = explicit_order
+        errors: list[str] = []
+        for c in todo:
+            strict = is_strict_remap(c, args)
+            try:
+                raw = json.loads(c.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                errors.append(f"{c.name}: invalid JSON ({exc})")
+                continue
+            effective_order = order or (raw.get("plugins") or ["FalloutNV.esm"])
+            chain_errs = ttw_catalog.validate_chain(c, effective_order, strict_formids=strict)
+            errors.extend(chain_errs)
+            if order and not chain_errs:
+                try:
+                    for_load_order(c, out, order, strict=strict)
+                except ValueError as exc:
+                    errors.append(f"{c.name}: {exc}")
+        if errors:
+            print(f"pilot batch (dry-run): validation failed ({len(errors)} error(s)):", file=sys.stderr)
+            for err in errors:
+                print(f"  - {err}", file=sys.stderr)
+            return 1
+        print(f"pilot batch (dry-run): validated {len(todo)} chains (scope={args.ttw_scope}, plugins={len(order) or 'per-chain'}, start={args.start or '<new-game>'})")
+        for c in todo:
+            classified = ttw_catalog.classify_chain(name_of(c))
+            if classified is not None:
+                sc, pl = classified
+                print(f"  [{sc:8s}] {name_of(c)} ({pl})")
+            else:
+                print(f"  [vanilla ] {name_of(c)}")
+        return 0
     results: list[dict] = []
     if args.resume:
         kept = [c for c in todo if (out / "reports" / f"{name_of(c)}.report.json").exists()]
@@ -559,7 +792,6 @@ def main(argv: list[str] | None = None) -> int:
             results.append({"chain": name_of(c), "report": rep, "kept": True})
         todo = [c for c in todo if c not in kept]
         print(f"pilot batch: {len(kept)} chains kept from an earlier run", flush=True)
-    todo = in_order(todo)
     print(f"pilot batch: {len(todo)} chains, {args.jobs} at once, at most {args.minutes} min each; out {out}", flush=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         free = list(range(args.jobs))

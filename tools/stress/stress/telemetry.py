@@ -280,7 +280,9 @@ def validate(path):
 
 
 def _same_path(value, path, home):
-    p = Path(value)
+    # The engine abbreviates the home directory as `~` in its log (Linux): expand it
+    # before resolving, or a start line pointing into the player's home never matches.
+    p = Path(value).expanduser()
     if not p.is_absolute():
         p = home.parent / p
     return p.resolve() == path.resolve()

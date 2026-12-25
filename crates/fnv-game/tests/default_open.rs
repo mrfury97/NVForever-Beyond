@@ -82,7 +82,7 @@ fn fixture() -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
+    fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
 }
 
 fn query_ctx(g: &mut Game<'_>, body: &str, ctx: RunCtx) -> Result<XVal, String> {
@@ -179,7 +179,7 @@ fn get_and_set_default_open_track_authored_overrides_ctda_open_inheritance_and_s
 
     let snap: GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.checked_snapshot().unwrap()).unwrap()).unwrap();
     let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let mut restored = Game::restore(&f.data, world, g.cfg, &snap).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, g.cfg, &snap).unwrap();
     assert_eq!(success(&mut restored, "SetFunctionValue (TestContRef.GetDefaultOpen)"), XVal::Num(1.0));
     assert_eq!(success(&mut restored, "SetFunctionValue (TestDoorOpenRef.GetDefaultOpen)"), XVal::Num(0.0));
     // Resetting the respawning container drops its RefState; re-reading GetOpenState re-initializes

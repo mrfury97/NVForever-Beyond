@@ -42,7 +42,7 @@ fn rig(world: &mut World, root_name: &str, x: f32) -> (Entity, ActorRig) {
 }
 
 fn call(app: &mut App, name: &str, args: &[XVal]) -> XVal {
-    fnv_game::nvse::call(&mut app.world_mut().resource_mut::<TestGame>().0,
+    fnv_extender::nvse::call(&mut app.world_mut().resource_mut::<TestGame>().0,
         &RunCtx::default(), name, Some(FormId::PLAYER_REF), args).unwrap().unwrap()
 }
 
@@ -57,7 +57,7 @@ fn node(app: &mut App, selector: f64) -> SceneNode {
     // Use the actual script dispatch for the selector, then read the selected root's
     // published tree through the Rust-side model-specific mirror inspection API.
     let game = &mut world.resource_mut::<TestGame>().0;
-    let result = fnv_game::nvse::call(game, &RunCtx::default(), "getnifblockparentnodes",
+    let result = fnv_extender::nvse::call(game, &RunCtx::default(), "getnifblockparentnodes",
         Some(FormId::PLAYER_REF), &[XVal::Str("SharedBone".into()), XVal::Num(selector)]).unwrap().unwrap();
     let XVal::Array(array) = result else { panic!("expected parent array") };
     let expected = if selector == 1.0 { "ThirdRoot" } else { "FirstRoot" };
@@ -74,7 +74,7 @@ fn real_player_body_mirror_dispatch_and_held_edits_keep_rigs_separate() {
     let forms = Box::leak(Box::<fnv_sim::FormStore>::default());
     let refs = Box::leak(Box::<fnv_sim::RefTable>::default());
     let mut game = crate::outfits::tests::game(fnv_sim::World::new(forms, refs, Default::default()));
-    fnv_game::nvse::call(&mut game, &RunCtx::default(), "setmodelpath",
+    fnv_extender::nvse::call(&mut game, &RunCtx::default(), "setmodelpath",
         Some(FormId::PLAYER_REF), &[XVal::Str("authored-third.nif".into())]).unwrap().unwrap();
     let third = rig(app.world_mut(), "ThirdRoot", 30.0);
     let first = rig(app.world_mut(), "FirstRoot", 10.0);
@@ -203,7 +203,7 @@ fn ordinary_actor_root_and_nonroot_renames_keep_existing_name_rules() {
     let (root, mut actor) = rig(app.world_mut(), "ActorRoot", 50.0);
     actor.reference = receiver.0;
     app.world_mut().entity_mut(root).insert((actor, Name::new("Factory Actor Label")));
-    let dispatch = |app: &mut App, name, args: &[XVal]| fnv_game::nvse::call(
+    let dispatch = |app: &mut App, name, args: &[XVal]| fnv_extender::nvse::call(
         &mut app.world_mut().resource_mut::<TestGame>().0, &RunCtx::default(), name, Some(receiver), args).unwrap().unwrap();
     dispatch(&mut app, "getchildblocks", &[XVal::Str(String::new())]);
     app.update();
@@ -221,7 +221,7 @@ fn owned_smoke_query_strings_keep_both_roots_through_the_real_cpu_producer() {
     let job: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"), "/../../tools/smoke/fixtures/nif-root-renames.steps.json"
     ))).unwrap();
-    let (set, steps) = fnv_game::ext_probes::query_steps(&job).unwrap();
+    let (set, steps) = fnv_extender::ext_probes::query_steps(&job).unwrap();
     assert_eq!(set, "nif-script-root-renames", "the runtime consumer normalizes the raw job name before logging it");
     assert_eq!(steps.len(), 6);
     let (mut app, _files, _third, _first) = naming_fixture();
@@ -230,7 +230,7 @@ fn owned_smoke_query_strings_keep_both_roots_through_the_real_cpu_producer() {
         let value = {
             let mut state = app.world_mut().resource_mut::<TestGame>();
             let before = state.0.events.len();
-            let observation = fnv_game::ext_probes::run_step(&mut state.0, &step);
+            let observation = fnv_extender::ext_probes::run_step(&mut state.0, &step);
             assert!(!observation.contains_key("error"), "{}: {observation:?}", step.label);
             assert!(!state.0.events[before..].iter().any(|event|
                 matches!(&event.kind, fnv_game::trace::EventKind::ScriptError { .. })),
@@ -250,7 +250,7 @@ fn owned_smoke_query_strings_keep_both_roots_through_the_real_cpu_producer() {
 
 
 fn call_ref(app: &mut App, reference: FormId, name: &str, args: &[XVal]) -> XVal {
-    fnv_game::nvse::call(&mut app.world_mut().resource_mut::<TestGame>().0,
+    fnv_extender::nvse::call(&mut app.world_mut().resource_mut::<TestGame>().0,
         &RunCtx::default(), name, Some(reference), args).unwrap().unwrap()
 }
 
@@ -780,7 +780,7 @@ fn owned_light_fixture() -> (App, crate::outfits::tests::TestFiles, NamedRig, Na
     let refs = Box::leak(Box::<fnv_sim::RefTable>::default());
     let forms = Box::leak(Box::<fnv_sim::FormStore>::default());
     let data = Box::leak(Box::new(fnv_game::GameData::build(lo, schema, table, &functions, refs)));
-    app.insert_resource(TestGame(Game::new(data, fnv_sim::World::new(forms, refs, Default::default()), Default::default())));
+    app.insert_resource(TestGame(fnv_extender::new_game(data, fnv_sim::World::new(forms, refs, Default::default()), Default::default())));
     assert_eq!(scale(&mut app, None), XVal::Num(0.0));
     app.update();
     (app, files, third, first, light)
@@ -800,7 +800,7 @@ fn public_light_attachment_keeps_its_captured_parent_after_same_frame_rename() {
     assert!(app.world().get::<Name>(third_bone).is_none());
     app.update();
     assert_eq!(app.world().get::<Name>(third_bone).unwrap().as_str(), "OwnedRenamedParent");
-    let light_name = fnv_game::nvse_unlisted::light_node_name(light);
+    let light_name = fnv_extender::nvse_unlisted::light_node_name(light);
     let mut query = app.world_mut().query::<(Entity, &Name, &ChildOf, &Transform)>();
     let found: Vec<_> = query.iter(app.world()).filter(|(_, name, _, _)| name.as_str() == light_name)
         .map(|(e, _, parent, transform)| (e, parent.parent(), transform.translation)).collect();
@@ -826,7 +826,7 @@ fn public_light_attachment_rejects_a_replaced_captured_parent_then_accepts_a_fre
     app.world_mut().entity_mut(old).despawn();
     let replacement = app.world_mut().spawn((Name::new("SharedBone"), Transform::IDENTITY, ChildOf(third.0))).id();
     app.update();
-    let light_name = fnv_game::nvse_unlisted::light_node_name(light);
+    let light_name = fnv_extender::nvse_unlisted::light_node_name(light);
     let mut query = app.world_mut().query::<&Name>();
     assert!(!query.iter(app.world()).any(|name| name.as_str() == light_name), "an old light request must not attach to a replacement namesake");
     assert_eq!(call(&mut app, "attachlight", &args), XVal::Num(1.0), "the new publication permits a new request");
@@ -1092,4 +1092,19 @@ fn pipboy_glow_preserves_script_nif_hidden_change_via_nif_mirror() {
     assert_eq!(app.world().get::<NifHiddenRevision>(data_node), Some(&NifHiddenRevision(1)));
     assert!(app.world().get::<NifHidden>(data_node).is_some());
     assert_eq!(*app.world().get::<Visibility>(data_node).unwrap(), Visibility::Hidden);
+}
+
+/// The root told in the reference's frame comes back to its pose through the rotation the
+/// reference is drawn with, as `node_place` composes it (#9109).
+#[test]
+fn root_in_reference_is_undone_by_the_drawn_turn() {
+    let posed = Transform { translation: Vec3::new(410.0, 840.0, 60.0), rotation: Quat::from_euler(EulerRot::ZYX, 0.4, -0.2, 0.9), scale: Vec3::splat(1.5) };
+    let (pos, angles) = ([407.0, 850.0, 1.0], [0.1f32, -0.3, 268f32.to_radians()]);
+    let told = root_in_reference(posed, pos, angles);
+    let turn = Quat::from_mat3(&Mat3::from_cols_array(&fnv_world::transform::ref_rotation(angles)).transpose()); // row-major
+    assert!((turn * told.translation + Vec3::from(pos)).abs_diff_eq(posed.translation, 1e-3));
+    assert!((turn * told.rotation).angle_between(posed.rotation) < 1e-3);
+    // A root standing as the reference is drawn is told unturned, at its origin.
+    let still = root_in_reference(Transform { translation: Vec3::from(pos), rotation: turn, scale: Vec3::ONE }, pos, angles);
+    assert!(still.translation.length() < 1e-3 && still.rotation.angle_between(Quat::IDENTITY) < 1e-3);
 }

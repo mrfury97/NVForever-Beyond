@@ -1,0 +1,15 @@
+[[scenario]]
+name = "ttw-wreck-damage-object"
+source = "#8289: a script's DamageObject counts in full on a destroyed object, as in the original [observed 2026-12-24, #9850]; weapon hits and explosions do not"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). The first bus of Liberty Prime's march (0x0A07FC39) gets DamageObject twice from the console. The first call stops at its Destroy stage (Cap Damage) and sets it burning; the second brings its last stage, which disables it. Before, the second did nothing and the wreck burned for about 94 s, longer than this run"
+areas = ["combat", "scripts"]
+paths = ["crates/fnv-game/src/combat.rs", "crates/fnv-game/src/functions/objects.rs"]
+data_files = ["Fallout3.esm", "BrokenSteel.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "5:0A07FC39.damageobject 1000;5.5:close;12:0A07FC39.damageobject 1000;12.5:close" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--world", "Wasteland", "--pos", "38250,-49100,11400", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+timeout = 900
+order = [[
+  { re = 'combat: 0x0A07FC39 destruction stage -?\d+ -> 1, destroyed', label = "the first call destroys the bus" },
+  { re = 'combat: 0x0A07FC39 destruction stage 1 -> 2, disabled', label = "the second call, on the wreck, brings its last stage" },
+]]

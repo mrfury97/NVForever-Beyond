@@ -653,6 +653,13 @@ Lab comparator: **keyed** on `grid` for `/cells` (all fields, float tolerance 1e
   an exterior cell). With `--at`: `at`, the marker, set, layers and files chosen there
   at `--hour` (default 12), the background loop and the sound markers in reach
   (docs/spec-notes/audio.md §4–6).
+- `world sound-files [--flags F] [--channels C]` → `fnv.world.sound_files/1`: `sounds`,
+  the count of SOUN records by 2D flags (`neither`, `2d`, `2d_radius`, `both`), channels of
+  their files (`mono`, `stereo`, `mixed`, `missing`) and way of playing (`loop`, `random`,
+  `once`); `listed`, the records asked for (by default the stereo and mixed ones with
+  neither flag), each with the record fields that name it and the references that place
+  those; `listed_by_use`, the same by way of playing and field. Scripts' text and nested
+  leveled placements are not followed (docs/spec-notes/audio.md §15.6).
 - `world radio [--functions F]` → `fnv.world.radio/1`: `counts` (talking activators by
   header flags, placed station references by broadcast range, receivers by script, the
   stations' lines and song files, stations on the Pip-Boy), `stations` (with `on_pipboy`

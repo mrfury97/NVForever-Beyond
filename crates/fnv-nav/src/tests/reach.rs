@@ -34,12 +34,9 @@ fn a_goal_no_drop_or_door_leads_to_is_settled_without_a_search() {
     let lower = Place { space: W, pos: [4000.0, 500.0, -300.0] };
     assert!(matches!(g.find_path(from, island, &PathParams::default()), Err(PathError::Unreachable { .. })));
     assert_eq!(g.find_path(from, island, &safe()), Err(PathError::Unreachable { expanded: 0 }));
-    // What the retry's A* spends on it: every triangle the drop opens (the same search
-    // with ledges, which the check leaves alone).
-    match g.find_path(from, island, &PathParams { ledges: true, ..PathParams::default() }) {
-        Err(PathError::Unreachable { expanded }) => assert!(expanded >= 3_000, "{expanded}"),
-        other => panic!("{other:?}"),
-    }
+    // Every ledge allowed (Allow Falls): the areas the ledges join rule it out too, where
+    // one search over everything went through both floors (#9493).
+    assert_eq!(g.find_path(from, island, &PathParams { ledges: true, ..PathParams::default() }), Err(PathError::Unreachable { expanded: 0 }));
     // Where the drop does lead, the retry runs and finds it.
     let p = g.find_path(from, lower, &safe()).unwrap();
     assert_eq!(p.legs[0].hops.len(), 1);

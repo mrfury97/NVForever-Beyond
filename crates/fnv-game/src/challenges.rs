@@ -12,7 +12,7 @@
 //! | 0 kill from a form list | one per kill | SNAM victims' list, weapon |
 //! | 1 kill a specific form | one per kill | SNAM victim, weapon |
 //! | 2 kill any in a category | one per kill | value2 creature type + 1, value3 + XNAM weapon |
-//! | 3 hit an enemy | one per hit | value1 body part, value2 0 any / 1 critical / 2 knockdown / 3 cripple, weapon |
+//! | 3 hit an enemy | one per hit | SNAM victim when set, value1 body part, value2 0 any / 1 critical / 2 knockdown / 3 cripple, weapon |
 //! | 4 discover a map marker | one per marker | SNAM marker or XNAM list |
 //! | 5 / 9 use an item (from a list) | one per use | SNAM item / list |
 //! | 6 / 10 acquire an item (from a list) | the count | SNAM item / list |
@@ -129,6 +129,12 @@ pub fn body_part(limb_condition: Option<u16>, location: i32) -> Option<u32> {
     }
 }
 
+/// Whether a challenge's SNAM `form` names the actor `target`: the reference itself or
+/// its base (`base`), as a kill of a specific form counts it, and a hit since #8448.
+fn names(form: FormId, target: FormId, base: Option<FormId>) -> bool {
+    form == target || Some(form) == base
+}
+
 /// Unarmed's actor value code, a fist's skill.
 const UNARMED: i64 = 45;
 
@@ -183,7 +189,7 @@ impl Game<'_> {
                 let d = &data.challenge_defs[&c];
                 let victim_ok = match kind {
                     kind::KILL_FROM_LIST => d.form1.is_none() || [Some(victim), base].iter().flatten().any(|&f| self.in_list(d.form1, f)),
-                    kind::KILL_FORM => d.form1.is_some_and(|f| f == victim || Some(f) == base),
+                    kind::KILL_FORM => d.form1.is_some_and(|f| names(f, victim, base)),
                     _ => d.value2 == 0 || (is_creature && creature_type.map(|t| t + 1) == Some(i64::from(d.value2))),
                 };
                 if victim_ok && self.weapon_passes(d, weapon, kind != kind::KILL_CATEGORY) {
@@ -200,6 +206,7 @@ impl Game<'_> {
         if target == FormId::PLAYER_REF {
             return;
         }
+        let base = crate::functions::base_of(self, target);
         for c in self.challenge_list(kind::HIT_ENEMY) {
             let d = &data.challenge_defs[&c];
             let what = match d.value2 {
@@ -208,7 +215,8 @@ impl Game<'_> {
                 HIT_CRIPPLE => crippled,
                 _ => false,
             };
-            if what && (d.value1 == 0 || part == Some(d.value1)) && self.weapon_passes(d, weapon, false) {
+            let victim_ok = d.form1.is_none_or(|f| names(f, target, base));
+            if what && victim_ok && (d.value1 == 0 || part == Some(d.value1)) && self.weapon_passes(d, weapon, false) {
                 self.challenge_step(c, 1.0);
             }
         }
@@ -227,9 +235,11 @@ impl Game<'_> {
     pub(crate) fn challenge_knockdown(&mut self, target: FormId) {
         let data = self.data;
         let weapon = self.player_weapon_on(target);
+        let base = crate::functions::base_of(self, target);
         for c in self.challenge_list(kind::HIT_ENEMY) {
             let d = &data.challenge_defs[&c];
-            if d.value2 == HIT_KNOCKDOWN && d.value1 == 0 && self.weapon_passes(d, weapon, false) {
+            let victim_ok = d.form1.is_none_or(|f| names(f, target, base));
+            if d.value2 == HIT_KNOCKDOWN && d.value1 == 0 && victim_ok && self.weapon_passes(d, weapon, false) {
                 self.challenge_step(c, 1.0);
             }
         }
@@ -344,7 +354,7 @@ impl Game<'_> {
             self.challenge_queue.rewards.push(c);
             self.challenge_queue.notices.push(Notice::Completed { challenge: c });
             self.count_stat(crate::misc_stats::CHALLENGES_COMPLETED, 1.0);
-            self.jg_event(crate::nvse_jip3::JgEvent::ChallengeComplete, Some(c));
+            (crate::ext_calls::EXTENDER.jg_event)(self, crate::ext_state::nvse_jip3::JgEvent::ChallengeComplete, Some(c));
         } else {
             self.player.challenges.entry(c).or_default().progress = after;
             let crossed = interval > 0 && after / interval > before / interval;

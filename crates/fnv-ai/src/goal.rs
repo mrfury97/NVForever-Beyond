@@ -237,6 +237,9 @@ pub struct Flee {
     pub from: Option<FormId>,
     /// Game units; [`flee_distance`] when the target names none.
     pub distance: f32,
+    /// Where it runs to: the package's location ([`Goal::Near`], [`Goal::Inside`]);
+    /// [`Goal::Here`] for "near current location", where it is already; `None` for a
+    /// package without a location, which runs straight away from the threat.
     pub to: Option<Box<Goal>>,
 }
 
@@ -286,43 +289,133 @@ pub enum Trigger {
     Never,
 }
 
-/// How much of an actor is tested against a trigger location's volume: its feet, its
-/// middle and its head, this far apart [our choice; the game tests the actor's
-/// collision object against trigger volumes, docs/spec-notes/level-design.md §11.2].
+/// Standing collision capsule radius & height matching `fnv_phys::character::CharacterParams::default()`
+/// and `nvf_play::script_trigger`, so Dialogue/Ambush trigger boxes agree with OnTrigger
+/// capsule overlap at box/sphere boundaries (avoids freezing player controls outside a
+/// trigger box that AI considers unentered).
+const ACTOR_CAPSULE_RADIUS: f32 = 22.0;
+const ACTOR_CAPSULE_HEIGHT: f32 = 128.9;
+
+/// Height steps when checking a point-only trigger fallback without an actor capsule.
 const BODY_STEP: f32 = 64.0;
 
-/// Whether a point is inside the volume a reference carries (REFR XPRM), where the
-/// reference is now.
-fn in_volume(game: &Game, reference: FormId, p: [f32; 3]) -> bool {
+/// Primitive volume carried by `reference` (script `AddPrimitive`/`SetPrimitiveBound` override
+/// via `Game::script_primitive`, which excludes shape 3 collision planes, else `REFR XPRM`).
+/// Returns `(is_sphere, half_extents_or_radius)`.
+fn trigger_primitive(game: &Game, reference: FormId) -> Option<(bool, [f32; 3])> {
+    if let Some((sphere, bounds)) = game.script_primitive(reference) {
+        return Some((sphere, bounds.map(f32::abs)));
+    }
+    let prim = game.world.placed.get(reference)?.primitive?;
+    Some((prim.sphere, prim.bounds.map(f32::abs)))
+}
+
+/// Whether an upright capsule at `feet` overlaps the volume carried by `reference`.
+fn capsule_in_volume(game: &Game, reference: FormId, feet: [f32; 3], radius: f32, height: f32) -> bool {
     let Some(placed) = game.world.placed.get(reference) else { return false };
-    let Some(prim) = placed.primitive else { return false };
+    let Some((sphere, bounds)) = trigger_primitive(game, reference) else { return false };
     let (pos, rot) = match game.world.peek(reference) {
         Some(s) => (s.pos, s.rot),
         None => (placed.pos, placed.rot),
     };
+    let trig_scale = (fnv_game::functions::scale_of(game, reference) as f32).max(0.0);
+    let scale = if trig_scale > 0.0 { trig_scale } else { 1.0 };
     // world = pos + R·local·scale, R row-major (`fnv_world::transform::ref_rotation`).
-    let r = fnv_world::transform::ref_rotation(rot);
-    let scale = placed.scale.filter(|s| *s > 0.0).unwrap_or(1.0);
-    let d = [p[0] - pos[0], p[1] - pos[1], p[2] - pos[2]];
-    let local = [0, 1, 2].map(|i| (r[i] * d[0] + r[3 + i] * d[1] + r[6 + i] * d[2]) / scale);
-    if prim.sphere {
-        local.iter().map(|v| v * v).sum::<f32>() <= prim.bounds[0] * prim.bounds[0]
+    let rot_m = fnv_world::transform::ref_rotation(rot);
+    let to_local = |p: [f32; 3]| -> [f32; 3] {
+        let d = [p[0] - pos[0], p[1] - pos[1], p[2] - pos[2]];
+        [0, 1, 2].map(|i| (rot_m[i] * d[0] + rot_m[3 + i] * d[1] + rot_m[6 + i] * d[2]) / scale)
+    };
+    let cap_r = radius.max(0.0);
+    let (lo, hi) = if height > 2.0 * cap_r { (cap_r, height - cap_r) } else { (height * 0.5, height * 0.5) };
+    let a = to_local([feet[0], feet[1], feet[2] + lo]);
+    let b = to_local([feet[0], feet[1], feet[2] + hi]);
+    let r = cap_r / scale;
+    let at = |t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    if sphere {
+        let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let len2: f32 = ab.iter().map(|v| v * v).sum();
+        let t = if len2 > 0.0 { (-(a[0] * ab[0] + a[1] * ab[1] + a[2] * ab[2]) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        let p = at(t);
+        let d2: f32 = p.iter().map(|v| v * v).sum();
+        let reach = bounds[0] + r;
+        d2 <= reach * reach
     } else {
-        (0..3).all(|i| local[i].abs() <= prim.bounds[i])
+        let dist2 = |t: f32| -> f32 {
+            let p = at(t);
+            (0..3).map(|i| (p[i].abs() - bounds[i]).max(0.0)).map(|v| v * v).sum()
+        };
+        const GOLDEN: f32 = 0.618_034;
+        let (mut lo_t, mut hi_t) = (0.0f32, 1.0f32);
+        let (mut x1, mut x2) = (hi_t - GOLDEN * (hi_t - lo_t), lo_t + GOLDEN * (hi_t - lo_t));
+        let (mut f1, mut f2) = (dist2(x1), dist2(x2));
+        for _ in 0..40 {
+            if f1 <= f2 {
+                hi_t = x2;
+                (x2, f2) = (x1, f1);
+                x1 = hi_t - GOLDEN * (hi_t - lo_t);
+                f1 = dist2(x1);
+            } else {
+                lo_t = x1;
+                (x1, f1) = (x2, f2);
+                x2 = lo_t + GOLDEN * (hi_t - lo_t);
+                f2 = dist2(x2);
+            }
+        }
+        dist2(0.5 * (lo_t + hi_t)) <= r * r
     }
+}
+
+/// Whether `target_id`'s collision capsule at `feet` overlaps the trigger volume carried by
+/// `reference`. Uses the player's live physics capsule (`Game::player.live_capsule`) when
+/// available (matching `nvf_play::script_trigger`, including crouch resizing and ignoring
+/// `SetScale` on the physics collider), falling back to `22.0 × 128.9` scaled by `GetScale`
+/// for headless tests and ordinary NPCs.
+fn actor_in_volume(game: &Game, reference: FormId, target_id: FormId, feet: [f32; 3]) -> bool {
+    let (radius, height) = if target_id == FormId::PLAYER_REF {
+        if let Some([radius, height]) = game.player.live_capsule {
+            (radius, height)
+        } else {
+            let k = (fnv_game::functions::scale_of(game, target_id) as f32).max(0.0);
+            (ACTOR_CAPSULE_RADIUS * k, ACTOR_CAPSULE_HEIGHT * k)
+        }
+    } else {
+        let k = (fnv_game::functions::scale_of(game, target_id) as f32).max(0.0);
+        (ACTOR_CAPSULE_RADIUS * k, ACTOR_CAPSULE_HEIGHT * k)
+    };
+    capsule_in_volume(game, reference, feet, radius, height)
 }
 
 impl Trigger {
     /// Whether the target, standing at `target`, is in the trigger location of an
     /// actor standing at `feet`. Without a trigger location this always holds.
     pub fn holds(&self, game: &Game, feet: Place, target: Place) -> bool {
+        self.holds_inner(game, feet, None, target)
+    }
+
+    /// Like [`Trigger::holds`], testing `target_id`'s scaled collision capsule against
+    /// `XPRM` / `AddPrimitive` trigger volumes so AI trigger checks agree with script
+    /// `OnTrigger` volume checks.
+    pub fn holds_actor(&self, game: &Game, feet: Place, target_id: FormId, target: Place) -> bool {
+        self.holds_inner(game, feet, Some(target_id), target)
+    }
+
+    fn holds_inner(&self, game: &Game, feet: Place, target_id: Option<FormId>, target: Place) -> bool {
         let near = |place: Place, radius: f32| place.space == target.space && radius > 0.0 && dist(place.pos, target.pos) <= radius;
         match self {
             Trigger::None => true,
             Trigger::NearReference { reference, radius } => {
                 let Some(place) = place_of_ref(game, *reference) else { return false };
-                let body = |i: usize| [target.pos[0], target.pos[1], target.pos[2] + BODY_STEP * i as f32];
-                near(place, *radius) || place.space == target.space && (0..3).any(|i| in_volume(game, *reference, body(i)))
+                if near(place, *radius) {
+                    return true;
+                }
+                if place.space != target.space {
+                    return false;
+                }
+                match target_id {
+                    Some(id) => actor_in_volume(game, *reference, id, target.pos),
+                    None => (0..3).any(|i| capsule_in_volume(game, *reference, [target.pos[0], target.pos[1], target.pos[2] + BODY_STEP * i as f32], 0.0, 0.0)),
+                }
             }
             Trigger::Near { place, radius } => near(*place, *radius),
             Trigger::NearActor { radius } => near(feet, *radius),
@@ -336,7 +429,7 @@ impl Trigger {
     pub fn has_room(&self, game: &Game) -> bool {
         match self {
             Trigger::None | Trigger::Never => false,
-            Trigger::NearReference { reference, radius } => *radius > 0.0 || game.world.placed.get(*reference).is_some_and(|p| p.primitive.is_some()),
+            Trigger::NearReference { reference, radius } => *radius > 0.0 || trigger_primitive(game, *reference).is_some(),
             Trigger::Near { radius, .. } | Trigger::NearActor { radius } => *radius > 0.0,
             Trigger::InCell(_) => true,
         }
@@ -848,6 +941,13 @@ fn flee(game: &Game, nav: &NavGraph, actor: FormId, def: &PackageDef) -> Goal {
     let to = match def.location.map(|l| stay_at(game, nav, actor, &l)) {
         Some(g @ Goal::Missing(_)) => return g,
         Some(g @ (Goal::Near { .. } | Goal::Inside { .. })) => Some(Box::new(g)),
+        // "Near current location": the actor is at its destination wherever it stands,
+        // so it stays there, its threat at hand, instead of running as a package with
+        // no location does [observed: GoodspringsSettler03Ref on VTerrifyingPresencePackage
+        // (flee the player to 768; near the current location, 2,000), 200 units from the
+        // player, did not move in 0.4 game hours, in procedure FLEE, packages.md §4; the
+        // one Flee Not Combat package of the masters with this location; #8851].
+        Some(Goal::Here) if def.location.is_some_and(|l| l.kind == LocationKind::NearCurrent) => Some(Box::new(Goal::Here)),
         _ => None,
     };
     let n = def.target.map_or(0, |t| t.count_distance);
@@ -876,11 +976,9 @@ pub fn on_reachable_floor(reach: f32, dz: f32) -> bool {
 ///   furniture [observed: under Travel
 ///   packages to a chair EasyPeteRef and a settler were sitting, GetSitting 3, in 7,395
 ///   samples; packages.md §4];
-/// - for a Sleep package, the nearest bed of the actor's cell within the location's
-///   radius, or anywhere in the cell for an "in cell" location [documented: GECK wiki,
-///   Sleep Package];
-/// - for an Eat package, the nearest seat within 256 units [documented: "sitting down
-///   if furniture is available", Eat Package; the distance is our choice].
+/// - for Sleep or Eat, the nearest suitable bed or chair to the package location's
+///   centre [design], within its radius. An "in cell" location searches the named cell
+///   [documented: GECK wiki, Sleep Package, Eat Package and Standard Location].
 ///
 /// Furniture others hold (`held`, [`crate::Ai::held`]: kept for another actor, or the
 /// player or another actor is on it) is left alone, but for a bench's free seat (#5544),
@@ -890,6 +988,11 @@ pub fn on_reachable_floor(reach: f32, dz: f32) -> bool {
 /// has no clips for is not given; what is searched for is not a cross either, what is
 /// named or linked may be ([`crate::furniture`]).
 pub fn package_furniture(game: &Game, held: &crate::furniture::Held, actor: FormId, def: &PackageDef, at: Place, eligibility: &mut crate::furniture::Eligibility) -> Option<FormId> {
+    package_furniture_at_goal(game, held, actor, def, at, None, eligibility)
+}
+
+/// Use the location centre already resolved for this package when carrying it out.
+pub(crate) fn package_furniture_at_goal(game: &Game, held: &crate::furniture::Held, actor: FormId, def: &PackageDef, at: Place, goal: Option<&Goal>, eligibility: &mut crate::furniture::Eligibility) -> Option<FormId> {
     let refs = game.world.placed;
     let flags = |r: FormId| refs.get(r).and_then(|p| game.data.furniture.get(&p.base)).copied();
     let free = |r: &FormId| held.open(game, eligibility, *r);
@@ -910,25 +1013,46 @@ pub fn package_furniture(game: &Game, held: &crate::furniture::Held, actor: Form
             return (free(&r) && eligibility.fits_assigned(game, actor, r)).then_some(r);
         }
     }
-    let (want, reach) = match (def.ty, loc.kind) {
-        (PackageType::Sleep, LocationKind::InCell(_)) => (furniture::SLEEP, f32::INFINITY),
-        (PackageType::Sleep, _) => (furniture::SLEEP, (loc.radius as f32).max(256.0)),
-        (PackageType::Eat, _) => (furniture::SIT, 256.0),
+    let want = match def.ty {
+        PackageType::Sleep => furniture::SLEEP,
+        PackageType::Eat => furniture::SIT,
         _ => return None,
     };
-    let cell = cell_of_place(refs, &at)?;
-    // Within the reach across the floor, on the actor's floor unless the package is the
-    // whole cell; the nearest in three dimensions, so a bed on the actor's floor wins over
-    // one about as far across but a floor up or down [design, #7367].
-    let near: Vec<(f32, FormId)> = refs
-        .by_cell
-        .get(&cell)?
-        .iter()
+    // [design] Without a positive radius, keep the original 256-unit fallback.
+    let reach = match loc.kind {
+        LocationKind::InCell(_) => f32::INFINITY,
+        _ if loc.radius > 0 => loc.radius as f32,
+        _ => 256.0,
+    };
+    let centre = match (loc.kind, goal) {
+        (LocationKind::InCell(_) | LocationKind::NearCurrent, _) => at,
+        (_, Some(Goal::Near { place, .. })) => *place,
+        (LocationKind::NearEditor, _) => editor_place_of(game, actor)?,
+        _ => place_of_ref(game, location_reference(game, actor, loc.kind)?)?,
+    };
+    let cells: Vec<FormId> = match (loc.kind, centre.space) {
+        (LocationKind::InCell(cell), _) => vec![cell?],
+        (_, Space::Interior(cell)) => vec![FormId(cell)],
+        (_, Space::World(world)) => {
+            let [x, y, _] = centre.pos;
+            let (min_x, min_y) = fnv_world::cell_of(x - reach, y - reach);
+            let (max_x, max_y) = fnv_world::cell_of(x + reach, y + reach);
+            refs.world_grid.get(&FormId(world))?
+                .range((min_x, i32::MIN)..=(max_x, i32::MAX))
+                .filter(|(grid, _)| (min_y..=max_y).contains(&grid.1))
+                .map(|(_, &cell)| cell)
+                .collect()
+        }
+    };
+    let near: Vec<(f32, FormId)> = cells.iter()
+        .flat_map(|cell| refs.by_cell.get(cell).into_iter().flatten())
         .filter(|r| free(r) && flags(**r).is_some_and(|f| f & want != 0))
         .filter_map(|r| {
             let p = refs.get(*r)?;
-            let [dx, dy, dz] = [p.pos[0] - at.pos[0], p.pos[1] - at.pos[1], p.pos[2] - at.pos[2]];
-            (dx.hypot(dy) <= reach && on_reachable_floor(reach, dz)).then(|| (dx.hypot(dy).hypot(dz), *r))
+            let [dx, dy, dz] = [p.pos[0] - centre.pos[0], p.pos[1] - centre.pos[1], p.pos[2] - centre.pos[2]];
+            let across = dx.hypot(dy);
+            // Use the radius across the floor, but rank in three dimensions [design, #7367].
+            (across <= reach && on_reachable_floor(reach, dz)).then(|| (across.hypot(dz), *r))
         })
         .collect();
     let excluded = eligibility.excluded_casual(game, actor, near.iter().map(|x| x.1));
@@ -937,3 +1061,7 @@ pub fn package_furniture(game: &Game, held: &crate::furniture::Held, actor: Form
     let open = |r: FormId| want != furniture::SLEEP || crate::furniture::may_sleep_in(game, actor, r);
     near.into_iter().filter(|x| !excluded.contains(&x.1) && open(x.1)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
 }
+
+#[cfg(test)]
+#[path = "goal/package_furniture_tests.rs"]
+mod package_furniture_tests;

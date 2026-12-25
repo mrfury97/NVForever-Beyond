@@ -130,7 +130,23 @@ cargo build --release -p nvforever --features nvforever/tracy    # or nvforever/
   and samples call stacks only when run as administrator on Windows; the spans need
   neither. Frame telemetry lists `tracy` among the build features, so its numbers are
   not mistaken for a plain build's.
-- Tracy sees CPU spans only here; the GPU's passes still want PIX or Nsight Graphics.
+- [documented: `engine/vendor/bevy_render/src/lib.rs`, `src/diagnostic/tracy_gpu.rs`,
+  `src/diagnostic/internal.rs`] The GPU's passes are in the capture too: with Bevy's
+  `tracing-tracy` feature `RenderPlugin` adds `RenderDiagnosticsPlugin` itself, which opens
+  a Tracy GPU context named "RenderQueue" and sends it every timed render scope as a zone.
+  - It needs the Vulkan, DX12 or GL back end (Bevy opens no GPU context on Metal) and the
+    timestamp features listed under "Profiling options together" above; a scope without
+    both its timestamps gives no zone. A frame's recorder has room for 1,024 timestamps.
+  - A zone is sent after its frame's timestamps are read back, so Tracy cannot say where on
+    the CPU timeline its commands were recorded.
+  - `NVF_PLAY_TEST_PROFILE` is not needed for the GPU zones. It adds NVForever's own span
+    collector and the `profile:` and `profile gpu:` log lines, which cost time of their own.
+  - Without the viewer's window: `tracy-capture` records to a file, `tracy-csvexport` lists
+    the CPU zones and `tracy-csvexport -g` the GPU ones [observed 2026-11-01, Tracy 0.14.1,
+    #1362]; `tools/profile/tracy-tour.ps1` does this per cell ("Many cells" below).
+  - The zones cover the timed scopes only: work outside them and presentation are not in
+    their sum. PIX or Nsight Graphics is still the tool for single draws and for hardware
+    counters.
 
 ### The physics line and the `phys::*` zones
 

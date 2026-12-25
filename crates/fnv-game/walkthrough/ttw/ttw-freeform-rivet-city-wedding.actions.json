@@ -1,0 +1,50 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "Headless TTW A Nice Day for a Right Wedding freeform: give Angela Staley Ant Queen Pheromones and trigger Diego's defrocking and wedding (DialogueRivetCity)",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "item_change", "of": "player", "item": "AntQueenPheromones", "change": 1}
+  ],
+  "actions": [
+    {"op": "note", "text": "Board Rivet City, talk to AngelaStaleyRef about her man trouble, deliver AntQueenPheromones via RCAngelaPheromone (DialogueRivetCity.Pheromone = 1), advance GameDaysPassed by 2 days so DialogueRivetCity sets Pheromone = 2, DiegoDefrocked = 2, and Wedding = 1, and speak to AngelaStaleyRef with RCTopicWedding."},
+    {"op": "move_player", "to": "AngelaStaleyRef"},
+    {"op": "talk", "actor": "AngelaStaleyRef", "label": "angela man trouble"},
+    {"op": "choose", "topic": "RCAngelaStaleyManTrouble"},
+    {"op": "choose", "topic": "RCTopicDiegoAngela"},
+    {"op": "choose", "topic": "RCAngelaPheromone"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "get_quest", "quest": "DialogueRivetCity", "fields": ["var.Pheromone", "var.DiegoDefrocked"], "label": "milestone: Angela received pheromones"},
+    {"op": "set_global", "name": "GameDaysPassed", "value": 10},
+    {"op": "advance_seconds", "seconds": 10},
+    {"op": "get_quest", "quest": "DialogueRivetCity", "fields": ["var.Pheromone", "var.DiegoDefrocked", "var.Wedding"], "label": "milestone: Diego defrocked & wedding started"},
+    {"op": "talk", "actor": "AngelaStaleyRef", "label": "angela wedding topic"},
+    {"op": "choose", "topic": "RCTopicDiegoAngela"},
+    {"op": "choose", "topic": "RCTopicWedding"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "get_item_count", "of": "player", "item": "AntQueenPheromones", "label": "final: pheromones consumed"},
+    {"op": "get_quest", "quest": "DialogueRivetCity", "fields": ["var.Pheromone", "var.DiegoDefrocked", "var.Wedding"], "label": "final: wedding state"}
+  ]
+}

@@ -3,6 +3,7 @@
 //! `IsItemUnique` / `ToggleItemUnique`
 //! (`docs/spec-notes/nvse-stubs-persistent-fall-spread-unique.md`).
 
+use fnv_extender::traits::*;
 use crate::common;
 
 #[path = "nvse_stubs_batch2/setpersistent_save.rs"]
@@ -260,7 +261,7 @@ fn fixture_from_plugins(plugins: &[Plugin]) -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL_LOADED)));
     g
 }
@@ -302,7 +303,7 @@ fn set_persistent_toggles_flag_and_reaches_all_consumers() {
 
     // Set another flag bit first to ensure SetPersistent preserves unrelated record flags.
     q(&mut g, "TempCrateRef.SetReferenceFlag 64 1");
-    assert_eq!(num(&mut g, "TempCrateRef.SetPersistent 1"), 0.0, "NVForever keeps the legacy zero return");
+    assert_eq!(num(&mut g, "TempCrateRef.SetPersistent 1"), 0.0, "returns 0 [observed: o46e_setpersistent_7902]");
     assert_eq!(num(&mut g, "TempCrateRef.IsPersistent"), 1.0);
     assert_eq!(num(&mut g, "TempCrateRef.GetReferenceFlag 1024"), 1.0);
     assert_eq!(num(&mut g, "TempCrateRef.GetReferenceFlag 64"), 1.0, "unrelated flag bit preserved");
@@ -396,7 +397,7 @@ fn set_persistent_ignores_unrelated_flag_writes_on_persistent_group_ref() {
 }
 
 // Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
-// contested-rule: set-persistent [observed: w4d_06_player_setpersistent_0] [hypothesis: the save keeps the change; the return value 0]
+// contested-rule: set-persistent [observed: w4d_06_player_setpersistent_0, o46e_setpersistent_7902, o46e2_setpersistent_reload_7902]
 #[test]
 fn player_set_persistent_zero_preserves_all_consumers() {
     let f = fixture();
@@ -421,18 +422,19 @@ fn player_set_persistent_zero_preserves_all_consumers() {
     assert_eq!(num(&mut g, "Ar_Size (GetFormRefs TestCrate)"), form_refs_before, "GetFormRefs unaffected");
     assert_eq!(prc(&mut g), prc_before - 1, "the nonpersistent player is excluded");
 
-    // An explicit clear of the player's default persistence is saved.
+    // The clear is not saved: a load reads the player's default persistence again, as the
+    // original reads a cleared NPC's [observed: o46e2_setpersistent_reload_7902].
     let snap = g.snapshot();
-    let mut restored = Game::restore(
+    let mut restored = fnv_extender::restore(
         &f.data,
         World::restore(&f.forms, &f.refs, &snap.sim).unwrap(),
         GameConfig::default(),
         &snap,
     )
     .unwrap();
-    assert_eq!(num(&mut restored, "player.IsPersistent"), 0.0);
-    assert_eq!(num(&mut restored, "player.GetReferenceFlag 1024"), 0.0);
-    assert_eq!(prc(&mut restored), prc_before - 1);
+    assert_eq!(num(&mut restored, "player.IsPersistent"), 1.0);
+    assert_eq!(num(&mut restored, "player.GetReferenceFlag 1024"), 1.0);
+    assert_eq!(prc(&mut restored), prc_before);
 
     // Restore player persistence in the live session.
     assert_eq!(num(&mut g, "player.SetPersistent 1"), 0.0);

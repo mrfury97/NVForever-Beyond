@@ -98,7 +98,7 @@ fn with_game(test: impl FnOnce(&mut Game)) {
     data.perks.insert(FormId(0x805), PerkDef { is_trait: true, ..perk.clone() });
     data.perks.insert(FormId(0x806), PerkDef { hidden: true, ..perk.clone() });
     data.perks.insert(FormId(0x807), PerkDef { min_level: 0, ..perk });
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     g.player.level = Some(2);
     g.player.perks.insert(MAX_RANK, 1);
 

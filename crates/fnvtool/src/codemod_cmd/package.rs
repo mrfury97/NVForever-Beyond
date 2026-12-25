@@ -1,4 +1,4 @@
-use super::{guard_write, relative_names, AnchoredDir, Manifest, Path, PathBuf};
+use super::{game_files, guard_write, relative_names, AnchoredDir, Manifest, Path, PathBuf};
 use anyhow::{bail, ensure, Context, Result};
 use fnv_codemod::{
     read_bounded_handle, read_script_files, Runtime, MAX_COMPONENT_BYTES, MAX_MANIFEST_BYTES,
@@ -13,7 +13,7 @@ const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4096;
 const MAX_DEPTH: usize = 32;
 
-fn read(root: &AnchoredDir, relative: &Path, limit: usize) -> io::Result<Vec<u8>> {
+pub(super) fn read(root: &AnchoredDir, relative: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let (file, metadata) = root.open_relative_file(relative)?;
     read_bounded_handle(file, metadata, limit)
 }
@@ -45,7 +45,7 @@ fn entry_name(path: &Path) -> Result<String> {
     Ok(parts.join("/"))
 }
 
-fn skipped(name: &OsStr) -> bool {
+pub(super) fn skipped(name: &OsStr) -> bool {
     name.eq_ignore_ascii_case("target") || name.eq_ignore_ascii_case(".git")
 }
 
@@ -75,7 +75,7 @@ fn asset_excluded(name: &OsStr, is_dir: bool) -> bool {
         .is_some_and(|(_, ext)| matches!(ext, "blend" | "blend1" | "psd" | "bak"))
 }
 
-fn slash_path(path: &Path) -> String {
+pub(super) fn slash_path(path: &Path) -> String {
     match relative_names(path) {
         Ok(names) => names
             .iter()
@@ -153,7 +153,11 @@ fn list_tree(root: &AnchoredDir, top: &str, assets: bool) -> Result<(Vec<PathBuf
     Ok((files, skipped_files))
 }
 
-pub(super) fn package(folder: &Path, out: Option<&Path>) -> Result<Value> {
+pub(super) fn package(
+    folder: &Path,
+    out: Option<&Path>,
+    game: Option<&game_files::Game>,
+) -> Result<Value> {
     let folder = folder.canonicalize()?;
     let root = AnchoredDir::open(&folder)?;
     let manifest_path = Path::new("codemod.toml");
@@ -261,6 +265,12 @@ pub(super) fn package(folder: &Path, out: Option<&Path>) -> Result<Value> {
         "package contains member names that differ only by case"
     );
 
+    let (sizes, contents): (Vec<_>, Vec<_>) = entries
+        .iter()
+        .map(|(name, bytes)| ((name.clone(), bytes.len() as u64), bytes))
+        .unzip();
+    let game_files = game_files::compare(game, &sizes, |index| Ok(contents[index].clone()))?;
+
     let anchor = AnchoredDir::open(&parent)?;
     let prefix = format!("NVForever/CodeMods/{}/", manifest.id);
     anchor.publish(&leaf, |file| {
@@ -280,7 +290,7 @@ pub(super) fn package(folder: &Path, out: Option<&Path>) -> Result<Value> {
     skipped.sort();
     skipped.dedup();
     Ok(
-        json!({ "id": manifest.id, "runtime": manifest.runtime, "archive": out, "entries": entries.len(), "skipped": skipped }),
+        json!({ "id": manifest.id, "runtime": manifest.runtime, "archive": out, "entries": entries.len(), "skipped": skipped, "game_files": game_files }),
     )
 }
 

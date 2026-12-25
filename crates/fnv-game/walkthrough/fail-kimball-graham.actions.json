@@ -272,7 +272,7 @@
     },
     {
       "op": "note",
-      "text": "Pacer keeps the King's door (KingsSchoolFrontStageDoorREF, locked, its key carried by Pacer only): his lines 'Here's 50 caps.' (INFO 0x00111471), 'Is 500 caps enough?' (0x0011147C) and the Speech 60 one (0x0011D8B3) unlock and open it [observed: their end scripts]. The player pays the 50 (copied from gi-blues.actions.json)."
+      "text": "Pacer keeps the King's door (KingsSchoolFrontStageDoorREF, locked, its key carried by Pacer only): his lines for a bribe of 50 caps (INFO 0x00111471), for one of 500 (0x0011147C) and the Speech 60 one (0x0011D8B3) unlock and open it [observed: their end scripts]. The player pays the 50 (copied from gi-blues.actions.json)."
     },
     {
       "op": "add_item",

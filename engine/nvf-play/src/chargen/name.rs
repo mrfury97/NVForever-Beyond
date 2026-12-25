@@ -2,7 +2,7 @@
 //! in the opening): a box in the middle of the screen asking for the character's name,
 //! the name as typed, and Ok (docs/spec-notes/chargen.md §2).
 
-use super::draw::{Align, Ctx, Which, BODY_BASE, BODY_H, LINE_PITCH, THICK};
+use super::draw::{cap_base, first_line, ink_centre_x, Align, Ctx, Which, BODY_BASE, BODY_H, LINE_PITCH, THICK};
 use crate::interface::{amber, at, set_line, u};
 use bevy::prelude::*;
 use crate::ui_pointer::Button;
@@ -54,7 +54,7 @@ pub struct NameMenu {
     pub prompt: String,
     /// The Ok button's word ([`OK_SETTING`]).
     pub ok: String,
-    /// A script's text input menu (ShowTextInputMenu, `fnv_game::nvse_jip12`) in place
+    /// A script's text input menu (ShowTextInputMenu, `fnv_extender::nvse_jip12`) in place
     /// of the character's name: its own title, size and rules.
     pub script: Option<ScriptInput>,
     /// The longest name taken (`fnv_game::chargen::name_limit`).
@@ -74,7 +74,7 @@ pub struct ScriptInput {
 impl ScriptInput {
     /// The rules of the script's menu; the box the script's size, the name box's when it
     /// gives none [hypothesis: the size is the box's].
-    pub fn of(t: &fnv_game::nvse_jip12::TextInput) -> ScriptInput {
+    pub fn of(t: &fnv_extender::nvse_jip12::TextInput) -> ScriptInput {
         let size = Vec2::new(if t.size.0 > 0.0 { t.size.0 } else { BOX.x }, if t.size.1 > 0.0 { t.size.1 } else { BOX.y });
         ScriptInput { size, min: t.min, max: t.max, digits_only: t.digits_only, enter_closes: t.enter_closes }
     }
@@ -98,7 +98,7 @@ impl NameMenu {
 
     /// A script's text input menu: the title over an empty text; the box the script's
     /// size, the name box's when it gives none [hypothesis: the size is the box's].
-    pub fn script(t: &fnv_game::nvse_jip12::TextInput, game: Option<&fnv_game::Game<'_>>) -> NameMenu {
+    pub fn script(t: &fnv_extender::nvse_jip12::TextInput, game: Option<&fnv_game::Game<'_>>) -> NameMenu {
         let ok = match game {
             Some(g) => fnv_game::ui_loading::game_string(g, OK_SETTING),
             None => fnv_ui::strings::built_in(OK_SETTING).unwrap_or_default().to_owned(),
@@ -108,7 +108,7 @@ impl NameMenu {
 
     /// The script's rules as they stand now: SetTextInputExtendedProps may change them
     /// while the box is open (#2018). The text is cut to a shorter limit.
-    pub fn update_rules(&mut self, t: &fnv_game::nvse_jip12::TextInput) -> bool {
+    pub fn update_rules(&mut self, t: &fnv_extender::nvse_jip12::TextInput) -> bool {
         let now = ScriptInput::of(t);
         if self.script.as_ref().is_none_or(|r| *r == now) {
             return false;
@@ -211,6 +211,14 @@ pub(crate) fn fit_layout(
     Some((draw_scale, pad))
 }
 
+/// Centre Sharp's Ok by its ink across and its capitals down (#8183).
+fn ok_label_place(face: &crate::interface::Face, ok: &str, ok_x: f32, ok_y: f32, ok_w: f32, ok_h: f32) -> (f32, f32) {
+    let line = first_line(&face.font, ok);
+    let x = ink_centre_x(face, &line, ok_x + ok_w / 2.0, 1.0);
+    let top = cap_base(face, ok_y + ok_h / 2.0, 1.0) - BODY_BASE;
+    (x, top)
+}
+
 /// Spawn the box under `root` (a full-screen node that places its child).
 pub fn spawn(root: &mut ChildSpawnerCommands, m: &NameMenu, c: &mut Ctx) {
     let bright = amber(255.0);
@@ -254,14 +262,14 @@ pub fn spawn(root: &mut ChildSpawnerCommands, m: &NameMenu, c: &mut Ctx) {
         if m.hover_ok && m.can_finish() {
             c.outline(p, ok_x, ok_y, ok_w, ok_h, amber(200.0));
         }
-        // Sharp: the word's capitals in the middle of the box (`draw::cap_base`); the game's
-        // font keeps upstream's place, `BUTTON_PAD` down.
-        let ok_top = if c.sharp() {
-            crate::chargen::draw::cap_base(c.face(Which::Body), ok_y + ok_h / 2.0, 1.0) - crate::chargen::draw::BODY_BASE
+        // Sharp centres the ink in the hover outline. The game font keeps
+        // texteditmenu.xml's right alignment and top padding (chargen §5).
+        if c.sharp() {
+            let (x, top) = ok_label_place(c.face(Which::Body), &m.ok, ok_x, ok_y, ok_w, ok_h);
+            c.text(p, Which::Body, &m.ok, x, top, Align::Left, color);
         } else {
-            ok_y + BUTTON_PAD
-        };
-        c.text(p, Which::Body, &m.ok, ok_x + ok_w - BUTTON_PAD, ok_top, Align::Right, color);
+            c.text(p, Which::Body, &m.ok, ok_x + ok_w - BUTTON_PAD, ok_y + BUTTON_PAD, Align::Right, color);
+        }
         p.spawn((Button, OkButton, at(ok_x, ok_y, ok_w, ok_h)));
     });
 }
@@ -315,5 +323,32 @@ mod tests {
                 assert!(top_px + BOX.y * px_per_u <= view.y * 0.52, "Ok stays above soft keyboard @ {view:?} {scale}");
             }
         }
+    }
+
+    #[test]
+    fn the_ok_word_is_centred_in_its_button_by_its_ink_and_capitals() {
+        use crate::interface::{plain_font, Face};
+        // The game font's way, as in `draw`'s tests: pictures 10 wide, an advance of 7
+        // (3 past the last picture), capitals' ink 22 high (ascent 24, height 26).
+        let mut font = plain_font(31.0, 12.0);
+        for c in b'A'..=b'Z' {
+            font.glyphs[usize::from(c)] = fnv_font::Glyph { uv: [0.0, 0.0, 1.0, 1.0], width: 10.0, height: 26.0, before: 0.0, after: -3.0, ascent: 24.0 };
+        }
+        let face = Face { font, image: None, vector: None };
+        let line = first_line(&face.font, "OK");
+        let (ok_x, ok_y) = (100.0, 200.0);
+        let ok_w = line.width + 2.0 * BUTTON_PAD;
+        let ok_h = BODY_H + 2.0 * BUTTON_PAD;
+        let (x, top) = ok_label_place(&face, "OK", ok_x, ok_y, ok_w, ok_h);
+        // Across: the ink runs from the start to 3 past the advances' end; its middle
+        // is the button's.
+        let (l, r) = super::super::draw::ink_span(&face, &line);
+        assert_eq!((l, r), (0.0, 17.0));
+        assert_eq!(x + (l + r) / 2.0, ok_x + ok_w / 2.0);
+        // Down: the capitals standing on the word's baseline (its top plus BODY_BASE,
+        // where `Ctx::text` puts them) have their middle on the button's middle. The
+        // old nominal top stood them 11.5 high.
+        assert_eq!(crate::chargen::draw::cap_mid(&face, top + BODY_BASE, 1.0), ok_y + ok_h / 2.0);
+        assert_eq!(crate::chargen::draw::cap_mid(&face, ok_y + BUTTON_PAD + BODY_BASE, 1.0), ok_y + ok_h / 2.0 - 11.5);
     }
 }

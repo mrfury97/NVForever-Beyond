@@ -1,4 +1,4 @@
-"""release.yml and nightly.yml build through one shared workflow, build.yml (#7914).
+"""release.yml, nightly.yml and profiler.yml (#8602) build through one shared workflow, build.yml (#7914).
 
 The nightly's build jobs were once a hand copy of the release's, with nothing keeping them
 in step, and the copy had lost the signing step. Now both call build.yml; these tests fail
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github" / "workflows"
-CALLERS = ("release.yml", "nightly.yml")
+CALLERS = ("release.yml", "nightly.yml", "profiler.yml")
 SHARED = "./.github/workflows/build.yml"
 # What only build.yml may do: build, sign, hold to the glibc floor and pack.
 BUILD_MARKS = ("cargo build", "signtool", "Linux glibc floor", "third_party_licenses.py",
@@ -156,7 +156,97 @@ class SharedBuild(unittest.TestCase):
         # The launcher finds a release's archive by name (docs/design/launcher.md).
         self.assertIn("      archive_name: NVForever-${{ inputs.tag || github.ref_name }}\n", read("release.yml"))
         self.assertIn("      archive_name: NVForever-nightly-${{ needs.gate.outputs.build_id }}\n", read("nightly.yml"))
+        self.assertIn("      archive_name: NVForever-profiler-${{ needs.gate.outputs.build_id }}\n", read("profiler.yml"))
         self.assertIn('name="${ARCHIVE_NAME}-${{ matrix.target }}"', self.BUILD)
+
+    def test_the_profiler_inputs_are_declared_inside_workflow_call(self):
+        # declared() reads up to the first blank line: none inside workflow_call.
+        inputs = declared(self.BUILD, "inputs")
+        self.assertIn("type: string\n        default: \"\"\n", inputs["engine_features"])
+        self.assertIn("type: boolean\n        default: false\n", inputs["bundle_tracy"])
+        for k in ("engine_features", "bundle_tracy"):
+            self.assertNotIn("required: true", inputs[k])
+
+    def test_engine_features_build_nvforever_apart_from_the_viewer(self):
+        engine = jobs(self.BUILD)["engine"]
+        step = engine.split("- name: Build nvforever with features and nvf-viewer\n", 1)[1].split("\n      # ", 1)[0]
+        self.assertIn("if: inputs.engine_features != ''", step)
+        self.assertIn("shell: bash", step)
+        self.assertIn('cargo build --release --locked -p nvf-viewer\n', step)
+        self.assertIn('cargo build --release --locked -p nvforever --features "${{ inputs.engine_features }}"', step)
+        self.assertEqual(re.findall(r"cargo build .*-p nvforever .*-p nvf-viewer", step), [], "never in one invocation")
+        self.assertIn('*tracy*) export TRACY_CLIENT_SYS_CXXFLAGS="-DTRACY_NO_CRASH_HANDLER"', step)
+        self.assertEqual(engine.count("TRACY_CLIENT_SYS_CXXFLAGS"), 2, "only in that step (and its comment)")
+        for var in ("NVF_OFFICIAL_BUILD", "NVF_CHANNEL", "NVF_BUILD_ID", "NVF_GIT_COMMIT"):
+            self.assertIn(var, step)
+        # The plain step runs only when there are no features.
+        self.assertIn("if: inputs.engine_features == ''\n        run: cargo build --release --locked -p nvforever -p nvf-viewer", engine)
+
+    def test_bundle_tracy_builds_uploads_and_packs_tracy_capture(self):
+        engine, package = jobs(self.BUILD)["engine"], jobs(self.BUILD)["package"]
+        self.assertIn("if: inputs.bundle_tracy\n        shell: bash\n        run: python tools/release/build_tracy_capture.py --out engine/target/release", engine)
+        self.assertIn("name: bin-tracy-${{ matrix.target }}\n          path: engine/target/release/tracy-capture${{ matrix.exe }}\n"
+                      "          if-no-files-found: error\n          retention-days: 1", engine)
+        self.assertIn('--nvforever-features "${{ inputs.engine_features }}" ${{ inputs.bundle_tracy && \'--bundle-tracy\' || \'\' }}', engine)
+        self.assertIn("if: inputs.bundle_tracy\n        with:\n          name: bin-tracy-${{ matrix.target }}\n          path: engine/target/release", package)
+        self.assertEqual(package.count("BUNDLE_TRACY: ${{ inputs.bundle_tracy }}"), 3, "glibc floor, signing, package")
+        self.assertIn("engine/target/release/tracy-capture\"; fi", package)
+        self.assertIn('engine/target/release/tracy-capture.exe"', package)
+        self.assertIn("floor=2.39", package)
+        self.assertIn('cp "engine/target/release/tracy-capture${{ matrix.exe }}" "dist/$name/"', package)
+        self.assertIn('chmod +x "dist/$name/tracy-capture"', package)
+
+    def test_the_default_callers_pass_no_profiler_input(self):
+        for name in ("release.yml", "nightly.yml"):
+            passed = block(jobs(read(name))["build"], "with")
+            self.assertNotIn("engine_features", passed, name)
+            self.assertNotIn("bundle_tracy", passed, name)
+
+
+class ProfilerWorkflow(unittest.TestCase):
+    TEXT = read("profiler.yml")
+
+    def test_it_is_run_by_hand_only_until_phase_five(self):
+        on = self.TEXT.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(re.findall(r"^  ([a-z_]+):", on, re.M), ["workflow_dispatch"])
+        self.assertIn("      force:\n        description:", on)
+        self.assertIn("        type: boolean\n        default: false", on)
+        self.assertNotRegex(self.TEXT, r"(?m)^\s*(schedule:|- cron:)", "the weekly run waits for phase 5")
+
+    def test_it_builds_with_tracy_and_publishes_without_taking_latest(self):
+        build = jobs(self.TEXT)["build"]
+        for line in ("      channel: profiler\n", "      engine_features: tracy\n", "      bundle_tracy: true\n",
+                     "      build_id: ${{ needs.gate.outputs.build_id }}\n", "      git_commit: ${{ needs.gate.outputs.head }}\n"):
+            self.assertIn(line, build)
+        publish = jobs(self.TEXT)["publish"]
+        self.assertIn('gh release create "profiler-$BUILD_ID" dist/*', publish)
+        self.assertIn("--latest=false", publish)
+        self.assertNotRegex(publish, r"--latest\s*(\\|$)")
+        self.assertIn('prune --prefix profiler- --nightly-repo "$NIGHTLY_REPO" --keep 4', publish)
+        self.assertNotIn("--keep 7", self.TEXT)
+
+    def test_the_gate_and_notes_use_the_profiler_prefix(self):
+        gate = jobs(self.TEXT)["gate"]
+        self.assertIn("nightly.py gate --repo", gate)
+        self.assertIn("--prefix profiler-", gate.split("nightly.py gate", 1)[1].split("\n", 1)[0])
+        self.assertIn("--prefix profiler-", gate.split("nightly.py notes", 1)[1].split("\n", 1)[0])
+        self.assertIn("name: profiler-notes", gate)
+        self.assertIn("name: profiler-notes", jobs(self.TEXT)["publish"])
+        self.assertNotIn("nightly-notes", self.TEXT)
+
+    def test_permissions_and_the_token(self):
+        self.assertIn("\npermissions:\n  contents: read\n", self.TEXT)
+        self.assertNotIn("contents: write", self.TEXT)
+        self.assertIn("      contents: read\n      checks: read\n", jobs(self.TEXT)["gate"])
+        holders = [n for n, j in jobs(self.TEXT).items() if "NIGHTLY_PUBLISH_TOKEN" in j]
+        self.assertEqual(holders, ["publish"])
+        self.assertIn("concurrency:\n  group: profiler\n  cancel-in-progress: false\n", self.TEXT)
+
+    def test_the_signing_secrets_are_named_not_inherited(self):
+        build = jobs(self.TEXT)["build"]
+        self.assertNotIn("secrets: inherit", build)
+        self.assertIn("      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}\n", build)
+        self.assertIn("      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}\n", build)
 
 
 if __name__ == "__main__":

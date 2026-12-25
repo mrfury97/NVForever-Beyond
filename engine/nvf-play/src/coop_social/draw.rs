@@ -173,7 +173,7 @@ fn draw_wheel(
 /// click or Activate asks, and Esc or Menu Mode cancels.
 pub(super) fn footer(bindings: Option<&crate::bindings::Bindings>) -> String {
     use crate::bindings::{Control, InputDevice};
-    let name = |c: Control, or: &str| bindings.map_or_else(|| or.to_string(), |b| b.prompt(c).trim_start_matches('[').trim_end_matches(']').to_string());
+    let name = |c: Control, or: &str| bindings.map_or_else(|| or.to_string(), |b| b.prompt(c).trim_start_matches('[').trim_end_matches([']', ')']).to_string());
     match bindings.map(|b| b.device) {
         Some(InputDevice::Controller) => trf("RS: pick      {ask}: ask      {back}: back", &[("ask", &name(Control::Activate, "A")), ("back", &name(Control::MenuMode, "B"))]),
         _ => trf("Mouse: pick      Click or {ask}: ask      Esc or {back}: cancel", &[("ask", &name(Control::Activate, "E")), ("back", &name(Control::MenuMode, "Tab"))]),

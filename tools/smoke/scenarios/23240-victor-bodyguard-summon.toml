@@ -1,0 +1,16 @@
+[[scenario]]
+name = "victor-bodyguard-summon"
+source = "issue #8456 (docs/spec-notes/victor-bodyguard.md): a player's report had Goodsprings' Victor dead in the radscorpion ground east of Goodsprings (WastelandNV cell -13,1), far from his patrol. The data sends him: the quest script of VES01VictorGSMyBodyguard (SCPT 0x00154150), while the player is in combat and badly hurt near VES01VictorsRescueRangeCenter, moves him to a point beside the player, gives him VES01VictorGSPathToPCPackage (PACK 0x00155547, a run to the player) and puts him in VESVictorMyBodyguardFaction (0x0017B76B, an ally of the player's faction)"
+note = "the player stands where the report's player stood, in god mode; at 5 s the test aid takes 60 % of the player's health (DamageActorValue), at 6 s VERGSRadscorpion6REF (a radscorpion some way off) is set on the player. Victor is moved beside the player, runs in and takes the player's side. At 40 s the console reads his actor values: loaded, his template's SecuritronDT ability is active (out of the loaded area it reads 0, smoke abilities-worn). The console is closed again at once: while it is open the actors' characters stand (the AI goes on and moves them along their paths in steps)"
+areas = ["ai", "quests", "scripts", "combat"]
+paths = ["crates/fnv-game/src/functions/actor.rs", "crates/fnv-game/src/provocation.rs", "crates/fnv-game/src/abilities.rs", "docs/spec-notes/victor-bodyguard.md"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "5:damage:player:health:120,6:combat:VERGSRadscorpion6REF:player", NVF_PLAY_TEST_CONSOLE = "40:001073E8.getav damagethreshold;40.4:001073E8.getbaseav health;40.8:close" }
+args = ["--cell", "0x000DADC0", "--pos=-51713,7626,8036", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 50
+expect = [
+  { re = 'script: GSVictorRef moved to Some\(0x000DADB4\) \[', label = "the quest script moves Victor beside the hurt player in combat" },
+  { re = 'GSVictorRef: runs to \(-51713, 7626, \d+\) in WastelandNV', after = 'script: GSVictorRef moved to', label = "VES01VictorGSPathToPCPackage: he runs to the player" },
+  { text = "provocation: GSVictorRef 0x001073E8 helps the player against VERGSRadscorpion6REF 0x00157B46", label = "in the bodyguard faction he takes the player's side against the radscorpion" },
+  { re = 'console: GetActorValue on GSVictorRef >> [1-9]', label = "loaded, Victor has a non-zero Damage Threshold from his template's SecuritronDT ability" },
+  { re = 'console: GetBaseActorValue on GSVictorRef >> [1-9]', label = "and his template's base health is read (non-zero)" },
+]

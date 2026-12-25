@@ -1,0 +1,15 @@
+[[scenario]]
+name = "save-rename"
+source = "#9049 (docs/design/save-load.md §6.1.2): a save written from the console is renamed from the pause menu's load page (R, a character typed after its name, then Enter) and the page lists it again under its new name"
+areas = ["save"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/save_rename.rs", "crates/fnv-save/src/lib.rs"]
+# The console waits past the add-on packs' message boxes (each held 0.3 s), which run to about 13 s.
+env = { NVFOREVER_HOME = "save-rename-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "20:save rename-me;21:close", NVF_PLAY_TEST_PAUSE = "24:30", NVF_PLAY_TEST_PAUSE_MENU = "25:load,26:rename,26.5:type:2,27:shot,27.5:yes,29:back" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 32
+expect = [
+  { re = 'save: wrote .*rename-me\.nvfsave', label = "the save is written" },
+  "pause menu: rename rename-me?",
+  { re = 'pause menu: renamed rename-me to rename-me2', label = "Enter renames it to the name typed" },
+]
+order = [["pause menu: rename rename-me?", "pause menu: renamed rename-me to rename-me2", "pause menu: load page:"]]

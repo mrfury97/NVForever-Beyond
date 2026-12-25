@@ -2,7 +2,7 @@
 //! The plugin supplies engine metadata, elapsed times and a guarded output path.
 
 mod plugin;
-pub use plugin::{finish_for_exit, FrameTelemetryPlugin};
+pub use plugin::{finish_at_process_end, finish_for_exit, FrameTelemetryPlugin, PROCESS_END_WAIT};
 
 pub(crate) mod git_paths;
 

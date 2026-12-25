@@ -1,0 +1,15 @@
+[[scenario]]
+name = "torres-arsenal-barter"
+source = "#9609 (player report: Knight Torres does not sell the Brotherhood's power armour and energy weapons): once stage 100 of Eyesight to the Blind (VMS55b) has run, barter lists what it put in her trunk (VendorContainerTorresREF 0x000E3415)"
+note = "The console sets the stage; that playing the quest reaches it and fills the trunk is checked headless (mq-eyesight-to-the-blind, mq-tend-to-your-business). The barter aid opens her trade menu, logs every row and buys the T-51b armour (0x000A6F77). Each item is checked to be there, not how many"
+areas = ["barter", "quests"]
+paths = ["engine/nvf-play/src/menu.rs", "engine/nvf-play/src/menu/model.rs", "crates/fnv-game/src/functions/items.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_GIVE = "0000000F:30000", NVF_PLAY_TEST_CONSOLE = "5:setstage VMS55b 100;5.6:close", NVF_PLAY_TEST_BARTER = "000E280F", NVF_PLAY_TEST_BARTER_DELAY = "9", NVF_PLAY_TEST_BARTER_BUY = "000A6F77" }
+args = ["--cell", "HiddenValley01", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  "menu: barter with 0x000E280F: stock in 0x000E3415",
+  { re = 'test aid \[barter opened\]   Container: .*T-45d Power Armor x\d+ at .*T-45d Power Helmet x\d+ at .*T-51b Power Armor x\d+ at .*T-51b Power Helmet x\d+ at', label = "the power armour is listed" },
+  { re = 'test aid \[barter opened\]   Container: .*Gatling Laser x\d+ at .*Gauss Rifle x\d+ at .*Laser Pistol x\d+ at .*Laser RCW x\d+ at .*Laser Rifle x\d+ at .*Tri-beam Laser Rifle x\d+ at', label = "the energy weapons are listed" },
+  { re = 'test aid \[after accept\]   Player: .*T-51b Power Armor x\d+', label = "the T-51b armour can be bought" },
+]

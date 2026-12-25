@@ -30,14 +30,11 @@ or throws it. Code: `crates/fnv-phys/src/grab.rs` (the hold in the physics world
   objective test; 0x000C79DF with empty OnGrab / OnRelease; two trigger scripts that
   test IsPlayerGrabbedRef on corpses carried into them (VMS18CarlyleStClairREF into the
   dumpster, ProperBurialCorpseref into the grave).
-- Game settings: the executable names `fGrabMaxWeightWalking`, `fGrabMaxWeightRunning`,
-  `bGrabIK` and the `fZKey*` family (`fZKeyMaxForce`, `fZKeyMaxForceScaleHigh/Low`,
-  `fZKeyMaxForceWeightHigh/Low`, `fZKeyObjectDamping`, `fZKeySpringDamping`,
-  `fZKeySpringElasticity`, `fZKeyMaxContactDistance`, `fZKeyMaxContactMassRatio`,
-  `fZKeyComplexHelper*`) [observed: setting names among the executable's strings; their
-  values are not there in readable form]. None is a GMST record of the shipped plugins
-  [observed: FalloutNV.esm inventory, 2026-10-21], so their values are the executable's
-  defaults and not known. The wiki's Ragdoll page says a ragdoll's "Articulated" flag
+- Game settings: no GMST record of the shipped plugins governs grabbing [observed:
+  FalloutNV.esm inventory, 2026-10-21], so the original's limits and spring constants are
+  built in and not known. The setting names used in §3 and §6 (`fGrabMaxWeight*`,
+  `fZKey*`, `bGrabIK`) are not yet cited to a public source [hypothesis: that settings of
+  these names exist; §6]. The wiki's Ragdoll page says a ragdoll's "Articulated" flag
   "applies velocity equally to all bones of a grabbed object" [documented: GECK wiki
   export, Misc.xml]; not built (only the held body is driven).
 
@@ -137,6 +134,10 @@ The throw is covered by `fnv-phys` tests (`a_thrown_box_flies_off`), not the smo
 ## 6. Open
 
 - The original's values of every constant above; whether E's hold time is a setting.
+- A public citation (the GECK wiki's settings pages, or a plugin that sets one) for the
+  setting names `fGrabMaxWeightWalking`, `fGrabMaxWeightRunning`, `fZKey*` and `bGrabIK`.
+  The executable's strings are not a source (LEGAL.md); a name without a citation goes,
+  from this note and from the code that reads it.
 - `fZKeyMaxForce*` (a force limit falling with weight?), `fZKeyMaxContactMassRatio`
   (what a held object may push), `fZKeyComplexHelper*` (corpses?), `bGrabIK` (the arms
   reaching for the object; not built: no arm animation while holding).

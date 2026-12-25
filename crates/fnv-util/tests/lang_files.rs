@@ -71,12 +71,13 @@ fn literal(s: &str) -> Option<(String, &str)> {
 
 /// The texts a source gives to `tr(` or `trf(` as a string literal, unescaped, and the
 /// texts it gives `word(` / `verb(` (`pipboy::labels`, #5956) as their second literal:
-/// a game setting's name, then NVForever's own word for it. A call with anything else
+/// a game setting's name, then NVForever's own word for it. `tr_for(` (#3399) has the English
+/// shown first and its line in the files second. A call with anything else
 /// (a name, a table's entry) is not listed: those texts are checked from the files' side
 /// only.
 fn tr_keys(src: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for (call, skip) in [("tr(", false), ("trf(", false), ("word(", true), ("verb(", true)] {
+    for (call, skip) in [("tr(", false), ("trf(", false), ("word(", true), ("verb(", true), ("tr_for(", true)] {
         let mut from = 0;
         while let Some(i) = src[from..].find(call) {
             let at = from + i;
@@ -196,6 +197,8 @@ fn translated_texts_are_read_from_a_source() {
     assert_eq!(tr_keys(src), ["Lock picked", "{n} of \"{len}\""]);
     let src = "word(\"sTakeAll\", \"Take All\"); verb(\"sSteal\",\n \"Steal\"); fn word(name: &str); keyword(\"a\", \"b\"); word(\"sX\", ours)";
     assert_eq!(tr_keys(src), ["Take All", "Steal"]);
+    // A word with two meanings: its line, not the word shown (#3399).
+    assert_eq!(tr_keys("tr_for(\"Light\", \"Light (armour class)\")"), ["Light (armour class)"]);
 }
 
 /// #5956: the shipped files cover the same texts, so a line added to one language is not

@@ -1116,6 +1116,12 @@ impl CombatForms {
         choices.iter().copied().find(|&a| has(a)).or_else(|| choices.first().copied())
     }
 
+    /// Whether a carrier (`has`) has rounds for `weapon`: any it accepts, or it needs none.
+    pub fn has_rounds(&self, weapon: FormId, has: impl FnMut(FormId) -> bool) -> bool {
+        let choices = self.weapons.get(&weapon).map(|w| self.ammo_choices(w)).unwrap_or_default();
+        choices.is_empty() || choices.into_iter().any(has)
+    }
+
     /// The next ammo for Ammo Swap: the next choice down the list (wrapping) that the
     /// carrier has, or `current` when no other is carried [design].
     pub fn next_ammo(&self, weapon: FormId, current: FormId, mut has: impl FnMut(FormId) -> bool) -> Option<FormId> {

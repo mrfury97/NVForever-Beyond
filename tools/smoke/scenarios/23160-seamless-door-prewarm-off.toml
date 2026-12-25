@@ -1,0 +1,22 @@
+[[scenario]]
+name = "seamless-door-prewarm-off"
+source = "#8317 [design] (docs/design/seamless-doors.md §5): disabling prewarm keeps the original seamless path through both crossings"
+note = "Same start as seamless-door-instant. Enter the unseen Prospector Saloon, then use its inside door to return to Goodsprings. A cut may still have to wait for late pipelines on the original path."
+areas = ["activation", "loading"]
+paths = ["engine/nvforever/src/main.rs", "engine/nvforever/src/door*.rs", "engine/nvforever/src/place_layers.rs", "engine/nvforever/src/physical_aerial.rs", "engine/nvforever/src/world.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_ACTIVATE = "1,7", NVF_PLAY_TEST_FACE = "6:0010618E", NVF_DOOR_PREWARM = "0" }
+args = ["--play", "--pos=-67766,3498,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 14
+expect = [
+  { text = "settings: seamless-doors on", label = "seamless doors stay on when prewarm is off" },
+]
+order = [[
+  { text = "seamless: door 0x0010636F holds black", label = "hold black on the first visit" },
+  { re = 'seamless: 0x0010636F into .*: faded', label = "finish the first crossing" },
+  { text = "seamless: door 0x0010618E cuts to", label = "cut back to the previously drawn exterior" },
+  { re = 'seamless: 0x0010618E into .*: cut,', label = "finish the return" },
+]]
+forbid = [
+  { text = "door prewarm:", label = "door pipeline optimization ran despite the explicit opt-out" },
+  { re = 'loading screen up: .* for (interior 00106185|worldspace)', label = "ordinary travel instead of a seamless crossing" },
+]

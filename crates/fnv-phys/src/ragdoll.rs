@@ -9,8 +9,10 @@
 //!   hit volume.
 //! - **Joints.** The stored constraints with their limits ([`joint`]): a ragdoll
 //!   constraint is a ball joint limited about its twist axis, with two more joints for its
-//!   cone and its plane cones ([`cone_joints`]); a hinge is a revolute joint [design]. An
-//!   actor's joints hold their stored friction ([`joint_friction`]), an object's are damped.
+//!   cone and its plane cones ([`cone_joints`]); a hinge is a revolute joint; a prismatic
+//!   constraint is a prismatic joint along its sliding axis (or a fixed joint when its
+//!   range is zero-width or inverted) [design]. An actor's joints hold their stored
+//!   friction ([`joint_friction`]), an object's are damped.
 //! - **Contacts** [design]: with the world (terrain, references, other ragdolls); not
 //!   between two small ragdolls ([`SMALL_RAGDOLL_SPAN`]: a heap of small corpses would
 //!   cost the solver for nothing the eye sees; hypothesis that the original allows it); not
@@ -37,6 +39,7 @@ use rapier3d::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+pub mod calm;
 mod motors;
 pub use motors::{axis_angles, BodyMode, MotorTarget, RigTouch};
 
@@ -227,6 +230,39 @@ pub(crate) struct RagdollBodies {
     /// A living actor's rig for a code mod ([`PhysWorld::add_living_ragdoll`]), not a
     /// corpse's: the actor keeps its hit volume.
     pub(crate) living: bool,
+    /// Bodies (by index) that pass through a fixed reference
+    /// ([`PhysWorld::free_parted_limbs`]).
+    through: Vec<(u16, u32)>,
+    /// The joints it last found parted (by stored index).
+    parted: Vec<usize>,
+}
+
+/// A joint whose two pivots are farther apart than this, game units, is held open by what
+/// its bodies touch ([`PhysWorld::free_parted_limbs`]) [design, #8921].
+const PARTED: f32 = 4.0;
+
+/// How squarely a fixed reference pushes a body up to be what it lies on, or back along the
+/// gap of its parted joint to be what holds that open: the cosine between the push and that
+/// way [design, #8921: within 60 degrees].
+const SQUARELY: f32 = 0.5;
+
+/// How many joints each body is from the first, the trunk (`usize::MAX`: not joined to it).
+fn steps_from_trunk(data: &Ragdoll) -> Vec<usize> {
+    let mut steps = vec![usize::MAX; data.bodies.len()];
+    let mut next = vec![0];
+    if let Some(s) = steps.first_mut() {
+        *s = 0;
+    }
+    while let Some(i) = next.pop() {
+        for j in &data.joints {
+            let other = if j.a == i { j.b } else if j.b == i { j.a } else { continue };
+            if steps.get(other).is_some_and(|&s| s > steps[i] + 1) {
+                steps[other] = steps[i] + 1;
+                next.push(other);
+            }
+        }
+    }
+    steps
 }
 
 /// Contact filtering for ragdoll colliders (see the module notes).
@@ -257,20 +293,21 @@ impl PhysicsHooks for RagdollHooks<'_> {
                 let small = |f: u32| self.ragdolls.get(&f).is_some_and(|r| r.small);
                 (!(small(fa) && small(fb))).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES)
             }
-            (Some((fa, _)), None) => self.meets(fa, owner(c.collider2)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
-            (None, Some((fb, _))) => self.meets(fb, owner(c.collider1)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
+            (Some(a), None) => self.meets(a, owner(c.collider2)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
+            (None, Some(b)) => self.meets(b, owner(c.collider1)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
             (None, None) => Some(SolverFlags::COMPUTE_RIGID_IMPULSES),
         }
     }
 }
 
 impl RagdollHooks<'_> {
-    /// Whether actor `rag`'s ragdoll has contacts with a collider of `other`: not with
-    /// characters or actor hit volumes, nor with a reference set to pass through it.
-    fn meets(&self, rag: u32, other: Option<Owner>) -> bool {
+    /// Whether body `i` of actor `rag`'s ragdoll has contacts with a collider of `other`:
+    /// not with characters or actor hit volumes, nor with a reference set to pass through
+    /// it, nor with one that holds the body off its joint.
+    fn meets(&self, (rag, i): (u32, u16), other: Option<Owner>) -> bool {
         match other {
             Some(Owner::Character { .. } | Owner::Actor { .. }) => false,
-            Some(Owner::Ref { form_id, .. }) => self.passes.get(&form_id) != Some(&rag),
+            Some(Owner::Ref { form_id, .. }) => self.passes.get(&form_id) != Some(&rag) && !self.ragdolls.get(&rag).is_some_and(|r| r.through.contains(&(i, form_id))),
             _ => true,
         }
     }
@@ -346,14 +383,16 @@ pub fn widest_joint_gap(data: &Ragdoll, scale: f32, cut: &[usize], nodes: &[Opti
         .max_by(|x, y| x.1.total_cmp(&y.1))
 }
 
-/// Whether a stored constraint's pivots (and a spring's length) are finite once scaled
-/// by `s`: a NaN pivot in a joint would poison every body of the ragdoll.
+/// Whether a stored constraint's pivots (and a spring's length or prismatic limits) are
+/// finite once scaled by `s`: a NaN pivot or limit in a joint would poison every body of
+/// the ragdoll.
 pub fn joint_is_finite(j: &RagdollJoint, s: f32) -> bool {
-    let spring = match j.kind {
+    let extra = match j.kind {
         JointKind::Spring { length } => (length * s).is_finite(),
+        JointKind::Prismatic { min_distance, max_distance, .. } => (min_distance * s).is_finite() && (max_distance * s).is_finite(),
         _ => true,
     };
-    spring && (vec3(j.pivot_a) * s).is_finite() && (vec3(j.pivot_b) * s).is_finite()
+    extra && (vec3(j.pivot_a) * s).is_finite() && (vec3(j.pivot_b) * s).is_finite()
 }
 
 /// The rapier joint for a stored constraint: body 1 is the constraint's `b` (the body
@@ -393,6 +432,35 @@ pub fn joint(j: &RagdollJoint, s: f32, friction: bool) -> GenericJoint {
             }
             _ => ball(),
         },
+        JointKind::Prismatic { sliding_a, rotation_a, sliding_b, rotation_b, min_distance, max_distance } => {
+            match (frame(sliding_a, rotation_a), frame(sliding_b, rotation_b)) {
+                (Some(fa), Some(fb)) => {
+                    let (lo, hi) = (min_distance * s, max_distance * s);
+                    if !(lo.is_finite() && hi.is_finite()) {
+                        GenericJointBuilder::new(JointAxesMask::LOCKED_FIXED_AXES)
+                            .local_frame1(Pose::from_parts(pb, fb))
+                            .local_frame2(Pose::from_parts(pa, fa))
+                            .build()
+                    } else if hi - lo < 1e-4 {
+                        // Zero-width or inverted limits: lock rigidly at the midpoint along body b's sliding axis.
+                        let mid = 0.5 * (lo + hi);
+                        let pb = pb + (fb * Vector::X) * mid;
+                        GenericJointBuilder::new(JointAxesMask::LOCKED_FIXED_AXES)
+                            .local_frame1(Pose::from_parts(pb, fb))
+                            .local_frame2(Pose::from_parts(pa, fa))
+                            .build()
+                    } else {
+                        let mut g = GenericJointBuilder::new(JointAxesMask::LOCKED_PRISMATIC_AXES)
+                            .local_frame1(Pose::from_parts(pb, fb))
+                            .local_frame2(Pose::from_parts(pa, fa))
+                            .build();
+                        g.set_limits(JointAxis::LinX, [lo, hi]);
+                        g
+                    }
+                }
+                _ => ball(),
+            }
+        }
         JointKind::Spring { length } => RopeJointBuilder::new((length * s).max(1e-4)).local_anchor1(pb).local_anchor2(pa).build().into(),
         JointKind::Ball | JointKind::Other { .. } => ball(),
     };
@@ -414,6 +482,14 @@ pub fn joint(j: &RagdollJoint, s: f32, friction: bool) -> GenericJoint {
                 out.set_motor_velocity(axis, 0.0, JOINT_DAMPING);
             }
         }
+    }
+    if matches!(j.kind, JointKind::Prismatic { .. }) && !out.locked_axes.contains(JointAxesMask::LIN_X) {
+        // Damped, not held by the constraint's stored friction: its unit is not known, and
+        // read as a force the way the angular friction is read as a torque it holds a light
+        // slider still (`prismatic_slides_along_axis_within_limits_without_rotating` at
+        // twice the scale) [design: jojokengly's review of #8906; the decoded value stays in
+        // `RagdollJoint::max_friction` for a later reading].
+        out.set_motor_velocity(JointAxis::LinX, 0.0, JOINT_DAMPING);
     }
     out
 }
@@ -507,7 +583,7 @@ impl PhysWorld {
         let start_velocity = Some(vec3(velocity) * k).filter(|v| v.is_finite()).unwrap_or_default();
         let n = data.bodies.len();
         let joints = vec![Vec::new(); data.joints.len()];
-        let mut rag = RagdollBodies { bodies: vec![None; n], local: Vec::with_capacity(n), collide: vec![0; n], at_rest, data: data.clone(), scale, parts, joints, cut, small: false, object, settle: None, living: false };
+        let mut rag = RagdollBodies { bodies: vec![None; n], local: Vec::with_capacity(n), collide: vec![0; n], at_rest, data: data.clone(), scale, parts, joints, cut, small: false, object, settle: None, living: false, through: Vec::new(), parted: Vec::new() };
         // The bodies' shapes in the bind pose, for the self-collision pairs.
         let mut rest: Vec<Vec<(Pose, SharedShape)>> = Vec::with_capacity(n);
         for (i, b) in data.bodies.iter().enumerate() {
@@ -665,7 +741,11 @@ impl PhysWorld {
         let nodes: Vec<Option<Iso>> = nodes.iter().map(|b| b.as_ref().map(|b| Iso { translation: b.translation, rotation: b.rotation })).collect();
         let Some(r) = self.ragdolls.get(&form_id) else { return false };
         let (data, scale, parts, cut, object) = (r.data.clone(), r.scale, r.parts.clone(), r.cut.clone(), r.object);
+        let through = r.through.clone();
         self.build_ragdoll(form_id, data, scale, parts, cut, &nodes, [0.0; 3], at_rest, object);
+        if let Some(r) = self.ragdolls.get_mut(&form_id) {
+            r.through = through;
+        }
         true
     }
 
@@ -864,6 +944,78 @@ impl PhysWorld {
         out
     }
 
+    /// The bodies (by index) of an actor's ragdoll that pass through a fixed reference, and
+    /// which ([`PhysWorld::free_parted_limbs`]). Empty without a ragdoll.
+    pub fn ragdoll_passes(&self, form_id: u32) -> &[(u16, u32)] {
+        self.ragdolls.get(&form_id).map_or(&[], |r| &r.through)
+    }
+
+    /// Free the limbs of an actor's moving ragdoll that fixed references hold off their
+    /// joints: killed against a shelf, a body can start or be driven to the other side of a
+    /// board from the one it is jointed to; the joint draws them together, the board pushes
+    /// them apart, and the corpse shakes for as long as it moves (#8921). For each joint
+    /// parted by more than [`PARTED`] now and at the last call, the body farther from the
+    /// trunk (the first body) passes from now on through the fixed references that touch
+    /// either of the two. What only holds one of them up stays solid, the floor they lie on,
+    /// unless it pushes the body away from the other or lies between the joint's two pivots.
+    /// The trunk itself never passes through anything. Returns how many
+    /// bodies were newly freed of a reference. To be called every so often
+    /// ([`calm::CALM_WINDOW`]), not every step: a blow parts a joint for a moment too.
+    pub fn free_parted_limbs(&mut self, form_id: u32) -> usize {
+        let Some(r) = self.ragdolls.get(&form_id).filter(|r| !r.at_rest && !r.object && !r.living) else { return 0 };
+        let pose = |i: usize| r.bodies.get(i).copied().flatten().and_then(|h| self.w.bodies.get(h)).map(|b| *b.position());
+        let far = PARTED * self.k;
+        let at = |i: usize, pivot: [f32; 3]| Some(pose(i)? * r.local.get(i).and_then(|l| loose_pose(l, self.k))?.inverse() * (vec3(pivot) * r.scale * self.k));
+        // The parted joints, and the line from one pivot to the other.
+        let gaps: Vec<(usize, Ray)> = (r.data.joints.iter().enumerate())
+            .filter(|(ji, _)| !r.cut.contains(ji))
+            .filter_map(|(ji, j)| {
+                let (p, q) = (at(j.a, j.pivot_a)?, at(j.b, j.pivot_b)?);
+                (p.distance(q) > far).then(|| (ji, Ray::new(p, q - p)))
+            })
+            .collect();
+        let held: Vec<(usize, usize, Ray)> = gaps.iter().filter(|(ji, _)| r.parted.contains(ji)).map(|&(ji, gap)| (r.data.joints[ji].a, r.data.joints[ji].b, gap)).collect();
+        let steps = if held.is_empty() { Vec::new() } else { steps_from_trunk(&r.data) };
+        let mut freed = Vec::new();
+        for (a, b, gap) in held {
+            let outer = if steps[a] >= steps[b] { a } else { b };
+            if outer == 0 {
+                continue;
+            }
+            // Each body is drawn along the gap to the other's pivot.
+            for (i, pull) in [(a, gap.dir.normalize_or_zero()), (b, -gap.dir.normalize_or_zero())] {
+                let Some(body) = r.bodies[i].and_then(|h| self.w.bodies.get(h)) else { continue };
+                for &c in body.colliders() {
+                    for pair in self.w.contact_pairs_with(c).filter(|p| p.has_any_active_contact()) {
+                        let (first, other) = (pair.collider1 == c, if pair.collider1 == c { pair.collider2 } else { pair.collider1 });
+                        let Some(other) = self.w.colliders.get(other) else { continue };
+                        if !other.parent().and_then(|h| self.w.bodies.get(h)).is_none_or(|b| b.is_fixed()) {
+                            continue;
+                        }
+                        let Some(Owner::Ref { form_id: f, .. }) = Owner::decode(other.user_data) else { continue };
+                        // A manifold's normal points from the first collider to the second.
+                        let mut pushes = pair.manifolds().iter().filter(|m| !m.data.solver_contacts.is_empty()).map(|m| if first { -m.data.normal } else { m.data.normal });
+                        let against = pushes.clone().any(|p| p.dot(pull) < -SQUARELY);
+                        let holds_up = pushes.any(|p| p.z > SQUARELY);
+                        if against || !holds_up || other.shape().intersects_ray(other.position(), &gap, 1.0) {
+                            for one in [outer, i].into_iter().filter(|&i| i != 0).map(|i| (i as u16, f)) {
+                                if !r.through.contains(&one) && !freed.contains(&one) {
+                                    freed.push(one);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let n = freed.len();
+        if let Some(r) = self.ragdolls.get_mut(&form_id) {
+            r.through.extend(freed);
+            r.parted = gaps.into_iter().map(|(ji, _)| ji).collect();
+        }
+        n
+    }
+
     /// Whether the ragdoll is held at rest ([`PhysWorld::set_ragdoll_at_rest`]), not merely
     /// asleep in the engine ([`PhysWorld::ragdoll_asleep`] is either).
     pub fn is_ragdoll_at_rest(&self, form_id: u32) -> bool {
@@ -894,6 +1046,27 @@ impl PhysWorld {
     /// a body that was not built), and its velocity and sleep state.
     pub fn ragdoll_nodes(&self, form_id: u32) -> Option<Vec<Option<BodyState>>> {
         self.nodes_drawn(form_id, None)
+    }
+
+    /// How far each ragdoll body's shapes reach from its bone at most, game units, in body
+    /// order (0 for a body that was not built): the farthest point of the spheres round its
+    /// colliders. Empty without a ragdoll.
+    pub fn ragdoll_reach(&self, form_id: u32) -> Vec<f32> {
+        let Some(r) = self.ragdolls.get(&form_id) else { return Vec::new() };
+        let of = |b: &Option<RigidBodyHandle>, local: &Iso| {
+            // The bone, in the body's frame.
+            let bone = vec3(local.inverse().translation) * self.k;
+            let body = b.and_then(|h| self.w.bodies.get(h))?;
+            let colliders = body.colliders().iter().filter_map(|&h| self.w.colliders.get(h));
+            colliders
+                .map(|co| {
+                    let s = co.shape().compute_local_bounding_sphere();
+                    let place = co.position_wrt_parent().copied().unwrap_or_default();
+                    ((place * s.center - bone).length() + s.radius) / self.k
+                })
+                .reduce(f32::max)
+        };
+        r.bodies.iter().zip(&r.local).map(|(b, local)| of(b, local).unwrap_or(0.0)).collect()
     }
 
     /// [`PhysWorld::ragdoll_nodes`] as drawn this frame, `alpha` of a step after the last

@@ -38,6 +38,7 @@
 //!   (`FST…Land`) and the hit's combat lines go on as before.
 //! - Not used: `fJumpFallVelocityMin` (2785 in FalloutNV.esm); what it limits is open.
 
+use fnv_extender::traits::*;
 use crate::combat::{apply_hit, ActorHit, CombatStats, HitFeedback};
 use crate::activate::HudMessage;
 use crate::script::{with_world, ScriptState};
@@ -201,7 +202,7 @@ impl Falls {
     }
 
     /// ResetFallTime: the fall is measured from where the character is now
-    /// (`fnv_game::nvse_jip11`) [documented: "as if he had just started falling"].
+    /// (`fnv_extender::nvse_jip11`) [documented: "as if he had just started falling"].
     pub fn reset(&mut self, actor: FormId) {
         let id = if actor == FormId::PLAYER_REF { self.player } else { Some(actor.0) };
         if let Some(e) = id.and_then(|id| self.open.get_mut(&id)) {
@@ -229,7 +230,7 @@ impl Plugin for FallsPlugin {
         crate::save::add_save_hook(app, FALL_SAVE_HOOK);
         app.init_resource::<Falls>().add_message::<Fell>()
             .add_systems(Update, report_landings.in_set(PlaySet::Activation).before(hurt))
-            .add_systems(Update, hurt.in_set(PlaySet::Activation).run_if(resource_exists::<SimState>).run_if(resource_exists::<CombatStats>).run_if(resource_exists::<HitFeedback>));
+            .add_systems(Update, hurt.in_set(PlaySet::Activation).after(crate::combat::CombatSteps).run_if(resource_exists::<SimState>).run_if(resource_exists::<CombatStats>).run_if(resource_exists::<HitFeedback>));
     }
 }
 
@@ -270,7 +271,7 @@ fn landing_damage(script: Option<&mut ScriptState>, sim: &mut SimState, actor: F
 
 /// Apply the falls' damage.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn hurt(
+pub(crate) fn hurt(
     mut falls: ResMut<Falls>,
     mut fell: MessageReader<Fell>,
     mut sim: ResMut<SimState>,
@@ -285,7 +286,7 @@ fn hurt(
 ) {
     // The player's tweak: no hard-landing sound for the player in god mode [design: docs/design/tweaks.md].
     let quiet_god = tweaks.as_ref().is_some_and(|t| t.god_mode_quiet_landing) && crate::combat::god_mode();
-    // ResetFallTime's actors (`fnv_game::nvse_jip11`).
+    // ResetFallTime's actors (`fnv_extender::nvse_jip11`).
     if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
         for a in rt.game.take_fall_resets() {
             falls.reset(a);
@@ -302,7 +303,7 @@ fn hurt(
             rules
         };
         // ITR's SetFallDamageMult: the actor's multiplier, else the global one
-        // (`fnv_game::nvse_itr1`, docs/spec-notes/ext-itr.md §2).
+        // (`fnv_extender::nvse_itr1`, docs/spec-notes/ext-itr.md §2).
         let mult = script.as_deref().and_then(|s| s.rt.as_ref()).map_or(1.0, |rt| rt.game.fall_damage_mult(f.actor));
         // The player's tweak scales the fall in power armour [design: docs/design/tweaks.md].
         let armored = tweaks.as_ref().map_or(1.0, |t| t.power_armor_fall_damage).ne(&1.0) && crate::tweaks::wears_power_armor(&sim.world, f.actor);

@@ -43,6 +43,18 @@ impl RecordingPhase3cHost {
 }
 
 impl Phase3cHost for RecordingPhase3cHost {
+    fn player_view(&self) -> Option<crate::phase3c::PlayerView> {
+        Some(crate::phase3c::PlayerView {
+            aim_blend: 0.5,
+            weapon_form: Some(42),
+            sighting_node: Some(crate::phase3c::NodePose {
+                pos: [8.0, 9.0, 10.0],
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    }
+
     fn apply_actions(&self, actions: &[Phase3cAction]) {
         self.actions.lock().unwrap().extend_from_slice(actions);
         for action in actions {
@@ -258,6 +270,12 @@ fn run_p3c_parity(kind: GuestKind) -> Vec<String> {
                 Phase3cCommand::BindRenderCameraToHud { rect, .. } => {
                     format!("bind_hud:{:?}", rect.label)
                 }
+                Phase3cCommand::CameraShader { .. } => "camera_shader".into(),
+                Phase3cCommand::CapturePipboy(_) => "capture_pipboy".into(),
+                Phase3cCommand::HudHidden { .. } => "hud_hidden".into(),
+                Phase3cCommand::PipboyCamera(_) => "pipboy_camera".into(),
+                Phase3cCommand::ViewmodelOffset { .. } => "viewmodel".into(),
+                Phase3cCommand::SuppressVanillaScope(_) => "suppress_scope".into(),
                 Phase3cCommand::BindRenderCameraToMesh { part_name, .. } => {
                     format!("bind_mesh:{part_name:?}")
                 }
@@ -655,4 +673,192 @@ end
         host.load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
         assert!(!bridge.snapshot().iter().any(|a| matches!(a, Phase3cAction::Command { .. })));
     }
+}
+
+#[test]
+fn render_ext_luau_tracks_menu_edges_and_validates_decal_patches() {
+    use crate::phase2a::{Phase2aAction, Phase2aCommand, RecordingPhase2aHost};
+    let tmp = tempdir().unwrap();
+    let pkg = write_p3c_package(tmp.path(), "render-ext-test", "0.3.1",
+        r#""render.rtt", "input.bind", "vfx.draw", "events", "game.read""#, GuestKind::Luau, Some(r#"
+local cam
+function on_init()
+    events.subscribe("menu-open")
+    events.subscribe("menu-close")
+    local v = assert(camera.player_view())
+    assert(v.aim_blend == 0.5 and v.weapon_form == 42 and v.sighting_node.pos.z == 10)
+    cam = assert(render_fx.create_render_camera({camera_key="cam",pos={x=0,y=0,z=0},rot={x=0,y=0,z=0,w=1},fov_deg=60,width=128,height=128,update_hz=10}))
+    local d = assert(vfx.spawn_decal({position={x=0,y=0,z=0},normal={x=0,y=0,z=1},size=4,texture="assets/test.png"}))
+    assert(not vfx.update_decal(d, {alpha=1.1}))
+    assert(not vfx.update_decal(d, {scale=-1}))
+    assert(not vfx.update_decal(d, {}))
+    assert(vfx.update_decal(d, {alpha=0.25,scale=2}))
+    assert(render_fx.set_suppress_vanilla_scope(true))
+end
+function on_event(kind, data)
+    assert((data.name == "InventoryMenu" and data.code == 1002) or (data.name == "MapMenu" and data.code == 1023))
+    if kind == "menu-open" then
+        assert(render_fx.bind_render_camera_to_pipboy(cam))
+    else
+        assert(render_fx.unbind_pipboy_camera())
+    end
+end
+"#));
+    let fixture = WorldFixture::new();
+    let mut game = fixture.game();
+    let fx = RecordingPhase3cHost::new();
+    let vfx = Arc::new(RecordingPhase2aHost::default());
+    let mut host = Host::new(None, 7, Duration::ZERO).unwrap();
+    host.set_phase3c_host(fx.clone()).unwrap();
+    host.set_phase2a_host(vfx.clone()).unwrap();
+    let host = Arc::new(Mutex::new(host));
+    Host::attach_to_game(host.clone(), &mut game);
+    host.lock().unwrap().load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
+    game.open_menu(1002);
+    game.open_menu(1002);
+    game.run_code_mod_stage(None);
+    assert!(game.set_pipboy_menu(1023));
+    game.run_code_mod_stage(None);
+    assert!(game.engine_menu_closed(1002));
+    game.run_code_mod_stage(None);
+    let edges: Vec<_> = fx.snapshot().into_iter().filter_map(|a| match a {
+        Phase3cAction::Command { command: Phase3cCommand::PipboyCamera(cam), .. } => Some(cam.is_some()),
+        _ => None,
+    }).collect();
+    assert_eq!(edges, [true, false, true, false]);
+    let patches: Vec<_> = vfx.actions().into_iter().filter_map(|a| match a {
+        Phase2aAction::Command(Phase2aCommand::UpdateDecal { alpha, scale, .. }) => Some((alpha, scale)),
+        _ => None,
+    }).collect();
+    assert_eq!(patches, [(Some(0.25), Some(2.0))]);
+}
+
+#[test]
+fn render_ext_luau_exercises_owned_inputs_camera_hud_and_actor_queries() {
+    use crate::phase2b::{Phase2bCommand, RecordingPhase2bHost};
+    use crate::phase2b1::{Phase2b1Command, RecordingPhase2b1Host};
+    let tmp = tempdir().unwrap();
+    let pkg = write_p3c_package(tmp.path(), "display-test", "0.3.1",
+        r#""render.rtt", "render.shader", "input.bind", "physics.write", "game.read", "ui.overlay", "anim.play", "events""#,
+        GuestKind::Luau, Some(r##"
+function on_init()
+    local pos = assert(actors.get_position(0x106))
+    assert(pos.x == 3 and pos.y == 4)
+    assert(math.abs(actors.get_heading(0x106) - math.deg(1)) < 0.001)
+    local weapon, err = actors.get_equipped_weapon(20)
+    assert(weapon == nil and err == nil)
+    local cam = assert(render_fx.create_render_camera({camera_key="demo",pos=pos,rot={x=0,y=0,z=0,w=1},fov_deg=70,width=128,height=128,update_hz=10}))
+    local pass = assert(render_fx.register_post_shader({shader_key="color",wgsl_source="fn mod_post(uv:vec2f,scene:vec4f,u:ModPostUniforms)->vec4f { return scene; }"}))
+    assert(not render_fx.set_camera_post_shader(pass, cam))
+    assert(render_fx.set_camera_post_shader(cam, pass))
+    assert(render_fx.bind_render_camera_to_mesh(cam, "pipboy-screen"))
+    assert(pipboy.capture_input(true))
+    assert(input.register_action("zoom", "MouseWheelUp"))
+    assert(input.set_bind_consumed("zoom", true))
+    assert(input_camera.add_camera_trauma(0.3,0.25))
+    assert(not input_camera.add_camera_trauma(2,0.25))
+    assert(input_camera.set_time_scale_layer("slow",0.25,0.5))
+    assert(not input_camera.set_time_scale_layer("slow",0,0))
+    local tint = {r=1,g=0.5,b=0,a=1}
+    assert(hud_overlay.draw_line({x=0.1,y=0.2,x2=0.7,y2=0.8,color=tint}))
+    assert(hud_overlay.draw_circle({x=0.5,y=0.5,radius=24,color=tint}))
+    assert(not hud_overlay.draw_circle({x=0.5,y=0.5,radius=-1,color=tint}))
+    assert(hud_overlay.draw_image({asset="assets/test.png",x=0.5,y=0.5,w=0.1,h=0.1}))
+    assert(animations.attach_prop_to_bone(20,"Weapon","assets/test.nif",{translation=pos},true))
+    assert(not animations.attach_prop_to_bone(0x106,"Weapon","assets/test.nif",{translation=pos},true))
+end
+function on_event(kind, data)
+    if kind == "pipboy-input" and data.action == "accept" then
+        assert(hud_overlay.set_vanilla_hud_hidden("crosshair",true))
+    end
+end
+"##));
+    let fixture = WorldFixture::new();
+    let mut game = fixture.game();
+    let mut host = Host::new(None, 42, Duration::ZERO).unwrap();
+    let fx = RecordingPhase3cHost::new();
+    let hud = Arc::new(RecordingPhase2b1Host::default());
+    let input = Arc::new(RecordingPhase2bHost::default());
+    host.set_phase3c_host(fx.clone()).unwrap();
+    host.set_phase2b_host(input.clone()).unwrap();
+    host.set_phase2b1_host(hud.clone()).unwrap();
+    host.load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
+    let owner = host.scope_owner("display-test", crate::modifiers::TierKind::Gameplay).unwrap();
+    host.pipboy_input(&mut game, &owner, "accept");
+    let actions = fx.snapshot();
+    assert!(actions.iter().any(|a| matches!(a, Phase3cAction::Command { command: Phase3cCommand::CameraShader { .. }, .. })));
+    assert!(actions.iter().any(|a| matches!(a, Phase3cAction::Command { command: Phase3cCommand::HudHidden { element: "crosshair", hidden: true }, .. })));
+    assert_eq!(hud.commands().iter().filter(|c| matches!(c, Phase2b1Command::DrawStroke { .. })).count(), 2);
+    assert!(input.commands().iter().any(|c| matches!(c, Phase2bCommand::AttachPropToBone { first_person: true, .. })));
+}
+
+#[test]
+fn viewmodel_offsets_and_script_call_follow_manifest_grants() {
+    use crate::phase3c::ViewmodelOffset;
+    let fixture = WorldFixture::new();
+    let tmp = tempdir().unwrap();
+    for api in ["0.1", "0.2", "0.3", "0.3.1"] {
+        let src = match api {
+            "0.1" => "function on_init() assert(script.call == nil) end",
+            "0.3.1" => r#"
+function on_init()
+    local k = "shoulder"
+    local offset = {x=1.25,y=-3,z=2}
+    assert(not input_camera.set_viewmodel_offset_layer(k,{offset=offset,blend=1.1}))
+    assert(not input_camera.set_viewmodel_offset_layer(k,{offset={x=129,y=0,z=0}}))
+    assert(not camera.set_viewmodel_offset_layer(k,{offset=offset,rotation_deg={x=0,y=181,z=0}}))
+    assert(not camera.clear_viewmodel_offset_layer(k))
+    assert(input_camera.set_viewmodel_offset_layer(k,{offset=offset}))
+    assert(camera.set_viewmodel_offset_layer(k,{offset=offset,rotation_deg={x=0,y=10,z=-20},blend=0.5}))
+    assert(input_camera.clear_viewmodel_offset_layer(k))
+    assert(not input_camera.clear_viewmodel_offset_layer(k))
+    assert(not pcall(script.call, "TogglePipBoy", nil, {"bad"}))
+    assert(not pcall(script.call, "TogglePipBoy", nil, {1003,1002}))
+    assert(not pcall(script.call, "TogglePipBoy", nil, {1003.5}))
+    assert(not pcall(script.call, "ExitGameAlt", nil, {}))
+    script.call("TogglePipBoy", nil, {1003})
+end"#,
+            _ => r#"function on_init() script.call("TogglePipBoy", nil, {1003}) end"#,
+        };
+        let perms = if api == "0.3.1" { r#""game.write", "script.functions", "input.bind""# } else { r#""game.write""# };
+        let pkg = write_p3c_package(tmp.path(), "pose-test", api, perms, GuestKind::Luau, Some(src));
+        let mut host = Host::new(None, 7, Duration::ZERO).unwrap();
+        let fx = RecordingPhase3cHost::new();
+        host.set_phase3c_host(fx.clone()).unwrap();
+        let mut game = fixture.game();
+        host.load_package_in_game(&pkg, tmp.path(), None, &mut game)
+            .unwrap_or_else(|err| panic!("api {api}: {err:#}"));
+        if api == "0.1" {
+            assert!(game.pipboy_requests.is_empty());
+        } else {
+            assert_eq!(game.pipboy_requests.len(), 1, "api {api}");
+            assert_eq!(game.pipboy_requests[0].open, Some(1003));
+        }
+        if api == "0.3.1" {
+            let specs: Vec<_> = fx.snapshot().into_iter().filter_map(|a| match a {
+                Phase3cAction::Command { command: Phase3cCommand::ViewmodelOffset { layer, spec }, .. } => {
+                    assert_eq!(layer.as_str(), "shoulder");
+                    Some(spec)
+                }
+                _ => None,
+            }).collect();
+            let offset = [1.25, -3.0, 2.0];
+            assert_eq!(specs, [
+                Some(ViewmodelOffset { offset, rotation_deg: [0.0; 3], blend: 1.0 }),
+                Some(ViewmodelOffset { offset, rotation_deg: [0.0, 10.0, -20.0], blend: 0.5 }),
+                None,
+            ]);
+        }
+    }
+    let pkg = write_p3c_package(tmp.path(), "pose-denied", "0.3.1", r#""script.functions""#, GuestKind::Luau, Some(r#"
+function on_init()
+    assert(type(script.call) == "function")
+    assert(not pcall(script.call, "TogglePipBoy", nil, {1003}))
+    local ok, err = input_camera.set_viewmodel_offset_layer("test", {offset={x=1,y=0,z=0}})
+    assert(not ok and err.code == "denied")
+end"#));
+    let mut game = fixture.game();
+    Host::new(None, 7, Duration::ZERO).unwrap()
+        .load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
+    assert!(game.pipboy_requests.is_empty());
 }

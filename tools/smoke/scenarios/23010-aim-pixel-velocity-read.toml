@@ -7,6 +7,6 @@ env = { NVFOREVER_HOME = "aim-pixel-velocity-home", NVF_PLAY_TEST_SCRIPT_MENUS =
 args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
 run_seconds = 12
 expect = [
-  # 162 lines: Pixel Velocity Match adds two INI lines (on top of Vanity Camera #6799 and Push to Talk).
-  { re = 'controls: 162 of 162 line\(s\) read from .*NVForever\.ini, 3 changed: Input Device Controller, Mouse Aim Pixel Velocity Match 1, \[Controller\] Stick Aim Pixel Velocity Match 1; input device Controller', label = "both stored Pixel Velocity Match toggles are read back at start" },
+  # 164 lines: 79 controls since the co-op text chat's key (#8179; its key and its button are two of them).
+  { re = 'controls: 164 of 164 line\(s\) read from .*NVForever\.ini, 3 changed: Input Device Controller, Mouse Aim Pixel Velocity Match 1, \[Controller\] Stick Aim Pixel Velocity Match 1; input device Controller', label = "both stored Pixel Velocity Match toggles are read back at start" },
 ]

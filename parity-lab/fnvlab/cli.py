@@ -17,7 +17,8 @@ import sys
 
 from .config import ConfigError, LabConfig, filter_scenarios, load_scenarios, unset_vars
 from .report import build_report, render_markdown, write_reports
-from .runner import find_regressions, load_baseline, make_baseline, run_all
+from .runner import (commits_since, find_fixed, find_regressions, load_baseline, make_baseline, repo_commit,
+                     row_level_off, run_all)
 
 DEFAULT_CONFIG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lab.json")
 
@@ -118,14 +119,25 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  running L{s.layer} {s.id} ...", file=sys.stderr, flush=True)
 
     results = run_all(scen, cfg, progress)
-    regs = find_regressions(results, load_baseline(cfg))
+    base = load_baseline(cfg)
+    regs = find_regressions(results, base)
     filters = {"layer": a.layer, "scenario": a.scenario, "tag": a.tag}
-    rep = build_report(results, regs, started, reveal, filters)
+    commit = repo_commit(cfg.root)
+    against = None
+    if base:
+        against = {"created_from_run": base.get("created_from_run"), "row_level_off": row_level_off(results, base)}
+        if base.get("commit"):
+            against["commit"] = base["commit"]
+            # Named only when something regressed: the commits to look among.
+            if regs and commit:
+                against["commits_since"] = commits_since(cfg.root, base["commit"]["commit"], commit["commit"])
+    extra = {"fixed": find_fixed(results, base), "commit": commit, "baseline": against}
+    rep = build_report(results, regs, started, reveal, filters, **extra)
     if reveal:
         # Revealed details go to the human's terminal only; nothing unredacted is
         # written to disk, where an agent could read it later.
         sys.stderr.write(render_markdown(rep))
-        safe = build_report(results, regs, started, False, filters)
+        safe = build_report(results, regs, started, False, filters, **extra)
         write_reports(safe, cfg.runs_dir)
         rep = safe
     else:
@@ -134,8 +146,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(rep, indent=2, ensure_ascii=False))
     else:
         s = rep["summary"]
+        new_rows = sum(len(r.get("new_failures", [])) for r in rep["regressions"])
         print(f"{s['pass']}/{s['total']} pass, {s['fail']} fail, {s['error']} error, "
-              f"{s['regressions']} regression(s). Report: {cfg.runs_dir / 'latest.md'}")
+              f"{s['regressions']} regression(s)" + (f" ({new_rows} new failing row(s))" if new_rows else "")
+              + f". Report: {cfg.runs_dir / 'latest.md'}")
     if regs:
         return 1
     if a.strict and rep["summary"]["pass"] != rep["summary"]["total"]:

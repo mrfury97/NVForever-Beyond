@@ -227,7 +227,7 @@ fn ammo_replaces_projectile_and_count() {
 
 #[test]
 fn ammo_goes_down_the_list() {
-    let c = forms();
+    let mut c = forms();
     let rifle = FormId(RIFLE);
     let (plain, special) = (FormId(AMMO_PLAIN), FormId(AMMO_SPECIAL));
     // Both carried, or neither: the first in the list.
@@ -235,6 +235,14 @@ fn ammo_goes_down_the_list() {
     assert_eq!(c.ammo_for(rifle, |_| false), Some(plain));
     // Only the second carried: that one.
     assert_eq!(c.ammo_for(rifle, |a| a == special), Some(special));
+    // Rounds for it: any it accepts will do; a weapon that takes none always has them.
+    assert!(c.has_rounds(rifle, |a| a == special));
+    assert!(!c.has_rounds(rifle, |_| false));
+    let mut no_ammo = c.weapons[&rifle].clone();
+    no_ammo.ammo = None;
+    let free = FormId(0x00FF_FFF0);
+    c.weapons.insert(free, no_ammo);
+    assert!(c.has_rounds(free, |_| false));
     // Ammo Swap steps down the list, wrapping, skipping what is not carried.
     assert_eq!(c.next_ammo(rifle, plain, |_| true), Some(special));
     assert_eq!(c.next_ammo(rifle, special, |_| true), Some(plain));

@@ -20,7 +20,7 @@ fn returns_empty_string_when_closed_or_missing_the_speaking_actor() {
     let forms = FormStore::build(&lo, &schema);
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &json, &refs);
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     let current = |g: &mut Game, call: &str| {
         g.run_query(&format!("Begin Function {{}}\nSetFunctionValue ({call})\nEnd\n"), Default::default()).unwrap()
     };

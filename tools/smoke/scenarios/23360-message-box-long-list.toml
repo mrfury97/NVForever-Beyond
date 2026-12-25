@@ -1,0 +1,12 @@
+[[scenario]]
+name = "message-box-long-list"
+source = "[design] #8267, docs/spec-notes/message-menu.md §4: the hand-built message box with 10 buttons (the most MessageBoxEx takes) shows 5 at a time in a list that scrolls by the wheel and the arrow keys, and answers with the button's place in the whole list"
+note = "the console opens the box at 24 s and closes at 24.3 s; three wheel notches from 26 s show buttons 3 to 7 with 3 chosen, five Downs choose button 8 (the list scrolled one more), Enter answers it; the shots at 25 s and 29.2 s show the box at its top and scrolled, on the screen whole; NVF_PLAY_TEST_SCRIPT_MENUS closes the box at 31 s if Enter missed"
+areas = ["ui", "scripts", "console"]
+paths = ["engine/nvf-play/src/message_menu.rs", "engine/nvf-play/src/script_hud.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_SCRIPT_MENUS = "7", NVF_PLAY_TEST_CONSOLE = "24:MessageBoxEx \"nvf long box|B0|B1|B2|B3|B4|B5|B6|B7|B8|B9\";24.3:close", NVF_PLAY_TEST_SHOTS = "25:long_box_top.png,29.2:long_box_scrolled.png", NVF_PLAY_TEST_KEYS = "26:wheel-down,26.3:wheel-down,26.6:wheel-down,27:down,27.4:down,27.8:down,28.2:down,28.6:down,29.6:enter" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x800"]
+run_seconds = 32
+expect = [
+  { re = 'script: menu 1001 .*answered \(button 8\)', count = 1, label = "Enter answers with the ninth button of ten" },
+]

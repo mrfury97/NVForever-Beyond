@@ -2,6 +2,7 @@
 //! `SetOnReloadWeaponEventHandler`, `SetOnCriticalHitEventHandler`;
 //! docs/spec-notes/jip-events.md §2, §5; Part of #2272) on a synthetic plugin.
 
+use fnv_extender::traits::*;
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::anim_state::{AnimAction, AnimState};
@@ -162,7 +163,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {

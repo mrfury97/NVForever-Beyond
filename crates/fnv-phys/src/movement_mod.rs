@@ -516,6 +516,29 @@ pub const MAX_RADIAL_DV: f32 = 2500.0;
 /// velocities and impulses so large finite inputs can never overflow to `Inf`/`NaN` in Rapier [design].
 pub const MAX_CHAR_SPEED: f32 = 5000.0;
 
+/// Clamp a single finite character velocity axis to `[-MAX_CHAR_SPEED, MAX_CHAR_SPEED]`.
+/// Returns `None` for non-finite values (`NaN`, `±Inf`) [design].
+pub fn clamp_char_axis(v: f32) -> Option<f32> {
+    v.is_finite().then(|| v.clamp(-MAX_CHAR_SPEED, MAX_CHAR_SPEED))
+}
+
+/// Clamp a 2D horizontal character velocity to length `MAX_CHAR_SPEED`, zeroing non-finite
+/// components and scaling proportionally in `f64` so large finite values never overflow [design].
+pub fn clamp_char_horizontal(v: [f32; 2]) -> [f32; 2] {
+    let x = if v[0].is_finite() { f64::from(v[0]) } else { 0.0 };
+    let y = if v[1].is_finite() { f64::from(v[1]) } else { 0.0 };
+    let len = x.hypot(y);
+    let cap = f64::from(MAX_CHAR_SPEED);
+    if !len.is_finite() {
+        return [0.0, 0.0];
+    }
+    if len <= cap || len == 0.0 {
+        return [x as f32, y as f32];
+    }
+    let s = cap / len;
+    [(x * s) as f32, (y * s) as f32]
+}
+
 /// Upper bounds for parkour ledge probes and capsule sweeps (game units) [design].
 pub const MAX_LEDGE_HEIGHT: f32 = 1000.0;
 pub const MAX_LEDGE_REACH: f32 = 1000.0;

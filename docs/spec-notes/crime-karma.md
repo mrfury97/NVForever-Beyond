@@ -67,7 +67,7 @@ Code: `crates/fnv-game/src/crime.rs` (the rules, the script functions), the reco
 | Seconds between warnings | GMST `fAITrespassWarningTimer` | not in the plugin; 5 by the wiki [documented: Guard Package] |
 | Karma limits | GMST `iKarmaMin`, `iKarmaMax` [documented: RewardKarma] | not in the plugin: no limit applied [observed] |
 | Days a crime lasts | GMST `iCoolDownTimerSetting` [documented: Category:Crime] | not in the plugin [observed: `fnvtool esm decode --edid` finds no record]; 3 by the wiki [documented: Category:Crime; Complete List of GameSettings] |
-| Messages | GMST `sKarmaMajorGained`, `sKarmaMinorGained` ("You've gained Karma!"), `sKarmaMajorLost`, `sKarmaMinorLost` ("You've lost Karma!") and their `…Image` icons (`glow_karma_saintly`, `_good`, `_evil`, `_bad`) | [observed] |
+| Messages | GMST `sKarmaMajorGained`, `sKarmaMinorGained`, `sKarmaMajorLost`, `sKarmaMinorLost` (one sentence each for a gain and a loss) and their `…Image` icons (`glow_karma_saintly`, `_good`, `_evil`, `_bad`) | [observed] |
 | Sounds | SOUN `UIKarmaUp` 0x0005B53F (`fx\ui\ui_karma_up.wav`), `UIKarmaDown` 0x0005B540 | [observed] |
 | Crime dialogue | global `GenericCrimeKarmaDialogueChance` | 25 [observed]; not used |
 
@@ -199,6 +199,27 @@ a terminal that opens at its menu (unlocked, hacked before, password held) is no
   is "without provocation"]. Self-defence: it was hostile by its records, StartCombat or
   SetPCEnemyOfFaction; a fight the player started (an assault grudge) or a crime of the
   player's is no defence [design].
+- **An actor that attacks the player on sight is never murdered** (#9702) [design]: one
+  whose own Aggression against its factions' relation to the player's makes it attack on
+  sight (`Game::attacks_player_on_sight`, the last rule of `would_attack`: Aggressive
+  against an Enemy, Very Aggressive against anyone but an Ally or Friend, Frenzied) is
+  the aggressor whatever else holds: shot before it saw the player, lying knocked down
+  (when it can attack nobody and `would_attack` is false), holding a grudge from a hit
+  taken while down, or marked a crime enemy as the witness of an earlier crime. Before,
+  the grudge and the crime-enemy mark each made such a kill a murder (−25 for a Neutral,
+  §4), and the victim's allies that saw it became crime enemies in turn, so every later
+  kill of them was a murder too: a player's report from Big MT, "Killing the lobotomites
+  is removing my Karma" [observed: report R-LRAAZ583; `NVDLC03Lobotomite01Avg` holds
+  karma 0, is Very Aggressive, and its factions `NVDLC03LobotomiteFaction` and
+  `NVDLC03BigEmptyEnemyFaction` are each Enemy to PlayerFaction and Ally to themselves,
+  `fnvtool esm decode`, OldWorldBlues.esm; which of the paths the player took is not
+  known, the report's log holding no kill]. A hit on such an actor while it is down is
+  no assault either, and leaves no grudge (`Game::attacked_by`). The rule is narrow: a
+  Neutral NPC that would leave the player alone and fights only because the player hit
+  it is still murdered (#3401, owner-review.md).
+- **The log names the verdict** (#9702): every NPC the player kills leaves
+  `crime: the player killed <name> (<alignment>), karma <change>: <murder | no murder>:
+  <reason>` (`crime::Note::KillJudged`), after the kill's karma line when it has one.
 - IsPCAMurderer becomes 1. Witnesses (they see the player) who care about the victim —
   an ally or friend of it, a member of one of its factions or of its base
   (`Game::reaction_to`) — turn on the player and say **Murder** [documented: HelpCrime,
@@ -268,8 +289,12 @@ pick works: in a headless run of the untie path, 17 members of the faction are p
 alive and the victim is TecLegionaryRaider5REF (ACHR 0x0011F654, base 0x00123192)
 [observed: our headless walkthrough techatticup-hostages-2926, its `assault alarm:` log
 line; the reference from fnvtool esm decode]. That run predates #7055; since then the
-victim is the first of the members within reach of the player, which is raider 5 only if
-it stands within 1,900 units of the player at the hostage (not yet rerun). The reporter's hostage turned because the
+alarm turns the 5 members near the player at the hostage, the first being
+TecLegionaryRaider4ShotREF (0x0011F65E, about 900 units off); raider 5 is about 4,600
+units away and stays calm [observed: the same walkthrough, rerun 2026-12-24]. With the
+player where check 241's distances fit (marker 0x0012319F; that `coc` put it there:
+hypothesis), it turns 9 of the 17, as many as in the original, raider 5 among them
+[observed: our headless walkthrough techatticup-alarm-reach-7055]. The reporter's hostage turned because the
 mine had been cleared first, the usual order: no member was alive and the old fallback
 picked the caller [hypothesis, fits the reporter's log]. The walkthrough
 techatticup-hostages-dead-2926 kills the faction's actors first and expects nobody to
@@ -413,12 +438,25 @@ hold that starts with a paid sip and goes on into unpaid ones counts its first u
 
 The prompt (`activate::owned_by_other`): a water source to drink from (`Action::Drink`)
 shows in the crime colour when its own owner is someone other than the player. That is
-the case seen in the original (the valve) and the one the engine judges as a crime. Not
-marked: any other activator (Activate, talk, doors that travel or open, furniture,
-terminals, bodies) and anything a cell's owner owns, since the engine treats using them
+the case seen in the original (the valve) and the one the engine judges as a crime. A bed
+(`Action::Sleep`, "Sleep" over its name) shows in it when it would refuse the player for its
+owner (`fnv_game::rest::bed_owned_by_another`): GoodspringsFaction's red, nobody's and
+PlayerFaction's amber, as in the original (below); not while the player's Sleep in Owned Beds tweak lets them sleep in it
+[design]. Not marked: any other activator (Activate, talk, doors that travel or open, other
+furniture, terminals, bodies) and anything a cell's owner owns, since the engine treats using them
 as no crime and a red prompt would claim a theft that does not happen [hypothesis that
 the original marks them or not; to be checked in the original, observer check
 5911-owned-water-valve, "Still open"].
+
+**Beds are marked in the original** [observed: captures `o50g_bed_prompt_9607` and
+`o50m_bed_prompt_9607`, save nvftest, 2026-12-23, #9607]. Over a Goodsprings bed owned by
+GoodspringsFaction (0x00109777, 0x0010B20D, 0x0010B6EE) the prompt "E) Sleep / Bed" and the
+crosshair are drawn red. The same bed shows it both ways: 0x001073E7, which nobody owns, is
+amber; after `SetOwnership GoodspringsFaction` red; after `SetOwnership PlayerFaction` amber
+again (`o50m`, shots `queen_1`, `queen_nowowned_1`, `queen_mine_1`). Activating an owned bed
+refuses at once: the corner message "You cannot sleep in an owned bed." with the sad Vault
+Boy, the player standing, `GetSleeping` and `GetSitting` 0 and no menu over the next 36
+samples (4 frames apart). The player does not lie down first.
 
 ## 4. Karma
 
@@ -438,7 +476,8 @@ the original marks them or not; to be checked in the original, observer check
   and `w6d8p5_31d_karma_kill_gmsts_all` (`PROBE|w6d8p5_31d_karma_kill_gmsts_all|e=100 ve=2 g=-1 vg=-1 n=-1 mg=-1`);
   no DLL, PDB, or third-party source consulted]; a Neutral NPC murdered (§3.4) keeps −25,
   a quarter [design: the owner asked that killing innocents cost karma; original gave 0
-  for `Kill Player` on GSChet]; a Neutral actor in a fight it started 0. The alignment the karma reads is the **placed base's own ACBS
+  for `Kill Player` on GSChet]; a Neutral actor in a fight it started 0, and one that
+  attacks the player on sight by its records 0 however the fight began (§3.4, #9702). The alignment the karma reads is the **placed base's own ACBS
   karma** (a levelled base as drawn for the reference), not a template's whose traits it
   takes (`Game::kill_alignment`) [hypothesis, §4.1: the NCRCF convict]; whether it was
   a murder is judged by the alignment scripts read (GetIsAlignment, the template's)
@@ -486,9 +525,10 @@ highway patrol station; "should be good"). AI observer campaigns `functions_roun
   Vilified) [documented: GECK wiki Reputation]; it "has no actual impact on the combat
   reactions of actors". The reputation functions are built (`functions/reputation.rs`).
   Scripts change reputation, and a seen theft or kill adds infamy with the victim's
-  reputations: 2 and 30 points [documented: Fallout wiki "Reputation (Fallout: New
-  Vegas)"; hypothesis: that "caught" and "openly" mean seen, and that the points are
-  infamy]. A faction owner, an NPC owner's base and a killed reference each find their
+  reputations: 2 for a theft [hypothesis], 30 for a kill for each of the victim's factions
+  that names the reputation, if somebody other than the victim sees it [observed:
+  reputation.md §2]; that a theft must be seen is [hypothesis: observer check
+  9672-infamy-for-thefts-and-kills]. A faction owner, an NPC owner's base and a killed reference each find their
   reputations differently (reputation.md §3).
 
 ## 6. In play (`nvf-play` `crime.rs`)
@@ -542,11 +582,18 @@ GetOwnerOfCell, HasOwnership, SetIsPCAMurderer, ClearActorsFactionsPlayerEnemyFl
 
 ## 9. Not built
 
-Taking a stolen item back, running for help; pickpocketing; items' own owners in
+Taking a stolen item back, running for help; items' own owners in
 containers (COED); hacking an owned terminal as a crime; alarms on entering
-through a door (beyond the No Alarm excuse, §3.3); the Off Limits flag; guard packages' warnings;
-"NoCrime" topics; crimes by actors other than the player; stolen items marked in the
-inventory; the karma title; saving the trespass warnings.
+through a door (beyond the No Alarm excuse, §3.3); the Off Limits flag (read into
+`crime::CellDef::off_limits`, but it changes nothing, §3.3); guard packages' warnings;
+crimes by actors other than the player; stolen items marked in the
+inventory; saving the trespass warnings.
+
+Built since this list was first written: pickpocketing (`fnv_game::pickpocket`,
+[pickpocket](pickpocket.md)); the NoCrime topics, said by a witness that ignores crime
+(`crime::Kind::no_crime_topic`, `Game::say_no_crime`); the karma title and alignment
+(`fnv_game::karma_titles`, shown on the Pip-Boy's stats page and read by
+GetPlayerKarmaTitle).
 
 ## Wave 6D-8 Live Observations (2026-11-25)
 

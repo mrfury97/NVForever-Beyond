@@ -3,7 +3,7 @@ name = "physical-skin-shadow-screen"
 source = "#6466 (engine/nvforever/src/sss.wesl `nvf_skin_shadow_physical` at the screen-space scattering's narrower share, sss/screen.rs): as physical-skin-shadow with temporal anti-aliasing instead of multisampling, so the skin's light is split and blurred after the opaque pass (NVF_SKIN_SPLIT). The screen-space pass runs and the skin shaders compile and draw without a rendering error. Whether the blurred shadow on skin is neutral inside and warm only at its edge is checked in the picture by hand"
 note = "Written 2026-12-08 for #6466, not yet run. The same moves and shot as physical-skin-shadow"
 areas = ["renderer", "graphics"]
-paths = ["engine/nvforever/src/sss.wesl", "engine/nvforever/src/sss.rs", "engine/nvforever/src/sss/hook.rs", "engine/nvforever/src/sss/screen.rs", "engine/nvforever/src/sss_screen.wesl"]
+paths = ["engine/nvforever/src/sss.wesl", "engine/nvforever/src/sss.rs", "engine/vendor/bevy_pbr/src/render/pbr_functions.wesl", "engine/nvforever/src/sss/screen.rs", "engine/nvforever/src/sss_screen.wesl"]
 env = { NVFOREVER_HOME = "physical-skin-shadow-screen-home", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:SunnyRef:player:120:0:0", NVF_PLAY_TEST_TALK = "5:SunnyRef=", NVF_PLAY_TEST_TALK_DELAY = "8", NVF_PLAY_TEST_SHOTS = "10:skin_shadow_face_screen.png" }
 args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--graphics-only", "physical-pbr,subsurface-scattering,taa", "--sun-shadows", "--no-voice", "--no-messages"]
 run_seconds = 20

@@ -79,7 +79,7 @@ fn eval(g: &mut Game<'_>, body: &str) -> XVal {
 #[test]
 fn get_no_unequip_tracks_set_no_unequip_equip_flag_unequip_and_saves() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
 
     eval(&mut g, "player.AddItem TestPistol 1\nplayer.AddItem TestRifle 1\nTestCompanionRef.AddItem TestPistol 1");
 
@@ -105,7 +105,7 @@ fn get_no_unequip_tracks_set_no_unequip_equip_flag_unequip_and_saves() {
     // Save/restore preserves the NoUnequip lock and GetNoUnequip readback.
     let snap: GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.checked_snapshot().unwrap()).unwrap()).unwrap();
     let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let mut restored = Game::restore(&f.data, world, g.cfg, &snap).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, g.cfg, &snap).unwrap();
     assert_eq!(eval(&mut restored, "ref r\nlet r := player.GetEquippedItemRefForItem TestPistol\nSetFunctionValue (r.GetNoUnequip)"), XVal::Num(1.0));
 
     // SetNoUnequip 0 clears the lock: GetNoUnequip reads 0 and unequip now succeeds.
@@ -151,7 +151,7 @@ fn get_no_unequip_tracks_set_no_unequip_equip_flag_unequip_and_saves() {
 #[test]
 fn scripted_equip_item_refusals_do_not_abort_and_broken_weapon_equips() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     // Uncarried item: script continues without aborting and item is not added or equipped.
     assert_eq!(
         eval(&mut g, "int s\nlet s := 1\nplayer.EquipItem TestPistol 0 1\nlet s := 2\nSetFunctionValue s"),
@@ -182,7 +182,7 @@ fn scripted_equip_item_refusals_do_not_abort_and_broken_weapon_equips() {
 #[test]
 fn equip_me_and_unequip_me_set_no_lock() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     eval(&mut g, "player.AddItem TestPistol 1\nplayer.AddItem TestRifle 1");
     let inv_ref = "array_var refs\nref r\nlet refs := player.GetInvRefsForItem TestPistol\nlet r := refs[0]\n";
     eval(&mut g, &format!("{inv_ref}r.EquipMe"));
@@ -202,7 +202,7 @@ fn equip_me_and_unequip_me_set_no_lock() {
 #[test]
 fn a_lock_goes_when_the_item_leaves_the_actor() {
     let f = fixture();
-    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     let p = FormId::PLAYER_REF;
     eval(&mut g, "player.AddItem TestPistol 1\nplayer.AddItem TestRifle 1\nplayer.EquipItem TestPistol 1");
     assert_eq!(g.world.equip_lock(p, PISTOL), Some(fnv_sim::world::EquipLock::NoUnequip));

@@ -28,7 +28,8 @@ use crate::player_body::PlayerBody;
 use crate::world::WorldRoot;
 
 pub const MAX_LIGHTS_PER_MOD: usize = 64;
-pub const MAX_SHADOW_CASTING_LIGHTS: usize = 8;
+pub const MAX_SHADOW_CASTING_LIGHTS: usize = 4;
+const MAX_MOD_SHADOWS: usize = 2;
 pub const MAX_CODEMOD_PARTICLES: usize = 1024;
 pub const MAX_CODEMOD_DECALS: usize = 128;
 pub const MAX_BEAMS_PER_MOD_PER_FRAME: usize = 256;
@@ -93,12 +94,17 @@ struct LiveParticle {
 
 struct DecalEntry {
     entity: Entity,
+    material: Handle<ForwardDecalMaterial<StandardMaterial>>,
+    size: f32,
+    alignment: Quat,
+    place: Transform,
     age: f32,
     lifetime_secs: f32,
 }
 
 struct MeshEntry {
     entity: Entity,
+    requested_visibility: Visibility,
 }
 
 #[derive(Resource, Default)]
@@ -128,8 +134,64 @@ impl CodemodVfxState {
         self.meshes.get(&(owner.clone(), token)).map(|e| e.entity)
     }
 
-    fn shadow_light_count(&self) -> usize {
-        self.lights.values().filter(|l| l.casts_shadows).count()
+    pub(crate) fn mesh_visibility(&self, owner: &OwnerScope, token: HandleToken) -> Option<Visibility> {
+        self.meshes.get(&(owner.clone(), token)).map(|e| e.requested_visibility)
+    }
+
+    pub fn mesh_root_by_token(&self, token: HandleToken) -> Option<Entity> {
+        self.meshes
+            .iter()
+            .find(|((_, tok), _)| *tok == token)
+            .map(|(_, entry)| entry.entity)
+    }
+
+    pub fn mesh_root_by_owner_token(
+        &self,
+        mod_id: &str,
+        owner_gen: u64,
+        token: HandleToken,
+    ) -> Option<Entity> {
+        self.meshes
+            .iter()
+            .find(|((owner, tok), _)| {
+                owner.mod_id.as_ref() == mod_id
+                    && owner.generation.0 == owner_gen
+                    && *tok == token
+            })
+            .map(|(_, entry)| entry.entity)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_test_mesh_root(
+        &mut self,
+        owner: OwnerScope,
+        token: HandleToken,
+        entity: Entity,
+    ) {
+        self.meshes.insert(
+            (owner, token),
+            MeshEntry {
+                entity,
+                requested_visibility: Visibility::Inherited,
+            },
+        );
+    }
+
+    fn allow_shadow(&self, owner: &OwnerScope, token: HandleToken, requested: bool) -> bool {
+        if !requested { return false; }
+        let mut total = 0;
+        let mut owned = 0;
+        for ((o, t), light) in &self.lights {
+            if light.casts_shadows && (o != owner || *t != token) {
+                total += 1;
+                owned += usize::from(o.mod_id == owner.mod_id);
+            }
+        }
+        let allowed = total < MAX_SHADOW_CASTING_LIGHTS && owned < MAX_MOD_SHADOWS;
+        if !allowed && !self.lights.get(&(owner.clone(), token)).is_some_and(|l| l.spec.casts_shadows) {
+            warn!("codemod[{}]: shadow budget full, using an unshadowed light", owner.mod_id);
+        }
+        allowed
     }
 
     fn mod_light_count(&self, mod_id: &str) -> usize {
@@ -814,8 +876,7 @@ pub fn drive_vfx(
                                 continue;
                             }
                         }
-                        let casts_shadows = spec.casts_shadows
-                            && state.shadow_light_count() < MAX_SHADOW_CASTING_LIGHTS;
+                        let casts_shadows = state.allow_shadow(&owner, token, spec.casts_shadows);
                         let entity = spawn_light_entity(&mut commands, &spec, casts_shadows);
                         state.lights.insert(
                             (owner, token),
@@ -829,7 +890,13 @@ pub fn drive_vfx(
                         state.lights_spawned += 1;
                     }
                     Phase2aCommand::UpdateLight { owner, token, spec } => {
+                        let shadow = state.allow_shadow(&owner, token, spec.casts_shadows);
                         if let Some(entry) = state.lights.get_mut(&(owner, token)) {
+                            if entry.casts_shadows != shadow || entry.spec.kind != spec.kind {
+                                commands.entity(entry.entity).try_despawn();
+                                entry.entity = spawn_light_entity(&mut commands, &spec, shadow);
+                                entry.casts_shadows = shadow;
+                            }
                             let world_pos = match &spec.anchor {
                                 VfxAnchor::World(p) => {
                                     let pos = nvf_play::space::to_bevy(*p);
@@ -956,6 +1023,30 @@ pub fn drive_vfx(
                             }
                         }
                     },
+                    Phase2aCommand::UpdateDecal { owner, token, alpha, scale, position, rotation } => {
+                        let Some(entry) = state.decals.get_mut(&(owner, token)) else { continue };
+                        if let Some(alpha) = alpha {
+                            if let Some(mut mat) = decal_mats.get_mut(&entry.material) {
+                                mat.base.base_color.set_alpha(alpha);
+                            }
+                        }
+                        if let Some(pos) = position {
+                            entry.place.translation = Vec3::from_array(pos);
+                        }
+                        if let Some(rad) = rotation {
+                            entry.place.rotation = entry.alignment * Quat::from_rotation_y(rad);
+                        }
+                        if position.is_some() || rotation.is_some() {
+                            commands.entity(entry.entity).try_insert(entry.place);
+                        }
+                        if let Some(scale) = scale {
+                            // Deferred inserts also work in the same batch as the spawn.
+                            let size = (entry.size * scale).min(1e5);
+                            entry.place.scale = Vec3::new(size.max(0.001), 1.0, size.max(0.001));
+                            let visibility = if size == 0.0 { Visibility::Hidden } else { Visibility::Inherited };
+                            commands.entity(entry.entity).try_insert((entry.place, visibility));
+                        }
+                    }
                     Phase2aCommand::SpawnDecal { owner, token, spec } => {
                         if state.decals.len() >= MAX_CODEMOD_DECALS {
                             bridge.report_finished_handle(owner, token);
@@ -1004,7 +1095,7 @@ pub fn drive_vfx(
                             commands
                                 .spawn((
                                     ForwardDecal,
-                                    MeshMaterial3d(mat),
+                                    MeshMaterial3d(mat.clone()),
                                     place,
                                     Visibility::default(),
                                     RenderLayers::layer(crate::decals::DECAL_LAYER),
@@ -1015,7 +1106,7 @@ pub fn drive_vfx(
                             commands
                                 .spawn((
                                     ForwardDecal,
-                                    MeshMaterial3d(mat),
+                                    MeshMaterial3d(mat.clone()),
                                     place,
                                     Visibility::default(),
                                     RenderLayers::layer(crate::decals::DECAL_LAYER),
@@ -1026,6 +1117,10 @@ pub fn drive_vfx(
                             (owner, token),
                             DecalEntry {
                                 entity,
+                                material: mat,
+                                size: spec.size,
+                                alignment: Quat::from_rotation_arc(Vec3::Y, normal),
+                                place,
                                 age: 0.0,
                                 lifetime_secs: spec.lifetime_secs,
                             },
@@ -1112,7 +1207,7 @@ pub fn drive_vfx(
                                 continue;
                             }
                         };
-                        state.meshes.insert((owner, token), MeshEntry { entity });
+                        state.meshes.insert((owner, token), MeshEntry { entity, requested_visibility: vis });
                         state.meshes_spawned += 1;
                     }
                     Phase2aCommand::UpdateMeshInstance {
@@ -1128,14 +1223,15 @@ pub fn drive_vfx(
                         {
                             continue;
                         }
-                        if let Some(entry) = state.meshes.get(&(owner, token)) {
+                        if let Some(entry) = state.meshes.get_mut(&(owner, token)) {
                             if let Ok((mut tf, mut vis)) = transforms.get_mut(entry.entity) {
                                 *tf = next_tf;
-                                *vis = if visible {
+                                entry.requested_visibility = if visible {
                                     Visibility::Inherited
                                 } else {
                                     Visibility::Hidden
                                 };
+                                *vis = entry.requested_visibility;
                             }
                         }
                     }
@@ -1498,6 +1594,35 @@ mod tests {
             InstanceGeneration(gen),
             TierKind::Gameplay,
         )
+    }
+
+    #[test]
+    fn shadow_limits_exclude_the_updated_light_and_count_all_generations() {
+        let mut state = CodemodVfxState::default();
+        let mut light = |name: &str, generation, id, expected| {
+            let owner = owner(name, generation);
+            let token = HandleToken::new(id).unwrap();
+            let allowed = state.allow_shadow(&owner, token, true);
+            assert_eq!(allowed, expected);
+            state.lights.insert((owner, token), LightEntry {
+                entity: Entity::PLACEHOLDER,
+                casts_shadows: allowed,
+                age: 0.0,
+                spec: LightSpec {
+                    kind: LightKind::Spot, anchor: VfxAnchor::World([0.0; 3]),
+                    direction: Some([1.0, 0.0, 0.0]), color: Rgb::new(1.0, 1.0, 1.0),
+                    intensity: 2.0, radius: 40.0, inner_angle: 0.1, outer_angle: 0.4,
+                    casts_shadows: true, flicker_amplitude: 0.0, flicker_hz: 0.0,
+                },
+            });
+        };
+        light("a", 1, 1, true);
+        light("a", 1, 2, true);
+        light("a", 2, 3, false);
+        light("b", 1, 1, true);
+        light("c", 1, 1, true);
+        light("d", 1, 1, false);
+        light("a", 1, 2, true);
     }
 
     #[test]

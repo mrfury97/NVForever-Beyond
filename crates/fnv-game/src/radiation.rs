@@ -78,6 +78,8 @@ pub struct RadZone {
     pub serial: u32,
     /// The explosion (EXPL) that left it.
     pub explosion: FormId,
+    /// The actor whose blast left the zone, when known.
+    pub source: Option<FormId>,
     /// The worldspace, else the interior cell, it lies in.
     pub space: FormId,
     pub pos: [f32; 3],
@@ -113,16 +115,20 @@ pub fn zone_of(explosion: FormId, pos: [f32; 3], level: f32, radiation_radius: f
         return None;
     }
     let radius = if radiation_radius >= 1.0 { radiation_radius } else { blast_radius.max(0.0) };
-    (radius > 0.0).then_some(RadZone { serial: 0, explosion, space: FormId(0), pos, level, radius, duration: dissipation, age: 0.0 })
+    (radius > 0.0).then_some(RadZone { serial: 0, explosion, source: None, space: FormId(0), pos, level, radius, duration: dissipation, age: 0.0 })
 }
 
 /// The level at `pos` from the zones of `space` and the strongest zone covering it.
 pub fn zone_level(zones: &[RadZone], space: FormId, pos: [f32; 3]) -> (f64, Option<FormId>) {
+    zone_level_where(zones, space, pos, |_| true)
+}
+
+fn zone_level_where(zones: &[RadZone], space: FormId, pos: [f32; 3], reaches: impl Fn(&RadZone) -> bool) -> (f64, Option<FormId>) {
     let mut best: (f64, Option<FormId>) = (0.0, None);
     for z in zones.iter().filter(|z| z.space == space) {
         let d2: f32 = (0..3).map(|i| (z.pos[i] - pos[i]).powi(2)).sum();
         let l = z.level_now();
-        if d2 <= z.radius * z.radius && l > best.0 {
+        if d2 <= z.radius * z.radius && l > best.0 && reaches(z) {
             best = (l, Some(z.explosion));
         }
     }
@@ -225,6 +231,17 @@ pub fn taken(level: f64, resist: f64, accumulation: f64) -> f64 {
     (level * accumulation * (1.0 - resist.clamp(0.0, RESIST_CAP) / 100.0)).max(0.0)
 }
 
+thread_local! {
+    static EDITED_MARKER_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread has built a space's edited marker list
+/// (`Game::edited_markers`): a counter for the tests of #9318, never read in play.
+#[doc(hidden)]
+pub fn edited_marker_builds() -> u64 {
+    EDITED_MARKER_BUILDS.with(|n| n.get())
+}
+
 impl Game<'_> {
     /// The engine tells what water the player is in (`None`: out of water).
     pub fn set_player_water(&mut self, water: Option<WaterContact>) {
@@ -240,7 +257,10 @@ impl Game<'_> {
     /// ([`zone_of`]), in the space the player is in (explosions go off in the loaded
     /// world around the player) [design].
     pub fn add_radiation_zone(&mut self, explosion: FormId, pos: [f32; 3], level: f32, radiation_radius: f32, blast_radius: f32, dissipation: f32) -> Option<RadZone> {
-        let mut z = zone_of(explosion, pos, level, radiation_radius, blast_radius, dissipation)?;
+        self.place_radiation_zone(zone_of(explosion, pos, level, radiation_radius, blast_radius, dissipation)?)
+    }
+
+    pub fn place_radiation_zone(&mut self, mut z: RadZone) -> Option<RadZone> {
         let p = FormId::PLAYER_REF;
         let cell = self.world.peek(p).and_then(|s| s.cell).or_else(|| self.world.placed.get(p).and_then(|r| r.cell))?;
         z.space = self.world.placed.world_of(cell).unwrap_or(cell);
@@ -261,6 +281,10 @@ impl Game<'_> {
     /// The radiation zones explosions left that have not faded yet.
     pub fn radiation_zones(&self) -> &[RadZone] {
         &self.senses.rad_zones
+    }
+
+    fn radiation_zone_at(&self, actor: FormId, space: FormId, pos: [f32; 3]) -> (f64, Option<FormId>) {
+        zone_level_where(&self.senses.rad_zones, space, pos, |z| !self.coop_blocks_hit(z.source, actor))
     }
 
     /// `seconds` of play pass for the zones (a frame, or hours waited); faded ones go.
@@ -298,6 +322,7 @@ impl Game<'_> {
     /// SetRadiationExtraData override replaces its level (<= 0 takes the marker away),
     /// and a reference that had no XRAD gets one at its live XRDS radius (`ref_radius`).
     pub(crate) fn edited_markers(&self, list: &[RadMarker], space: FormId) -> Vec<RadMarker> {
+        EDITED_MARKER_BUILDS.with(|n| n.set(n.get() + 1));
         let mut out: Vec<RadMarker> = list
             .iter()
             .filter(|m| !self.showoff.radiation.contains_key(&m.id))
@@ -337,7 +362,7 @@ impl Game<'_> {
                 let list = self.radiation_markers_in(space);
                 let world = &self.world;
                 let (m, marker) = marker_level(&list, pos, |id| world.is_enabled(id).unwrap_or(true));
-                let (z, zone) = zone_level(&self.senses.rad_zones, space, pos);
+                let (z, zone) = self.radiation_zone_at(p, space, pos);
                 // The strongest counts, a marker on a tie (radiation.md §2.1).
                 if z > m {
                     (z, None, zone)
@@ -387,16 +412,35 @@ impl Game<'_> {
     fn tick_actor_radiation(&mut self, dt: f64) {
         let accumulation = setting(self, "fRadiationAccumulationRate", 1.0);
         let actors: Vec<FormId> = self.awareness.actors.keys().copied().filter(|&a| a != FormId::PLAYER_REF).collect();
+        // Each space's marker list is worked out once for the whole call: the actors share
+        // one or two spaces, and with a script's edits present `radiation_markers_in` builds
+        // a new list each time (#9318). An edit a stage's effect makes during this loop
+        // counts from the next frame [design].
+        let data = self.data;
+        let edited = !self.showoff.radiation.is_empty() || !self.other.lutana.ref_radius.is_empty();
+        let mut built: Vec<(FormId, Vec<RadMarker>)> = Vec::new();
         for a in actors {
             if self.is_dead(a) {
                 continue;
             }
             let Some((Some(cell), pos)) = self.world.peek(a).map(|s| (s.cell, s.pos)) else { continue };
             let space = self.world.placed.world_of(cell).unwrap_or(cell);
-            let list = self.radiation_markers_in(space);
+            let authored = data.radiation_markers.get(&space).map(Vec::as_slice).unwrap_or_default();
+            let list: &[RadMarker] = if !edited {
+                authored
+            } else {
+                let at = match built.iter().position(|(s, _)| *s == space) {
+                    Some(at) => at,
+                    None => {
+                        built.push((space, self.edited_markers(authored, space)));
+                        built.len() - 1
+                    }
+                };
+                &built[at].1
+            };
             let world = &self.world;
-            let (m, _) = marker_level(&list, pos, |id| world.is_enabled(id).unwrap_or(true));
-            let (z, _) = zone_level(&self.senses.rad_zones, space, pos);
+            let (m, _) = marker_level(list, pos, |id| world.is_enabled(id).unwrap_or(true));
+            let (z, _) = self.radiation_zone_at(a, space, pos);
             let level = m.max(z);
             let rate = if level > 0.0 {
                 let resist = fa::actor_value(self, a, RAD_RESISTANCE).unwrap_or(0.0);
@@ -539,6 +583,15 @@ mod tests {
         assert_eq!(zone_level(&zones, w, [100.0, 0.0, 0.0]), (12.0, Some(FormId(1))));
         assert_eq!(zone_level(&zones, w, [1800.0, 0.0, 0.0]), (0.0, None));
         assert_eq!(zone_level(&zones, FormId(7), [100.0, 0.0, 0.0]), (0.0, None));
+    }
+
+    #[test]
+    fn a_filtered_blast_zone_does_not_hide_a_weaker_zone() {
+        let w = FormId(8);
+        let zone = |id, level, source| RadZone { space: w, source, ..zone_of(FormId(id), [0.0; 3], level, 100.0, 10.0, 4.0).unwrap() };
+        let zones = [zone(1, 12.0, Some(FormId::PLAYER_REF)), zone(2, 5.0, None)];
+        assert_eq!(zone_level(&zones, w, [0.0; 3]), (12.0, Some(FormId(1))));
+        assert_eq!(zone_level_where(&zones, w, [0.0; 3], |z| z.source.is_none()), (5.0, Some(FormId(2))));
     }
 
     #[test]

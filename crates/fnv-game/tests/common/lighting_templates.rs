@@ -73,7 +73,7 @@ pub fn fixture() -> Fixture {
 }
 
 pub fn game(f: &Fixture) -> Game<'_> {
-    Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
+    fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
 }
 
 pub fn query(g: &mut Game, body: &str) -> XVal {
@@ -89,7 +89,7 @@ pub fn set(g: &mut Game, lines: &str) {
 
 pub fn restore<'a>(f: &'a Fixture, snapshot: &fnv_game::game::GameSnapshot) -> Game<'a> {
     let world = World::restore(&f.forms, &f.refs, &snapshot.sim).unwrap();
-    Game::restore(&f.data, world, GameConfig { strict: true, ..Default::default() }, snapshot).unwrap()
+    fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..Default::default() }, snapshot).unwrap()
 }
 
 pub const SHIFTED_CELL: FormId = FormId(0x0200_0A00);

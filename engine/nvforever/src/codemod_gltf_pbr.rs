@@ -563,7 +563,8 @@ impl CodemodAssetCache {
 mod tests {
     #[test]
     fn codemod_pbr_shader_guards_forward_and_deferred_prepass_pipelines() {
-        let wesl = include_str!("codemod_pbr.wesl");
+        // A Windows checkout may have CRLF line endings.
+        let wesl = include_str!("codemod_pbr.wesl").replace("\r\n", "\n");
         assert!(wesl.contains("@if(PREPASS_PIPELINE) import bevy_pbr::{"));
         assert!(wesl.contains("prepass::io::{VertexOutput, FragmentOutput}"));
         assert!(wesl.contains("pbr_deferred_functions::deferred_output"));

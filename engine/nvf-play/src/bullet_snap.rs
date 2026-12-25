@@ -668,7 +668,7 @@ mod tests {
             assert!(BULLET_SNAP_SOUND_END < FormId::FIRST_DYNAMIC.0);
         }
         let first_dynamic = FormId::FIRST_DYNAMIC.0;
-        let clone_base = fnv_game::nvse_data::CLONE_BASE;
+        let clone_base = fnv_extender::nvse_data::CLONE_BASE;
         let compiled_base = fnv_game::game::COMPILED_BASE;
         let temp_ref_base = fnv_game::game::TEMP_REF_BASE;
         let lambda_base = fnv_game::game::LAMBDA_BASE;

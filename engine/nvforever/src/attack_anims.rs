@@ -153,7 +153,7 @@ const SHOT_HOLD: f32 = 1.0;
 
 /// An actor starts an attack (from `npc_combat`): a shot or a blow, with the weapon it
 /// uses (`None`: fists, or a creature's own attack).
-#[derive(Message, Clone, Copy, Debug)]
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub struct PlayAttack {
     pub actor: u32,
     pub weapon: Option<FormId>,
@@ -225,6 +225,10 @@ pub struct SwingPick {
     pub next: Option<NextAttack>,
     /// Rolls in 0..1: the `_a` or `_b` form, and the group of a blank `a:` key.
     pub rolls: [f32; 2],
+    /// Which of its clips in turn it plays, for an actor whose attack clips go in turn (a
+    /// creature, a body weapon): the host's, on a co-op guest's copy of the host's actor
+    /// ([`AttackTimes::begun`]). `None`: its own turn.
+    pub turn: Option<u8>,
 }
 
 /// The clip a melee blow started: seconds into it of its `Hit` key and its `a:` key
@@ -332,6 +336,10 @@ pub struct AttackTimes {
     /// semi-automatic gun also its standing attack clip's length and `a:` key, which time
     /// its shots (#2739).
     pub reloads: HashMap<u32, (FormId, fnv_combat::attack::ClipTiming)>,
+    /// The attacks begun by actors whose attack clips go in turn (a creature, a body weapon),
+    /// each with the clip in turn it began with: a co-op host tells its guests, whose copies
+    /// play the same one ([`SwingPick::turn`]). Taken by `coop.rs`; `None`: nobody asks.
+    pub begun: Option<Vec<(PlayAttack, u8)>>,
 }
 
 /// One attack clip playing.
@@ -660,11 +668,46 @@ struct AttackClips {
     /// Each actor's kNVSE replacement files (`anim_paths::ActorAnimFiles`): its clips are
     /// taken from them where one has the clip's file name (module notes).
     files: HashMap<u32, Vec<String>>,
+    /// What `start` reads of each skeleton path every frame, worked out once (#9317).
+    skeletons: HashMap<String, Arc<SkeletonFacts>>,
     stats: Stats,
+}
+
+/// A skeleton path's folder ([`folder_of`]) and the creature checks on its path, which
+/// `start` asks of every fighting rig each frame (#9317).
+#[derive(Debug, PartialEq)]
+struct SkeletonFacts {
+    folder: String,
+    /// The path names a creature's folder (`creatures`).
+    creature: bool,
+    /// A cazador's or a mirelurk's: its blows are stings and claws, never a biter's.
+    stings: bool,
+}
+
+impl SkeletonFacts {
+    fn of(skeleton: &str) -> Self {
+        let lower = skeleton.to_ascii_lowercase();
+        SkeletonFacts { folder: folder_of(skeleton), creature: lower.contains("creatures"), stings: lower.contains("cazador") || lower.contains("mirelurk") }
+    }
+}
+
+impl AttackClips {
+    /// The facts of skeleton path `skeleton`, worked out the first time it is asked.
+    fn skeleton(&mut self, skeleton: &str) -> Arc<SkeletonFacts> {
+        if let Some(f) = self.skeletons.get(skeleton) {
+            return f.clone();
+        }
+        self.stats.skeletons += 1;
+        let f = Arc::new(SkeletonFacts::of(skeleton));
+        self.skeletons.insert(skeleton.to_string(), f.clone());
+        f
+    }
 }
 
 #[derive(Default)]
 struct Stats {
+    /// Skeleton paths whose facts were worked out ([`AttackClips::skeleton`]).
+    skeletons: usize,
     started: usize,
     shots: usize,
     blows: usize,
@@ -755,6 +798,19 @@ impl AttackTimes {
         let timed = fnv_combat::attack::npc_clip_timing(clips, ws.automatic);
         Some((timed, fnv_combat::attack::Timing::of(ws, &timed, tuning).with_attack_rate(rate())))
     }
+
+    /// Seconds into actor `id`'s attack clip with `weapon` that a thrown weapon leaves the
+    /// hand: its `Release` key, else its `Hit` key. `None` until its clips are looked up, or without the key.
+    pub fn release(&self, id: u32, weapon: FormId) -> Option<f32> {
+        self.reloads.get(&id).filter(|r| r.0 == weapon)?.1.hit_time.filter(|t| *t > 0.0)
+    }
+}
+
+/// The `Release` text key's time into a clip that starts at `start`: when a thrown weapon
+/// leaves the hand. The throw clips have it and no `Hit` key [observed:
+/// `fnv_actor::player_clips`, `1gtattackthrow*.kf`].
+fn release_time(keys: &[(f32, String)], start: f32) -> Option<f32> {
+    keys.iter().find(|(_, k)| k.trim().eq_ignore_ascii_case("release")).map(|(t, _)| (t - start).max(0.0))
 }
 
 /// The `Hit` text key's time into a clip, if it has one.
@@ -809,12 +865,18 @@ fn start(
             }
             continue;
         };
-        let folder = folder_of(&rig.skeleton);
+        let facts = clips.skeleton(&rig.skeleton);
+        let folder = &facts.folder;
         let skel = rig.skel.clone();
         let weapon_prefix = |w: Option<FormId>| -> &'static str {
             w.and_then(|w| world.as_deref().and_then(|wd| wd.actors.weapons.get(&w))).and_then(|w| w.anim_type.as_deref()).and_then(AnimType::from_name).map_or("h2h", AnimType::prefix)
         };
-        let mut new_pose = pose.as_ref().map(|p| (*p).clone()).unwrap_or_default();
+        // The pose is written where it is; a rig without one gets one at the end.
+        let mut fresh = None;
+        let new_pose: &mut CombatPose = match pose {
+            Some(p) => p.into_inner(),
+            None => fresh.insert(CombatPose::default()),
+        };
         new_pose.pitch = pitch;
         new_pose.fighting = fighters.pitch(id).is_some();
         new_pose.sights = fighters.sights(id);
@@ -825,7 +887,7 @@ fn start(
         // The aim's up and down forms, for an actor with a weapon drawn on it: once for
         // each stance it draws a weapon of.
         let w = fighters.weapon(id);
-        if hold.is_some() && new_pose.aim_of != Some(weapon_prefix(w)) {
+        if hold.is_some() && new_pose.fighting && new_pose.aim_of != Some(weapon_prefix(w)) {
             if let Some(was) = new_pose.aim_of.replace(weapon_prefix(w)) {
                 info!("attack anims: {id:08X} aims as its {} weapon now, not its {was} one", weapon_prefix(w));
             }
@@ -855,7 +917,7 @@ fn start(
             }
             new_pose.block_idle = None;
             if fnv_actor::player_clips::blocks(prefix) {
-                new_pose.block_idle = clips.first(&mut ctx, id, &rig.skeleton, &skel, &folder, &block_clips(Stance::Stand, prefix)).map(|(_, c)| c);
+                new_pose.block_idle = clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &block_clips(Stance::Stand, prefix)).map(|(_, c)| c);
             }
         }
         // The reload clips of the weapon drawn on it, once per weapon (module notes).
@@ -865,25 +927,27 @@ fn start(
             let prefix = weapon_prefix(Some(w));
             let mut timing = fnv_combat::attack::ClipTiming::default();
             if let Some(r) = reload {
-                if let Some((_, c)) = clips.first(&mut ctx, id, &rig.skeleton, &skel, &folder, &reload_clips(Stance::Stand, prefix, &r)) {
+                if let Some((_, c)) = clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &reload_clips(Stance::Stand, prefix, &r)) {
                     timing.reload_len = Some(c.clip.length()).filter(|l| *l > 0.0);
                     timing.reload_hit = hit_time(&c);
                 }
-                timing.reload_open_len = clips.first(&mut ctx, id, &rig.skeleton, &skel, &folder, &reload_open_clips(Stance::Stand, prefix, &r)).map(|(_, c)| c.clip.length());
+                timing.reload_open_len = clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &reload_open_clips(Stance::Stand, prefix, &r)).map(|(_, c)| c.clip.length());
             }
             // A semi-automatic gun's standing attack clip: its length and `a:` key time
             // the next shot as the player's (`fnv_combat::attack::Timing::of`, #2739).
             let semi = combat.as_deref().and_then(|c| c.forms.weapons.get(&w)).filter(|ws| !ws.automatic);
             if let Some(ws) = semi {
                 let stem = attack_stem(ws.attack_anim.as_deref());
-                if let Some((_, c)) = clips.first(&mut ctx, id, &rig.skeleton, &skel, &folder, &attack_clips(Stance::Stand, prefix, &stem, false)) {
+                if let Some((_, c)) = clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &attack_clips(Stance::Stand, prefix, &stem, false)) {
                     (timing.attack_len, timing.next_attack) = attack_keys(c.clip.length(), c.clip.start, &c.clip.text_keys);
+                    // When a thrown weapon leaves the hand (`AttackTimes::release`).
+                    timing.hit_time = release_time(&c.clip.text_keys, c.clip.start).or_else(|| hit_time(&c));
                 }
             }
             times.reloads.insert(id, (w, timing));
         }
         // A creature's power attacks, once (module notes).
-        let creature_rig = hold.is_none() && rig.skeleton.to_ascii_lowercase().contains("creatures");
+        let creature_rig = hold.is_none() && facts.creature;
         if creature_rig && !times.powers.contains_key(&id) {
             let found: Vec<(Power, f32)> = Power::CREATURE
                 .into_iter()
@@ -893,7 +957,7 @@ fn start(
         }
         // A person's power attacks with the melee weapon (or fists) drawn on it, once per
         // weapon (docs/spec-notes/combat-rules.md §10.1).
-        let person_rig = !rig.skeleton.to_ascii_lowercase().contains("creatures");
+        let person_rig = !facts.creature;
         if person_rig && new_pose.fighting {
             let w = fighters.weapon(id);
             if times.people_powers.get(&id).is_none_or(|(had, _)| *had != w) {
@@ -925,7 +989,7 @@ fn start(
             }
         }
         for a in mine {
-            let creature = hold.is_none() && a.weapon.is_none() && rig.skeleton.to_ascii_lowercase().contains("creatures");
+            let creature = hold.is_none() && a.weapon.is_none() && facts.creature;
             let found = if creature {
                 // The creature's own attack clips, in turn.
                 let list = clips
@@ -945,6 +1009,7 @@ fn start(
                 // A power attack plays its own clip; the others go in turn.
                 let k = clips.turn.entry(id).or_insert(0);
                 let n = list.len();
+                take_turn(k, a, n, &mut times.begun);
                 let mut names: Vec<String> = a.power.map(Power::clip).into_iter().collect();
                 names.extend((0..n).map(|i| list[(*k + i) % n.max(1)].clone()));
                 if a.power.is_none() {
@@ -953,7 +1018,7 @@ fn start(
                         put_chained_first(&mut names, p);
                     }
                 }
-                clips.first(&mut ctx, id, &rig.skeleton, &skel, &folder, &names)
+                clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &names)
             } else {
                 let prefix = weapon_prefix(a.weapon);
                 let stance = if new_pose.crouched { Stance::Sneak } else { Stance::Stand };
@@ -981,19 +1046,20 @@ fn start(
                     }
                 };
                 let body = hold.is_some_and(|h| h.body) && a.kind == Move::Attack;
-                clips.first(&mut ctx, id, &rig.skeleton, &skel, &folder, &names).or_else(|| {
+                clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &names).or_else(|| {
                     // A creature's body weapon without the people's clip names (Mister
                     // Handy's buzzsaw: `1hmattackright_chop.kf`, `…_stab`, `…_uppercut`):
                     // its stance's attack clips in its folder, in turn (module notes).
                     if !body {
                         return None;
                     }
-                    let list = clips.body.entry((folder.clone(), prefix.to_string())).or_insert_with(|| body_attack_names(&ctx.models.data.vfs.paths(|p| p.starts_with(&folder)), &folder, prefix)).clone();
+                    let list = clips.body.entry((folder.clone(), prefix.to_string())).or_insert_with(|| body_attack_names(&ctx.models.data.vfs.paths(|p| p.starts_with(folder.as_str())), folder, prefix)).clone();
                     let k = clips.turn.entry(id).or_insert(0);
                     let n = list.len().max(1);
+                    take_turn(k, a, n, &mut times.begun);
                     let names: Vec<String> = (0..list.len()).map(|i| list[(*k + i) % n].clone()).collect();
                     *k = (*k + 1) % n;
-                    clips.first(&mut ctx, id, &rig.skeleton, &skel, &folder, &names)
+                    clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &names)
                 })
             };
             let Some((path, clip)) = found else {
@@ -1065,7 +1131,7 @@ fn start(
             // Biters only: the creatures with an `h2h` movement set (dogs and coyotes; the
             // cazador's and mirelurk king's blows are stings and claws, which the rule
             // leaves whole, as every other creature's) [design].
-            let biter = creature && lo.is_some_and(|l| l.alert.is_some()) && !rig.skeleton.to_ascii_lowercase().contains("cazador") && !rig.skeleton.to_ascii_lowercase().contains("mirelurk");
+            let biter = creature && lo.is_some_and(|l| l.alert.is_some()) && !facts.stings;
             // A lunge's clip (a forward power attack) whose root travels carries its
             // actor (module notes); a biter bites on the move instead, its walk carrying
             // it [design: the walk wins for dogs and coyotes].
@@ -1081,11 +1147,8 @@ fn start(
             new_pose.lunge_stopped = false;
             new_pose.lunge_last = 0.0;
         }
-        match pose {
-            Some(mut p) => *p = new_pose,
-            None => {
-                commands.entity(e).insert(new_pose);
-            }
+        if let Some(p) = fresh {
+            commands.entity(e).insert(p);
         }
     }
 }
@@ -1132,6 +1195,18 @@ pub fn body_attack_names(paths: &[String], folder: &str, prefix: &str) -> Vec<St
     out.sort();
     out.dedup();
     out
+}
+
+/// The turn attack `a` begins with among its actor's `n` clips that go in turn: the actor's
+/// own (`k`, kept), or the one its swing names ([`SwingPick::turn`]), which `k` then goes on
+/// from. Noted in `begun` ([`AttackTimes::begun`]).
+fn take_turn(k: &mut usize, a: &PlayAttack, n: usize, begun: &mut Option<Vec<(PlayAttack, u8)>>) {
+    if let Some(t) = a.swing.and_then(|p| p.turn) {
+        *k = usize::from(t) % n.max(1);
+    }
+    if let Some(begun) = begun {
+        begun.push((*a, *k as u8));
+    }
 }
 
 /// A creature's attack clips (file names, in turn) with those of the group a combo goes
@@ -1272,6 +1347,14 @@ fn report(mut exit: MessageReader<AppExit>, clips: Res<AttackClips>, travel: Res
 
 #[cfg(test)]
 mod tests {
+    /// #8274: a throw clip's `Release` key, counted from the clip's start, with no `Hit`.
+    #[test]
+    fn a_throw_clips_release_key_is_found() {
+        let keys = [(0.5, "start".to_string()), (0.9, "Hold".to_string()), (1.1, " release ".to_string()), (2.0, "end".to_string())];
+        assert!((super::release_time(&keys, 0.5).unwrap() - 0.6).abs() < 1e-6);
+        assert_eq!(super::release_time(&keys[..2], 0.5), None);
+    }
+
     /// #2739: the production handoff from an attack clip's keys, as the lookup stores them
     /// in `AttackTimes::reloads`, to the timing an NPC's (or a Use Weapon shooter's) gun
     /// cycle runs on (`AttackTimes::gun_timing`). The keys are the test's own, laid out as
@@ -1381,10 +1464,34 @@ mod tests {
     #[test]
     fn a_creature_combo_takes_the_named_group_first() {
         let mut names: Vec<String> = ["h2hattackright.kf", "h2hattackleft_mid.kf", "h2hattackleft2.kf"].map(String::from).into();
-        put_chained_first(&mut names, SwingPick { next: Some(NextAttack::Left), rolls: [0.0; 2] });
+        put_chained_first(&mut names, SwingPick { next: Some(NextAttack::Left), ..SwingPick::default() });
         assert_eq!(names, ["h2hattackleft_mid.kf", "h2hattackright.kf", "h2hattackleft2.kf"]);
-        put_chained_first(&mut names, SwingPick { next: None, rolls: [0.0; 2] });
+        put_chained_first(&mut names, SwingPick::default());
         assert_eq!(names[0], "h2hattackleft_mid.kf");
+    }
+
+    /// An actor's clips go in turn from its own count; a co-op guest's copy starts at the
+    /// turn the host's actor took, and goes on from there.
+    #[test]
+    fn a_copy_takes_the_turn_the_hosts_actor_took() {
+        let asked = |swing| PlayAttack { actor: 7, weapon: None, melee: true, sights: false, kind: Move::Attack, power: None, swing };
+        let told = |turn| asked(Some(SwingPick { turn, ..SwingPick::default() }));
+        let mut begun = Some(Vec::new());
+        let mut host = 2;
+        take_turn(&mut host, &told(None), 3, &mut begun);
+        assert_eq!((host, begun.as_deref()), (2, Some(&[(told(None), 2)][..])), "its own turn, told");
+        let mut copy = 0;
+        take_turn(&mut copy, &told(Some(2)), 3, &mut None);
+        assert_eq!(copy, 2, "the host's clip, not this game's own turn");
+        // A turn past the clips there are wraps, and no clips at all does not divide by zero.
+        take_turn(&mut copy, &told(Some(7)), 3, &mut None);
+        assert_eq!(copy, 1);
+        take_turn(&mut copy, &told(Some(7)), 0, &mut None);
+        assert_eq!(copy, 0);
+        // An attack that names none leaves the turn alone.
+        let mut own = 1;
+        take_turn(&mut own, &asked(None), 3, &mut None);
+        assert_eq!(own, 1);
     }
 
     #[test]
@@ -1476,5 +1583,27 @@ mod tests {
     fn a_skeletons_folder() {
         assert_eq!(folder_of(r"Creatures\Dog\Skeleton.NIF"), r"meshes\creatures\dog");
         assert_eq!(folder_of(r"meshes\characters\_male\skeleton.nif"), r"meshes\characters\_male");
+    }
+
+    #[test]
+    fn a_skeletons_facts_are_worked_out_once_and_match_the_checks_they_replace() {
+        let paths = [
+            r"Creatures\Dog\Skeleton.NIF",
+            r"meshes\characters\_male\skeleton.nif",
+            r"Creatures\Cazador\Skeleton.nif",
+            r"creatures\MirelurkKing\skeleton.nif",
+            r"Characters\_Male\SkeletonBeast.nif",
+        ];
+        let mut clips = AttackClips::default();
+        for _ in 0..3 {
+            for p in paths {
+                let f = clips.skeleton(p);
+                let lower = p.to_ascii_lowercase();
+                assert_eq!(f.folder, folder_of(p), "{p}");
+                assert_eq!(f.creature, lower.contains("creatures"), "{p}");
+                assert_eq!(f.stings, lower.contains("cazador") || lower.contains("mirelurk"), "{p}");
+            }
+        }
+        assert_eq!(clips.stats.skeletons, paths.len());
     }
 }

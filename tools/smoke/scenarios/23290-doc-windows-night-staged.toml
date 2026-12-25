@@ -1,0 +1,28 @@
+# #8580 (player report R-T8ZWKM2E): in Doc Mitchell's house at night the room turned to a
+# day look the moment the Mojave was loaded ahead behind the front door.
+[[scenario]]
+name = "doc-windows-night-staged"
+source = "#8580 (docs/spec-notes/world.md §8 \"External emittance\", \"A place loaded ahead\"): Doc Mitchell's house at 23:30 with the Seamless doors row on, so the Mojave is loaded ahead behind the front door 0x00103E61: the house's window panes and rays (XEMI NVInteriorRegion 0x00169BD1) get the night value of NVWastelandInterior's sunlight once and keep it through the staging; the lamps by the windows (XEMI NewVegasRegion 0x00104160) get the night sunlight of the weather in the sky; Goodsprings' lamps outside (InvertedDaylightRegion 0x000B362F, lit at night only) are coloured for the crossing and are not counted as daylight in the house"
+note = "the aids' clock starts once the house and the staged Mojave are fully loaded (NVF_PLAY_TEST_WAIT_READY), so the run goes on 4 s past the staging. Before the fix the daylight the house's image-based light is lifted by under Physical lighting went 0.40 -> 0.67 -> 1.00 as Goodsprings' lamps were drawn ahead (logged as 'daylight on the lights here'): full daylight at 23:30, the room and its glass 5-10 % brighter on the picture. Nobody looked at the screen for this scenario: the log lines are the check"
+areas = ["renderer", "lights"]
+paths = ["engine/nvforever/src/emittance.rs", "engine/nvforever/src/physical_ibl.rs", "crates/fnv-world/src/lighting.rs", "engine/nvf-play/src/seamless/stage.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1" }
+args = ["--play", "--cell", "GSDocMitchellHouse", "--hour", "23.5", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 4
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the run goes on past the staging (night)" },
+  { re = 'emittance: source 0x00169bd1 follows NVWastelandInterior at 23:30 \(the sky.s weather: NVWastelandClearNight\): sunlight \(0, 0, 1\)', label = "the window panes and rays get the night value: black (night)" },
+  { re = 'emittance: source 0x00169bd1 follows ', count = 1, label = "the windows' value is set once: the same before and after the staging (night)" },
+  { re = 'emittance: source 0x00104160 follows NVWastelandClearNight at 23:30 \(the sky.s weather: NVWastelandClearNight\): sunlight \(152, 171, 192\)', label = "the lamps by the windows get the night sunlight of the weather in the sky (night)" },
+  { re = 'emittance: source 0x00104160 follows ', count = 1, label = "the lamps' value is set once (night)" },
+  { re = 'emittance: source 0x000b362f follows InvertedDaylightWeather at 23:3\d .*: sunlight \(255, 255, 255\)', label = "Goodsprings' lamps, lit at night only, are coloured while loaded ahead (night)" },
+  { re = 'emittance: daylight on this place.s lights 0\.00 -> 0\.40', label = "the house's daylight measure is its own lamps' (night)" },
+  { re = 'emittance: daylight on this place.s lights ', count = 1, label = "the measure does not move when the Mojave is loaded ahead (night)" },
+]
+order = [[
+  { re = 'emittance: source 0x00169bd1 follows NVWastelandInterior at 23:30', label = "the windows are coloured" },
+  { re = 'seamless: staged .* ready in', label = "then the Mojave is loaded ahead" },
+]]
+forbid = [
+  { re = 'emittance: daylight on this place.s lights [\d.]+ -> (?P<n>[\d.]+)', range = [0.46, 1.0], label = "the staged Mojave's lamps counted as daylight in the house (night)" },
+]

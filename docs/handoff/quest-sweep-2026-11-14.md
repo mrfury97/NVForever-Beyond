@@ -23,7 +23,7 @@ the ten masters: about 21 s.
 | 4 … opened only by a script | 34 | 72 |
 | 4 … never opened | 15 | 24 |
 
-1a reads 0 because the "Let's talk about something else." topics carry only shared lines
+1a reads 0 because the change-the-subject topics carry only shared lines
 (INFC/INFX, GREETING lines with no choices); the first run, which left shared lines out,
 gave 100 false traps.
 

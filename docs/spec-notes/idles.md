@@ -112,7 +112,7 @@ below 30).
 - **Asked again** [hypothesis: owner report 2026-10-18, the game hands the mirror over
   once]: the opening asks Doc Mitchell for `VCG01DocGiveMirror` twice, by stage 30's
   `PlayIdle` and 3 s later (the stage's `fQuestTimer`, then stage 35's `SayTo`) as the
-  speaker idle of "How'd I do?" (INFO 0x00104BF8) [observed: VCG01 stage scripts, INFO
+  speaker idle of his question (INFO 0x00104BF8) [observed: VCG01 stage scripts, INFO
   0x00104BF7 end script `SetStage VCG01 30`]. The clip lasts 3.00 s, so the second ask
   comes while the first holds its last pose and fades out; started over, Doc handed the
   mirror over a second time. Ours: an idle asked by a script or a dialogue line while
@@ -236,6 +236,22 @@ below 30).
   whatever happens to the package [hypothesis from §2: the stand-up is 11.1 s and
   `RemoveScriptPackage` comes about 9.4 s into it; the stand-up plainly finishes in the
   game].
+- **`RemoveScriptPackage` stops the package's endless idle** (#6148): an idle that loops
+  until replaced (Loop Forever, 255 / 255, §3) and was asked for by the script package
+  that `RemoveScriptPackage` takes off stops at once and fades out from where it is
+  [hypothesis: the original ends it with the package; observer check
+  `docs/handoff/observer-checks/6148-birth-scene-idle-fade-mask.md`, question 1]; the
+  view it turned is the player's again once it has faded (§4). Leaving its loop as above
+  would not do: Tale of Two Wastelands' birth scene (CG00, `TaleOfTwoWastelands.esm`)
+  gives the player `LooseCG00PlayerSection05` (20.03 s, Loop Forever, loop 19.37 to
+  20.00 s) at stage 80 and removes the package at stage 100, together with CG01's move
+  to the playroom and the "One Year Later" film; the rest of the clip held the view up
+  to 13 s past the film [observed: player report R-Z8HNMN3X's log; `fnvtool script
+  decompile` of the stages]. An idle that plays once or a number of times still plays to
+  its end (the stand-up above, 9.4 s into its 11.1 s). A move in the same frame changes
+  nothing: the view's hold goes to the new place (§4) and ends with the idle. The engine
+  hears of the removal through `Game::package_idle_stops` and stops the idle before the
+  same step's owner check, which would otherwise have made the loop a last pass first.
 - With these rules the opening needs no special case: Section 0's begin idle loops until
   Section 1's begin idle (the sit-up) replaces it; after the sit-up the collection plays
   Bedsit, which loops until Section 2's begin idle (the stand-up); the package is
@@ -396,7 +412,7 @@ words, with where ours stands:
   `SpecialIdle_NVCG01DocGiveMirror.kf` (3.00 s, text keys start and end only) has,
   beside the body tracks, a `Weapon` track and a track for `##Dummy01_Reflectron01`
   (B-spline translation, rotation and scale). Drawn rigid, the mirror hung 2 m from his
-  hand, out of sight (owner report 2026-10-18: not shown before "How'd I do?"). Ours:
+  hand, out of sight (owner report 2026-10-18: not shown before that question). Ours:
   the node of an object's model that the idle's clip has a track for is posed by that
   track every frame, under the `Prn` bone with the transforms above it in the model
   (`anim_objects.rs`; log `anim object: … node ##Dummy01_Reflectron01 follows the
@@ -1022,6 +1038,29 @@ sessions; the frame rate was lower, the clock normal):
 - Coyote at 300-560 of 1024: it took up the warning's Guard package within 0.6 s, then
   lost sight of the player and stood without warning or fighting for 28 s.
 
+### 14.4 The Ghost People's hops (#8449) [observed: DeadMoney.esm, `fnvtool esm decode`; DeadMoney - Main.bsa]
+
+- `NVDLC01GhostCombatIdles` 0x0100FE57 wants what the gecko's node wants (`IsMoving != 1`
+  AND (`GetIsAlerted == 1` OR `GetCurrentAIProcedure == 13` OR `== 16`)). Its children:
+  `…HopLeft` 0x0100FE59 (`idleanims\combatidle_hopleft.kf`, `GetCurrentAIProcedure != 16`,
+  GetRandomPercent < 50, "No attacking") and `…HopRight` 0x0100FE58
+  (`combatidle_hopright.kf`, "No attacking"); each clip lasts 1.27 s.
+- They play under §14.2's rule with no change: a Ghost standing in a fight hops every
+  check or so and holds its attacks meanwhile (`npc combat: … holds its attacks while its
+  idle … plays (No attacking)`). They are the only "jumping" clips the folder has; it has
+  no dodge clip, so the combat style's dodges are drawn with the walking clips
+  (docs/design/combat-ai.md §17.1). How often the original's Ghosts hop, and whether a
+  hop moves them, is observer check 8449-ghost-people-dodges-and-throws.
+
+### 14.5 Switched off: the powered-down pose (#1977, #9167)
+
+A creature that a script set unconscious stands in its tree's idle that asks
+GetUnconscious, looping until SetUnconscious 0 (`Game::unconscious_idle`), as its standing
+look. It starts no fidget meanwhile. Knocked out or knocked down as well, or dead, it lies
+and takes no look (`idles.rs`, `lies_fallen`). Between #7043 and #9167 the filter for the
+fidgets kept the look from the switched-off too, and TTW's protectrons stood in their pods
+in the waking stance [observed: report R-LEUUB352].
+
 ## 15. Idles that hold their actor in place (issue #1072, 2026-10-31)
 
 **The case** [observed in the data, `fnvtool esm decode`, FalloutNV.esm]: Oliver Swanick
@@ -1080,6 +1119,15 @@ stop using the existing idle stop path.
 idle to walk` (or `for combat`) and `idle hold: <name> (<ref>) may walk again: its idle
 has gone`. Smoke `idle-hold-oliver`.
 
+**Liberty Prime's gate idle** (#8288; Tale of Two Wastelands, MQ11LD). At the last gate of
+his march the package 0x0A078828 ends with `LPpylonShake` (0x0008F7BD), asked for while he
+is still in combat. In NVForever it is not held (no `, its legs held` in its line), so
+combat does not break it off: he walked on 15.7 s after it began, the clip's length
+[observed in NVForever, 2026-12-24, smoke `ttw-prime-gate-idle-in-combat`]. Whether the
+original lets a package's end idle that *does* pose the legs play on through the combat it
+was asked for in is open: observer check
+[8288-package-end-idle-in-combat](../handoff/observer-checks/8288-package-end-idle-in-combat.md).
+
 ## 16. Activating: the drinking idles (issue #2349, 2026-11-14)
 
 A player noted that drinking from a sink, toilet, pump or fountain plays no animation;
@@ -1134,10 +1182,50 @@ the original plays one. The tree holds it under a root of its own that nothing a
 - **Playing**: asked as `IdleSource::Activate` and played like any idle asked for:
   `1stPersonActWater` in first person on the first-person rig, `3rdPersonActWater` in
   third person on the body.
-- **Nothing held** [design, #2349; observer check 131]: unlike a scripted idle that
-  drives the camera node (§4), an activation's idle does not hold the player
-  (`PlayerIdles::held` stays empty): mouse look, movement and the HUD stay; the camera
-  node moves the view from where the player looks.
+- **Controls held while drinking** (#8582, #8933): while the drink plays, in first and in
+  third person, the player can do nothing until the drink ends: no walking or turning the
+  view [observed: 2026-12-19, Fallout: New Vegas 1.4.0.525 (Steam), Doc Mitchell's sink
+  00103E58 after `coc GSDocMitchellHouse` from the main menu, `sgtm 0.25`; E tapped then W
+  held, and E held then W, in third person; the mouse moved during the drink; the same in
+  first person: the character stood and drank and nothing moved or turned until the drink
+  was over], and no firing, aiming, drawing or holstering, Pip-Boy, view switch with F
+  (both directions), or crouch/stand with Ctrl; the weapon is never holstered or unequipped
+  (drawn stays drawn), and the view and stance stay as they were [observed: 2026-12-19,
+  Fallout: New Vegas 1.4.0.525 (Steam), owner, first and third person, crouched and
+  standing, several weapon types].
+  - Movement (which also holds activation), looking and the Pip-Boy (`menu.rs`, `wait.rs`)
+    are held beside the scripts' own locks while an `IdleSource::Activate` idle plays and
+    has not begun to end (`idles.rs` `ACTIVATE_IDLE_HELD`, `hold_activate_idle`), put on
+    after the scripts' frame and taken off before the next, as a seamless door's crossing
+    holds them; what the drink added is recorded in `control::IdleHold::added`, so refusals
+    name the drink (`seamless::fade::LockHolder::Drink`, logged as `… ignored, the player
+    is drinking (movement)` / `… stays shut, the player is drinking (Pip-Boy)`) and
+    `control::LockStats::held` does not count what the drink added [design, #8933].
+  - Weapon, view and stance are NOT locked through `ControlLocks::fighting`, `pov` or
+    `sneaking`, because `ControlLocks::apply` holsters the weapon, forces first person and
+    stands the player up. Instead `hold_activate_idle` captures `weapon_out`, `lowered`,
+    `pov` and `sneak` when the drink begins (`control::FrozenState` in `IdleHold::frozen`),
+    and `control::enforce_locks` holds those values (`PlayerControl.weapon_out`, `.lowered`,
+    `.pov`, `.sneak` and `MoveIntent.sneak`) while striking fire, aim, reload, pending
+    double-tap reload, ammo-swap, ready-hold, holster and view-switch requests (`trigger`,
+    `aiming`, `aim_latched`, `reload`, `reload_wait`, `ammo_swap`, `ready_held`,
+    `holstered_by_input`, `orbit.held`/`zooming`), logging once per edge as `controls:
+    <weapon|view|sneaking> turned down, the player is drinking` [design, #8933]. A script's
+    own fighting/POV/sneaking lock still wins.
+  - VATS, the hotkeys and weapon wheel (cancelling any pending weapon swap), Last Weapon
+    and Drop Weapon are turned down too [hypothesis: the owner's test covered firing,
+    aiming, drawing, holstering, Pip-Boy, view and crouch; these are the same weapon
+    actions], and the drink's hold nests inside a seamless crossing's (`fade::CrossingLocks`),
+    so the crossing's snapshot holds the drink's bits, `release_ended` keeps them while the
+    drink goes on, and `lock_holder` still names the crossing first for overlapping groups
+    [design].
+  - The player's Cannibal act is held by the same system, in third person and with looking
+    about left free (`control::HeldBy::Devour`; perk-activation.md §3, #9523).
+  - The log says `idle: the player's drink holds controls until it ends (Activate)` and
+    `idle: the player's drink lets go of controls`. Unlike a scripted idle that drives the
+    camera node (§4), it does not hold the position (`PlayerIdles::held` stays empty): the
+    camera node moves the view from where the player looked when it began, and the HUD
+    stays.
 - **The effect** [design, #2349; observer check 131]: the water's actor effect still
   applies at the activation (activators.md §9), not at the idle's start or end.
 - **Log**: `activate idle: the player activating 0x…: 1stPersonActWater by
@@ -1146,8 +1234,8 @@ the original plays one. The tree holds it under a root of its own that nothing a
 
 ### 16.3 Open
 
-- Observer check 131: the idle's length in the original, whether movement and looking
-  are held while it plays, and when the healing and the rads apply.
+- Observer check 131: the idle's length in the original and when the healing and the rads
+  apply (whether movement and looking are held: answered 2026-12-19, held, above).
 - NPCs drinking (no package makes them drink from placeable water here).
 
 ## First-person gameplay overlays (#5469)
@@ -1172,6 +1260,35 @@ own clock when Inspect is interrupted during the blend.
 
 [hypothesis] Original-game Inspect cancellation timing and blending remain
 unprobed and may differ for these three interruptions.
+
+## A first-person idle while sneaking (#8917)
+
+- **The report** [observed: player report R-CSSYCXFY, 0.10.0, a TTW install with B42
+  Interact, Inject and Loot]: those mods' idles, played by script on the first-person
+  rig while the player sneaked, stood the view up "abruptly before crouching back down".
+  The log has no sneak press inside either idle.
+- **Why** [observed: the code, `player_body.rs` `pose_rig`]: once an idle covers the rig
+  (faded in in full, `IdleSlot::covers`) the rig's own clips are no longer played. The
+  sneaking clips are among them, and they are what puts `Bip01 NonAccum` 40 units down
+  (animation.md §9.5), so the view rose to standing height at the end of the idle's
+  blend-in and came down again as it faded out. The sneaking itself was never changed: no
+  idle writes the controls' sneak, which is what detection reads.
+- **The crouch is kept** [design; observer check 8917-idle-while-crouched]: while the
+  player sneaks in first person and an idle on the first-person rig that does not hold
+  the view shows (a script's, an activation's), the sneaking idle's `Bip01 NonAccum`
+  track alone is laid over it, its priority lifted over every other clip's, so even an
+  idle that keys the node stands it no higher (`crouch_under_idle`, `ClipKey::Crouch`). It
+  stays after the idle until the idle has faded out and the stance's own idle has faded
+  back in, and goes when the player stops sneaking. A scene that holds the view (movement
+  locked, the opening's wake-up) places the view itself and is left as it was.
+- **The reload in the log**: the third-person rig's `kNVSE replacement file(s)` lines at
+  the idle's start and end are a script's `RefreshAnimData` on the player
+  (`apply_anim_overrides`, forced). It clears the rigs' clip choices, but the clips come
+  back as the same copies (`Rig::clip_info_by_path`), so the layers playing go on; it did
+  not move the view [observed: the code]. The crouch's own clip is kept by its path the
+  same way, so a refresh during the idle does not start it again.
+- **Log**: `player First rig: sneaking under an idle: the crouch is kept`, and `… the
+  crouch is the stance's own again` after it.
 
 ## 17. Other players' item use on their stand-ins (co-op)
 

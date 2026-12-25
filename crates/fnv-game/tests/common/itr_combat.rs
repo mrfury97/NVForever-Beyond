@@ -33,7 +33,7 @@ pub fn with_game(test: impl FnOnce(&mut Game<'_>)) {
     let forms = FormStore::build(&load, &schema);
     let refs = RefTable::build(&load, &schema);
     let data = GameData::build(&load, &schema, table, &json, &refs);
-    let mut game = Game::new(&data, World::new(&forms, &refs, Default::default()), GameConfig { strict: true, ..Default::default() });
+    let mut game = fnv_extender::new_game(&data, World::new(&forms, &refs, Default::default()), GameConfig { strict: true, ..Default::default() });
     game.world.get(PLAYER).unwrap().cell = Some(FormId(cell));
     game.set_loaded([FormId(cell)].into_iter().collect());
     test(&mut game);

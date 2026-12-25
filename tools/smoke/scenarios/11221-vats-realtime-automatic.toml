@@ -1,0 +1,19 @@
+[[scenario]]
+name = "vats-realtime-automatic"
+source = "issue #5257: real-time V.A.T.S., hold to fire; each round costs the attack's AP shared over a burst's rounds (docs/design/vats-mode.md §22) [design]"
+note = "the 10mm SMG (Weap10mmSubmachineGun 00004321: 22 AP an attack, bursts of 4) among the Goodsprings dogs (god mode, so the AP are unlimited and the log shows each round's 5.5). V at 10 s turns real time on; the trigger held 1.5 s from 10.4 s fires the weapon's own stream at the lit part, every round rolled. Not yet run"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode/realtime.rs", "engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player,3.2:set_av:0x000F573F:Health:2000,3.2:set_av:0x0013E5BB:Health:2000", NVF_PLAY_TEST_EQUIP = "00004321", NVF_PLAY_TEST_GIVE = "00004241:90", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.2:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.4:mouse-left:1.5", NVF_PLAY_TEST_VATS_STYLE = "realtime" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 16
+order = [[
+  { re = 'vats realtime: on \(Weap10mmSubmachineGun, 5\.5 AP a round \(22 an attack\)', label = "V turns real time on with the SMG: 5.5 AP a round" },
+  { re = 'vats realtime: shot at .*% to hit: (hit|missed) .*5\.5 AP', label = "a round at the lit part, its AP" },
+]]
+expect = [
+  { re = 'vats realtime: shot at ', min = 3, label = "the held trigger sends several rounds" },
+]
+forbid = [
+  { text = "vats mode: firing", label = "nothing is queued in real time" },
+]

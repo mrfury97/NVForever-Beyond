@@ -69,7 +69,9 @@ sources leave a rule open, the launcher's choice is tagged `[design]`.
   paths an installer would write are checked for clashes with other mods, and an installer naming
   a `source` or `destination` longer than 1024 bytes is refused when it opens. Folders are copied from
   a list, not by a call per level, so a deep one cannot use up the stack [design; `copy_items`,
-  `copy_children`, `charge_new_folders`, `plan_loose_files`, `paths_fit`].
+  `copy_children`, `charge_new_folders`, `plan_loose_files`, `paths_fit`]. That check reads each
+  ticked mod's file list once and names the first ticked mod that has a file, without regard to
+  case [design; `modlist::clashes_with`].
 - An installer's pictures are shown only up to 8 MiB a file and 2048 pixels each way (by the
   picture's header), and up to 256 MiB for all of them once decoded; a picture past that is not
   shown. They are let go when the installer closes [design; `image_fits`, `forget_images`]. A
@@ -124,6 +126,9 @@ sources leave a rule open, the launcher's choice is tagged `[design]`.
   present when its path is found [`file_state`]. A `gameDependency` is not checked and always
   holds. A `fommDependency` is left out of its condition list, as if it were not there
   [`is_dep_name`].
+- The installer window works the flags, shown steps and option types out once when the installer
+  opens and again only after a choice changes; the installed paths are indexed once by their last name part, so a file
+  condition looks only at the paths ending in the same name [design; `Wizard::eval`, `PathIndex`].
 
 ## Priority
 

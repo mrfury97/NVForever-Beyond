@@ -35,7 +35,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -335,7 +335,7 @@ fn roundtrip_snapshot(snap: &fnv_game::game::GameSnapshot) -> fnv_game::game::Ga
 
 fn restore_cold<'a>(f: &'a Fixture, snap: &fnv_game::game::GameSnapshot) -> Game<'a> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, snap)
+    fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, snap)
         .expect("Game::restore")
 }
 
@@ -594,7 +594,7 @@ fn aux_timer_snapshot_preserves_plugin_owner_flags_ordering_and_filters_invalid(
     // Omitted `flags` deserializes to default `7` (seconds mode).
     let mut timer_val = serde_json::to_value(&snap.aux_timers[0]).expect("serialize SavedAuxTimer");
     timer_val.as_object_mut().expect("SavedAuxTimer object").remove("flags");
-    let omitted_flags: fnv_game::nvse_jip2::SavedAuxTimer =
+    let omitted_flags: fnv_extender::nvse_jip2::SavedAuxTimer =
         serde_json::from_value(timer_val).expect("deserialize SavedAuxTimer without flags");
     assert_eq!(omitted_flags.flags, 7);
 
@@ -602,7 +602,7 @@ fn aux_timer_snapshot_preserves_plugin_owner_flags_ordering_and_filters_invalid(
     // case-folded entries with empty plugin clear any stale plugin owner.
     let mut custom_snap = g.snapshot();
     custom_snap.aux_timers = vec![
-        fnv_game::nvse_jip2::SavedAuxTimer {
+        fnv_extender::nvse_jip2::SavedAuxTimer {
             owner: fnv_sim::FormId::PLAYER_REF,
             name: "dup_tmr".into(),
             remaining: 5.0,
@@ -611,7 +611,7 @@ fn aux_timer_snapshot_preserves_plugin_owner_flags_ordering_and_filters_invalid(
             paused: false,
             plugin: "mod_a.esp".into(),
         },
-        fnv_game::nvse_jip2::SavedAuxTimer {
+        fnv_extender::nvse_jip2::SavedAuxTimer {
             owner: fnv_sim::FormId::PLAYER_REF,
             name: "DUP_TMR".into(),
             remaining: 3.0,
@@ -620,7 +620,7 @@ fn aux_timer_snapshot_preserves_plugin_owner_flags_ordering_and_filters_invalid(
             paused: false,
             plugin: String::new(),
         },
-        fnv_game::nvse_jip2::SavedAuxTimer {
+        fnv_extender::nvse_jip2::SavedAuxTimer {
             owner: fnv_sim::FormId::PLAYER_REF,
             name: "bad_nan".into(),
             remaining: f64::NAN,
@@ -629,7 +629,7 @@ fn aux_timer_snapshot_preserves_plugin_owner_flags_ordering_and_filters_invalid(
             paused: false,
             plugin: String::new(),
         },
-        fnv_game::nvse_jip2::SavedAuxTimer {
+        fnv_extender::nvse_jip2::SavedAuxTimer {
             owner: fnv_sim::FormId::PLAYER_REF,
             name: "bad_neg".into(),
             remaining: -1.0,

@@ -12,7 +12,8 @@
 //! NVForever's home and executable (`fnv_install::check_separation`); otherwise the game
 //! does not start and says what is wrong.
 //!
-//! The home (`Documents\My Games\NVForever` on Windows) is made here, and on its first
+//! The home (`Documents\My Games\NVForever` on Windows) is made here and checked for
+//! writes (a refused one is told to the player: which folder, what to allow; #9225), and on its first
 //! start the settings and saves of an earlier build's home (`%LOCALAPPDATA%\NVForever`)
 //! are copied into it (`fnv_install::EngineHome::adopt_legacy`).
 //!
@@ -44,8 +45,84 @@ fn validate(dir: &Path, home: &EngineHome) -> Result<GameInstall, String> {
     Ok(game)
 }
 
+/// The player's message for a file error in the home folder `folder`: a refused write
+/// (`PermissionDenied`, and `ReadOnlyFilesystem`) says which folder and what to allow; None
+/// for any other error, whose reason is only in the log. When the start `stops` (the folder
+/// could not even be made) the message says so; otherwise the game goes on and the message
+/// says what is not kept (#9225: a player's writes into `Documents\My Games\NVForever` were
+/// refused, "Access is denied. (os error 5)", while the same home was read). `{folder}` is
+/// that folder, with the player's own folder as `%USERPROFILE%` ([`crate::crash::redact`]).
+/// What may refuse it is a [hypothesis] from that report: the folder's permissions, and on
+/// Windows its Security's Controlled folder access or a OneDrive-kept Documents folder. The
+/// words name no system as the refuser, since `make_home` runs on every platform. The texts
+/// are literals in `tr` so `crates/fnv-util/tests/lang_files.rs` holds every language file to them.
+fn home_refused_text(kind: std::io::ErrorKind, folder: &str, stops: bool) -> Option<String> {
+    use fnv_util::words::tr;
+    use std::io::ErrorKind;
+    matches!(kind, ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem).then(|| {
+        if stops {
+            tr("NVForever could not start: it was not allowed to make its folder {folder}. Check the folder's permissions (on Windows also Controlled folder access in Windows Security, and OneDrive), then start NVForever again.")
+        } else {
+            tr("NVForever is not allowed to write to {folder}. Until it can, saves, settings and logs are not kept and split screen cannot start. Check the folder's permissions (on Windows also Controlled folder access in Windows Security, and OneDrive), then start NVForever again.")
+        }
+        .replace("{folder}", folder)
+    })
+}
+
+/// The first of `dirs` a file cannot be written in, with the error: a small file is made
+/// there and removed. A folder that exists is not enough (#9225: Controlled Folder Access
+/// lets the game read and list the folder, and refuses only the write).
+fn unwritable(dirs: &[PathBuf]) -> Option<(PathBuf, std::io::Error)> {
+    dirs.iter().find_map(|d| {
+        let probe = d.join(format!(".nvforever-write-check-{}", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(&probe) {
+            Ok(f) => {
+                drop(f);
+                let _ = std::fs::remove_file(&probe);
+                None
+            }
+            Err(e) => Some((d.clone(), e)),
+        }
+    })
+}
+
+/// The home's folders made (`benchmark`: only those it writes into, module notes) and
+/// checked for writes. A refused write is told to the player with `tell` (a message box
+/// at start, crash::tell_player_at_start): the folder and what to allow. A folder that
+/// could not be made stops the start; one that exists but refuses writes does not (the
+/// game runs without keeping what it writes there [design: a player can still play; the
+/// message says what is not kept]).
+fn make_home(home: &EngineHome, benchmark: bool, tell: &dyn Fn(&str)) -> Result<(), String> {
+    let dirs: Vec<PathBuf> = if benchmark {
+        // A benchmark process makes only what it writes into: the home, its run log's and
+        // cache's folders. No saves or mods folder, and nothing brought over from an earlier
+        // home (that copies saves); the next start of the game does both (#5421).
+        vec![home.root.clone(), home.logs(), home.cache()]
+    } else {
+        std::iter::once(home.root.clone()).chain(home.subdirs()).collect()
+    };
+    let redact = |d: &Path| crate::crash::redact(&d.display().to_string()).into_owned();
+    for d in &dirs {
+        fnv_install::guard_write(d, None).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::create_dir_all(d) {
+            if let Some(text) = home_refused_text(e.kind(), &redact(d), true) {
+                tell(&text);
+            }
+            return Err(format!("{}: {e}", d.display()));
+        }
+    }
+    if let Some((d, e)) = unwritable(&dirs) {
+        eprintln!("warning: setup: NVForever's home cannot be written: {}: {e}", d.display());
+        if let Some(text) = home_refused_text(e.kind(), &redact(&d), false) {
+            tell(&text);
+        }
+    }
+    Ok(())
+}
+
 /// The game install to run with (module notes). `cli` is `--data` / `NVFOREVER_DATA`.
-pub fn game_install(cli: Option<&Path>, benchmark: bool) -> Result<GameInstall, String> {
+/// `tell` shows the player a reason at start (the home cannot be written, [`make_home`]).
+pub fn game_install(cli: Option<&Path>, benchmark: bool, tell: &dyn Fn(&str)) -> Result<GameInstall, String> {
     // The launcher's Home folder setting names a folder that is gone (an unplugged drive):
     // no new empty home is made there; the default is used and the log says so (#6080).
     if let Some(gone) = fnv_install::home_location::current().and_then(|c| c.missing) {
@@ -55,17 +132,7 @@ pub fn game_install(cli: Option<&Path>, benchmark: bool) -> Result<GameInstall, 
         );
     }
     let home = EngineHome::user().ok_or("no folder for NVForever's settings and saves could be found (set NVFOREVER_HOME)")?;
-    if benchmark {
-        // A benchmark process makes only what it writes into: the home, its run log's and
-        // cache's folders. No saves or mods folder, and nothing brought over from an earlier
-        // home (that copies saves); the next start of the game does both (#5421).
-        for d in [home.root.clone(), home.logs(), home.cache()] {
-            fnv_install::guard_write(&d, None).map_err(|e| e.to_string())?;
-            std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
-        }
-    } else {
-        home.create().map_err(|e| e.to_string())?;
-    }
+    make_home(&home, benchmark, tell)?;
     if let Some(old) = EngineHome::legacy().filter(|_| !benchmark) {
         match home.adopt_legacy(&old) {
             Ok(saves) if !saves.is_empty() => {
@@ -325,6 +392,30 @@ pub fn launcher_mods_used(mo2_start: bool, mod_layers_given: bool) -> bool {
     !mo2_start || mod_layers_given
 }
 
+/// Which folders under `mods_dir` are layered for a start without `--mo2`:
+/// - `--mod-layer` given: those exact folders, lowest priority first;
+/// - `--no-mod-layers` given: none (all mod folders disabled — do not fall back to
+///   loading every folder in `mods_dir`);
+/// - neither given: every folder under `mods_dir` in name order (`mod_folder_layers`).
+pub fn resolve_launcher_layers(
+    mo2: bool,
+    mod_layers: &[PathBuf],
+    no_mod_layers: bool,
+    mods_dir: &Path,
+) -> Vec<PathBuf> {
+    if mo2 {
+        Vec::new()
+    } else if !mod_layers.is_empty() {
+        mod_layers.to_vec()
+    } else if no_mod_layers {
+        Vec::new()
+    } else if mods_dir.is_dir() {
+        fnv_install::plugins::mod_folder_layers(mods_dir)
+    } else {
+        Vec::new()
+    }
+}
+
 /// The start's line about the launcher's mods folder (#6738).
 pub fn launcher_mods_line(used: bool, mo2_start: bool, mod_layers_given: bool, layers: usize) -> String {
     if !used {
@@ -339,6 +430,40 @@ pub fn launcher_mods_line(used: bool, mo2_start: bool, mod_layers_given: bool, l
 mod tests {
     use super::*;
 
+    /// #9225: a refused write in the home gives the player a message naming the folder and
+    /// what to allow (the start going on, or stopped when the folder could not be made);
+    /// any other file error gives none, its reason only in the log.
+    #[test]
+    fn a_refused_home_write_names_the_folder_and_what_to_allow() {
+        use std::io::ErrorKind;
+        let folder = r"%USERPROFILE%\Documents\My Games\NVForever";
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::ReadOnlyFilesystem] {
+            for stops in [false, true] {
+                let text = home_refused_text(kind, folder, stops).unwrap_or_else(|| panic!("{kind:?}: no message"));
+                assert!(text.contains(folder) && text.contains("Controlled folder access") && !text.contains("{folder}"), "{kind:?}: {text}");
+                assert_eq!(text.contains("could not start"), stops, "{text}");
+            }
+        }
+        for kind in [ErrorKind::NotFound, ErrorKind::Other, ErrorKind::StorageFull, ErrorKind::AlreadyExists] {
+            assert_eq!(home_refused_text(kind, folder, false), None, "{kind:?}");
+        }
+    }
+
+    /// The write check: a folder a file can be made in passes and is left as it was; one that
+    /// cannot (here: not there) is named with its error.
+    #[test]
+    fn the_write_check_names_the_first_folder_that_refuses() {
+        let t = std::env::temp_dir().join(format!("nvf-write-check-{}", std::process::id()));
+        let ok = t.join("ok");
+        std::fs::create_dir_all(&ok).unwrap();
+        assert!(unwritable(std::slice::from_ref(&ok)).is_none());
+        assert_eq!(std::fs::read_dir(&ok).unwrap().count(), 0, "the check's file is removed");
+        let gone = t.join("gone");
+        let (d, e) = unwritable(&[ok.clone(), gone.clone(), t.join("also-gone")]).expect("a folder that is not there cannot be written");
+        assert_eq!((d, e.kind()), (gone, std::io::ErrorKind::NotFound));
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
     /// #6738: a start from Mod Organizer 2 layers none of the launcher's mod folders unless
     /// it names them; every other start uses them; the log line says which.
     #[test]
@@ -351,6 +476,35 @@ mod tests {
         assert_eq!(launcher_mods_line(true, false, false, 3), "setup: launcher mods folder: 3 folder(s) layered (every folder, in name order)");
         assert_eq!(launcher_mods_line(true, false, true, 2), "setup: launcher mods folder: 2 folder(s) layered (the launcher's enabled folders)");
         assert_eq!(launcher_mods_line(true, true, true, 1), "setup: launcher mods folder: 1 folder(s) layered (the launcher's enabled folders, over Mod Organizer 2's)");
+    }
+
+    #[test]
+    fn no_mod_layers_suppresses_folder_fallback() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let mods_dir = std::env::temp_dir().join(format!("nvf-no-mod-layers-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(mods_dir.join("Alpha")).unwrap();
+        std::fs::create_dir_all(mods_dir.join("Beta")).unwrap();
+
+        // Direct CLI launch (neither flag): falls back to every folder in name order.
+        let fallback = resolve_launcher_layers(false, &[], false, &mods_dir);
+        assert_eq!(fallback, vec![mods_dir.join("Alpha"), mods_dir.join("Beta")]);
+
+        // Launcher start with all folders disabled (--no-mod-layers): loads zero mod folders.
+        let disabled = resolve_launcher_layers(false, &[], true, &mods_dir);
+        assert!(disabled.is_empty());
+
+        // Explicit --mod-layer list: keeps the exact order given.
+        let explicit = vec![mods_dir.join("Beta")];
+        assert_eq!(resolve_launcher_layers(false, &explicit, false, &mods_dir), explicit);
+        assert_eq!(resolve_launcher_layers(false, &explicit, true, &mods_dir), explicit);
+
+        // --mo2 ignores launcher mod folders regardless of flags.
+        assert!(resolve_launcher_layers(true, &explicit, false, &mods_dir).is_empty());
+
+        let _ = std::fs::remove_dir_all(&mods_dir);
     }
 
     #[test]

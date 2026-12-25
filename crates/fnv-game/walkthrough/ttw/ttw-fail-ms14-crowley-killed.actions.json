@@ -1,0 +1,37 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "TTW fail MS14 You Gotta Shoot 'Em in the Head (Mister Crowley killed)",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "quest", "quest": "MS14", "running": true, "stage": 10, "done": [10]}
+  ],
+  "actions": [
+    {"op": "move_player", "to": "MisterCrowleyRef"},
+    {"op": "kill", "actor": "MisterCrowleyRef", "killer": "player"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "get_ref", "of": "MisterCrowleyRef", "fields": ["dead"], "label": "mister crowley dead"},
+    {"op": "get_quest", "quest": "DialogueUnderworld", "fields": ["var.MisterCrowleyDead"], "label": "crowley death recorded"},
+    {"op": "get_quest", "quest": "MS14", "fields": ["stage", "done.255", "failed", "running"], "label": "ms14 failed"}
+  ]
+}

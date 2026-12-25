@@ -1,0 +1,19 @@
+[[scenario]]
+name = "enable-parent-collision-load"
+source = "issues #7225 and #8300 (docs/spec-notes/physics.md §6.1.1): the second half: the save enable-parent-collision-save made is loaded. The cell's collision is built as the plugins place it before the save is put back, and only the marker 0x0017B882 has state in the save: its children (the rock 0x00157B16, 1407766; the collision box 0x00157B18, 1407768) must lose their collision all the same. Enabled again by the console after the load, they are solid again"
+areas = ["physics", "save"]
+paths = ["engine/nvf-play/src/phys.rs", "engine/nvf-play/src/phys/**", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/save.rs", "crates/fnv-sim/src/world.rs"]
+env = { NVFOREVER_HOME = "enable-parent-collision-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "10:0017B882.getdisabled;10.3:0017B882.enable;10.6:close", NVF_PLAY_TEST_GOTO = "7:-21711:133278:5600,8:-21491:132983:5700,12:-21711:133278:5600,13:-21491:132983:5700" }
+args = ["--play", "--load", "smoke-parent-collision", "--no-voice", "--no-music", "--no-messages"]
+run_seconds = 16
+order = [[
+  { re = 'load: restored .*smoke-parent-collision\.nvfsave: \d+ changed references', label = "the game state is restored" },
+  { re = 'test aid: go to \(-21711, 133278, 5600\): feet \(.*\) on (?!Some\(Ref \{ form_id: 140776[2-8],)', label = "after the load the ray passes where the rock stood" },
+  { re = 'test aid: go to \(-21491, 132983, 5700\): feet \(.*\) on (?!Some\(Ref \{ form_id: 140776[2-8],)', label = "and where the collision box stood" },
+  { re = 'console: GetDisabled on \S+ >> 1\.00', label = "the marker came back disabled" },
+  { re = 'test aid: go to \(-21711, 133278, 5600\): feet \(.*\) on Some\(Ref \{ form_id: 1407766,', label = "the marker enabled after the load: the rock is solid again" },
+  { re = 'test aid: go to \(-21491, 132983, 5700\): feet \(.*\) on Some\(Ref \{ form_id: 1407768,', label = "and the box" },
+]]
+expect = [
+  { re = 'test aid: go to \(-21\d+, 13\d+, 5\d00\): feet .* on Some\(Ref \{ form_id: 140776[68],', count = 2, label = "the children are stood on after the enable only" },
+]

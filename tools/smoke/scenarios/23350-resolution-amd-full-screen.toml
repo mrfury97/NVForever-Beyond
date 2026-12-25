@@ -1,0 +1,19 @@
+[[scenario]]
+name = "resolution-amd-full-screen"
+source = "#8608: on AMD graphics in Windows a lower full-screen resolution picked in the pause menu is a render scale in borderless full screen, not a video mode, whose switch froze the game there (engine/nvforever/src/window_mode.rs FullScreenPlatform::AmdOnWindows)"
+note = "NVF_PLAY_TEST_AMD_FULL_SCREEN=1 takes AMD's path on any adapter, so this checks the path and not AMD's driver. The display must be larger than 1280x720. Frames after the pick show by the 20 s revert"
+areas = ["main-menu", "settings"]
+paths = ["engine/nvforever/src/window_mode.rs", "engine/nvforever/src/upscaler/scale.rs", "engine/nvforever/src/settings.rs"]
+# The rule is Windows' own; a Wayland window scales for a reason of its own.
+requires = ["WINDIR"]
+env = { NVF_PLAY_TEST_AMD_FULL_SCREEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:36", NVF_PLAY_TEST_SETTINGS = "11:page,12:resolution=1280x720" }
+args = ["--cell", "Goodsprings", "--play", "--window", "borderless", "--pos=-68375,4800,8700"]
+run_seconds = 38
+order = [[
+  { text = "settings: resolution 1280x720, until kept", label = "a resolution is chosen and waits to be kept" },
+  { re = 'window: full screen borderless at the display.s size \d+x\d+, the scene drawn to cost 1280x720 \(render scale; AMD', label = "it is a render scale" },
+  { re = 'render scale active: \d+x\d+ -> \d+x\d+', label = "and the scene is drawn at it" },
+  { re = 'settings: resolution back to \d+x\d+ \(not kept\)', label = "frames go on: unanswered, it goes back after 20 s" },
+  { text = "window: render scale off", label = "and the scale ends" },
+]]
+forbid = [{ text = "window: exclusive full screen", label = "the display's mode is never switched" }]

@@ -55,13 +55,18 @@
 //!   itself an ally or friend of that actor. It holds a grudge as an assaulted actor does
 //!   and is alarmed at the attacker's position. Actors sharing a faction, or placed from
 //!   the same base form, count as allies [engineering choice, as `would_attack` never
-//!   lets them fight each other]. Only a fight the ally did not start alone is taken
-//!   up: not one a script gave it (StartCombat) against a player who has not hit it and
-//!   whom it would leave alone otherwise (`Game::unprovoked_scripted_fight`; no alarm
-//!   either, `crate::combat_group`) [hypothesis: Assistance answers an ally being
-//!   attacked; the Silver Rush intro's customer is made to run out by his StartCombat and
-//!   only his OnHit player sets the Van Graffs against the player, #2520; observer-checks
-//!   question 180]. The player is helped too (#2794) [hypothesis: whether Assistance
+//!   lets them fight each other], except kin only by factions that are no side of a
+//!   fight, where just one of the two has a faction that names reactions
+//!   (`Game::help_reaction`, `GameData::divided_faction`, #8576:
+//!   they take no side for each other). A fight a script gave the ally (StartCombat)
+//!   against a player who has not hit it and whom it would leave alone otherwise is taken
+//!   up only once the ally has itself detected the player
+//!   (`Game::unprovoked_scripted_fight`; its alarm waits for that too,
+//!   `crate::combat_group`) [observed: #9901, four cases in the Silver Rush, captures
+//!   obs_silver_rush_intro_01_alone, p55k, p55l, p55o, p55p, p55q, p55r, observer-checks
+//!   question 180; the rule drawn from them: hypothesis]. One whose script gives
+//!   it a package that goes on during combat leaves such a fight about 0.1 s in, before it detects
+//!   anybody: the Silver Rush intro's customer (`Game::combat_blocks`, #2520). The player is helped too (#2794) [hypothesis: whether Assistance
 //!   counts the player as an ally to help is not documented; the maintainer expects it]:
 //!   whoever is in a combat state with the player on its target list is fought by a
 //!   watcher that detects the player and whose Assistance covers its reaction to the
@@ -131,7 +136,7 @@ use crate::functions::actor::{actor_value, faction_relation, factions_of};
 use crate::game::Game;
 use crate::package::PackageType;
 use fnv_sim::FormId;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const ASSISTANCE: u16 = crate::actor_values::ASSISTANCE;
 
@@ -251,6 +256,11 @@ pub enum Note {
     /// and `foe` (the player) did not provoke it (module notes, "Assistance"); noted once
     /// per pair.
     Unprovoked { victim: FormId, foe: FormId },
+    /// `actor`, whom only a script set on the player, left the fight for its script package
+    /// (`Game::combat_blocks`, #9901), `after` seconds.
+    RunsOut { actor: FormId, after: f64 },
+    /// ... and detects the player, for the first time since, `after` seconds later.
+    RunawaySees { actor: FormId, after: f64 },
 }
 
 /// The grudges, friendly hits and forgiveness of every actor. The grudges and the
@@ -281,6 +291,9 @@ pub struct Provocations {
     /// (victim, foe) pairs whose unprovoked scripted fight was noted ([`Note::Unprovoked`],
     /// once).
     pub unprovoked: std::collections::BTreeSet<(FormId, FormId)>,
+    /// (actor, foe) pairs whose combat alarm was held back while the actor's allies stayed
+    /// out of its scripted fight: it goes out once they no longer do (`Game::raise_alarms`).
+    pub held_alarms: std::collections::BTreeSet<(FormId, FormId)>,
 }
 
 impl Provocations {
@@ -294,6 +307,7 @@ impl Provocations {
         self.grudges.retain(|(a, _), _| *a != actor);
         self.friend_hits.retain(|(a, _), _| *a != actor);
         self.attacked.remove(&actor);
+        self.held_alarms.retain(|(a, _)| *a != actor);
     }
 
     pub fn take_notes(&mut self) -> Vec<Note> {
@@ -366,24 +380,48 @@ impl Game<'_> {
         if relation != NEUTRAL || actor == FormId::PLAYER_REF || other == FormId::PLAYER_REF {
             return if frenzied && matches!(relation, ALLY | FRIEND) { NEUTRAL } else { relation };
         }
-        if !frenzied && self.kin(actor, other) {
+        if !frenzied && self.kin_in_round(actor, other) {
             return ALLY;
         }
         NEUTRAL
     }
 
+    /// How `helper` stands to `victim` for taking up its fights (Assistance, and the
+    /// alarms of `crate::combat_group`): [`Game::reaction_to`], except that kin only by
+    /// factions that are no side of a fight, where just one of the two has a faction
+    /// that names reactions, are Neutral here (`Game::kin_takes_no_side`)
+    /// [engineering choice, #8576].
+    pub fn help_reaction(&self, helper: FormId, victim: FormId) -> i64 {
+        let relation = self.reaction_to(helper, victim);
+        if relation == ALLY && self.kin_takes_no_side(self.as_player(helper), self.as_player(victim)) && faction_relation(self, helper, victim) == NEUTRAL && !(self.is_teammate(helper) && self.is_teammate(victim)) {
+            return NEUTRAL;
+        }
+        relation
+    }
+
     /// Whether `helper` stays out of `victim`'s fight (a Cowardly helper, module notes);
     /// the first time for the pair it is noted ([`Note::StaysOut`]).
     pub fn stays_out(&mut self, helper: FormId, victim: FormId) -> bool {
-        let cowardly = actor_value(self, helper, crate::actor_values::CONFIDENCE).unwrap_or(2.0) as i64 == 0;
-        if cowardly && self.provocations.stayed_out.insert((helper, victim)) {
-            self.provocations.notes.push(Note::StaysOut { helper, victim });
+        let cowardly = self.is_cowardly(helper);
+        if cowardly {
+            self.note_stays_out(helper, victim);
         }
         cowardly
     }
 
+    fn is_cowardly(&mut self, actor: FormId) -> bool {
+        actor_value(self, actor, crate::actor_values::CONFIDENCE).unwrap_or(2.0) as i64 == 0
+    }
+
+    fn note_stays_out(&mut self, helper: FormId, victim: FormId) {
+        if self.provocations.stayed_out.insert((helper, victim)) {
+            self.provocations.notes.push(Note::StaysOut { helper, victim });
+        }
+    }
+
     /// Whether `victim`'s allies leave its fight against `foe` alone (module notes,
-    /// "Assistance": a scripted fight against a player who did not provoke it); the first
+    /// "Assistance": a scripted fight against a player who did not provoke it and whom it
+    /// has not detected yet); the first
     /// time for the pair it is noted ([`Note::Unprovoked`]).
     pub fn allies_stay_out(&mut self, victim: FormId, foe: FormId) -> bool {
         let out = self.unprovoked_scripted_fight(victim, foe);
@@ -406,6 +444,12 @@ impl Game<'_> {
             return self.attacked_by_actor(actor, by);
         }
         if self.provocations.holds(actor, by) || self.would_attack(actor, by) {
+            return false;
+        }
+        // One that attacks the player on sight by its records, hit while it can attack
+        // nobody (knocked down, out cold: `would_attack` is false then): no assault and
+        // no grudge, it fights the player anyway once it is up [design, #9702].
+        if self.attacks_player_on_sight(actor) {
             return false;
         }
         let s = self.provocation_settings();
@@ -637,14 +681,18 @@ impl Game<'_> {
         // Who perceives whom (detected, seen or heard), in one pass over the pairs, each
         // victim's watchers in the pairs' order [engineering choice: one scan per victim
         // over every pair was a fifth of a 50-a-side battle's detection, CPU profile
-        // 2026-10-23]. Each helper's Assistance is read once.
+        // 2026-10-23]. Each helper's Assistance and courage are read once.
         let mut watching: HashMap<FormId, Vec<FormId>> = HashMap::new();
         for ((w, t), (d, _)) in &self.detection.pairs {
             if d.band == Band::Detected {
                 watching.entry(*t).or_default().push(*w);
             }
         }
-        let mut assistance_of: HashMap<FormId, i64> = HashMap::new();
+        // What the answers below rest on is kept until this step and the next end: how the
+        // helpers stand to each victim rebuilt both actors' faction lists for every pair.
+        let concerned: BTreeSet<FormId> = fights.iter().map(|(victim, _)| *victim).chain(fights.iter().filter_map(|(victim, _)| watching.get(victim)).flatten().copied()).collect();
+        self.keep_hostility_afresh(concerned);
+        let mut helper_of: HashMap<FormId, (i64, bool)> = HashMap::new();
         // Who would attack whom, worked out once per pair while no grudge is added: a
         // grudge is the only thing this loop changes that it depends on (`Game::would_attack`),
         // so the memo is emptied when one is. Asked again for every victim, it was 10 ms of
@@ -673,18 +721,19 @@ impl Game<'_> {
                 if victim == FormId::PLAYER_REF && (self.would_attack(helper, FormId::PLAYER_REF) || self.awareness.get(helper).is_some_and(|a| a.targets.contains_key(&FormId::PLAYER_REF))) {
                     continue;
                 }
-                let assistance = match assistance_of.get(&helper) {
-                    Some(&a) => a,
+                let (assistance, cowardly) = match helper_of.get(&helper) {
+                    Some(&h) => h,
                     None => {
-                        let a = actor_value(self, helper, ASSISTANCE).unwrap_or(0.0) as i64;
-                        assistance_of.insert(helper, a);
-                        a
+                        let h = (actor_value(self, helper, ASSISTANCE).unwrap_or(0.0) as i64, self.is_cowardly(helper));
+                        helper_of.insert(helper, h);
+                        h
                     }
                 };
-                if !helps(assistance, self.reaction_to(helper, victim)) {
+                if !helps(assistance, self.help_reaction(helper, victim)) {
                     continue;
                 }
-                if self.stays_out(helper, victim) {
+                if cowardly {
+                    self.note_stays_out(helper, victim);
                     continue;
                 }
                 // [design] A stored fight only recruits help against a foe in
@@ -723,11 +772,13 @@ impl Game<'_> {
                     self.provocations.notes.push(Note::Assists { helper, victim, attacker });
                     let t = self.awareness.timers.unwrap_or_default();
                     self.awareness.actors.entry(helper).or_default().alarm(attacker, at, 0.0, Cause::Ally, now, &t);
+                    self.forget_hostility_answers();
                     joined += 1;
                 }
             }
         }
         joined += self.join_against_dangers();
+        self.end_detection_hostility();
         joined += self.escorts_assist();
         // The player's teammates take up the player's fights (`crate::followers`).
         joined + self.teammates_assist()
@@ -835,7 +886,7 @@ impl Game<'_> {
         if orig == FormId::PLAYER_REF {
             return false;
         }
-        if crate::nvse_nx::is_creature(self, sender) != Some(true) || crate::nvse_nx::is_creature(self, orig) != Some(true) {
+        if crate::live_reads::is_creature(self, sender) != Some(true) || crate::live_reads::is_creature(self, orig) != Some(true) {
             return false;
         }
         !self.comrades(receiver, orig)
@@ -893,6 +944,7 @@ impl Game<'_> {
                 // (`crate::combat_group`, which passes on no alarm from an ally).
                 let t = self.awareness.timers.unwrap_or_default();
                 self.awareness.actors.entry(helper).or_default().alarm(attacker, at, 0.0, Cause::Noticed, now, &t);
+                self.forget_hostility_answers();
                 joined += 1;
             }
         }

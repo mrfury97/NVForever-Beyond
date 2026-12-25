@@ -6,7 +6,7 @@ read-only `PrintToConsole` probe in the NVSE capture harness, tools/capture/nvse
 Spec: #7902 (register rule `generic-add-form-index`, [contested-rules.md](../contested-rules.md));
 [ext-console-generic.md](../../spec-notes/ext-console-generic.md).
 
-What NVForever does (`crates/fnv-game/src/nvse_lists.rs`): `GenericAddForm` with `-2`
+What NVForever does (`crates/fnv-extender/src/nvse_lists.rs`): `GenericAddForm` with `-2`
 appends and returns `0` on an empty list, `len - 1` on a non-empty one; index `0` inserts on
 an empty list; on a non-empty list `0..len` inserts and returns the index, while `len`, past
 the end and negatives other than `-2` return `-1` and change nothing [observed:

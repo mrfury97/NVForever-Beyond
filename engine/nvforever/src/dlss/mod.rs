@@ -85,8 +85,8 @@
 //!   the session near a full GPU). Any other
 //!   failure: the common spatial fallback draws that frame and the history is invalidated;
 //!   [`FAILED_FRAMES`] frames running without DLSS's output and DLSS is unavailable for the
-//!   session ([`session_state`]): the status then draws the camera natively. FSR's frame
-//!   generation never runs on a DLSS camera (`frame_gen::usable` asks for FSR drawing).
+//!   session ([`session_state`]): the status then draws the camera natively. FSR 3.1 frame
+//!   generation also runs on a DLSS camera when DLSS-G is unloaded (`frame_gen::usable`).
 //! - **Output proof** (`evaluate.rs` `OutputProof`): `slEvaluateFeature` answers `eOk` even
 //!   when NGX's evaluate failed (Streamline's DLSS plugin ignores NGX's result [documented:
 //!   `src/dlssEntry.cpp:738`]), so a call that worked is not output. Once per generation of
@@ -100,6 +100,10 @@
 //!   callback (`note_ngx_line`) and each counts as a frame without DLSS's output toward
 //!   [`FAILED_FRAMES`]. Neither proves image quality (motion, stability): that still takes
 //!   pictures and movement [design: the plan's risk P2].
+//! - **The Streamline log callback's lines** (`note_sl`): a line that repeats one already
+//!   said, ignoring its time stamps and numbers (`sl_key`), is folded into the first and
+//!   counted, said at the shutdown (`report_sl`, #8610 [observed: 0.10.0 log audit, the
+//!   per-frame `Exceeded VRAM budget` line written 11,329 times in four minutes]).
 //! - **Shutdown** ([`shutdown`], from `main` after `App::run` returns): by then the app,
 //!   its render world and its render thread are gone (Bevy waits for the render app to come back
 //!   before dropping it [design: vendor/bevy_render/src/pipelined_rendering.rs:67-80]), but the
@@ -497,6 +501,16 @@ static PENDING: Mutex<Vec<(Level, String)>> = Mutex::new(Vec::new());
 const PENDING_MAX: usize = 4096;
 static DROPPED: Mutex<usize> = Mutex::new(0);
 
+/// Streamline log lines already said: the line without its time stamp, with the count of the
+/// repeats folded into it (#8610). A per-frame Streamline line (`Exceeded VRAM budget`,
+/// `Out of order frame - will skip the present.`) once carried its own time stamp in
+/// Streamline's message, so no two lines were equal and the log's "the line above repeated N
+/// more times" folding could not catch them: one run wrote 11,329 identical-in-body lines in
+/// four minutes, two thirds of its log [observed: 0.10.0 log audit, #8610]. These are said
+/// once, and counted at the shutdown (`report_sl`).
+#[cfg_attr(not(windows), allow(dead_code))] // read and written by `note_sl`/`report_sl` only
+static SL_SAID: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+
 fn push(level: Level, text: String) {
     let mut pending = PENDING.lock().unwrap_or_else(PoisonError::into_inner);
     if pending.len() < PENDING_MAX {
@@ -517,10 +531,51 @@ fn note_fg(level: Level, text: impl AsRef<str>) {
     push(level, format!("DLSS-G: {}", text.as_ref()));
 }
 
-/// A line of Streamline's own log (its callback) for the log.
+/// A line of Streamline's own log (its callback) for the log. A line whose body repeats one
+/// already said (its time stamps dropped, #8610) is counted on that line and not pushed; the
+/// count is said at the shutdown (`report_sl`).
 #[cfg(windows)]
 fn note_sl(level: Level, text: &str) {
+    let key = sl_key(text);
+    let mut said = SL_SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(entry) = said.iter_mut().find(|(k, _)| *k == key) {
+        entry.1 += 1;
+        return;
+    }
+    said.push((key, 1));
+    drop(said);
     push(level, format!("DLSS: sl: {text}"));
+}
+
+/// The key of a Streamline log line for the fold: its message with the time stamps and
+/// numbers dropped. The message's time stamps differ on every line
+/// (`[16-36-15]...[61s:141ms:318us]`, #8610), so folding on the whole line never repeats; the
+/// numbers go too (a count inside a message is its own fold), and the fold is kept coarse.
+#[cfg(windows)]
+fn sl_key(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev = None;
+    for c in text.chars() {
+        if c.is_ascii_digit() {
+            continue;
+        }
+        if c.is_whitespace() && prev.is_some_and(char::is_whitespace) {
+            continue;
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    out
+}
+
+/// The folds of repeated Streamline lines said at once, for the shutdown's counts (#8610).
+#[cfg(windows)]
+fn report_sl() {
+    let said = std::mem::take(&mut *SL_SAID.lock().unwrap_or_else(PoisonError::into_inner));
+    for (_, count) in said.iter().filter(|(_, count)| *count > 1) {
+        // The first line itself was said when it arrived; only the repeats are counted here.
+        note(Level::INFO, format!("sl: {count} log lines folded into the first of their kind"));
+    }
 }
 
 /// Whether a line of Streamline's log is `sl.common` reporting that NGX's evaluate failed: its
@@ -1101,6 +1156,8 @@ pub fn shutdown() {
     STREAMLINE_DEVICE.store(false, Ordering::Relaxed);
     #[cfg(windows)]
     win::shutdown();
+    #[cfg(windows)]
+    report_sl();
     drain_log();
 }
 

@@ -97,7 +97,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture, level: i32) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..Default::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..Default::default() });
     g.player.level = Some(level);
     g.player_entered(Some(FormId(CELL)));
     g
@@ -146,7 +146,7 @@ fn explicit_null_receivers_continue_and_invalid_class_args_abort_in_strict_and_d
     let f = fixture();
     for strict in [true, false] {
         let world = World::new(&f.forms, &f.refs, SimConfig::default());
-        let mut g = Game::new(&f.data, world, GameConfig { strict, ..Default::default() });
+        let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict, ..Default::default() });
         g.player.level = Some(1);
         g.player_entered(Some(FormId(CELL)));
         query(&mut g, "NpcRef.SetClass ClassB", None);
@@ -220,7 +220,7 @@ fn source_class_change_still_drives_services_after_json_restore() {
     query(&mut g, "NpcRef.SetClass ClassB\nLeveledNpcRef.SetClass ClassB", None);
     let snapshot: GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.snapshot()).unwrap()).unwrap();
     let world = World::restore(&f.forms, &f.refs, &snapshot.sim).unwrap();
-    let mut restored = Game::restore(&f.data, world, g.cfg, &snapshot).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, g.cfg, &snapshot).unwrap();
     assert_eq!(g.forms.classes, restored.forms.classes);
     for actor in [NPC_REF, SIBLING_REF, LEVELED_NPC_REF] {
         assert_eq!(restored.services(actor), services::ARMOR, "restored vendor consumer: {actor}");

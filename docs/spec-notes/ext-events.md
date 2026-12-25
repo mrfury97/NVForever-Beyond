@@ -51,17 +51,17 @@ order (and the targets of the `"first"`/`"second"` filters, §3).
 | OnHitWith | target | weapon (base form) | runs before damage; as OnHit (#7373, #7374) |
 | OnLoad | the reference | the same | |
 | OnMagicEffectHit | target | base effect | |
-| OnMurder | murdered (actor) | murderer (actor) | |
+| OnMurder | murdered (actor) | murderer (actor) | NVForever: fired where the engine judges a kill of the player's a murder (a non-Evil NPC that was not fighting the player of its own accord, crime-karma.md §3.4): `Game::player_kills_karma` in `crates/fnv-game/src/crime.rs`, after the not-a-murder return, before the victim is dead and before the crime is counted, with the victim as the calling reference, as OnDeath (#9153) [hypothesis: that moment and the calling reference; observer check 9153-on-murder-moment]; never for an Evil victim, self-defence or an NPC's kill |
 | OnPackageStart, OnPackageChange, OnPackageDone | actor | package | |
 | OnReset | the reset reference | the same | |
-| OnSell | the sold item (base form) | seller (player or vendor) | never fired before xNVSE 6.2.8 (a bug) |
+| OnSell | the sold item (base form) | seller (player or vendor) | never fired before xNVSE 6.2.8 (a bug); GetSoldItemInvRef reads 0 outside it [observed: jip-world-12.md, probe `w6d9_36`]. NVForever: `Game::sold` (`fnv_game::xnvse_sell_event`, #9154) from an accepted barter, once per line that changed hands, both ways (the player selling, the player the seller; the vendor selling, the vendor actor the seller) [hypothesis: "player or vendor" means both directions], after the goods and caps moved [hypothesis]; inside the handler GetSoldItemInvRef is the item's inventory reference in the inventory it went to [hypothesis]; observer check `9154-onsell.md`. The `OnSell` begin block stays unrun (script-functions.md) |
 | OnStartCombat | target | starter | not fired again when a save is loaded mid-combat |
 | OnTrigger, OnTriggerEnter, OnTriggerLeave | trigger | action reference | |
 | SayToDone | speaker | info | |
 | OnApplyIMOD, OnRemoveIMOD | — | the imagespace modifier | |
-| OnLockBroken, OnLockpickSuccess, OnLockpickBroken | — | the object | |
-| OnTerminalHacked, OnTerminalHackFailed | — | the terminal | |
-| OnRepair | — | the repaired inventory item; then the repairer and the repair kind (0 normal, 1 vendor) | four arguments |
+| OnLockBroken, OnLockpickSuccess, OnLockpickBroken | — | the object | NVForever: the object is the handler's one argument (as OnApplyIMOD) [hypothesis]; sent by `fnv_game::lockpick`: OnLockpickSuccess from `opened` for a picked lock (not one forced open), after the unlock and the XP; OnLockBroken from `broke` once forcing broke it (no OnLockpickBroken for its pin); OnLockpickBroken from `pin_broke` after the pin is gone, not on a practice lock (#9045; observer check 9045-lock-terminal-repair-events) |
+| OnTerminalHacked, OnTerminalHackFailed | — | the terminal | NVForever: the terminal is the handler's one argument [hypothesis]; sent by `fnv_game::terminal::hacked` after the access and XP are settled; a failure under the no-lockout tweak still sends OnTerminalHackFailed [design] (#9045) |
+| OnRepair | — | the repaired inventory item; then the repairer and the repair kind (0 normal, 1 vendor) | four arguments; NVForever: three, item first [hypothesis]; the item is the inventory reference to its kind in the player's inventory (`Game::temp_ref`) [design]; sent by `fnv_game::repair::repaired` after each unit repaired, from the Pip-Boy's repair (the player, 0) and the vendor's repair services (the vendor, 1) (#9045) |
 | OnDisable, OnEnable | the reference | `0` | both fire PRE-update (`GetDisabled == 0` inside `OnDisable`, `GetDisabled == 1` inside `OnEnable`) with `(ref, 0)`; `OnEnable` runs with `GetSelfAlt == 0` (`s0=1,sR=0`) and `OnDisable` runs with `GetSelfAlt != ref` (`sOk=0`) [observed: 2026-11-24, Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30, ShowOffNVSE 184, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, `tools/capture/nvse/catalogs/wave6d1_on_enable_disable_pre_update.json` probes `w6d1_07_on_enable_on_disable_args` (`dis(n1=1,n2=1,sOk=0,a1Ok=1,a2z=1,inDis=0)`) and `w6d1p2_07_on_enable_tick` (`en(n1=1,n2=1,s0=1,sR=0,a1R=1,a2z=1,inDis=1)`); no DLL, PDB, or third-party source consulted]; `OnDisable` `GetSelfAlt == 0` [hypothesis: by parity with `OnEnable`] |
 
 "—" means the table gives no first argument; how many arguments those handlers take:
@@ -83,6 +83,40 @@ open.
 The SetEventHandler page's LoadGame example takes the name and its length as two
 parameters [documented: SetEventHandler], while the table lists only the name; the
 argument count: open.
+
+**DeleteGame / DeleteGameName in NVForever** (#9155). They fire when the pause menu's
+load page deletes a save ("Delete this save?" answered Yes), once the file is gone, and
+only when the delete succeeded; DeleteGame first, then DeleteGameName, each handler
+reaching the world as SaveGame's do [design]. DeleteGame gets the save file's full path
+as the system gives it (`C:\...\Saves\Save 3.nvfsave`), DeleteGameName its path within
+the saves folder (`Save 3.nvfsave`, extension kept), and each the name's length in
+characters as the second argument [design: the docs say "full" and "relative" file name
+and "its length" without the exact forms; observer check
+`docs/handoff/observer-checks/9155-delete-game-names.md`]. The `.bak` a quick or auto slot
+keeps is removed with the save and fires nothing of its own [design].
+
+**RenameGame / RenameGameName and RenameNewGame / RenameNewGameName in NVForever**
+(#9155). A rename has two names: RenameGame and RenameGameName carry the old one,
+RenameNewGame and RenameNewGameName the new one, full and relative, each with its length
+[documented: NVSE Event Handling; the Events table below]. They fire when the pause menu's load
+page renames a save (#9049, save-load.md §6.1.2), once the file has its new name, in the
+order RenameGame, RenameGameName, RenameNewGame, RenameNewGameName, so the old path no
+longer exists when the handlers run [design: the docs give neither the order nor the
+moment; observer check 9155-delete-game-names]. The name forms and the length are
+DeleteGame's above [design]. A refused rename, a cancelled one and the same name entered
+again rename nothing and fire nothing; a change of case only is a rename; the `.bak` moves
+with the save and fires nothing of its own [design]. A save renamed in the launcher fires
+nothing: no scripts run there.
+
+RuntimeScriptError in NVForever (`fnv_game::xnvse_runtime_error`, #9156): every script
+error the engine raises is traced as a `ScriptError` through `Game::emit`, and that is
+where the event is dispatched, with the error message and then the integer. What the
+integer means is open; NVForever passes 0 [hypothesis; observer check
+9156-runtime-script-error]. An error raised while the event's handlers run (a handler
+that fails itself) is traced but not dispatched again, so a failing handler cannot loop
+[design]. Which errors the original reports through the event (only extender errors, or
+compile and vanilla errors too) is also open [hypothesis: all of them, as NVForever has
+one kind of script error].
 
 ### 2.3 User-defined events
 
@@ -121,6 +155,19 @@ type-check filters on them [documented: User-Defined Event].
   `w6d1_03_set_event_handler_dups_and_bounds`:
   `PROBE|w6d1_03_set_event_handler_dups_and_bounds|std=1,0,n=1|alt=1,0,n=1|prio=0,1,1,0,0|arr=1,n=1`;
   no binary, DLL, PDB, or third-party source consulted].
+- **A handler that can never run** (#9501) is refused and the function returns `0`:
+  a record that is no script, a null, a script with no compiled unit or no `Function`
+  block, and text left from a name that resolved to nothing [hypothesis: no page says
+  what the extenders do with one; ours does not register it]. The same check covers JIP's
+  `SetOn…EventHandler`, and the handler setters of JohnnyGuitar, ShowOff, SUP and the
+  other extender functions. It is reported once per handler kind, registering script and
+  cause, at registration [design]:
+  `script error in JIP hit handler registered by <script>: cannot register: <function> has no Function block`.
+  Kept instead, because it can still become callable [design]: a name while code mods
+  are installed (one switched on during the game may have it; reported once at
+  registration), and a CompileScript or lambda handle not given out yet. Removing a
+  handler is not checked. SetGameMainLoopCallback has its own refusal
+  (`Game::main_loop_callable`).
 
 ## 4. SetEventHandlerAlt (xNVSE 6.2.8)
 
@@ -314,9 +361,9 @@ One row per function E1–E3 cover, then one row per built-in event, from §2–
 | OnTrigger / OnTriggerEnter / OnTriggerLeave | something is in / enters / leaves a trigger | trigger | action ref |
 | SayToDone | a SayTo line ends | speaker | info |
 | OnApplyIMOD / OnRemoveIMOD | an imagespace modifier is applied / removed | — | imagespace modifier |
-| OnLockBroken / OnLockpickSuccess / OnLockpickBroken | a lock is broken / picked / a pick breaks | — | object ref |
-| OnTerminalHacked / OnTerminalHackFailed | a terminal hack succeeds / fails | — | terminal ref |
-| OnRepair | an item is repaired | — | repaired inventory ref; 3rd the repairer, 4th 0 normal / 1 vendor |
+| OnLockBroken / OnLockpickSuccess / OnLockpickBroken | a lock is broken / picked / a pick breaks | — | object ref (NVForever: sent as the first, §2.1) |
+| OnTerminalHacked / OnTerminalHackFailed | a terminal hack succeeds / fails | — | terminal ref (NVForever: sent as the first, §2.1) |
+| OnRepair | an item is repaired | — | repaired inventory ref; 3rd the repairer, 4th 0 normal / 1 vendor (NVForever: item, repairer, kind as 1st-3rd, §2.1) |
 | OnDisable / OnEnable | a reference is disabled / enabled | — | ref |
 | LoadGame | a save is loaded (mostly loaded already; again for the missing-plugins warning; not CenterOnCell from the main menu) | save file name | — (its example also takes the name length) |
 | PostLoadGame | after a load (not a new game, not CenterOnCell from the main menu) | success flag | — |

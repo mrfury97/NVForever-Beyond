@@ -1,4 +1,4 @@
-//! ShowQuantityMenu's menu (`fnv_game::nvse_jip12`, menu 1016): the item menus' "How
+//! ShowQuantityMenu's menu (`fnv_extender::nvse_jip12`, menu 1016): the item menus' "How
 //! many?" prompt (`menus\quantity_menu.xml`, drawn by `menu::look::spawn_quantity`) on its
 //! own, from 1 up to the script's most, starting at its initial amount [documented:
 //! ShowQuantityMenu]. The keys are the item menus' (`crate::menu`, `crate::crafting`): the
@@ -6,6 +6,7 @@
 //! Escape or E Cancel; the buttons and the meter take the pointer. Ok gives the script's
 //! callback the amount, Cancel -1.
 
+use fnv_extender::traits::*;
 use crate::interface::bc_supported;
 use crate::menu::model::{amount_at, Command, Quantity, Side, QUANTITY_JUMP};
 use crate::script::ScriptState;

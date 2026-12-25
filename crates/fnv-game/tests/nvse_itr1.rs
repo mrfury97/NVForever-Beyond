@@ -1,4 +1,4 @@
-//! ITR NVSE batch 1 (`fnv_game::nvse_itr1`, docs/spec-notes/ext-itr.md) through compiled
+//! ITR NVSE batch 1 (`fnv_extender::nvse_itr1`, docs/spec-notes/ext-itr.md) through compiled
 //! scripts, on a synthetic plugin (no game data, made-up records): fall damage,
 //! crouching, the actor switches, alert, the cameras, keys, race eyes, hair colour,
 //! creature combat skill, casino bans, challenges, worldspace offsets, info flags, the
@@ -103,7 +103,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.player_entered(Some(FormId(CELL)));
     let src = MemSource::default().with("menus\\test.xml", r#"<menu name="TestMenu"> <image name="Pic"> <alpha> 10 </alpha> <string> abc </string> </image> <rect name="Box"> <x> 4 </x> </rect> </menu>"#);
     g.ui_tree.load_menu(&src, "menus\\test.xml").unwrap();
@@ -459,8 +459,8 @@ fn tile_textures_follow_the_tile_not_its_path() {
     // Minus a hair wraps to 0, never 1.
     assert_eq!(num(&mut g, "SetUITexOffset \"TestMenu/Added\" -1 2"), 1.0);
     assert_eq!(g.other.itr.tex_offsets.get(&second), Some(&(0.0, 0.0)));
-    assert_eq!(fnv_game::nvse_itr1::wrap(-1e-17), 0.0);
-    assert_eq!(fnv_game::nvse_itr1::wrap(-0.25), 0.75);
+    assert_eq!(fnv_extender::nvse_itr1::wrap(-1e-17), 0.0);
+    assert_eq!(fnv_extender::nvse_itr1::wrap(-0.25), 0.75);
 }
 
 /// A trait of an injected tile that copies another tile's is worked out when the next line
@@ -499,5 +499,5 @@ fn an_alpha_map_not_in_the_data_is_refused() {
     // A refused one later leaves the kept one.
     assert_eq!(num(&mut g, r#"SetUIAlphaMap "TestMenu/Pic" "Interface\Missing.dds""#), 0.0);
     assert_eq!(g.other.itr.alpha_maps.get(&pic).map(String::as_str), Some(r"Textures\Interface\mask.dds"));
-    assert_eq!(fnv_game::nvse_itr1::alpha_map_path("/Interface/HUD/M.dds"), r"textures\interface\hud\m.dds");
+    assert_eq!(fnv_extender::nvse_itr1::alpha_map_path("/Interface/HUD/M.dds"), r"textures\interface\hud\m.dds");
 }

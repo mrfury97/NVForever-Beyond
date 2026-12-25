@@ -126,7 +126,7 @@ End
 /// panics unless each went all the way down.
 fn run_cases(f: &Fixture, udf: bool, mixed: bool) {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     let global = |g: &mut Game, name: &str| match g.run_query(&format!("Begin Function {{ }}\nSetFunctionValue {name}\nEnd\n"), RunCtx::default()) {
         Ok(fnv_script::vm::XVal::Num(x)) => x,
         other => panic!("{name}: {other:?}"),
@@ -181,7 +181,7 @@ fn nesting_on_a_stack_of_env_kib() {
             std::thread::Builder::new()
                 .stack_size(kib * 1024)
                 .spawn_scoped(s, || {
-                    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+                    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
                     let _ = g.run_query("Begin Function { }\nSetStage RecQ 10\nEnd\n", RunCtx::default());
                     let guard = format!("nesting deeper than {MAX_DEPTH}");
                     assert!(g.events.iter().any(|e| matches!(&e.kind, EventKind::ScriptError { error, .. } if *error == guard)));

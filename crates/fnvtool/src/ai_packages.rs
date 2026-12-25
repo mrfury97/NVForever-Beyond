@@ -283,7 +283,7 @@ pub fn packages(data: &GameData, refs: &RefTable, survey: &Value) -> Value {
         }
         let sc = &p.schedule;
         bump(&mut shapes, match (sc.hour >= 0, sc.duration) {
-            (true, 0) => "a starting hour, duration 0 (never in its window)",
+            (true, 0) => "a starting hour, duration 0 (that whole hour)",
             (true, 1..=23) => "a starting hour and a duration under 24 hours",
             (true, _) => "a starting hour, duration 24 hours or more (any time)",
             (false, 0) => "no starting hour, no duration (any time)",
@@ -397,6 +397,7 @@ pub fn packages(data: &GameData, refs: &RefTable, survey: &Value) -> Value {
         "target_kinds": tgt,
         "scheduled_by_type": scheduled,
         "schedule_shapes": shapes,
+        "starting_hour_duration_0": duration_0_carriers(data, refs),
         "conditions": conditions,
         "general_flags_by_type": flags,
         "type_flags_by_type": type_flags,
@@ -413,6 +414,43 @@ pub fn packages(data: &GameData, refs: &RefTable, survey: &Value) -> Value {
         "all_agree": checks.iter().all(|c| c.1),
         "reader_issues": data.issues.to_json(),
     })
+}
+
+/// The packages with a starting hour and a duration of 0 (`Schedule::window_hours`,
+/// #9863), each with the placed actors whose list holds it (leveled actors as in the
+/// authored game) and the actor bases that hold it but are placed nowhere.
+fn duration_0_carriers(data: &GameData, refs: &RefTable) -> Value {
+    type Carriers = (BTreeSet<String>, BTreeSet<String>);
+    let mut found: BTreeMap<FormId, Carriers> =
+        data.package_defs.iter().filter(|(_, p)| p.schedule.hour >= 0 && p.schedule.duration == 0).map(|(id, _)| (*id, Carriers::default())).collect();
+    let mut placed_bases: BTreeSet<FormId> = BTreeSet::new();
+    let label = |id: FormId, edid: Option<String>| edid.map_or_else(|| id.to_string(), |e| format!("{e} ({id})"));
+    for (_, r) in refs.iter() {
+        if !data.actors.contains_key(&r.base) && !data.leveled_actors.contains_key(&r.base) {
+            continue;
+        }
+        placed_bases.insert(r.base);
+        for p in data.base_package_list(r.base, r.id) {
+            if let Some((actors, _)) = found.get_mut(&p) {
+                let edid = r.edid.clone().map(|e| e.to_string()).or_else(|| data.edid_of.get(&r.base).map(|b| format!("a placed {b}")));
+                actors.insert(label(r.id, edid));
+            }
+        }
+    }
+    for (base, a) in &data.actors {
+        if placed_bases.contains(base) {
+            continue;
+        }
+        for p in &a.packages {
+            if let Some((_, bases)) = found.get_mut(p) {
+                bases.insert(label(*base, data.edid_of.get(base).map(|e| e.to_string())));
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(p, (actors, bases))| json!({"package": data.name(p), "form": p.to_string(), "hour": data.package_defs[&p].schedule.hour, "actors": actors, "bases_not_placed": bases}))
+        .collect()
 }
 
 /// Distribution summary of a list of numbers.
@@ -615,7 +653,7 @@ fn schedules(data: &GameData, refs: &RefTable, rows: &[Seen]) -> Value {
         if let Some(h) = def.schedule.hours_in(r.hour) {
             let w = windows.entry(r.package).or_insert(Window { samples: 0, inside: 0, min: f64::INFINITY, max: f64::NEG_INFINITY });
             w.samples += 1;
-            w.inside += (h < def.schedule.duration as f64) as u64;
+            w.inside += (h < def.schedule.window_hours()) as u64;
             w.min = w.min.min(h);
             w.max = w.max.max(h);
         }
@@ -664,7 +702,7 @@ fn schedules(data: &GameData, refs: &RefTable, rows: &[Seen]) -> Value {
                 start_delays.push((h * 60.0, real(h), format!("{} to {}", data.name(r.actor), data.name(r.package))));
             }
             if let Some(pd) = data.package_defs.get(&prev) {
-                if let Some(h) = pd.schedule.hours_in(r.hour).map(|h| h - pd.schedule.duration as f64).filter(|h| (0.0..3.0).contains(h)) {
+                if let Some(h) = pd.schedule.hours_in(r.hour).map(|h| h - pd.schedule.window_hours()).filter(|h| (0.0..3.0).contains(h)) {
                     end_delays.push((h * 60.0, real(h), format!("{} from {}", data.name(r.actor), data.name(prev))));
                 }
             }
@@ -679,7 +717,7 @@ fn schedules(data: &GameData, refs: &RefTable, rows: &[Seen]) -> Value {
         })
     };
     json!({
-        "rule": "a package with a starting hour may run from that hour for its duration; one without, at any time (Schedule::in_window)",
+        "rule": "a package with a starting hour may run from that hour for its duration (one hour for a duration of 0); one without, at any time (Schedule::in_window)",
         "windows": windows.iter().map(|(p, w)| {
             let s = &data.package_defs[p].schedule;
             json!({"package": data.name(*p), "start_hour": s.hour, "duration_hours": s.duration, "day_of_week": s.day_of_week,

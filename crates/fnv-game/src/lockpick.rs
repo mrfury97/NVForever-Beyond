@@ -535,9 +535,17 @@ pub fn opening(g: &mut Game, reference: FormId, skill: f32) -> Opening {
     }
 }
 
-/// Take a broken pin out of the player's inventory.
-pub fn pin_broke(g: &mut Game) {
+/// Take a broken pin out of the player's inventory. With the lock's `reference` (none for
+/// a practice lock, `ShowLockPickMenu`, where nothing in the world is picked [design]),
+/// xNVSE's `OnLockpickBroken` runs with it as the handler's argument, after the pin is gone
+/// [documented: NVSE Event Handling, "a pick breaks", the object; hypothesis: the object is
+/// the handler's one argument, as OnApplyIMOD's modifier is (observed), and the handler
+/// runs after the pin is taken].
+pub fn pin_broke(g: &mut Game, reference: Option<FormId>) {
     let _ = g.world.remove_item(FormId::PLAYER_REF, BOBBY_PIN, 1);
+    if let Some(r) = reference {
+        g.dispatch_event("OnLockpickBroken", vec![fnv_script::vm::XVal::Ref(r.0)], None);
+    }
 }
 
 /// The XP for picking a lock of `level` [documented: GECK wiki Experience Settings,
@@ -552,26 +560,40 @@ pub fn xp(g: &Game, level: Level) -> f64 {
 /// unlocked, simulation.md §5; hypothesis: the same for a picked or forced lock] and the
 /// player gets the XP (picked, not forced [hypothesis]). Returns the owner of the lock,
 /// whose lock it was a crime to pick (the crime itself is not built).
+///
+/// A picked lock (`picked`; the skip-easy-locks tweak's too, which stands in for the
+/// game [design]) runs xNVSE's `OnLockpickSuccess` with the reference, once it is unlocked
+/// and the XP given [documented: NVSE Event Handling, "a lock is picked", the object;
+/// hypothesis: after the unlock, the object as the handler's one argument (as
+/// OnApplyIMOD), and nothing for a lock forced open; docs/handoff/observer-checks/
+/// 9045-lock-terminal-repair-events.md].
 pub fn opened(g: &mut Game, reference: FormId, level: Level, picked: bool) -> Option<FormId> {
     let _ = g.world.unlock(reference);
     if picked {
         g.count_stat(crate::misc_stats::LOCKS_PICKED, 1.0);
         let x = xp(g, level);
         crate::experience::award(g, crate::experience::Source::PickLock, x);
+        g.dispatch_event("OnLockpickSuccess", vec![fnv_script::vm::XVal::Ref(reference.0)], None);
     }
     owner(g, reference)
 }
 
 /// Forcing failed: the lock is broken for good; GetLocked reads 2 and GetIsLockBroken 1
 /// [documented: GECK wiki GetLocked, GetIsLockBroken]. The pin goes too.
+///
+/// xNVSE's `OnLockBroken` then runs with the reference forced (not the door whose lock it
+/// shares) [documented: NVSE Event Handling, "a lock is broken", the object; hypothesis:
+/// after the lock is marked broken, the object as the handler's one argument, and no
+/// `OnLockpickBroken` for the pin that goes with it].
 pub fn broke(g: &mut Game, reference: FormId) {
     // Broken/second-try state belongs to the applicable lock [hypothesis, #2538].
-    let reference = g.world.lock_source(reference);
+    let source = g.world.lock_source(reference);
     // Broken again on Infiltrator's try: that try is spent.
-    if !g.locks.broken.insert(reference) {
-        g.locks.retried.insert(reference);
+    if !g.locks.broken.insert(source) {
+        g.locks.retried.insert(source);
     }
-    pin_broke(g);
+    pin_broke(g, None);
+    g.dispatch_event("OnLockBroken", vec![fnv_script::vm::XVal::Ref(reference.0)], None);
 }
 
 /// Who owns a door or container: its own owner (XOWN), else its cell's (its record's, or

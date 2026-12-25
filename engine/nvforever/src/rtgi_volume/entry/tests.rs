@@ -24,7 +24,7 @@ fn doc(travels: u64) -> Place {
 
 /// A frame at `t` ms: under a screen, scripts made, the room loaded, the device admitted.
 fn at(t0: Instant, ms: u64, here: Option<Place>) -> Frame<'static> {
-    Frame { now: t0 + Duration::from_millis(ms), here, screen: true, scripts: true, loaded: true, device: Some(Ok(())), room: true, acked: None, ended: None }
+    Frame { now: t0 + Duration::from_millis(ms), here, screen: true, arrival: false, scripts: true, loaded: true, device: Some(Ok(())), room: true, acked: None, ended: None }
 }
 
 fn ms(t0: Instant, ms: u64) -> Instant {
@@ -48,6 +48,157 @@ fn stock(steps: &[Do]) -> Option<&str> {
         Do::Stock(_, why) => Some(why.as_str()),
         _ => None,
     })
+}
+
+#[test]
+fn the_intro_grants_only_its_opening_room_and_the_first_script_game() {
+    let (now, place) = (Instant::now(), doc(0));
+    let pending = Place { game: None, ..place };
+    let mut arrival = super::Arrival::default();
+    arrival.step(Some(pending), false, false, now);
+    assert!(!arrival.admits(Some(pending)), "the room under the menu is not an arrival");
+    arrival.step(Some(pending), true, false, now);
+    assert!(arrival.admits(Some(pending)));
+    arrival.step(Some(pending), false, false, ms(now, 1));
+    arrival.step(Some(place), false, false, ms(now, 5));
+    assert!(arrival.admits(Some(place)), "scripts started after the intro released them");
+    assert!(!arrival.admits(Some(pending)));
+    let replacement = Place { game: Some(8), ..place };
+    arrival.step(Some(replacement), false, false, ms(now, 6));
+    assert!(!arrival.admits(Some(replacement)), "a loaded game cannot inherit the opening");
+}
+
+#[test]
+fn a_seamless_swap_can_warm_either_side_but_never_another_trip_or_a_refused_device() {
+    let now = Instant::now();
+    for p in [doc(1), Place { cell: 0x0000_7E57, ..doc(2) }] {
+        let mut arrival = super::Arrival::default();
+        arrival.step(Some(p), false, true, now);
+        arrival.step(Some(p), false, false, ms(now, 100));
+        let key = RtgiRequest::empty(p, WARM).key();
+        let state = Now { here: Some(p), hook: HookState::Installed, admission: Admission::Granted, open: arrival.admits(Some(p)), views: true, bound_before: None, ended: None };
+        assert_eq!(plan(Some(key), &state, None), Plan::Bind { new: true });
+        let refused = Now { admission: Admission::Refused, ..state };
+        assert_eq!(plan(Some(key), &refused, None), Plan::Stock(super::super::plan::Why::Refused));
+        let next = Place { travels: p.travels + 1, ..p };
+        arrival.step(Some(next), false, false, ms(now, 110));
+        assert!(!arrival.admits(Some(next)));
+        arrival.step(Some(p), false, true, now);
+        arrival.step(Some(p), false, false, now + GIVE_UP);
+        assert!(!arrival.admits(Some(p)), "the arrival cannot leave admission open");
+    }
+}
+
+/// The arrival closes at the visits' give-up limit, the test aid's shorter one too, not the
+/// constant's.
+#[test]
+fn an_arrival_closes_at_the_visits_give_up_limit() {
+    let (now, p) = (Instant::now(), doc(1));
+    let short = Visits::new(Limits { hold: LIMIT, give_up: Duration::from_secs(3), fade: FADE }).limits().give_up;
+    let mut arrival = super::Arrival::new(short);
+    arrival.step(Some(p), false, true, now);
+    arrival.step(Some(p), false, false, ms(now, 2900));
+    assert!(arrival.admits(Some(p)));
+    arrival.step(Some(p), false, false, ms(now, 3000));
+    assert!(!arrival.admits(Some(p)), "closed at the shortened limit");
+}
+
+/// An admitted arrival has no screen to hold: past the hold it still waits for its room (the
+/// previous worker busy), taken with the give-up limit from arming; past that limit, the stock
+/// light. A screened visit keeps its hold (`the_stock_lights_request_turns_on_the_screen`).
+#[test]
+fn an_arrival_waits_for_its_room_past_the_hold() {
+    let (t0, p) = (Instant::now(), doc(1));
+    let arrival = |t, room| Frame { arrival: true, room, ..at(t0, t, Some(p)) };
+    let mut v = visits();
+    assert_eq!(v.frame(&arrival(0, false)), [Do::Warm(p)]);
+    assert!(v.frame(&arrival(1500, false)).is_empty(), "the hold does not end it");
+    assert_eq!(v.frame(&arrival(5000, true)), [Do::Take(p, t0 + GIVE_UP)]);
+    let mut v = visits();
+    v.frame(&arrival(0, false));
+    assert_eq!(stock(&v.frame(&arrival(20_000, false))), Some("the give-up limit of 20 s passed before the room could be taken"));
+}
+
+/// A take refused in play in the frame its warm texture was first asked for: that request goes
+/// with the stock light, so no view is specialised for the room refused; one already there before
+/// the frame stays (the view keeps its bindings).
+#[test]
+fn a_take_refused_in_play_takes_away_the_warm_texture_of_its_frame() {
+    let (t0, p) = (Instant::now(), doc(1));
+    for (fresh, after) in [(true, None), (false, Some(Key { place: p, revision: WARM, solved: false }))] {
+        let mut v = visits();
+        assert_eq!(v.frame(&Frame { arrival: true, ..at(t0, 0, Some(p)) }), [Do::Warm(p), Do::Take(p, t0 + GIVE_UP)]);
+        let mut world = World::new();
+        world.insert_resource(entry_of(v));
+        world
+            .run_system_once(move |mut commands: Commands, mut e: ResMut<Entry>| {
+                commands.insert_resource(RtgiRequest::empty(p, WARM));
+                e.take_refused(p, "the capture: no world camera".into(), false, fresh, &mut commands);
+            })
+            .expect("the system runs");
+        assert_eq!(phase(&world.resource::<Entry>().visits), Some(Phase::Stock));
+        assert_eq!(request_key(&world), after);
+    }
+}
+
+/// The opening's room given its first game token keeps its warm texture, carried over to the place
+/// with the token as the visit without one is forgotten; never for another room, another trip, a
+/// game that changed, or without the arrival; never over the window's request, nor added.
+#[test]
+fn the_openings_warm_texture_is_carried_over_to_its_game() {
+    let p = doc(0);
+    let pending = Place { game: None, ..p };
+    assert_eq!(super::carried(pending, Some(p), true), Some(p));
+    assert_eq!(super::carried(pending, Some(p), false), None, "not admitted as an arrival");
+    assert_eq!(super::carried(pending, Some(doc(1)), true), None, "another trip");
+    assert_eq!(super::carried(pending, Some(Place { cell: 0x0000_7E57, ..p }), true), None, "another room");
+    assert_eq!(super::carried(p, Some(Place { game: Some(8), ..p }), true), None, "a game that changed");
+    assert_eq!(super::carried(pending, None, true), None);
+    let out = Place { cell: 0x000D_A726, travels: 0, game: Some(7) };
+    let window = Some(RtgiRequest::window_empty(out, 1).key());
+    for (there, after) in [(Some(RtgiRequest::empty(pending, WARM)), Some(Key { place: p, revision: WARM, solved: false })), (Some(RtgiRequest::window_empty(out, 1)), window), (None, None)] {
+        let mut world = World::new();
+        if let Some(r) = there {
+            world.insert_resource(r);
+        }
+        world.run_system_once(move |mut commands: Commands| super::carry_over(&mut commands, pending, p)).expect("the system runs");
+        assert_eq!(request_key(&world), after);
+    }
+}
+
+#[test]
+fn an_unscreened_arrival_waits_for_the_room_then_fades_without_holding_play() {
+    let (now, p) = (Instant::now(), doc(1));
+    let mut arrival = super::Arrival::default();
+    arrival.step(Some(p), false, true, now);
+    let mut v = visits();
+    let mut f = Frame { loaded: false, room: false, ..at(now, 0, Some(p)) };
+    assert!(v.frame(&f).is_empty());
+    let mut world = World::new();
+    world.insert_resource(entry_of(v));
+    world.insert_resource(arrival);
+    world.run_system_once(uncovered).unwrap();
+    assert_eq!(phase(&world.resource::<Entry>().visits), Some(Phase::Unarmed));
+    f.loaded = true;
+    assert_eq!(world.resource_mut::<Entry>().visits.frame(&f), [Do::Warm(p)]);
+    world.run_system_once(uncovered).unwrap();
+    assert_eq!(phase(&world.resource::<Entry>().visits), Some(Phase::Armed));
+    let mut idle = Loading::default();
+    super::tell(&world.resource::<Entry>().visits, Some(&mut idle));
+    assert!(!idle.rtgi_busy && !idle.rtgi_drawing);
+    f.room = true;
+    assert_eq!(world.resource_mut::<Entry>().visits.frame(&f), [Do::Take(p, now + GIVE_UP)]);
+    world.run_system_once(uncovered).unwrap();
+    let mut entry = world.resource_mut::<Entry>();
+    let v = &mut entry.visits;
+    assert_eq!((phase(v), v.wait()), (Some(Phase::Late), Wait::Nothing));
+    assert_eq!(v.solved(p, ms(now, 250)), Some(Admitted::Late { lifted: false }));
+    assert_eq!(v.level(ms(now, 250)), 0.0);
+    f.acked = Some((p, SOLVED));
+    f.now = ms(now, 300);
+    f.screen = false;
+    assert_eq!(v.frame(&f), [Do::Lit(p)]);
+    assert_eq!(v.level(ms(now, 300) + FADE), 1.0);
 }
 
 /// The whole way: armed, warmed, taken, published, drawn; the screen waits for the light up to the
@@ -116,7 +267,7 @@ fn a_volume_not_drawn_before_the_screen_comes_down_keeps_an_empty_texture_bound(
     // In play (no screen open), with the volume held: the empty texture is bound in its place, a
     // new texture of the same visit, not a first binding.
     let (solved, empty) = (Key { place: p, revision: SOLVED, solved: true }, RtgiRequest::empty(p, GAVE_UP).key());
-    let in_play = Now { here: Some(p), hook: HookState::Installed, admission: Admission::Granted, open: false, views: true, ended: None };
+    let in_play = Now { here: Some(p), hook: HookState::Installed, admission: Admission::Granted, open: false, views: true, bound_before: None, ended: None };
     assert_eq!(plan(Some(empty), &in_play, Some(solved)), Plan::Bind { new: true });
 }
 
@@ -811,7 +962,7 @@ fn the_render_worlds_end_of_the_light_ends_the_visit() {
     assert_eq!(stock(&steps), Some("the render world: Refused"));
 }
 
-/// A visit that begins with no start's or travel's screen up is never armed; one whose screen came
+/// A visit without a loading screen or arrival ticket is never armed; one whose screen came
 /// down first ends, in the frame it came down.
 #[test]
 fn no_screen_no_entry() {
@@ -1117,4 +1268,18 @@ fn the_watch_ends_with_the_count_and_keeps_its_set() {
     assert!(!readers_current(Some((10, false)), (11, false)), "a pipeline added");
     assert!(!readers_current(Some((10, false)), (10, true)), "one waiting now");
     assert!(!readers_current(Some((10, true)), (10, false)), "one waiting when built, ready since");
+}
+
+/// The live updates' kernel is made after the entry's two only where live updates were admitted
+/// and the device's answer is not already a refusal (#8342).
+#[test]
+fn the_live_kernel_is_made_only_for_an_admitted_device() {
+    use super::device::spawns_live;
+    let (yes, no): (Result<(), String>, Result<(), String>) = (Ok(()), Err("refused".into()));
+    assert!(spawns_live(true, Some(&yes), Some(&yes)));
+    assert!(spawns_live(true, Some(&yes), None), "the device's answer not in yet");
+    assert!(!spawns_live(true, Some(&yes), Some(&no)), "the device refused");
+    assert!(!spawns_live(false, Some(&yes), Some(&yes)), "the entry's kernels not made");
+    assert!(!spawns_live(true, Some(&no), Some(&yes)), "live updates refused");
+    assert!(!spawns_live(true, None, Some(&yes)), "live updates not asked");
 }

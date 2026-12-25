@@ -54,7 +54,8 @@
 //! 1,520 MB at ten minutes. So on a card with less than [`LARGE_BLOCKS_VRAM_MB`] of budget
 //! the small blocks are asked for ([`hints_for`]). The hint is given when the device is
 //! made, before any budget can be read, so the budget is the one **the run before** read,
-//! kept in `<home>\cache\gpu-budget.txt` (a number of MB); a first run, which has none,
+//! kept in the cache's `gpu-budget.txt` (a number of MB; the local data folder's
+//! `NVForever\cache` on Windows with the default home, else `<home>\cache`); a first run, which has none,
 //! takes the small blocks [design: a card that turns out large gets the large blocks from
 //! its second run]. `NVF_GPU_BLOCKS=large` or `small` says which instead, and
 //! `NVF_PLAY_TEST_VRAM_MB` counts as the remembered budget.
@@ -85,7 +86,10 @@
 //! (read, or the test aid's), the start sets `nvf_assets::release::TextureByteBound` to
 //! [`TEXTURE_IDLE_SHARE`] of it ([`texture_bound_for`]); the release sweep then lets the
 //! longest unused textures go while the unused ones hold more, none unused for less than a
-//! few seconds. With no budget figure there is no bound and the sweep is as before. The
+//! few seconds. An integrated GPU, whose budget is not read, takes half the machine's RAM
+//! as the budget here ([`shared_memory_mb`], #9620): with its use unknown, only the RAM
+//! check pressed the caches, and unused textures were held by age and count alone. With no
+//! budget figure otherwise there is no bound and the sweep is as before. The
 //! start-up line says which.
 //!
 //! **Giving memory back** [design, #2754: an 8 GB RTX 4060 at 2560x1440 with 4096 shadow
@@ -103,8 +107,8 @@
 //! unmeasured); at 1280x720 the multisampling steps gave back 0-1 MB. The step is kept
 //! for larger windows (a 4x target at 2560x1440 is past the largest block) [hypothesis]. When this process holds over
 //! [`SHED_SHARE`] of the GPU budget at [`SHED_AFTER_CHECKS`] checks in a row, one step of
-//! [`next_shed`] is taken (shadow maps 4096 to 2048, then multisampling 8x to 4x, then 4x
-//! to off — 2x is not a sample count every device guarantees, #7298), at most one every
+//! [`next_shed`] is taken (shadow maps 4096 to 2048, then ALCS Quality to Performance and
+//! Performance to off, #8276, then multisampling 8x to 4x, then 4x to off — 2x is not a sample count every device guarantees, #7298), at most one every
 //! [`SHED_WAIT_SECS`]; each is logged with the use before, the next check logs the use
 //! after, and the player is told in a corner message what was lowered. The change is made as the settings page's own rows make it, so the page shows
 //! the lower value; it is kept in `NVForever.ini` only if the player saves the settings
@@ -193,6 +197,11 @@ pub enum Shed {
     /// The sun's shadow maps (and the other maps the Shadow resolution row sizes) from
     /// 4096² to 2048².
     Shadows,
+    /// ALCS (lamp shadows, light_shadows.rs) from Quality to Performance: 0.4-0.6 GB with
+    /// the static cache [observed: #8276, Lucky 38 and Novac, allocator report].
+    LampsQuality,
+    /// ALCS from Performance to Off: 0.2-0.3 GB [observed: #8276].
+    LampsPerformance,
     /// Multisampling from 8x to 4x.
     Msaa8,
     /// Multisampling from 4x to off (2x is not a guaranteed sample count, #7298).
@@ -204,19 +213,29 @@ impl Shed {
     pub fn what(self) -> &'static str {
         match self {
             Shed::Shadows => "shadow resolution lowered to 2048",
+            Shed::LampsQuality => "ALCS lowered to Performance",
+            Shed::LampsPerformance => "ALCS turned off",
             Shed::Msaa8 => "anti-aliasing lowered to 4x",
             Shed::Msaa4 => "anti-aliasing lowered to off",
         }
     }
 }
 
-/// The next step that gives memory back: the shadow maps' side now, and the multisampling
+/// The next step that gives memory back: the shadow maps' side now, the ALCS row's choice
+/// (light_shadows.rs `CHOICES`: 0 Off, 1 Performance, 2 Quality), and the multisampling
 /// drawn (`None` while the anti-aliasing is done after the picture or by an upscaler,
-/// where the samples are not drawn and lowering them gives nothing back).
-pub fn next_shed(shadow_side: usize, msaa_drawn: Option<bevy::render::view::Msaa>) -> Option<Shed> {
+/// where the samples are not drawn and lowering them gives nothing back). ALCS comes
+/// before the multisampling: its cube textures are the largest opt-in block and the
+/// allocation that failed first in 57 of 110 GPU out-of-memory crash logs (#8276).
+pub fn next_shed(shadow_side: usize, lamps: usize, msaa_drawn: Option<bevy::render::view::Msaa>) -> Option<Shed> {
     use bevy::render::view::Msaa;
     if shadow_side > 2048 {
         return Some(Shed::Shadows);
+    }
+    match lamps {
+        2.. => return Some(Shed::LampsQuality),
+        1 => return Some(Shed::LampsPerformance),
+        _ => {}
     }
     match msaa_drawn {
         Some(Msaa::Sample8) => Some(Shed::Msaa8),
@@ -233,9 +252,13 @@ fn shed_one(world: &mut World) -> Option<Shed> {
     let side = crate::sky::map_side(world.get_resource::<bevy::light::DirectionalLightShadowMap>());
     let samples_drawn = world.get_resource::<graphics::Graphics>().is_some_and(|g| g.screen_aa == ScreenAa::Off) && !crate::upscaler::temporal_active(world);
     let drawn = world.get_resource::<graphics::MsaaSetting>().map(|m| m.0).filter(|_| samples_drawn);
-    let step = next_shed(side, drawn)?;
+    let lamps = world.get_resource::<crate::light_shadows::LightShadows>().map_or(0, |l| l.choice);
+    let step = next_shed(side, lamps, drawn)?;
     match step {
         Shed::Shadows => graphics::set_shadow_resolution_choice(world, 0),
+        Shed::LampsQuality | Shed::LampsPerformance => {
+            world.insert_resource(crate::light_shadows::LightShadows { choice: lamps - 1 });
+        }
         // 8x to 4x, then 4x to off: a half-count step lands on 2x, which is not among the
         // sample counts every device guarantees (the WebGPU spec guarantees {1, 4}), so
         // memory_budget's own step must not ask for it — the last multisampling step is off
@@ -273,10 +296,12 @@ pub fn hints_for(vram_mb: Option<u64>, said: Option<&str>) -> Blocks {
     }
 }
 
-/// Where the GPU budget is kept from run to run, in NVForever's home.
+/// Where the GPU budget is kept from run to run: in NVForever's cache, which on Windows
+/// with the default home is the local data folder, not Documents (`EngineHome::user`), as
+/// the rest of the cache is (#9225: a Documents folder Windows refused writes to kept it
+/// from being written).
 fn remembered_file() -> Option<std::path::PathBuf> {
-    let root = fnv_install::EngineHome::default_root()?;
-    Some(fnv_install::EngineHome::new(root).cache().join("gpu-budget.txt"))
+    Some(fnv_install::EngineHome::user()?.cache().join("gpu-budget.txt"))
 }
 
 /// A remembered budget's text: a number of MB over 0.
@@ -461,9 +486,16 @@ pub fn limits_for(ram_mb: Option<u64>, vram_mb: Option<u64>) -> KeepLimits {
     KeepLimits { secs: (full.secs * s).round().max(MIN_LIMITS.secs), max: ((full.max as f64 * s).round() as usize).max(MIN_LIMITS.max) }
 }
 
+/// The memory an integrated GPU is taken to have for the texture byte bound: half the
+/// machine's RAM, MB [design, #9620: its textures are in the RAM, which the game and other
+/// programs need too]. `None` for a card of its own.
+pub fn shared_memory_mb(integrated: bool, ram_mb: Option<u64>) -> Option<u64> {
+    ram_mb.filter(|_| integrated).map(|mb| mb / 2)
+}
+
 /// The byte bound on the texture cache's unused images for a GPU budget of `vram_mb` (the
-/// test aid's cap applied): [`TEXTURE_IDLE_SHARE`] of it. No budget known (none read, an
-/// integrated GPU), or a budget of 0: no bound, the sweep as before.
+/// test aid's cap applied; an integrated GPU's [`shared_memory_mb`]): [`TEXTURE_IDLE_SHARE`]
+/// of it. No budget known, or a budget of 0: no bound, the sweep as before.
 pub fn texture_bound_for(vram_mb: Option<u64>) -> nvf_assets::release::TextureByteBound {
     let bytes = vram_mb.filter(|&mb| mb > 0).map(|mb| (mb as f64 * TEXTURE_IDLE_SHARE * MB as f64) as u64);
     nvf_assets::release::TextureByteBound(bytes)
@@ -1015,7 +1047,7 @@ fn read_budgets(mut commands: Commands, device: Option<Res<RenderDevice>>, adapt
         (_, Some(mb)) => format!("GPU budget {mb} MB ({source})"),
         (_, None) => format!("GPU budget {source}"),
     };
-    let bound = texture_bound_for(vram_mb);
+    let bound = texture_bound_for(vram_mb.or_else(|| shared_memory_mb(integrated(adapter.as_deref()), ram_mb)));
     let bound_text = bound.0.map_or("no byte bound on unused textures".to_string(), |b| format!("unused textures at most {} MB", b / MB));
     info!("memory budget: {ram_text}, {vram_text}; caches keep unused models and textures {:.0} s, at most {} per cache; {bound_text}", base.secs, base.max);
     if let Ok(v) = &vram {
@@ -1264,16 +1296,21 @@ mod tests {
     }
 
     #[test]
-    fn memory_is_given_back_shadows_first_then_samples_to_off() {
+    fn memory_is_given_back_shadows_first_then_lamps_then_samples_to_off() {
         use bevy::render::view::Msaa;
-        assert_eq!(next_shed(4096, Some(Msaa::Sample8)), Some(Shed::Shadows));
-        assert_eq!(next_shed(2048, Some(Msaa::Sample8)), Some(Shed::Msaa8));
-        assert_eq!(next_shed(2048, Some(Msaa::Sample4)), Some(Shed::Msaa4));
+        assert_eq!(next_shed(4096, 2, Some(Msaa::Sample8)), Some(Shed::Shadows));
+        // #8276: ALCS steps down before the samples, Quality to Performance to off.
+        assert_eq!(next_shed(2048, 2, Some(Msaa::Sample8)), Some(Shed::LampsQuality));
+        assert_eq!(next_shed(2048, 1, Some(Msaa::Sample8)), Some(Shed::LampsPerformance));
+        assert_eq!(next_shed(2048, 1, None), Some(Shed::LampsPerformance), "with an upscaler ALCS is still a step");
+        assert_eq!(next_shed(2048, 0, Some(Msaa::Sample8)), Some(Shed::Msaa8));
+        assert_eq!(next_shed(2048, 0, Some(Msaa::Sample4)), Some(Shed::Msaa4));
         // The last multisampling step is off, not 2x: a device need not support a 2x count
         // (#7298), so the ladder's step lands on Msaa::Off in shed_one and stops here.
-        assert_eq!(next_shed(2048, Some(Msaa::Sample2)), None);
-        assert_eq!(next_shed(2048, None), None, "samples not drawn: nothing to give back");
-        assert_eq!(next_shed(4096, None), Some(Shed::Shadows));
+        assert_eq!(next_shed(2048, 0, Some(Msaa::Sample2)), None);
+        assert_eq!(next_shed(2048, 0, None), None, "samples not drawn: nothing to give back");
+        assert_eq!(next_shed(4096, 0, None), Some(Shed::Shadows));
+        assert_eq!(Shed::LampsQuality.what(), "ALCS lowered to Performance");
         // Shed::Msaa4 describes dropping 4x to off (what() reads "lowered to off").
         assert_eq!(Shed::Msaa4.what(), "anti-aliasing lowered to off");
     }
@@ -1451,6 +1488,15 @@ mod tests {
         assert_eq!(texture_bound_for(Some(8 * 1024)), TextureByteBound(Some(2 * 1024 * MB)));
         assert_eq!(texture_bound_for(Some(512)), TextureByteBound(Some(128 * MB)), "the test aid's 512 MB cap");
         assert_eq!(TextureByteBound::default(), TextureByteBound(None), "off unless the budget sets it");
+    }
+
+    /// #9620: an integrated GPU's bound follows half the RAM (7 GB: 896 MB of unused
+    /// textures); a card of its own whose budget is not read has none, as before.
+    #[test]
+    fn an_integrated_gpu_bounds_unused_textures_by_the_ram() {
+        assert_eq!(texture_bound_for(shared_memory_mb(true, Some(7 * 1024))).0, Some(896 * MB));
+        assert_eq!(shared_memory_mb(true, None), None);
+        assert_eq!(shared_memory_mb(false, Some(7 * 1024)), None);
     }
 
     /// macOS: the machine's RAM reads, and what is free is part of the total.

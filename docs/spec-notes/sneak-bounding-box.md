@@ -1,7 +1,7 @@
 # Spec note: optional crouch height collision (`sneak-bounding-box`, #3845)
 
 Covers the optional, off-by-default NVForever setting `sneak-bounding-box`
-(`Gameplay › Game` — **Crouch height collision**), reducing character collider height while
+(`Gameplay › Rules` — **Crouch height collision**), reducing character collider height while
 crouching for the player and crouching human companions with an overhead headroom check
 before standing back up, per the 2026-11-24 owner ruling on `#3607`
 (`docs/design/extender-compat.md` §2 and §8: JIP LN `[GamePatches]` are not read from
@@ -33,7 +33,7 @@ from JIP LN's plugin) or unobserved edge cases (`[hypothesis]`):
   `sneak-bounding-box` (**Crouch height collision**), registered in
   `engine/nvf-play/src/player.rs` (`SneakBoundingBox` resource, synced live into
   `PhysState::sneak_bounding_box_fix` by `sync_sneak_bounding_box`), placed under the
-  existing `Gameplay › Game` category in `crates/nvf-settings-layout/src/lib.rs`,
+  existing `Gameplay › Rules` category in `crates/nvf-settings-layout/src/lib.rs`,
   persisted in `NVForever.ini` `[Settings]`, and **off by default** (`false`).
 - **[design] Crouched height ratio (`CROUCH_HEIGHT_SCALE = 0.62`):**
   `fnv_phys::character::CROUCH_HEIGHT_SCALE` scales standing capsule height (`HEIGHT = 128.9`

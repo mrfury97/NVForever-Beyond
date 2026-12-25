@@ -59,7 +59,7 @@ fn every_material_that_reads_the_occlusion_compiles_with_and_without_the_def() {
             }
             let compiled = compiler.compile(shader, &defs);
             assert_eq!(binds(&compiled, 43), on, "{shader} {defs:?}: the uniform at binding 43");
-            // First-person shapes take no occlusion (ssao_lighting/hook.rs `LAMP_TEXT`): the
+            // First-person shapes take no occlusion (the ambient occlusion's hook in pbr_functions.wesl): the
             // texture is not read, the uniform still is (the multi-bounce and lamps switches).
             let first_person = defs.contains(&"FIRST_PERSON_DEPTH");
             assert_eq!(binds(&compiled, 44), on && !first_person, "{shader} {defs:?}: the texture at binding 44");

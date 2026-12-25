@@ -185,6 +185,9 @@ fn the_admission_needs_ray_queries_and_every_limit() {
         (WgpuLimits { max_uniform_buffers_per_shader_stage: 8, ..roomy.clone() }, "uniform buffers"),
         (WgpuLimits { max_buffers_and_acceleration_structures_per_shader_stage: 15, ..roomy.clone() }, "buffers and acceleration structures"),
         (WgpuLimits { max_bindings_per_bind_group: 56, ..roomy.clone() }, "bindings of a group"),
+        // Binding 61 is the view group's highest since the RT bindings moved to 58-61 (#8342): a
+        // group of 61 bindings (0-60) is short.
+        (WgpuLimits { max_bindings_per_bind_group: 61, ..roomy.clone() }, "bindings of a group"),
         (WgpuLimits { max_sampled_textures_per_shader_stage: 1, ..roomy.clone() }, "sampled textures"),
     ] {
         match admit(rays, &short, &one) {
@@ -192,6 +195,7 @@ fn the_admission_needs_ray_queries_and_every_limit() {
             other => panic!("{what}: {other:?}"),
         }
     }
+    assert_eq!(admit(rays, &WgpuLimits { max_bindings_per_bind_group: 62, ..roomy.clone() }, &one), Ok(fragment), "62 bindings: 0-61");
     assert!(Refusal::NoRayQueries.text().contains("no ray queries"));
     assert!(Refusal::Room("x".into()).text().contains("room was refused"));
     assert!(Refusal::Limit("y".into()).text().contains("limit is short"));
@@ -605,6 +609,26 @@ mod hard {
         }
     }
 
+    #[test]
+    fn pass_and_half_contact_guard_non_finite_rays() {
+        let pass = include_str!("pass.wgsl");
+        assert!(pass.contains("if !(d > 1e-7) || first_person(d) {"));
+        // One branch, as before #8340: the lamp block sits at the depth it was run at on the Radeon 780M
+        // (pass.wgsl, the comment above LAMP_SLOTS_BEGIN), so its marker is 12 spaces in, under one `if`.
+        assert!(pass.contains("        if d > 1e-7 && !first_person(d) && raw_dist > 0.0 && raw_dist < 60000.0 && all(abs(world) < vec3<f32>(1e15)) {"));
+        // No ray from a first-person shape's texel, the share the same as nvf_assets' (#8342).
+        let share = nvf_assets::nif_material::FIRST_PERSON_DEPTH_SHARE;
+        assert_eq!(share, 0.015625);
+        assert!(pass.contains(&format!("const FIRST_PERSON_DEPTH_SHARE: f32 = {share};")), "pass.wgsl's share");
+        assert!(pass.lines().any(|l| l == "            // LAMP_SLOTS_BEGIN"));
+        assert!(!pass.contains("if raw_dist > 0.0"));
+        assert!(pass.contains("n = select(vec3<f32>(0.0), normalize(n), ok);"));
+        assert!(pass.contains("let ok = n2 > 1e-12 && n2 < 1e30;"));
+        let half = include_str!("half_contact.wgsl");
+        assert!(half.contains("if !(dot(n, n) >= 1e-8 && dot(n, n) < 1e30 && abs(n.y) < 0.90) { return 0.0; }"));
+        assert!(half.contains("if !(dir2 > 1e-12 && dir2 < 1e30 && reach > 0.15 && reach < 1e6 && all(abs(origin) < vec3<f32>(1e15)))"));
+    }
+
     /// The real kernel's lamps in the form the device was seen to run [observed: on a Radeon 780M under
     /// AMD's own Vulkan driver every form of the lamp loop tried crashed; the diagnostic variant
     /// `unrolled`, a start-up rewrite of the kernel text behind a debug switch on a local branch with
@@ -793,26 +817,24 @@ mod hard {
         assert_eq!(paired_sizes((None, 0), (Some(a), 1), 1280), None);
     }
 
-    /// The hook on the vendored `pbr_functions` with every edit lights.rs makes before it, then the
-    /// reflection gate after it: each applies; the stock lines stay under the def's absence.
+    /// The hook in the vendored `pbr_functions` (`NVF_LIGHTS_RT_SHADOWS`, #6219): in the
+    /// display-value run with the hard arm, the slotted lamps' lines are in the point and the
+    /// spot loops, and the ambient occlusion's lamp lines they replace stay under the def's
+    /// absence; without the arm those lines are as the occlusion's hook has them.
     #[test]
-    fn the_hook_applies_to_the_game_chain_and_keeps_the_stock_lines() {
-        use super::super::hook::{hook_patched, AO_POINT, AO_SPOT};
-        let path = format!("{}/../vendor/bevy_pbr/src/render/pbr_functions.wesl", env!("CARGO_MANIFEST_DIR"));
-        let source = crate::lights::display_shader::unix_lines(&std::fs::read_to_string(&path).unwrap());
-        let display = crate::lights::display_shader::display_patched(&source).expect("display patch");
-        let sun = crate::sun_visibility::hook_patched(&display).expect("sun hook");
-        let ao = crate::ssao_lighting::hook::hook_patched(&sun).expect("ambient occlusion hook");
-        let rtgi = crate::rtgi_volume::hook_patched(&ao).expect("RTGI hook");
-        let rt = hook_patched(&rtgi).expect("the RT shadows' hook applies after the bounce light's");
-        assert!(crate::lights::reflection_gate::gate_patched(&rt).is_some(), "and the gate after it");
-        // The AO lines it replaces are the AO hook's own, and still there under !NVF_RT_SHADOWS.
-        assert!(crate::ssao_lighting::hook::POINT_LINE_HOOKED.contains(AO_POINT));
-        assert!(crate::ssao_lighting::hook::SPOT_LINE_HOOKED.contains(AO_SPOT));
+    fn the_hook_keeps_the_stock_lines() {
+        use crate::lights::{hook_text, PbrFunctionsRun};
+        let rt = hook_text::hooked(PbrFunctionsRun { physical: false, sss: false, rt_hard: true, pairing: false });
+        let plain = hook_text::display();
+        assert!(crate::sun_visibility::tests::balanced(&rt));
         assert_eq!(rt.matches("@if(NVF_RT_SHADOWS)\n        let nvf_rt_slot = nvf_rt_slot_of(light_id);").count(), 2, "the point and the spot loops");
+        assert!(!plain.contains("nvf_rt_slot"), "nothing of the hook without the arm");
+        let stock = plain.matches("@if(NVF_AMBIENT_OCCLUSION)\n        if nvf_display").count();
+        assert!(stock >= 2, "the occlusion's lamp lines, point and spot");
         assert!(!rt.contains("@if(NVF_AMBIENT_OCCLUSION)\n        if nvf_display"), "the AO lines now carry the def's absence");
-        // Without the AO hook (its names used): refused, the caller keeps its text.
-        assert!(hook_patched(&display).is_none());
+        assert_eq!(rt.matches("@if(NVF_AMBIENT_OCCLUSION && !NVF_RT_SHADOWS)\n        if nvf_display").count(), stock, "each kept under !NVF_RT_SHADOWS");
+        // The gate is in either text (the display-value sum's).
+        assert!(rt.contains("    if specular_occlusion > 0.0 {\n"));
     }
 }
 
@@ -975,4 +997,43 @@ fn an_unavailable_pass_names_no_slot_to_the_main_pass() {
     // Not traced (refused): unavailable in the very frame, whatever the last dispatch.
     let traced = false;
     assert!(!(traced && available(super::Mode::Hard, Some((place, 10)), Some(place), 11, false)));
+}
+
+/// A structure let go to be made again with references placed on their own is waited for until
+/// the queue is past it, so that the two are never counted on the budget at once (#8341); one of
+/// another visit is forgotten.
+#[test]
+fn a_structure_made_again_waits_for_the_last_ones_drain() {
+    use super::render::{drain_wait, Drain};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let here = crate::rtgi_volume::Place { cell: 0x0001_0203, travels: 2, game: Some(1) };
+    let other = crate::rtgi_volume::Place { travels: 3, ..here };
+    let mut draining = None;
+    assert_eq!(drain_wait(&mut draining, here), Drain::None, "nothing let go");
+    let done = Arc::new(AtomicBool::new(false));
+    draining = Some((here, done.clone()));
+    assert_eq!(drain_wait(&mut draining, here), Drain::Waiting, "the queue not past it");
+    assert_eq!(drain_wait(&mut draining, here), Drain::Waiting, "nor in the next frame");
+    done.store(true, Ordering::Release);
+    assert_eq!(drain_wait(&mut draining, here), Drain::Drained, "built now");
+    assert!(draining.is_none(), "and forgotten");
+    assert_eq!(drain_wait(&mut draining, here), Drain::None);
+    draining = Some((here, Arc::new(AtomicBool::new(false))));
+    assert_eq!(drain_wait(&mut draining, other), Drain::None, "another visit's");
+    assert!(draining.is_none(), "forgotten");
+}
+
+/// With the lamp shadows off (the contact rays alone, `Mode::Off`) no lamp's housing is judged:
+/// no direct ray is traced for them, and a housing would only rebuild the top level (#8342).
+#[test]
+fn no_housing_is_judged_with_the_lamp_shadows_off() {
+    use super::render::housing_lamps;
+    use super::Mode;
+    use bevy::math::Vec3;
+    let mut at = [None; K];
+    at[0] = Some(Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(housing_lamps(Mode::Off, at), [None; K]);
+    assert_eq!(housing_lamps(Mode::Hard, at), at);
+    assert_eq!(housing_lamps(Mode::Debug, at), at);
 }

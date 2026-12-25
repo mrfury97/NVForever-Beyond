@@ -101,6 +101,8 @@ pub struct Shared {
     pub dealer: Vec<Card>,
     pub hole_shown: bool,
     pub seats: Vec<Seat>,
+    /// Settlements that must be told before the updated roster or the next deal.
+    settlements: Vec<View>,
     /// The state changed since [`Shared::take_dirty`].
     dirty: bool,
 }
@@ -178,7 +180,7 @@ pub fn apply_step(t: &mut Table, step: &Step) -> Result<Vec<Event>, Refusal> {
 impl Shared {
     pub fn new(rules: Rules, casino: u32, decks: u32, share: f32, mut rng: ChaCha8Rng) -> Shared {
         let shoe = Shoe::new(decks, share, &mut rng);
-        Shared { casino, rules, shoe, rng, phase: Phase::Betting, round: 0, dealer: Vec::new(), hole_shown: false, seats: Vec::new(), dirty: true }
+        Shared { casino, rules, shoe, rng, phase: Phase::Betting, round: 0, dealer: Vec::new(), hole_shown: false, seats: Vec::new(), settlements: Vec::new(), dirty: true }
     }
 
     pub fn seat_of(&self, player: u8) -> Option<&Seat> {
@@ -408,9 +410,21 @@ impl Shared {
             s.log.push(step);
             s.mode = Mode::Seated;
         }
-        self.seats.retain(|s| !s.leaving);
         self.phase = Phase::Over;
+        if self.seats.iter().any(|s| s.leaving) {
+            self.settlements.push(self.view());
+            self.seats.retain(|s| !s.leaving);
+        }
         self.dirty = true;
+    }
+
+    /// Tell leaving seats how their hands paid before telling everyone who remains.
+    pub fn take_views(&mut self) -> Vec<View> {
+        let mut views = std::mem::take(&mut self.settlements);
+        if self.take_dirty() {
+            views.push(self.view());
+        }
+        views
     }
 
     /// Cards that come out next (the test aid).
@@ -589,6 +603,32 @@ mod tests {
         assert!(t.seat_of(0).is_some());
         // Its hand was played out and paid: the view it was told ended with the settling.
         assert_eq!(t.seat_of(0).unwrap().mode, Mode::Seated, "the next hand's seat");
+    }
+
+    #[test]
+    fn a_leaving_seat_is_settled_before_it_disappears() {
+        for own_turn in [false, true] {
+            let mut t = two("10h 9c 8h 7s 6d 5c", "5h");
+            t.deal(0, 500, 0.0).unwrap();
+            if own_turn {
+                t.act(0, Action::Stay, 495, 1.0).unwrap();
+            } else {
+                t.act(1, Action::Stay, 295, 1.0).unwrap();
+            }
+            t.leave(1, 2.0);
+            if !own_turn {
+                t.act(0, Action::Stay, 495, 3.0).unwrap();
+            }
+            let views = t.take_views();
+            assert_eq!(views[0].phase, Phase::Over);
+            let seat = views[0].seat(1).unwrap();
+            assert!(seat.leaving);
+            assert!(matches!(seat.steps.last(), Some(Step::Settle { .. })));
+            assert_eq!(seat.chips, 295, "15 loses to 18 even when leaving");
+            assert!(views[1].seat(1).is_none());
+            assert!(t.seat_of(1).is_none());
+            assert!(t.take_views().is_empty());
+        }
     }
 
     #[test]

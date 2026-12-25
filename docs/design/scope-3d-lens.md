@@ -129,6 +129,12 @@ alpha tested). `keepScope01:0` is the black mask (a ring from radius ~361 out to
   components too: `DistanceFog` (or the `#ifdef DISTANCE_FOG` guard of
   claude/scope-picture-fog, without which a fog-less camera draws nothing),
   tonemapping, exposure and the image-space modifiers.
+- **Water's mirror in the lens** [design, #5071]: the mirrored camera follows the main
+  camera, so its texture holds the main view. While another camera draws water (the
+  lens, a picture in picture) the water materials carry the main view's clip-from-world
+  and every view looks the texture up by it (`reflection::reflection_lookup`); a point
+  outside the main view falls back to the sky or the screen-space trace. No second
+  mirror; with no such camera nothing changes.
 - **Its field of view** [design]: today's magnification is kept. The full-screen zoom
   magnifies by M = tan(base/2) / tan(sight/2), base being the unzoomed vertical FOV and
   sight the weapon's Sight FOV (`aim_zoom::zoomed_fov`). The lens covers an angle 2a of

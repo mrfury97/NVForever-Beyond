@@ -1652,4 +1652,24 @@ mod tests {
             assert!(source.contains("trace") && source.contains("composite"), "multi {multi}");
         }
     }
+
+    #[test]
+    fn emitter_light_rejects_non_finite_and_out_of_range_radiance() {
+        use wgpu::naga;
+        let source = include_str!("ssgi.wesl").replace("\r\n", "\n");
+        let emitter = &source[source.find("fn emitter_light(").unwrap()..source.find("struct Prefiltered").unwrap()];
+        assert!(!emitter.contains("s.rgb == s.rgb"), "NaN-only check lets +Inf divide +Inf/+Inf into NaN");
+        let expr = emitter
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("let safe_l = ")?.strip_suffix(';'))
+            .expect("safe_l expression");
+        assert!(expr.contains("65504.0") && !expr.contains("65505.0"), "{expr}");
+        for (input, want) in [
+            ("vec4<f32>(-1.0, 0.0, 4.0, 1.0)", "vec3<f32>(0.0, 0.0, 4.0)"),
+            ("vec4<f32>(65504.0, 65504.5, 70000.0, 1.0)", "vec3<f32>(65504.0, 65504.0, 65504.0)"),
+        ] {
+            let wgsl = format!("const s = {input}; const safe_l = {expr}; const_assert all(safe_l == {want});");
+            naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+        }
+    }
 }

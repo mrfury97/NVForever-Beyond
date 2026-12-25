@@ -319,7 +319,7 @@ fn fixture_source_mode(collisions: bool, include_source: bool) -> Fixture {
     Fixture { data, forms, refs }
 }
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(
+    fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, SimConfig::default()),
         GameConfig {
@@ -450,7 +450,7 @@ fn live_lambda_collision_avoidance_keeps_captures_and_saved_handle_identity() {
     let json = serde_json::to_value(&snap).unwrap();
     assert_eq!(json["format"], "fnv.game.state/2-lambda-handles");
     assert_eq!(json["lambdas"][0]["handle"], handle);
-    let mut restored = Game::restore(
+    let mut restored = fnv_extender::restore(
         &f.data,
         World::new(&f.forms, &f.refs, Default::default()),
         Default::default(),
@@ -506,7 +506,7 @@ fn legacy_lambda_snapshots_and_high_record_session_callbacks_keep_existing_lifet
         item.as_object_mut().unwrap().remove("handle");
     }
     let legacy: GameSnapshot = serde_json::from_value(json).unwrap();
-    let mut restored = Game::restore(
+    let mut restored = fnv_extender::restore(
         &f.data,
         World::new(&f.forms, &f.refs, Default::default()),
         Default::default(),
@@ -599,7 +599,7 @@ fn snapshot_handle_collisions_are_rejected_without_retargeting_loaded_records() 
     let mut json = serde_json::to_value(g.snapshot()).unwrap();
     json["lambdas"][0]["handle"] = serde_json::json!(LAMBDA_BASE);
     let ambiguous: GameSnapshot = serde_json::from_value(json).unwrap();
-    let result = Game::restore(
+    let result = fnv_extender::restore(
         &f.data,
         World::new(&f.forms, &f.refs, Default::default()),
         Default::default(),
@@ -833,7 +833,7 @@ fn travel_packages_and_lambdas_keep_distinct_handles_in_both_orders_and_after_re
         );
         assert!(g.package_def(&package).is_some());
         let snapshot = g.snapshot();
-        let mut restored = Game::restore(
+        let mut restored = fnv_extender::restore(
             &f.data,
             World::new(&f.forms, &f.refs, Default::default()),
             Default::default(),

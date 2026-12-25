@@ -1,0 +1,12 @@
+[[scenario]]
+name = "fire-barrel-after-door"
+source = "#8949 (player report, 0.10.0): walking into the Abandoned Shack (GSAbandonedShack) by day, the fire barrel's loop sound played but no flame was drawn. The player arrives from Goodsprings by a cell change, not by --cell, at 08:45"
+areas = ["effects", "lights"]
+paths = ["engine/nvforever/src/particles.rs", "engine/nvforever/src/world.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "4:moveto:player:0x00125B49:0:0:0", NVF_PLAY_TEST_GOTO = "9:2000:2063:6642", NVF_PLAY_TEST_LOOK = "9.5:90:-15", NVF_PLAY_TEST_SHOTS = "15:fire_barrel_after_door.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67758,2867,8900", "--hour", "8", "--size", "1280x720"]
+run_seconds = 18
+expect = [
+  { re = 'particles: add-on node 14 \S+mpsfiresmall01\.nif: [1-9]', label = "the barrel's flames are drawn" },
+  { re = 'test aid: screenshot .*fire_barrel_after_door\.png', label = "the frame is saved" },
+]

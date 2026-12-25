@@ -18,13 +18,14 @@
 pub mod expr;
 pub mod index;
 pub mod input;
+pub mod mcm_virtual;
 pub mod strings;
 pub mod tree;
 pub mod uio;
 pub mod value;
 pub mod xml;
 
-pub use tree::{ConditionalTraitWrite, Count, MemSource, Origin, Source, Tile, TileId, Trait, TraitWriteSerial, Ui};
+pub use tree::{CompiledTemplate, ConditionalTraitWrite, Count, MemSource, Origin, Source, Tile, TileId, Trait, TraitWriteSerial, Ui};
 pub use index::MenuIndex;
 pub use strings::GameStrings;
 pub use value::Value;

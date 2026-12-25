@@ -95,6 +95,9 @@ pub enum EventKind {
     },
     /// A script stopped early (budget, malformed expression, nesting depth).
     ScriptError { unit: String, error: String },
+    /// The expression a `ScriptError` "malformed expression" is about, as canonical text (operands
+    /// and operators in their compiled order), the first time only (#9619).
+    MalformedExpression { unit: String, text: String },
     /// Something the VM skipped (an unknown opcode in a lenient run, an extended
     /// statement's run-time error).
     Skipped { unit: String, what: String },

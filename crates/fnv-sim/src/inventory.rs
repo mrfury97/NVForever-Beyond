@@ -921,6 +921,7 @@ mod tests {
             kind: ItemKind::Weapon,
             value: Some(10),
             money: None,
+            auto_worth: None,
             weight: Some(6.0),
             slots: None,
             projectile: None,

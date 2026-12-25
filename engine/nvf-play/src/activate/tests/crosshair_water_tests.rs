@@ -6,7 +6,7 @@ use fnv_esm::raw::{Subrecord, write_subrecords};
 use fnv_script::vm::XVal;
 use fnv_ui::MemSource;
 
-fn rec(sig: [u8; 4], id: u32, fields: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
+pub(super) fn rec(sig: [u8; 4], id: u32, fields: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
     let body = write_subrecords(
         &fields
             .iter()
@@ -29,7 +29,7 @@ fn rec(sig: [u8; 4], id: u32, fields: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
     ]
     .concat()
 }
-fn group(label: [u8; 4], kind: i32, content: &[u8]) -> Vec<u8> {
+pub(super) fn group(label: [u8; 4], kind: i32, content: &[u8]) -> Vec<u8> {
     [
         b"GRUP".to_vec(),
         ((24 + content.len()) as u32).to_le_bytes().to_vec(),

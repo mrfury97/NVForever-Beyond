@@ -1075,11 +1075,15 @@ pub(crate) fn own_texture_size(path: &str, data: &GameData, bc: bool) -> Option<
 /// same picture; modded bitmap fonts often ship `.fnt` + `.tex`/`.Tex` without a sibling
 /// `.dds` [design]. None, with a warning for a broken file, when there is none.
 pub fn font_tex(font: &Font, data: &GameData) -> Option<fnv_font::Tex> {
-    let path = font.tex_path();
-    match fnv_font::Tex::parse(&data.read(&path)?) {
+    page_tex(&font.tex_path(), &font.texture_path(), data)
+}
+
+/// [`font_tex`] for a page's `.tex` at `path`, its `.dds` at `dds`.
+fn page_tex(path: &str, dds: &str, data: &GameData) -> Option<fnv_font::Tex> {
+    match fnv_font::Tex::parse(&data.read(path)?) {
         Ok(t) => Some(t),
         Err(e) => {
-            if data.vfs.exists(&font.texture_path()) {
+            if data.vfs.exists(dds) {
                 warn!("interface: {path}: {e}; the .dds is drawn instead");
             } else {
                 warn!("interface: {path}: {e}");
@@ -1087,6 +1091,51 @@ pub fn font_tex(font: &Font, data: &GameData) -> Option<fnv_font::Tex> {
             None
         }
     }
+}
+
+/// One page of a font's picture by its name in the font file, four bytes a texel: its
+/// `.tex`, else its `.dds`'s largest level decoded (docs/spec-notes/fonts.md §2.2, §2.4).
+pub fn font_page(name: &str, data: &GameData) -> Option<fnv_font::Tex> {
+    let dds = fnv_font::page_dds_path(name);
+    if let Some(t) = page_tex(&fnv_font::page_tex_path(name), &dds, data) {
+        return Some(t);
+    }
+    let rgba = dds_rgba(&data.read(&dds)?);
+    if rgba.is_none() {
+        warn!("interface: {dds}: not decoded");
+    }
+    rgba
+}
+
+/// A `.dds`'s largest level as four bytes a texel.
+fn dds_rgba(bytes: &[u8]) -> Option<fnv_font::Tex> {
+    let bytes = fnv_dds::normalize_dds(bytes).ok()?;
+    let dds = fnv_dds::Dds::parse(&bytes).ok()?;
+    let (width, height) = (dds.header.width, dds.header.height);
+    let top = dds.levels.first()?.first()?;
+    let rgba = fnv_dds::to_rgba8(dds.format, top).or_else(|| fnv_dds::decode_blocks(dds.format, width, height, top))?;
+    (rgba.len() == width as usize * height as usize * 4).then_some(fnv_font::Tex { width, height, rgba })
+}
+
+/// A font's glyphs and its picture, four bytes a texel: a one-page font's own picture, a
+/// font of more pages (#8612) its pages stacked top to bottom with its glyphs moved onto
+/// them (`fnv_font::Paged::stack`, docs/spec-notes/fonts.md §2.4). None when a page cannot
+/// be read.
+pub fn font_picture(paged: &fnv_font::Paged, data: &GameData) -> Option<(Font, fnv_font::Tex)> {
+    let mut pages = Vec::with_capacity(paged.pages.len());
+    for name in &paged.pages {
+        let Some(page) = font_page(name, data) else {
+            if paged.pages.len() > 1 {
+                warn!("interface: font page {name} ({} of {}) cannot be read", pages.len() + 1, paged.pages.len());
+            }
+            return None;
+        };
+        pages.push(page);
+    }
+    let sizes: Vec<(u32, u32)> = pages.iter().map(|p| (p.width, p.height)).collect();
+    let font = paged.stack(&sizes)?;
+    let picture = if pages.len() == 1 { pages.pop()? } else { fnv_font::stack_pages(&pages)? };
+    Some((font, picture))
 }
 
 /// A `.tex` picture as an interface image, made as [`font_texture`] makes a `.dds` one.
@@ -1177,13 +1226,21 @@ pub fn face(path: &str, stand_in: Font, data: Option<&GameData>, images: &mut As
         return Face { font: stand_in, image: None, vector: None };
     }
     let read = data.and_then(|d| {
-        let font = match Font::parse(&d.read(path)?) {
+        let paged = match fnv_font::Paged::parse(&d.read(path)?) {
             Ok(f) => f,
             Err(e) => {
                 warn!("interface: {path}: {e}");
                 return None;
             }
         };
+        if paged.pages.len() > 1 {
+            // A font of more textures (#8612): drawn from its pages stacked in one picture.
+            let (font, picture) = font_picture(&paged, d)?;
+            debug!("interface: {path}: {} textures drawn from one {}x{} picture", paged.pages.len(), picture.width, picture.height);
+            let image = tex_image(path, picture, images)?;
+            return Some(Face { font, image: Some(image), vector: None });
+        }
+        let font = paged.font;
         let image = font_tex(&font, d).and_then(|t| tex_image(&font.tex_path(), t, images)).or_else(|| font_texture(&font.texture_path(), d, images, bc))?;
         Some(Face { font, image: Some(image), vector: None })
     });
@@ -1384,6 +1441,19 @@ pub fn set_marked(p: &mut ChildSpawnerCommands, face: &Face, line: &Line, x: f32
     set_scaled_bitmap_line(p, face, line, x, base, 1.0, color, mark);
 }
 
+/// Draw only the outline-fallback glyphs with an additional contrast halo.
+pub(crate) fn set_marked_with_fallback_halo(
+    p: &mut ChildSpawnerCommands,
+    face: &Face,
+    line: &Line,
+    x: f32,
+    base: f32,
+    color: Color,
+    mark: impl Bundle + Clone,
+) {
+    set_bitmap_line(p, face, line, x, base, 1.0, color, mark, true);
+}
+
 type RedrawLine = Box<dyn Fn(&mut ChildSpawnerCommands) + Send + Sync>;
 
 #[derive(Component)]
@@ -1416,14 +1486,29 @@ pub(crate) fn set_scaled_bitmap_line(
     color: Color,
     mark: impl Bundle + Clone,
 ) {
+    set_bitmap_line(p, face, line, x, base, scale, color, mark, false);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn set_bitmap_line(
+    p: &mut ChildSpawnerCommands,
+    face: &Face,
+    line: &Line,
+    x: f32,
+    base: f32,
+    scale: f32,
+    color: Color,
+    mark: impl Bundle + Clone,
+    fallback_halo: bool,
+) {
     if !needs_cjk_line(face, line) {
-        draw_marked(p, face, line, x, base, scale, color, mark);
+        draw_marked(p, face, line, x, base, scale, color, mark, false);
         return;
     }
     let advance: Vec<_> = line.glyphs.iter().map(|g| face.font.glyph_of(g.ch).advance()).collect();
     let unit_scale = unit_scale();
     let mut anchor = p.spawn(at(0.0, 0.0, 0.0, 0.0));
-    anchor.with_children(|p| draw_marked(p, face, line, x, base, scale, color, mark.clone()));
+    anchor.with_children(|p| draw_marked(p, face, line, x, base, scale, color, mark.clone(), fallback_halo));
     let face = face.clone();
     let line = line.clone();
     anchor.insert(CjkLine(Box::new(move |p| {
@@ -1435,7 +1520,7 @@ pub(crate) fn set_scaled_bitmap_line(
             delta += face.font.glyph_of(glyph.ch).advance() - old_advance;
         }
         line.width += delta;
-        draw_marked(p, &face, &line, x, base, scale, color, mark.clone());
+        draw_marked(p, &face, &line, x, base, scale, color, mark.clone(), fallback_halo);
     })));
 }
 
@@ -1453,13 +1538,20 @@ fn draw_marked(
     scale: f32,
     color: Color,
     mark: impl Bundle + Clone,
+    fallback_halo: bool,
 ) {
+    // The layer is first among the line's children so neighbouring halos cannot
+    // darken primary or fallback ink. It is removed together with the line.
+    let halo_layer = |p: &mut ChildSpawnerCommands| {
+        fallback_halo.then(|| p.spawn((at(0.0, 0.0, 0.0, 0.0), Pickable::IGNORE)).id())
+    };
     if face.image.is_some() && face.vector.is_none() {
         // [observed: #1221] Snap the shared baseline once, keeping each glyph's
         // fractional texture box.
         p.spawn(line_anchor(base)).with_children(|p| {
+            let halo = halo_layer(p);
             for placed in &line.glyphs {
-                set_glyph(p, face, placed, x + placed.x * scale, 0.0, scale, color, mark.clone());
+                set_bitmap_glyph(p, face, placed, x + placed.x * scale, 0.0, scale, color, mark.clone(), halo);
             }
         });
         return;
@@ -1470,6 +1562,7 @@ fn draw_marked(
     }
     // Keep Bevy's original shaping for consecutive primary glyphs. The fallback
     // images start at the same measured offsets and baseline as those text runs.
+    let halo = halo_layer(p);
     let mut run = Line::default();
     let mut start = 0.0;
     let flush = |p: &mut ChildSpawnerCommands, run: &mut Line, start: f32| {
@@ -1493,7 +1586,7 @@ fn draw_marked(
         if face.font.needs_cjk_fallback(placed.ch) {
             if let Some((key, glyph)) = crate::cjk_font::lookup(placed.ch, face.font.size) {
                 flush(p, &mut run, start);
-                set_cjk_glyph(p, key, glyph, x + shift + placed.x, base, 1.0, color, mark.clone());
+                set_cjk_glyph(p, key, glyph, x + shift + placed.x, base, 1.0, color, mark.clone(), halo);
                 continue;
             }
             native.ch = '?';
@@ -1580,9 +1673,24 @@ pub fn set_glyph(
     color: Color,
     mark: impl Bundle,
 ) {
+    set_bitmap_glyph(p, face, placed, x, base, scale, color, mark, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn set_bitmap_glyph(
+    p: &mut ChildSpawnerCommands,
+    face: &Face,
+    placed: &fnv_font::Placed,
+    x: f32,
+    base: f32,
+    scale: f32,
+    color: Color,
+    mark: impl Bundle,
+    halo: Option<Entity>,
+) {
     if face.font.needs_cjk_fallback(placed.ch) {
         if let Some((key, glyph)) = crate::cjk_font::lookup(placed.ch, face.font.size) {
-            set_cjk_glyph(p, key, glyph, x, base, scale, color, mark);
+            set_cjk_glyph(p, key, glyph, x, base, scale, color, mark, halo);
             return;
         }
     }
@@ -1629,19 +1737,25 @@ fn set_cjk_glyph(
     scale: f32,
     color: Color,
     mark: impl Bundle,
+    halo: Option<Entity>,
 ) {
     let g = raster.metrics;
     if !g.drawn() {
         return;
     }
+    let (left, top, width, height) = (
+        x + g.before * scale,
+        base - g.ascent * scale,
+        g.width * scale,
+        g.height * scale,
+    );
+    let halo = halo.map(|parent| {
+        let pad = crate::cjk_font::halo_padding() * scale;
+        (parent, at(left - pad, top - pad, width + 2.0 * pad, height + 2.0 * pad))
+    });
     let entity = p
         .spawn((
-            at(
-                x + g.before * scale,
-                base - g.ascent * scale,
-                g.width * scale,
-                g.height * scale,
-            ),
+            at(left, top, width, height),
             LayoutConfig {
                 use_rounding: false,
             },
@@ -1650,11 +1764,42 @@ fn set_cjk_glyph(
         .id();
     p.commands().queue(move |world: &mut World| {
         if let Some(image) = crate::cjk_font::image_node(world, key, &raster, color) {
-            if let Ok(mut entity) = world.get_entity_mut(entity) {
-                entity.insert(image);
+            let Ok(mut ink) = world.get_entity_mut(entity) else { return };
+            ink.insert(image);
+            let Some((parent, node)) = halo.filter(|(e, _)| world.get_entity(*e).is_ok()) else { return };
+            if let Some(image) = crate::cjk_font::halo_node(world, key, &raster, fallback_halo_color(color)) {
+                world.spawn((
+                    ChildOf(parent),
+                    node,
+                    LayoutConfig { use_rounding: false },
+                    Pickable::IGNORE,
+                    image,
+                    FallbackHalo(entity),
+                ));
             }
         }
     });
+}
+
+#[derive(Component)]
+pub(crate) struct FallbackHalo(Entity);
+
+fn fallback_halo_color(ink: Color) -> Color {
+    Color::BLACK.with_alpha(if dark_ink(ink) { 0.0 } else { 0.8 * ink.alpha() })
+}
+
+/// Sync contrast with the actual glyph image after the menus have applied their fades
+/// and palette. Halos do not themselves take a menu's Ink/Part recolour marker.
+pub(crate) fn fallback_halo_follows_ink(
+    inks: Query<&ImageNode, Without<FallbackHalo>>,
+    mut halos: Query<(&FallbackHalo, &mut ImageNode)>,
+) {
+    for (halo, mut image) in &mut halos {
+        let color = inks.get(halo.0).map_or(Color::NONE, |ink| fallback_halo_color(ink.color));
+        if image.color != color {
+            image.color = color;
+        }
+    }
 }
 
 /// Where a picture lies in an atlas texture: the atlas's file name and the picture's

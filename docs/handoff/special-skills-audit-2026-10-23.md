@@ -1,15 +1,17 @@
-# Audit: S.P.E.C.I.A.L., skills and derived statistics against the Fallout Wiki
+# Audit: S.P.E.C.I.A.L., skills and derived statistics
 
-2026-10-23. The owner saved two Fallout Wiki (Fandom) pages, "Fallout: New Vegas SPECIAL"
-and "Fallout: New Vegas skills" (kept privately in `C:\fnv-private\geckwiki`, not
-committed), and asked whether NVForever covers everything they describe, derived
-statistics included.
+2026-10-23. The owner asked whether NVForever covers every attribute, skill and derived
+statistic. The checklist was two pages of a fan wiki.
 
-**Rule (owner, 2026-10-23):** where the Fandom pages disagree with the game data (the
-masters' records and settings) or with the GECK wiki, the Fandom claim is wrong and is
-dropped. Tags below: `[fandom]` for the pages' claims, `[observed]` for the masters (read
-with `fnvtool actor values --survey` and `fnvtool esm decode`), `[documented]` for the
-GECK wiki export.
+**Changed 2026-12-24 (#9672):** a fan wiki is not a source (owner decision 2026-12-22,
+LEGAL.md), so its formulas and tables are taken out of this note. "The checklist" below
+names a claim to test, never evidence: what no record, G.E.C.K. wiki page or capture bears
+out is a [hypothesis], and the observer check that would settle it is named.
+
+**Rule (owner, 2026-10-23):** where the checklist disagrees with the game data (the masters'
+records and settings) or with the GECK wiki, it is wrong and is dropped. Tags below:
+`[observed]` for the masters (read with `fnvtool actor values --survey` and `fnvtool esm
+decode`), `[documented]` for the GECK wiki export.
 
 ## 1. Summary
 
@@ -17,45 +19,45 @@ GECK wiki export.
   the skill formula and the attribute of every skill, tag skills, skill points per level
   (GECK wiki form), perks every 2 levels, the level cap, and the derived statistics Action
   Points, Carry Weight, Critical Chance, Hit Points, Melee Damage, Unarmed Damage, Poison
-  Resistance and Rad Resistance. A new character's numbers are identical to the page's.
+  Resistance and Rad Resistance, the last two by [hypothesis] only.
 - **Gaps** (section 4): Companion Nerve, Reload Speed from Agility, the low-Intelligence
   dialogue lines, VATS hit chance (with the skill and Strength requirement penalty), the
   Modify Weapon Strength Req entry point, Heal Rate and Fatigue formulas.
 - **Disagreements that need a capture** (section 5): the order of DR and DT, and whether
   Old World Blues' Spineless counts towards perk requirements.
-- **Fandom claims dropped** (section 6): skill points for odd Intelligence (the GECK wiki
+- **Claims dropped** (section 6): skill points for odd Intelligence (the GECK wiki
   differs).
 
 ## 2. Derived statistics
 
 Base values for a new character with every attribute at 5, from `fnvtool actor values
---actor player` on FalloutNV.esm [observed] and the Fandom table's formula [fandom].
+--actor player` on FalloutNV.esm [observed].
 
-| Statistic | Fandom formula | Masters' settings [observed] | NVForever | Status |
-|---|---|---|---|---|
-| Action Points | AGL × 3 + 65 | `fAVDActionPointsBase` 65, `…Mult` 3 | 80 | matches |
-| Carry Weight | STR × 10 + 150 | `fAVDCarryWeightsBase` 150, `…Mult` 10 | 200 | matches |
-| Critical Chance | LCK % | `fAVDCritLuckBase` 0, `…Mult` default 1 | 5 | matches |
-| Hit Points | 95 + END × 20 + level × 5 | `fAVDHealthEnduranceOffset` 0, `fAVDHealthEnduranceMult` 20, `fAVDHealthLevelMult` 5 | 200 (100 + END × 20 + (level − 1) × 5 with Base Health 100) | matches (same value at every level) |
-| Melee Damage | STR × 0.5 | `fAVDMeleeDamageStrengthMult` 0.5, `…Offset` 0 | 2.5 | matches |
-| Unarmed Damage | Unarmed / 20 + 0.5 | `fAVDUnarmedDamageBase` 0.5, `…Mult` 0.05 | 0.5 + 0.05 × Unarmed | matches |
-| Poison Resistance | END × 5 − 5 | none | 20 | matches; the note's [hypothesis] now has the page behind it |
-| Rad Resistance | END × 2 − 2 | none | 8 | matches, as above |
-| Skill Rate | INT × 0.5 + 10 | `iLevelUp…` present but unused [documented] | GECK wiki form | see section 6 |
-| Perk Rate | every even level | `iLevelsPerPerk` absent, default 2 [documented] | 2, 4, 6 … | matches |
-| Implant Limit | END − Endurance implant | — | Dr. Usanagi's dialogue and scripts (data) | not checked: runs through the dialogue conditions; no engine rule |
-| Companion Nerve | CHA × 5 % to companions' damage and defence | none | a teammate's damage, DT and DR × (1 + 0.05 × CHA) | built 2026-10-24 (4.1) |
-| Reload Speed | 10 / (AGL + 5) | none | reload at (0.5 + 0.1 × AGL) × Reload Speed perks | built 2026-10-24 (4.2) |
-| Heal Rate | END, perks, Monocyte Breeder (no formula) | `fAVDHealRateEndurance6…10Bonus` 5, 5, 5, 10, 10 | 0; Monocyte Breeder's script heals | **gap**, small (4.6) |
-| Fatigue | END and level (no formula) | none | the record's ACBS Fatigue (200 on the player) | **gap**, small (4.6) |
-| Addiction Resistance | perks | — | perk entry points and the Addiction Formula (aid-items.md §5) | matches |
-| Damage Threshold, Damage Resistance | armour, perks, chems | — | worn armour, ammo effects, perk hooks (combat-rules.md §2) | matches, but see 5.1 |
-| Energy, Fire Resistance | armour, Atomic Cocktail | — | the weapon's damage type picks the resistance (`fnv-combat` damage.rs) | matches |
-| Dehydration, Starvation, Sleep | Hardcore meters | — | `crates/fnv-game/src/needs.rs` (status: Hardcore needs done) | matches |
+| Statistic | Masters' settings [observed] | NVForever | Status |
+|---|---|---|---|
+| Action Points | `fAVDActionPointsBase` 65, `…Mult` 3 | 80 | matches |
+| Carry Weight | `fAVDCarryWeightsBase` 150, `…Mult` 10 | 200 | matches |
+| Critical Chance | `fAVDCritLuckBase` 0, `…Mult` default 1 | 5 | matches |
+| Hit Points | `fAVDHealthEnduranceOffset` 0, `fAVDHealthEnduranceMult` 20, `fAVDHealthLevelMult` 5 | 200 (100 + END × 20 + (level − 1) × 5 with Base Health 100) | matches (same value at every level) |
+| Melee Damage | `fAVDMeleeDamageStrengthMult` 0.5, `…Offset` 0 | 2.5 | matches |
+| Unarmed Damage | `fAVDUnarmedDamageBase` 0.5, `…Mult` 0.05 | 0.5 + 0.05 × Unarmed | matches |
+| Poison Resistance | none | 20 | [hypothesis]: observer check 9672-poison-and-rad-resistance |
+| Rad Resistance | none | 8 | [hypothesis], as above |
+| Skill Rate | `iLevelUp…` present but unused [documented] | GECK wiki form | see section 6 |
+| Perk Rate | `iLevelsPerPerk` absent, default 2 [documented] | 2, 4, 6 … | matches |
+| Implant Limit | — | Dr. Usanagi's dialogue and scripts (data) | not checked: runs through the dialogue conditions; no engine rule |
+| Companion Nerve | none | a teammate's damage, DT and DR × (1 + 0.05 × CHA) | built 2026-10-24 (4.1) [hypothesis] |
+| Reload Speed | none | reload at (0.5 + 0.1 × AGL) × Reload Speed perks | built 2026-10-24 (4.2) [hypothesis] |
+| Heal Rate | `fAVDHealRateEndurance6…10Bonus` 5, 5, 5, 10, 10 | 0; Monocyte Breeder's script heals | **gap**, small (4.6) |
+| Fatigue | none | the record's ACBS Fatigue (200 on the player) | **gap**, small (4.6) |
+| Addiction Resistance | — | perk entry points and the Addiction Formula (aid-items.md §5) | matches |
+| Damage Threshold, Damage Resistance | — | worn armour, ammo effects, perk hooks (combat-rules.md §2) | matches, but see 5.1 |
+| Energy, Fire Resistance | — | the weapon's damage type picks the resistance (`fnv-combat` damage.rs) | matches |
+| Dehydration, Starvation, Sleep | — | `crates/fnv-game/src/needs.rs` (status: Hardcore needs done) | matches |
 
 ## 3. S.P.E.C.I.A.L. and skills
 
-| Fandom claim | Where NVForever has it | Status |
+| Checked | Where NVForever has it | Status |
 |---|---|---|
 | 5 in each attribute, 5 more to give, 40 in all, 1 to 10 each | vigor-tester.md, `fnv_game::chargen` | matches |
 | Bonuses beyond 1 to 10 ignored | actor-values.md §1, `actor_values::capped` [documented: GetThresholdedActorValue] | matches |
@@ -81,9 +83,9 @@ Base values for a new character with every attribute at 5, from `fnvtool actor v
 ## 4. Gaps
 
 1. **Companion Nerve.** Built 2026-10-24 (combat-rules.md §2 steps 3 and 7). A companion's damage and defence go up by 5 % per point of the
-   player's Charisma [fandom]. Nothing in the masters names it [observed: no GMST]. Not
+   player's Charisma [hypothesis: observer check 9672-companion-nerve]. Nothing in the masters names it [observed: no GMST]. Not
    built; the teammates' combat would read it.
-2. **Reload Speed from Agility.** Built 2026-10-24 for reloads (combat-rules.md §2, Reload speed; smoke `reload-agility`); draw and holster speed not yet. 10 / (AGL + 5) [fandom], so 1.0 at Agility 5. No
+2. **Reload Speed from Agility.** Built 2026-10-24 for reloads (combat-rules.md §2, Reload speed; smoke `reload-agility`); draws and holsters since 2026-11-15. 1 at Agility 5 [hypothesis: observer check 9672-agility-weapon-handling-times]. No
    setting in the masters. Reload takes the clip's length (combat-rules.md §2); the perk
    entry points Reload Speed and Equip Speed are waiting on the clips' playback rate
    (perk-entry-points.md). One change would do both.
@@ -91,43 +93,40 @@ Base values for a new character with every attribute at 5, from `fnvtool actor v
    Dumb Response are not used, so a character with Intelligence under 4 sees the normal
    lines.
 4. **VATS hit chance.** No hit chances yet (owner: 100 % for now, vats-mode.md), so the
-   page's "drastically penalises your VATS accuracy" for unmet requirements is not there.
+   penalty for unmet requirements is not there.
 5. **Modify Weapon Strength Req** (entry point 53, Weapon Handling): not read by the
    Strength term of the spread (perk-entry-points.md).
-6. **Heal Rate and Fatigue.** The page names their inputs but gives no formula. Heal
+6. **Heal Rate and Fatigue.** No source gives a formula. Heal
    Rate's base is 0 and the masters' `fAVDHealRateEndurance6…10Bonus` are unread; Fatigue
    is the record's ACBS value. Both stay [hypothesis] until the capture in
    actor-values.md §8 (item 3) runs.
 
 ## 5. Disagreements to capture
 
-1. **DR before DT.** The page says damage resistance is applied before damage threshold.
+1. **DR before DT.** The checklist has damage resistance applied before damage threshold.
    NVForever takes DT off first and DR from the rest (combat-rules.md §2 step 7,
    [design]). The GECK wiki's Weapon Damage Formula does not give the order. A capture
    that settles it: a hit of known damage on an actor with both DT and DR (an NPC in
    armour given `ModAV DamageResistance 50`), the Health lost compared with both orders.
-2. **Spineless and perk requirements.** The page says Old World Blues' Spineless (+1
+2. **Spineless and perk requirements.** The checklist has it that Old World Blues' Spineless (+1
    Strength) and Reinforced Spine (+2) do not count for perk requirements. NVForever
    puts every unconditional ability of the player in the permanent pool, which
    requirements read. Either their abilities carry a condition, or the original keeps
    them out some other way. Check the records (`fnvtool esm decode` on the two PERKs and
    their SPELs), then `GetPermanentActorValue Strength` with Spineless in a capture.
 
-## 6. Fandom claims dropped
+## 6. Claims dropped
 
-- **Skill points for odd Intelligence.** The page: "For odd Intelligence scores, the
-  extra skill point is given on even levels", so Intelligence 1 gets 11 at level 2, and
-  its totals (304 for Intelligence 1 without add-ons, 735 for Intelligence 10 with all)
-  are 10 + Intelligence / 2 per level. The GECK wiki: Floor(Min(permanent Intelligence,
+- **Skill points for odd Intelligence.** The checklist gave the extra point of an odd
+  Intelligence on even levels. The GECK wiki: Floor(Min(permanent Intelligence,
   9) × 0.5 + 10), plus one when the level and permanent Intelligence are both even
   [documented: Derived Skill Settings]. The GECK wiki wins (owner rule); levelup.md §4
   and `levelup::points_for` already follow it. The owner's level-3 screenshot (12
   points) fits both readings.
-- Nothing else on the two pages disagrees with the masters or the GECK wiki.
+- Nothing else on the checklist disagrees with the masters or the GECK wiki.
 
 ## 7. What changed with this audit
 
 - actor-values.md §3.1: Survival on Endurance is now [observed] (the tag-skill
   screenshot), not a hypothesis.
-- actor-values.md §4: Poison and Rad Resistance now cite the Fandom table as well.
 - Nothing in code changed.

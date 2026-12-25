@@ -32,6 +32,7 @@ pub mod touch;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use fnv_extender::traits::*;
 use fnv_util::words::{tr, trf};
 use crate::phys::PhysState;
 use crate::player::Player;
@@ -59,7 +60,7 @@ impl Plugin for ActivatePlugin {
             .init_resource::<HudMessage>()
             .init_resource::<ActivateNext>()
             .insert_resource(AutoActivate::from_env())
-            .add_systems(Update, (shift_talks, find_target, crate::quick_loot::follow, activate).chain().in_set(PlaySet::Activation).run_if(in_state(PlayState::Playing)))
+            .add_systems(Update, (shift_talks, find_target, crate::quick_loot::follow, activate).chain().in_set(PlaySet::Activation).before(crate::combat::CombatSteps).run_if(in_state(PlayState::Playing)))
             .add_systems(Update, sync_visuals.in_set(PlaySet::Sync));
     }
 }
@@ -485,7 +486,7 @@ struct TargetPicker<'a,'w,'s>{
 }
 impl TargetPicker<'_,'_,'_>{
     fn at(&mut self,eye:[f32;3],dir:[f32;3],publish_crosshair:bool)->(Option<Targeted>, Option<String>){
-        let phys=self.phys.as_deref_mut();
+        let mut phys=self.phys.as_deref_mut();
         let sim=&mut *self.sim;
         let play=self.play;
         let visuals=self.visuals;
@@ -499,12 +500,23 @@ impl TargetPicker<'_,'_,'_>{
     let mut far = None;
     let mut far_ref = None;
     let mut far_limb = None;
-    // The node of what the far ray meets (GetReticleNode, `fnv_game::nvse_jip13`).
+    // The node of what the far ray meets (GetReticleNode, `fnv_extender::nvse_jip13`).
     let mut far_node = None;
     let mut behind = None;
     // An actor behind bars or a fence the ray stops on (`see_through::actor_behind`).
     let mut through = None;
-    let hit = phys.and_then(|p| {
+    // The first water surface the view meets in reach (#8372): a placed water's reference,
+    // else the cell water's type (cell water has no reference).
+    // Its reach is counted across the ground ([`water_in_reach`], #9450).
+    let water = phys.as_deref().and_then(|p| {
+        let (distance, receiver) = p.world.water_on_ray(eye, dir, WATER_REACH).filter(|&(d, _)| water_in_reach(dir, d))?;
+        let id = match receiver {
+            0 => crate::radiation::cell_water_type(p, play.index, eye[0] + dir[0] * distance, eye[1] + dir[1] * distance)?,
+            r => r,
+        };
+        Some((id, distance))
+    });
+    let hit = phys.as_deref_mut().and_then(|p| {
         let mut filter = p.player.as_ref().map_or_else(Filter::default, |c| Filter::excluding(c.key()));
         // Trigger volumes do not block the view [hypothesis].
         filter.exclude_layers.insert(layers::TRIGGER);
@@ -563,6 +575,11 @@ impl TargetPicker<'_,'_,'_>{
     // [design, #5771] While a seamless door holds a second place live only the current
     // place's boxes count ([`PickPlace`]); the collision rays above meet only its world.
     let place = here.map(|here| InPlace { here, sim: &*sim });
+    // A talking activator without collision is no target (#9466, simulation.md §5).
+    let intangible = |id: u32| {
+        let talks = sim.base_of(id).and_then(|b| sim.forms.get(b)).is_some_and(|f| f.sig == *b"TACT");
+        talks && phys.as_deref().is_some_and(|p| !p.world.ref_has_body(id))
+    };
     let bounds = visuals.iter().filter(|(r, _, _, v)| v.get() && place.is_none_or(|p| p.holds(r.0))).filter_map(|(r, aabb, gt, _)| {
         let t = gt.affine();
         let (c, h) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
@@ -571,7 +588,8 @@ impl TargetPicker<'_,'_,'_>{
             return None;
         }
         let (entry, exit) = pick::ray_box_span(o, d, &t, c, h)?;
-        Some((r.0, entry, exit))
+        // Asked last: only of the few boxes the ray enters.
+        (!intangible(r.0)).then_some((r.0, entry, exit))
     });
     // An actor's box is rough (`pick::choose_precise_first`, #3125).
     let bounds: Vec<pick::BoxSpan> = bounds.map(|(id, entry, exit)| (id, entry, exit, sim.is_actor(id))).collect();
@@ -593,7 +611,10 @@ impl TargetPicker<'_,'_,'_>{
         // Use the event's collision reference, even when the prompt picker below
         // promotes a different reference. Avoid formatting on steady frames.
         let preview = now.filter(|_| now != rt.game.senses.crosshair_ref).and_then(|id| {
-            let (mut name, action) = describe(sim, play.index, id.0)?;
+            let (mut name, mut action) = describe(sim, play.index, id.0)?;
+            if action == Action::Activate && is_bed(&rt.game, sim, id.0) {
+                action = Action::Sleep;
+            }
             if matches!(action, Action::Talk) {
                 if let Some(shown) = sim.ref_shown_name(Some(&rt.game), id.0) {
                     name = shown.to_string();
@@ -652,8 +673,7 @@ impl TargetPicker<'_,'_,'_>{
     let yields = |outer: u32, inner: u32| containers.contains(&outer) || (activators.contains(&outer) && items.contains(&inner));
     let beds: std::collections::HashSet<u32> = match script.as_deref().and_then(|s| s.rt.as_ref()) {
         Some(rt) if furniture_seen => {
-            let bed = |id: u32| sim.base_of(id).and_then(|b| rt.game.data.furniture.get(&b)).is_some_and(|f| f & fnv_game::package::furniture::SLEEP != 0);
-            bounds.iter().map(|b| b.0).filter(|&id| bed(id)).collect()
+            bounds.iter().map(|b| b.0).filter(|&id| is_bed(&rt.game, sim, id)).collect()
         }
         _ => Default::default(),
     };
@@ -690,6 +710,7 @@ impl TargetPicker<'_,'_,'_>{
                 describe(sim, play.index, id).map(|(n, a)| match a {
                     // An ash or goo pile is searched as the body was (ash-piles.md §3).
                     Action::Activate if pile => (n, Action::Search),
+                    Action::Activate if rt.as_deref().is_some_and(|rt| is_bed(&rt.game, sim, id)) => (n, Action::Sleep),
                     Action::Activate if rt.as_deref().is_some_and(|rt| rt.game.drink_water(FormId(id)).is_some()) => {
                         // The player's tweak: the prompt says the H2O a drink takes off [design: docs/design/tweaks.md].
                         let h2o = rt.as_deref_mut().filter(|rt| rt.game.tweaks.water_shows_h2o).and_then(|rt| {
@@ -743,22 +764,20 @@ impl TargetPicker<'_,'_,'_>{
         format!("pick: raw hit {:?}; boxes [{}]; set aside [{}]", hit.map(|h| (h.form_id.map(|id| format!("0x{id:08X}")), h.distance)), boxes.join(", "), aside.join(", "))
     });
     let raw_hit = hit;
-    let hit = pick::door_behind(hit, behind, |id| describe_once(id).is_some());
+    // Not through a barricade standing before the door: only a door inside the first
+    // hit's render box is promoted (#9056).
+    let hit = pick::door_behind(hit, behind, pick::box_exit(hit.and_then(|h| h.form_id), &bounds), |id| describe_once(id).is_some());
     // What is inside a container wins over it (an open locker's shelves, #3351), an item
     // over the activator it lies on (#3937), among the boxes the bed rule kept. When only
     // rough actor boxes remain, prefer the actor whose posed body segments are nearest the
     // crosshair ray (#3664).
     let kept: Vec<pick::BoxSpan> = bounds.iter().filter(|b| kept.iter().any(|k| k.0 == b.0)).copied().collect();
-    let rough_limit = hit.map_or(REACH, |h| (h.distance + pick::SURFACE_SLACK).min(REACH));
+    // As far as what the ray hits, and past the reach (`pick::BODY_RAY`).
+    let body_ray = hit.map_or(pick::BODY_RAY, |h| h.distance + pick::SURFACE_SLACK);
     let ray_origin = Vec3::from_array(eye);
     let ray_dir = Vec3::from_array(dir);
     let body_ray_distance = |actor: u32| {
-        let posed = parts.and_then(|p| p.by_ref.get(&actor)).filter(|p| !p.segments.is_empty())?;
-        posed
-            .segments
-            .iter()
-            .map(|s| pick::ray_segment_distance(ray_origin, ray_dir, rough_limit, Vec3::from_array(s.a), Vec3::from_array(s.b)))
-            .reduce(f32::min)
+        crate::hitvol::ray_miss(&parts?.by_ref.get(&actor)?.segments, ray_origin, ray_dir, body_ray)
     };
     let picked = pick::choose_inside_with_body(hit, raw_hit, kept, REACH, yields, body_ray_distance, |id| describe_once(id).is_some());
     // How far the sleeper's body is from the eye: its posed bones (`crate::hitvol::ActorParts`,
@@ -798,6 +817,17 @@ impl TargetPicker<'_,'_,'_>{
         let empty = holds_nothing(game, sim, form_id, &action);
         Targeted { form_id, name, action, distance, source, crime, empty, through }
     });
+    // Open water met before anything solid, and nearer than the target picked, is drunk
+    // from (#8372): what floats above the surface or stands in front of it keeps the
+    // crosshair [hypothesis: the original's crosshair can be on cell water, GECK wiki
+    // GetCrosshairRefEx; that something sunk under the surface yields to the water is
+    // ours]. GetCrosshairRef stays the collision hit above.
+    let chosen = match (water, script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
+        (Some((id, distance)), Some(rt)) if raw_hit.is_none_or(|h| distance < h.distance) && chosen.as_ref().is_none_or(|c| distance < c.distance) => {
+            water_target(rt, sim, id, distance).or(chosen)
+        }
+        _ => chosen,
+    };
     if publish_crosshair {
         if let Some(rt) = script.and_then(|s| s.rt.as_mut()) {
             // [design, #6869] Track whether the HUD actually shows a prompt for the
@@ -812,6 +842,56 @@ impl TargetPicker<'_,'_,'_>{
     }
     (chosen, note)
     }
+}
+
+/// How far along the view open water can be met at all ([`water_in_reach`]): twice the
+/// activation reach [design, #9450].
+const WATER_REACH: f32 = 2.0 * REACH;
+
+/// Whether open water met `distance` along the view (`dir`, a unit vector) is in reach:
+/// the point met lies within the activation reach across the ground, and within
+/// [`WATER_REACH`] along the view. The eye stands about 120 units over the feet, so
+/// water at the player's feet is more than the reach of 150 away at an ordinary downward
+/// look [observed #9450: wading in Megaton's bomb pool (TTW, MegatonPlaza XCLW 11674),
+/// the eye 110.8 above the surface met it 156.7 along a 45° look, so Drink was never
+/// offered unless looking almost straight down]. Counted across the ground, water
+/// at the feet is in reach, and the far shore of a pool is not [hypothesis: the original
+/// offers Drink on water the player stands at; its reach rule for water is not observed].
+fn water_in_reach(dir: [f32; 3], distance: f32) -> bool {
+    let across = distance * dir[0].hypot(dir[1]);
+    across <= REACH && distance <= WATER_REACH
+}
+
+/// The crosshair's target on open water `id` (a placed water's reference, or a water type
+/// for cell water), `distance` along the view: Drink, when it is water with an actor
+/// effect the player may use ([`fnv_game::Game::open_water`]).
+///
+/// Its name is our own word, "Water" [design]: a placeable water has no name of its own
+/// (PWAT has no FULL [documented: xEdit PWAT]) and a water type's FULL is left unshown, as
+/// several are leftover test names ("TestGrantWater") [observed: FalloutNV.esm,
+/// Fallout3.esm, issue #8372]. What the original's name line says is observer check
+/// 8372-open-water-drink.
+fn water_target(rt: &mut crate::script::Runtime, sim: &mut SimState, id: u32, distance: f32) -> Option<Targeted> {
+    let target = FormId(id);
+    if !rt.game.open_water(target) || rt.game.player_interaction_disabled(target) {
+        return None;
+    }
+    // The player's tweak: the prompt says the H2O a drink takes off [design: docs/design/tweaks.md].
+    let h2o = rt.game.tweaks.water_shows_h2o.then(|| {
+        let spell = rt.game.drink_water(target).and_then(|w| rt.game.water_effect(w))?;
+        crate::script::with_world(rt, sim, |rt| rt.game.aid_preview(FormId::PLAYER_REF, spell)).into_iter().find(|(c, _)| *c == fnv_game::aid::DEHYDRATION).map(|(_, a)| a)
+    });
+    let crime = owned_by_other(Some(&rt.game), sim, id, &Action::Drink);
+    Some(Targeted {
+        form_id: id,
+        name: water_label(tr("Water"), h2o.flatten()),
+        action: Action::Drink,
+        distance,
+        source: Source::Water,
+        crime,
+        empty: false,
+        through: None,
+    })
 }
 
 /// How far past a surface the ray behind it starts, game units.
@@ -881,12 +961,13 @@ fn actor_action_in(g: &mut fnv_game::Game, creature: bool, id: u32, talkers: &mu
         return Action::Search;
     }
     let fighting_player = g.awareness.get(r).is_some_and(|a| a.state.in_combat() && a.targets.contains_key(&FormId::PLAYER_REF));
-    // On a co-op guest, the host's word too (`Game::coop_hostile`, as the compass reads
-    // it): the host's quest stages turn people hostile (VMS16 stage 70's SetEnemy) in its
-    // world, which the guest's own factions don't know [observed: buckallobill, in game,
-    // NVForever co-op: the Powder Gangers fighting in Goodsprings offered Talk on the
-    // guest]. Empty outside co-op.
-    if fighting_player || g.coop_hostile.contains(&r) || g.would_attack(r, FormId::PLAYER_REF) {
+    // On a co-op guest, the host's verdict (`Game::would_attack_player_in_view`, as the
+    // compass reads it): the host's quest stages turn people hostile (VMS16 stage 70's
+    // SetEnemy) in its world, which the guest's own factions don't know [observed:
+    // buckallobill, in game, NVForever co-op: the Powder Gangers fighting in Goodsprings
+    // offered Talk on the guest], and its scripts make factions neutral the guest's table
+    // keeps hostile (Hidden Valley's Brotherhood, #8264).
+    if fighting_player || g.would_attack_player_in_view(r) {
         return Action::Hostile;
     }
     // In a conversation with another player (co-op): no second one, "Wait for <them>"
@@ -961,9 +1042,15 @@ fn terminal_action(rt: Option<&mut crate::script::Runtime>, sim: &mut SimState, 
 /// A water source to drink from (`Action::Drink`) shows as owned when its own owner, not its
 /// cell's, is someone other than the player (#5911; `Game::own_owner_in`): the case seen in
 /// the original (the Kings' valve), and the one the engine judges as a theft
-/// (`Game::player_drinks_owned_water`). Every other activator (Activate, talk, doors,
-/// furniture, terminals, bodies) is not marked, as using it is no crime in the engine;
-/// whether the original shows them red is open [hypothesis, observer check 5911].
+/// (`Game::player_drinks_owned_water`).
+///
+/// A bed (`Action::Sleep`) shows as owned when it would refuse the player for its owner
+/// (`fnv_game::rest::bed_owned_by_another`) [observed: red over a bed GoodspringsFaction
+/// owns, amber over one nobody or PlayerFaction owns, captures `o50g_bed_prompt_9607` and
+/// `o50m_bed_prompt_9607`, crime-karma.md §3.8]; not under the player's Sleep in Owned Beds
+/// tweak, which lets them sleep in it [design]. Every other activator (Activate, talk,
+/// doors, other furniture, terminals, bodies) is not marked, as using it is no crime in
+/// the engine; whether the original shows them red is open [hypothesis, observer check 5911].
 pub(crate) fn owned_by_other(game: Option<&fnv_game::Game>, sim: &SimState, form_id: u32, action: &Action) -> bool {
     // Picking a pocket is theft: the prompt shows as a crime's does [design: the
     // original's steal prompt is red].
@@ -974,6 +1061,9 @@ pub(crate) fn owned_by_other(game: Option<&fnv_game::Game>, sim: &SimState, form
     if *action == Action::Drink {
         return g.own_owner_in(&sim.world, FormId(form_id)).is_some();
     }
+    if *action == Action::Sleep {
+        return !g.tweaks.sleep_in_owned_beds && fnv_game::rest::bed_owned_by_another_in(g, &sim.world, FormId(form_id)).is_some();
+    }
     let container = sim.base_of(form_id).and_then(|b| sim.forms.get(b)).is_some_and(|b| matches!(b.data, BaseData::Container(_)));
     let judged = match action {
         Action::Take { .. } | Action::Locked { .. } => true,
@@ -981,6 +1071,11 @@ pub(crate) fn owned_by_other(game: Option<&fnv_game::Game>, sim: &SimState, form
         _ => false,
     };
     judged && g.ownership_in(&sim.world, FormId(form_id)).is_some_and(|o| !g.counts_as_owner(FormId::PLAYER_REF, &o))
+}
+
+/// Whether a reference is furniture to sleep in (FURN marker flags).
+fn is_bed(game: &fnv_game::Game, sim: &SimState, form_id: u32) -> bool {
+    sim.base_of(form_id).and_then(|b| game.data.furniture.get(&b)).is_some_and(|f| f & fnv_game::package::furniture::SLEEP != 0)
 }
 
 /// Whether the target, a container to open or a body (or its ash pile) to search, holds
@@ -1109,7 +1204,7 @@ impl HoldKinds {
         match &t.action {
             Action::Search => self.containers,
             Action::Open => self.containers && matches!(base, Some(BaseData::Container(_))),
-            Action::Activate => self.furniture && matches!(base, Some(BaseData::Furniture)),
+            Action::Activate | Action::Sleep => self.furniture && matches!(base, Some(BaseData::Furniture)),
             Action::Drink => self.water,
             _ => false,
         }
@@ -1162,7 +1257,7 @@ fn log_refused_activation(target: &Targeted, script: Option<&mut crate::script::
 /// The seamless doors' state, the place the player is in, the staged place's physics world,
 /// the crossing's clock, real time, and its hold on the controls (`crate::seamless`; absent
 /// in tests that build without them).
-type SeamlessDoor<'w> = (Option<ResMut<'w, crate::seamless::Staged>>, Option<Res<'w, crate::Location>>, Option<Res<'w, crate::phys::StagedPhys>>, Option<Res<'w, Time<Real>>>, Option<Res<'w, crate::seamless::fade::Held>>);
+type SeamlessDoor<'w> = (Option<ResMut<'w, crate::seamless::Staged>>, Option<Res<'w, crate::Location>>, Option<Res<'w, crate::phys::StagedPhys>>, Option<Res<'w, Time<Real>>>, Option<Res<'w, crate::seamless::fade::Held>>, Option<Res<'w, crate::control::IdleHold>>);
 
 /// Activate (E) activates the target; the outcome's effects go out as messages.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1187,7 +1282,7 @@ pub(crate) fn activate(
     script: Option<ResMut<crate::script::ScriptState>>,
     locks: Option<Res<crate::control::ControlLocks>>,
     stats: Option<ResMut<crate::control::LockStats>>,
-    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut sips, (mut staged, location, staged_phys, real, crossing_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::drink_world::BottleUsed>>, Local<SipPace>, SeamlessDoor),
+    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::drink_world::BottleUsed>>, Local<SipPace>, SeamlessDoor),
 ) {
     // A reference queued by a lock just opened, or by the perks' choice list answered
     // with the default action: activated as if E were pressed on it.
@@ -1296,7 +1391,7 @@ pub(crate) fn activate(
     // [documented: GECK wiki DisablePlayerControls, MovementFlag]. The crossing's hold may
     // outlast it by a frame; that is the crossing's, not a script's (#5771).
     if locks.is_some_and(|l| l.movement) {
-        let by = crate::seamless::fade::lock_holder(crossing_hold.as_deref(), crate::control::group::MOVEMENT);
+        let by = crate::seamless::fade::lock_holder(crossing_hold.as_deref(), idle_hold.as_deref(), crate::control::group::MOVEMENT);
         info!("activate: ignored, {} (movement)", by.why());
         if let (Some(mut s), crate::seamless::fade::LockHolder::Script) = (stats, by) {
             s.held[crate::control::group::MOVEMENT] += 1;
@@ -1310,6 +1405,11 @@ pub(crate) fn activate(
         seat.leave |= seat.hold.is_some() && !crate::tweaks::SEAT_KEEPS_ON_ACTIVATE.load(std::sync::atomic::Ordering::Relaxed);
         return;
     };
+    // A code mod's own prompt (a mod vehicle's seat or trunk): no reference to activate,
+    // the mod takes the key itself.
+    if t.source == Source::Mod {
+        return;
+    }
     // E pressed on something the player can hold: a tap activates it when E comes up,
     // a hold picks it up (`crate::grab`, docs/spec-notes/grab.md §2).
     // With a controller and Grab (Hold) on a binding of its own (`crate::bindings::SPLITS`),

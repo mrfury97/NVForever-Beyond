@@ -132,6 +132,9 @@ pub fn from_wire(cands: &[WireCandidate]) -> Vec<Candidate> {
 /// The origin the main repository's release builds report (lowercased, as the service keeps it).
 pub const OFFICIAL_ORIGIN: &str = "lootjunkieazza/nvforever";
 
+/// What they report once the repository has moved to its organisation (#9647).
+pub const MOVED_ORIGIN: &str = "forever-engine/nvforever";
+
 /// The origin of a build that sent none (one from before the field, #4939).
 pub const UNKNOWN_ORIGIN: &str = "unknown";
 
@@ -176,6 +179,9 @@ pub struct CreateLobby {
     /// Where the build came from ([`clean_origin`]); None from builds before the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// Optional ordered plugin filenames for actionable load-order diff diagnostics on mismatch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<String>,
     /// The game's store edition as its record-less store files say it (#8026): `""` for none
     /// of them, e.g. `"GOG"`. None from builds before the field: nothing is known, so no
     /// notice. Never compared to refuse a join; a differing one only brings a notice.
@@ -211,6 +217,9 @@ pub struct LobbyInfo {
     /// Wire 2: the lobby asks for a password; the game asks the player before joining.
     #[serde(default)]
     pub locked: bool,
+    /// Optional ordered plugin filenames from the host (empty from older servers or hosts).
+    #[serde(default)]
+    pub plugins: Vec<String>,
     /// The host's store edition ([`CreateLobby::edition`]), as the host sent it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edition: Option<String>,

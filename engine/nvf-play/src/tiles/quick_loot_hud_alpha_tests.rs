@@ -49,9 +49,10 @@ fn write(state: &mut ScriptState, shown: bool) {
             xp_label: String::new(),
             xp_level_up: String::new(),
             needs: std::array::from_fn(|_| String::new()),
-            sneak: None,
+            sneak: None, sneak_warning: false,
             prompt_key: None,
             prompt_verb: None,
+            target_crime: false,
             frame: ui_hud::Frame {
                 ammo: "17/51".into(),
                 ..Default::default()

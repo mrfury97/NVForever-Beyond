@@ -61,7 +61,7 @@ fn scene_with_style(mode: Mode, style: VatsStyle) -> (App, Entity, Frame) {
         ];
         app.world_mut().resource_mut::<PhysState>().world.set_actor_parts(actor, volume, &capsules);
         app.world_mut().resource_mut::<ActorParts>().by_ref.insert(actor, PosedParts { data: FormId(0), weapon: None,
-            segments: capsules.iter().map(|p| PartSegment { part: p.part, limb: if p.part == 0 { fnv_combat::data::Limb::Head } else { fnv_combat::data::Limb::Torso }, a: p.a, b: p.b, radius: None }).collect() });
+            segments: capsules.iter().map(|p| PartSegment { part: p.part, limb: if p.part == 0 { fnv_combat::data::Limb::Head } else { fnv_combat::data::Limb::Torso }, a: p.a, b: p.b, radius: None, fitted: false }).collect() });
     }
     // Standalone capsules publish their queued local poses at query refresh.
     // Project touches from those actual poses, not their initial body origins.

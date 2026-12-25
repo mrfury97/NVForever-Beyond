@@ -94,9 +94,9 @@ made with xNVSE on).
   saw no infamy, detection or shooting, which an unseen crime counted silently against
   KingsFaction would also give. NVForever's `witnessed()` counts a crime against the
   owner when nobody saw it [hypothesis that the original does the same for a drink].
-- Which other owned activators the original shows red (doors, switches, beds, workbenches,
-  talking activators), and whether a cell's owner makes its activators red. Only the
-  water valve was tested; NVForever marks only a drink's prompt until this is answered.
+- Which other owned activators the original shows red (doors, switches, workbenches,
+  talking activators), and whether a cell's owner makes its activators red. The water valve
+  and beds are red (beds: 2026-12-23, #9607, crime-karma.md §3.8), the rest untested; NVForever marks only a drink's prompt and a bed's until this is answered.
 - How many crimes a held drink counts in the original (Activate held on the owned valve
   through several sips, and one that starts paid and goes on unpaid): NVForever counts one
   per hold [hypothesis].

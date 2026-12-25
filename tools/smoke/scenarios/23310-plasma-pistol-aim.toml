@@ -1,0 +1,15 @@
+[[scenario]]
+name = "plasma-pistol-aim"
+source = "#8381: the Plasma Pistol has no sighting node and not the \"Don't Use 1st Person IS Animations\" flag, so in first person it plays the down-the-sights clips when aimed (the flag decides, not the node; camera.md §4.1)"
+note = "Plasma Pistol (00004343) drawn at 3 s, Block held 6-9 s; true iron sights have no node to line up"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/iron_sights.rs", "crates/fnv-actor/src/records.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "00004343", NVF_PLAY_TEST_CONTROL = "3:weapon,6:aim,9:aim" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 12
+expect = [
+  { re = 'player weapon model \(First person\): no sighting node: aimed with the down-the-sights clips', label = "the Plasma Pistol, flag off and no node, is aimed with the down-the-sights clips" },
+  { re = 'player First rig: Aim\(Stand, "1hp", Level, true\) plays .*1hpaimis\.kf', label = "aimed in first person, the Plasma Pistol plays 1hpaimis.kf" },
+  { re = 'aim zoom: \S+ \(\S+\) sight FOV', label = "the Plasma Pistol still zooms when aimed" },
+  { re = 'true iron sights: the sights are on the eye', count = 0, label = "no sighting node: true iron sights have nothing to line up" },
+]

@@ -51,7 +51,7 @@
 use crate::music::{cell_at, game_hour, AudioPlaces, LayeredMusic, Space};
 use crate::pause::Paused;
 use crate::player::Player;
-use crate::sfx::{distance_gain, folder_unlisted, heard_distance, heard_gain, heard_pan, one_shot_heard, resolve, static_gain, OneShotNow, Out, Pan, Panned, PcmSound, Resolved, SecondListener, Sfx, SfxSettings, SoundSource};
+use crate::sfx::{distance_gain, folder_unlisted, heard_distance, heard_gain, heard_pan, one_shot_heard, resolve, static_gain, unpanned, OneShotNow, Out, Pan, Panned, PcmSound, Resolved, SecondListener, Sfx, SfxSettings, SoundSource};
 use crate::sim::SimState;
 use crate::sound_cover::SoundCover;
 use crate::sound_grid::FixedGrid;
@@ -467,8 +467,8 @@ fn play(
                     }
                 }
             } else if !held {
-                // A 2D sound is not panned (audio.md §15.2).
-                let pan = (!s.has("2D")).then(|| Pan::new(heard_pan(eye, player.heading, second.as_deref(), m.at)));
+                // A 2D or 2D Radius sound is not panned (audio.md §15.6).
+                let pan = (!unpanned(s)).then(|| Pan::new(heard_pan(eye, player.heading, second.as_deref(), m.at)));
                 if file_pending(amb, sfx, &data.vfs, m.sound) {
                     continue;
                 }

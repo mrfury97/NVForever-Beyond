@@ -111,6 +111,20 @@ packager reports what it left out. The existing size and file limits and path
 rules apply to the whole package, and an over-limit package stops with the
 largest files named.
 
+[design, #8191, #8661] `fnvtool codemod package` also makes no ZIP when a packed
+file has the content (size, then SHA-256) of a file in an official game or add-on
+archive, of one of those archives whole (a renamed `Update.bsa`), or of one of the
+game's own loose files, and lists every such file. The loose files are a fixed set
+looked for in the install: the official masters by name, `Video\FNVIntro.bik`,
+`Shaders\*.sdp` and the `.mp3` files under `Music\` and `Sound\songs\`
+[observed: docs/spec-notes/layer0-install.md, bink-films.md]; nothing else in
+`Data` is compared, so most loose mods never cause a refusal (an `.mp3` a modder
+added under those two music folders is compared too). Files under 128 bytes are
+not compared, so a short file of the mod's own cannot match by chance; there is no
+override. `codemod check --game-files` does the same over a folder, and the
+source template passes it at release time. Without a game it reports that game
+files were not checked. The launcher does not check downloads.
+
 ### 4.3 Manifest (`codemod.toml`)
 
 ```toml
@@ -148,7 +162,9 @@ motion-workers = 1                     # API 0.4 motion instances (code-mods-0.4
   second the accepted permission list. An installed package needs both an enabled
   entry and approval of its current permissions in `codemods.ini`. A missing or
   unreadable file leaves installed packages off. The launcher reads the same file and
-  turns a mod off there when it installs, updates, rolls back or removes it. The explicit developer
+  writes it: on and off with the mods needed (#8187, launcher.md, **Code Mods**), off when it
+  installs or removes a mod, and kept as it was over an update or rollback unless the new
+  version asks for more or needs a mod that is not on. The explicit developer
   `--codemod` override still applies.
 - [design, M3b] On/off choices apply when the next game session starts through Load or
   New Game. Editing an enabled mod's config in an existing session updates the running
@@ -169,13 +185,18 @@ motion-workers = 1                     # API 0.4 motion instances (code-mods-0.4
 
 - wasmtime (owner ruling 2026-11-02, §17 item 5) with the Component Model and the
   Cranelift compiler, pinned to an exact version for determinism, the same rule as rapier.
-- Compiled code may be cached under `<cache>\codemods\`, keyed by the component's hash,
-  the Wasmtime version and engine configuration. The safe cache API uses an opaque
-  process-generated key. Persistent keys are accepted through an unsafe API whose
-  caller must keep a dedicated key in independently trusted storage. The host checks
-  the opened entry handle and authenticates the exact bytes before deserialization.
-  Linked cache paths and entries with more than one hard link are rejected. The host
-  rebuilds from WebAssembly when a verified entry is unavailable.
+- Compiled code is cached under `<cache>\codemods\`, keyed by the component's hash,
+  the Wasmtime version and engine configuration, so a later start skips Cranelift
+  compilation (#6194). Each entry carries an HMAC under a dedicated 32-byte key. The game
+  keeps that key in `<home>\keys\codemod-cache.key`, outside the cache, made from the
+  system RNG on first use (`CacheTrust::persistent`, which refuses a key folder inside the
+  cache folder and a key file that is linked, has more than one hard link or is not
+  exactly 32 bytes; the game then runs without the cache). `CacheTrust::ephemeral` keeps
+  an opaque process-generated key for hits within one process, and an unsafe API takes a
+  key the caller keeps in independently trusted storage. The host checks the opened
+  entry handle and authenticates the exact bytes before deserialization. Linked cache
+  paths and entries with more than one hard link are rejected. The host rebuilds from
+  WebAssembly when a verified entry is unavailable. `fnvtool` uses no cache.
 - One wasmtime `Engine` serves the process. Code mods share no memory. A mod's
   gameplay and visual instances have separate memory and random streams. Both
   stores are charged against the same linear-memory allowance.
@@ -185,12 +206,11 @@ motion-workers = 1                     # API 0.4 motion instances (code-mods-0.4
 **M1 accepted differences from the original design (maintainer decision 2026-12-06, #5945):**
 
 1. **Second instance per visual mod (`init` runs twice):** A visual-enabled mod runs separate
-   gameplay and visual `Store`/instances, invoking `init` on both. Tracked for consolidation
-   to a single `Store`/instance in a later milestone ([#6194](https://github.com/LootJunkieAzza/NVForever/issues/6194)).
-2. **Compile cache not reused between starts:** The safe cache API uses a per-process
-   ephemeral key so cached compilations are not reused across restarts. Tracked for safe
-   persistent cross-start reuse in a later milestone ([#6194](https://github.com/LootJunkieAzza/NVForever/issues/6194)).
-3. **Load-order tie-break:** Saved positions in `codemods.txt` override the ID tie-break
+   gameplay and visual `Store`/instances, invoking `init` on both. This is now the design
+   (the bullets above and §6.2: separate memory and random streams, one shared memory
+   allowance, `init` fuel per store); [#6194](https://github.com/LootJunkieAzza/NVForever/issues/6194)
+   left it as it is. A single store per mod would need an issue of its own.
+2. **Load-order tie-break:** Saved positions in `codemods.txt` override the ID tie-break
    among dependency-ready mods (unranked mods still fall back to ID order).
 
 ### 6.2 Limits
@@ -201,7 +221,7 @@ motion-workers = 1                     # API 0.4 motion instances (code-mods-0.4
 | Work per gameplay call (event, function, hook) | 10 M fuel | **Fuel**, not time: wasmtime counts executed work, about one unit per wasm instruction [documented: wasmtime `Config::consume_fuel`], so the cutoff falls at the same point on every machine (§6.4) |
 | Work per gameplay frame, per mod | 20 M fuel | All of a mod's gameplay calls in one frame together. Running out stops the mod (§6.3), the same on every machine |
 | `init` | 200 M fuel per store | Gameplay initializes first. A visual-enabled mod then initializes its separate instance. |
-| Time per visual tick | 1 ms target per mod | Cooperative **epoch interruption**. One shared thread advances the engine epoch every 0.5 ms during active ticks. The thread shuts down and joins when its last host lease ends. |
+| Time per visual tick | 1 ms target per mod; stopped past 8 ms | Cooperative **epoch interruption**. One shared thread advances the engine epoch every 0.5 ms during active ticks. The frame's visual budget starts a mod's tick only with the 1 ms target left; a tick is stopped (and the visual tier retired) only past 16 epochs, as wall time includes time the OS gives other work, and a busy machine made fixed, small ticks miss 1 ms (#8093). The thread shuts down and joins when its last host lease ends. |
 | Visual scheduling budget per frame | 2 ms, `[CodeMods] VisualBudgetMs` in `NVForever.ini` | Start a tick when its full slot fits. Rotate the starting mod each frame. |
 | Motion budget per frame (API 0.4) | 4 ms, Settings › Code Mods › Motion budget › Frame time (`codemod-motion-frame-ms`) | Both motion stages and all motion mods together (code-mods-0.4-animation.md §5.2) |
 | Motion instances per mod (API 0.4) | 2, Motion instances (`codemod-motion-instances`, 1–4) | Only for a mod that asks with `motion-workers`; calls are split between them (code-mods-0.4-animation.md §19) |
@@ -706,6 +726,28 @@ chains). When the armor is attached, the engine adds them under their parent bon
 so the mesh can skin to them. Whether `engine/nvf-assets/src/actor.rs` already does this
 is unchecked [hypothesis: probably not]. It is a prerequisite of the visual tier (phase M4).
 
+**The held weapon's nodes [design] (#8910).** The weapon in the player's hand is a model of
+its own, hung under the rig's `Weapon` bone; its clips move its nodes by name (`##Slide`,
+`##Clip`, `##Hammer`, `##Crank`: the Animator's extra nodes, animation.md §9.8). Each
+player rig's skeleton carries them too, the way worn parts' extra bones are carried:
+`bone-names` lists them after the skeleton's own bones and any worn part's, `bone` finds
+them by name (a name the skeleton already has still means the skeleton's bone), and
+`parent` leads from the model's top node to an unnamed holder bone (it stands for the
+model's root, whose own transform is left out, #9461) and from there to `Weapon`, so `world-transform` and `local-transform`
+read them like any bone. The model's unnamed nodes are there too, to keep the chain
+whole, but are found only through `parent`. `set-local-override` and `clear-override`
+work on them as on any bone: the clips still write the node each frame and the override
+is laid over that pose. When the weapon changes, the old model's nodes leave the
+skeleton, their indices are retired (a mod holding one gets nothing back, as for a
+removed outfit's bones, and its override goes), and the new model's nodes take new
+indices: look them up by name again after a weapon change. No WIT changed for this, so
+every API line (`0.1` on) sees it. `skeleton-of(PLAYER)` reads the third-person rig in
+both views (§8.11 is unchanged there); the first-person rig's skeleton carries its own
+weapon's nodes in the same way, for when a mod is given that rig. The `0.4` motion tier
+reads the same skeleton, so its skeleton of the player lists them too, its skeleton id
+changes with the weapon, and an upper-body or whole claim covers them as it covers any
+other name.
+
 ### 8.12 The guest world
 
 ```wit
@@ -837,6 +879,13 @@ another reload. The console lists time from the last completed script frame.
   (`fnv_codemod::API_VERSIONS`); a line is dropped only after the release notes of the
   release before say so. A mod's own `version` is its author's business (semver is
   suggested, §4.3).
+- **A needed mod's version rule, in words [design]** (#8692). The launcher's Code Mods page
+  never shows a rule such as `^0.2` or `>=1.0` to players; it names the `0.n` line the rule
+  stays inside: `^0.2` is "any 0.2 release", `^0.2.3` "0.2.3 or a later 0.2 release",
+  `^0.0.3` "exactly 0.0.3", `>=0.2` "0.2 or later", `*` shows no version. A rule on a version
+  above 0 names the whole major it allows (`^1.2` is "1.2 or a later 1.x release"). A rule with
+  no plain form (`<0.3`, a pre-release, several joined by commas) is shown as written; in
+  a mod's details the rule itself is the tooltip. `crates/nvf-launcher/src/codemods/version.rs` `in_words`.
 - **Deliberate `0.1` + `0.2` compatibility window [design].** The host accepts both
   `api = "0.1"` and `api = "0.2"` for `runtime = "wasm"`, `runtime = "luau"`, and
   `runtime = "script-host"`.

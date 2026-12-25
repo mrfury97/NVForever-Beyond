@@ -76,7 +76,7 @@
 //! spread over the interval (each starts with a share of it owed, by its FormID), so a
 //! crowd leaving the loaded area is not updated in one frame.
 
-use crate::carry::{Activity, Ai, Mover};
+use crate::carry::{Activity, Ai, Mover, StepMode};
 use crate::social::Chat;
 use fnv_game::game::Game;
 use fnv_nav::{NavGraph, Space};
@@ -306,6 +306,7 @@ impl Ai {
             self.far.remove(&actor);
             self.coming.remove(&actor);
             self.process_stats.came_back += 1;
+            self.sync_combat_reach_retry(game, actor);
             return true;
         }
         // Spread over the interval [design]: a share of it is owed already. "No Low Level
@@ -315,16 +316,25 @@ impl Ai {
         self.process_stats.frozen += usize::from(owed.is_none());
         self.low.insert(actor, owed);
         self.process_stats.left += 1;
-        self.leave_loaded_area(actor);
+        self.leave_loaded_area(game, actor);
         true
     }
 
     /// What needs the loaded area ends: a random conversation (the partner, or the
-    /// starter walking up to it, goes back to its package at its next update), a search.
-    fn leave_loaded_area(&mut self, actor: FormId) {
+    /// starter walking up to it, goes back to its package at its next update), a search,
+    /// and any pending non-combat follow retry. Combat reach-retry state is only cleared
+    /// when the actor is already in `State::Normal` [design].
+    fn leave_loaded_area(&mut self, game: &Game, actor: FormId) {
+        let in_combat = game.awareness.state(actor).in_combat();
         let Some(a) = self.agents.get_mut(&actor) else { return };
         let chat = a.chat.take();
         let search = a.search.take();
+        a.follow_no_way = None;
+        a.was_in_combat = in_combat;
+        if !in_combat {
+            a.no_way_to = None;
+            a.reach_fails = None;
+        }
         if search.is_some() && a.activity == Activity::Travelling {
             a.walker.follower = None;
             a.activity = Activity::None;
@@ -405,6 +415,7 @@ impl Ai {
         // Re-check the actor's package before walking a whole low-process interval so a
         // quest flag or schedule change that happened since the last periodic choice takes
         // effect before path planning (issue #3041) [design].
+        self.no_door_out_of_sight(game, actor);
         if game.runs_packages() && game.present(actor) && !game.extra.get(&actor).is_some_and(|e| e.dead) && !game.ai_off(actor) {
             game.update_package(actor);
         }
@@ -420,7 +431,7 @@ impl Ai {
                 a.walker.speed = kept.min(walk);
                 (kept, a.walker.speed)
             });
-            self.step_actor(game, nav, actor, step, &mut Low, true);
+            self.step_actor(game, nav, actor, step, &mut Low, StepMode::Quiet);
             self.process_stats.low_steps += 1;
             left -= step;
             let Some(a) = self.agents.get_mut(&actor) else { break };

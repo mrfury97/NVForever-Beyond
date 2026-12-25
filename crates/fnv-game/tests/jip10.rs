@@ -134,7 +134,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g
 }
@@ -142,7 +142,7 @@ fn game(f: &Fixture) -> Game<'_> {
 /// A game loaded from a snapshot (`Game::restore`).
 fn restored<'a>(f: &'a Fixture, snap: &fnv_game::game::GameSnapshot) -> Game<'a> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, snap).unwrap()
+    fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, snap).unwrap()
 }
 
 const VARS: &str = "float fX\nfloat fR\nref rItem\nstring_var sOut\narray_var aList\narray_var aEl\n";

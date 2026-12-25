@@ -1,0 +1,13 @@
+[[scenario]]
+name = "sink-ciu-caps"
+source = "#9033 (player report): in Old World Blues' Sink the Sink CIU (NVDLC03SinkMainComputerTalkerREF 0x0300F06C, NPC_ 0x0300F061) had no caps to trade: its 10000 caps are in its own inventory (CNTO) and its merchant container (0x0301543B, Footlocker01Empty) holds none"
+note = "The barter test aid opens barter with the CIU's talker as its result script does; the merchant's caps are its container's plus its own"
+areas = ["menus"]
+paths = ["engine/nvf-play/src/menu/model.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_BARTER = "0300F06C", NVF_PLAY_TEST_SHOT = "sink_ciu.png" }
+args = ["--cell", "NVDLC03TheSink", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 20
+expect = [
+  { re = 'menu: barter with 0x0300F06C: stock in 0x0301543B', label = "barter opens with the CIU, stock in its footlocker" },
+  { re = 'caps: merchant (?P<n>\d+), player', label = "the CIU has its own 10000 caps to trade", range = [10000, 10000] },
+]

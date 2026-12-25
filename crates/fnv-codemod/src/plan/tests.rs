@@ -320,3 +320,163 @@ fn discovery_releases_directory_handles_for_nested_packages() {
         assert_eq!(retained, 0);
     }
 }
+
+#[test]
+fn vfs_discovered_packages_pin_and_reopen_for_wasm_and_luau() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let data = root.path().join("Data");
+    let vfs_mods = data.join(DATA_MODS);
+
+    write_mod(&vfs_mods, "vfs-wasm", "");
+    std::fs::write(vfs_mods.join("vfs-wasm/mod.wasm"), b"wasm-v1").unwrap();
+
+    let luau_dir = vfs_mods.join("vfs-luau");
+    std::fs::create_dir_all(&luau_dir).unwrap();
+    std::fs::write(
+        luau_dir.join("codemod.toml"),
+        r#"
+id = "vfs-luau"
+name = "Luau"
+version = "1.0.0"
+api = "0.2"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "Test"
+function-prefix = "Luau_"
+"#,
+    )
+    .unwrap();
+    std::fs::write(luau_dir.join("main.luau"), b"-- luau v1").unwrap();
+
+    write_mod(&home.join("codemods"), "home-wasm", "");
+    std::fs::write(home.join("codemods/home-wasm/mod.wasm"), b"home-v1").unwrap();
+
+    let dev_dir = root.path().join("dev-override");
+    write_mod(dev_dir.parent().unwrap(), "dev-override", "");
+    std::fs::write(dev_dir.join("mod.wasm"), b"dev-v1").unwrap();
+
+    let vfs = Vfs::open(&data, &[]).unwrap();
+    let opts = DiscoveryOptions {
+        no_codemods: false,
+        dev_override: Some(dev_dir.clone()),
+    };
+    let found = discover(&home, Some(&vfs), &opts).unwrap();
+    assert!(found.diagnostics.is_empty(), "{:?}", found.diagnostics);
+
+    // VFS Wasm package: canonical folder(), read_bytes(Some(&vfs)), and pin/reopen
+    // with both canonical pkg.folder() and non-canonical std::path::absolute(...).
+    let wasm_pkg = &found.packages["vfs-wasm"];
+    let wasm_non_canonical = std::path::absolute(vfs_mods.join("vfs-wasm")).unwrap();
+    assert_eq!(wasm_pkg.folder(), wasm_non_canonical.canonicalize().unwrap());
+    assert_eq!(wasm_pkg.read_bytes(Some(&vfs)).unwrap(), b"wasm-v1");
+
+    let pinned_canonical = wasm_pkg.pin(wasm_pkg.folder().to_path_buf());
+    let pinned_non_canonical = wasm_pkg.pin(wasm_non_canonical);
+    std::fs::write(vfs_mods.join("vfs-wasm/mod.wasm"), b"wasm-v2").unwrap();
+    assert_eq!(
+        pinned_canonical.reopen().unwrap().read_bytes(None).unwrap(),
+        b"wasm-v2"
+    );
+    assert_eq!(
+        pinned_non_canonical.reopen().unwrap().read_bytes(None).unwrap(),
+        b"wasm-v2"
+    );
+
+    // VFS Luau package: script reading works before and after pin/reopen.
+    let luau_pkg = &found.packages["vfs-luau"];
+    let luau_non_canonical = std::path::absolute(&luau_dir).unwrap();
+    assert_eq!(luau_pkg.folder(), luau_non_canonical.canonicalize().unwrap());
+    assert_eq!(
+        luau_pkg.scripts().unwrap(),
+        vec![("main.luau".to_owned(), b"-- luau v1".to_vec())]
+    );
+    let luau_pinned_canonical = luau_pkg.pin(luau_pkg.folder().to_path_buf());
+    let luau_pinned_non_canonical = luau_pkg.pin(luau_non_canonical);
+    std::fs::write(luau_dir.join("main.luau"), b"-- luau v2").unwrap();
+    assert_eq!(
+        luau_pinned_canonical.reopen().unwrap().scripts().unwrap(),
+        vec![("main.luau".to_owned(), b"-- luau v2".to_vec())]
+    );
+    assert_eq!(
+        luau_pinned_non_canonical.reopen().unwrap().scripts().unwrap(),
+        vec![("main.luau".to_owned(), b"-- luau v2".to_vec())]
+    );
+
+    // Home and --codemod dev packages continue to pin/reopen cleanly.
+    for (id, expected, non_canonical) in [
+        (
+            "home-wasm",
+            b"home-v1".as_slice(),
+            std::path::absolute(home.join("codemods/home-wasm")).unwrap(),
+        ),
+        (
+            "dev-override",
+            b"dev-v1".as_slice(),
+            std::path::absolute(&dev_dir).unwrap(),
+        ),
+    ] {
+        let pkg = &found.packages[id];
+        assert_eq!(
+            pkg.pin(pkg.folder().to_path_buf())
+                .reopen()
+                .unwrap()
+                .read_bytes(None)
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            pkg.pin(non_canonical)
+                .reopen()
+                .unwrap()
+                .read_bytes(None)
+                .unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn pinned_package_reopen_rejects_retargeted_or_replaced_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let data = root.path().join("Data");
+    let vfs_mods = data.join(DATA_MODS);
+
+    write_mod(&vfs_mods, "retarget-test", "");
+    let pkg_dir = vfs_mods.join("retarget-test");
+    std::fs::write(pkg_dir.join("mod.wasm"), b"original").unwrap();
+
+    let outside = root.path().join("outside");
+    write_mod(&outside, "retarget-test", "");
+    let outside_pkg = outside.join("retarget-test");
+    std::fs::write(outside_pkg.join("mod.wasm"), b"retargeted").unwrap();
+
+    let vfs = Vfs::open(&data, &[]).unwrap();
+    let found = discover(&home, Some(&vfs), &DiscoveryOptions::default()).unwrap();
+    let pkg = &found.packages["retarget-test"];
+    let requested = std::path::absolute(&pkg_dir).unwrap();
+    let pinned = pkg.pin(requested);
+
+    // 1. Replacing the directory at the same path keeps canonical path equal but changes identity.
+    let parked = vfs_mods.join("parked");
+    std::fs::rename(&pkg_dir, &parked).unwrap();
+    write_mod(&vfs_mods, "retarget-test", "");
+    std::fs::write(pkg_dir.join("mod.wasm"), b"replaced").unwrap();
+    let err = pinned.reopen().unwrap_err();
+    assert!(
+        err.to_string().contains("code-mod folder was replaced after discovery"),
+        "{err:#}"
+    );
+
+    // 2. Retargeting via junction/symlink changes the canonical path and is rejected before opening.
+    std::fs::remove_dir_all(&pkg_dir).unwrap();
+    crate::files::link_dir(&outside_pkg, &pkg_dir);
+    let err = pinned.reopen().unwrap_err();
+    assert!(
+        err.to_string().contains("code-mod folder was retargeted after discovery"),
+        "{err:#}"
+    );
+}

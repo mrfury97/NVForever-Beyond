@@ -1,0 +1,25 @@
+# ------------------------------------------------------------------ code mods
+
+[[scenario]]
+name = "codemod-hello-script"
+source = "[design] Script (Luau) code mods from a source (#8185 part 2) and the script hello example (docs/design/code-mods.md §12.1)."
+note = "The example needs no build: the game loads examples/codemods/hello-script as a dev package folder, as a source install lays it down (the launcher's source install itself is covered by its unit tests). The handoff restores the save in a fresh game process using the same package. A `--cell` start loads no save, so only the successor gets `game-loaded`."
+areas = ["codemod", "save", "console"]
+paths = ["crates/fnv-codemod/**", "crates/nvf-launcher/src/codemods/**", "engine/nvf-play/src/codemods.rs", "engine/nvf-play/src/console.rs", "engine/nvf-play/src/save.rs", "engine/nvf-play/src/script.rs", "engine/nvforever/src/main.rs", "examples/codemods/hello-script/**", "schemas/codemod/**", "templates/codemods-repo/**"]
+env = { NVFOREVER_HOME = "codemod-hello-script-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "16:HelloScript_Add 2 3;18:save codemod-hello-script;19:close;24:load codemod-hello-script", NVF_PLAY_TEST_HANDOFF_EXIT = "1" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--codemod", "{repo}/examples/codemods/hello-script"]
+run_seconds = 90
+ends = "test aid NVF_PLAY_TEST_HANDOFF_EXIT: the new run took over and its world is in"
+expect = [
+  { text = "codemod[hello-script]: Hello from Lua", count = 1, label = "the script mod gets game-loaded once, for the loaded save" },
+  { text = "codemod[hello-script]: HelloScript_Add >> 5", count = 1, label = "the registered script function returns five" },
+  { re = 'save: wrote .*codemod-hello-script\.nvfsave', count = 1, label = "the save is written" },
+  { re = 'load: restored .*codemod-hello-script\.nvfsave', count = 1, label = "the successor loads the save" },
+]
+forbid = ["codemod[hello-script]: gameplay stopped", "codemod[hello-script]: init failed"]
+order = [[
+  { text = "codemod[hello-script]: HelloScript_Add >> 5", label = "the console calls it" },
+  { re = 'save: wrote .*codemod-hello-script\.nvfsave', label = "the save is written" },
+  { re = 'load: restored .*codemod-hello-script\.nvfsave', label = "the successor loads the save" },
+  { text = "codemod[hello-script]: Hello from Lua", label = "the mod is told after the load" },
+]]

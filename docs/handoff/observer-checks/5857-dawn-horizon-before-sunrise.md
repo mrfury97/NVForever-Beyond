@@ -13,8 +13,9 @@ NVDefaultClimate's TNAM puts the sunrise at 06:00-08:00 (36, 48 in tens of minut
 nothing was taken looking at the horizon, nor between 05:32 and 06:02.
 
 Ours (since #5857): under Physical lighting the twilight glow (a band along the horizon in
-the weather's sunrise colours) is held off until 06:00 and comes in over three game
-minutes (`sky.rs` `dawn_glow_share`) [hypothesis: no glow before the climate's sunrise];
+the weather's sunrise colours) is held off until 06:00 and comes in with the sun's height,
+to about 06:16 (`sky.rs` `dawn_glow_share`; over three game minutes of the clock before
+#8403) [hypothesis: no glow before the climate's sunrise];
 before, it opened with the sun 6.3° under the horizon, about 05:39, and drew a bright band
 along the whole horizon at 05:53 (player report R-R84VRK45). With the display-value sky
 (the default) the weather's colours start towards their sunrise key at 05:20

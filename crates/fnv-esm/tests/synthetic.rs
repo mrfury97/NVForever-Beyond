@@ -206,6 +206,33 @@ fn guesses_gbk_and_cyrillic_from_plugin_text() {
 }
 
 #[test]
+fn guesses_windows_1250_from_polish_plugin_text() {
+    use fnv_esm::text_guess::guess;
+    use fnv_util::text::CodePage::{Windows1250, Windows1252};
+
+    let plugin = |name: &str, line: &[u8]| {
+        let mut file = tes4(&[], 2, &[]);
+        let subs: Vec<_> = (0..12).map(|_| sub(b"NAM1", &[line, b"\0"].concat())).collect();
+        let info = record(b"INFO", 0, 0x800, &write_subrecords(&subs));
+        file.extend(group(b"INFO", 0, &info));
+        Plugin::parse(&file, name.into()).unwrap()
+    };
+    // A made-up Polish line in Windows-1250 that, like the report of #8450, has no ł ą ż.
+    let polish = Windows1250
+        .encode("Gość chce pić i jeść. Znajdź mu coś, mówię ci, bo ciekawość to cnota.")
+        .unwrap();
+    let polish = plugin("FalloutNV.esm", &polish);
+    let spanish = Windows1252.encode("¿Dónde está el médico? ¡Señor! Cuesta £5.").unwrap();
+    let spanish = plugin("Spanish.esp", &spanish);
+    let english = plugin("Museum.esp", b"The museum is open this afternoon.");
+
+    let found = guess(&[english, polish]);
+    assert_eq!(found.code_page, Some(Windows1250));
+    assert_eq!(found.supporting_plugins(), ["FalloutNV.esm"]);
+    assert_eq!(guess(std::slice::from_ref(&spanish)).code_page, None);
+}
+
+#[test]
 fn guesses_utf8_with_legacy_text_and_a_partial_final_sample() {
     use fnv_esm::text_guess::guess;
     use fnv_util::text::CodePage::Utf8;

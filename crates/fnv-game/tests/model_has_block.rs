@@ -1,6 +1,6 @@
 //! Source VM queries against authored published scene trees; no installed data.
-use crate::common::model_has_block::*;
-use fnv_game::game::{Game, GameSnapshot};
+use crate::model_queries::*;
+use fnv_game::game::GameSnapshot;
 use fnv_game::nif_blocks::ModelView;
 use fnv_script::vm::XVal;
 use fnv_sim::{FormId, World};
@@ -18,8 +18,11 @@ fn published_reference_names_are_exact_and_instance_local() {
         assert_eq!(has(g, "OwnedRefA", "ownedattachment"), XVal::Num(0.0));
         assert_eq!(has(g, "OwnedRefA", "Missing"), XVal::Num(0.0));
         assert_eq!(has(g, "OwnedRefA", ""), XVal::Num(0.0));
-        assert_eq!(has(g, "PlayerREF", "ThirdOnly"), XVal::Num(1.0));
-        assert_eq!(has(g, "PlayerREF", "FirstOnly"), XVal::Num(0.0), "retain the mirror's existing default model");
+        assert_eq!(has(g, "PlayerREF", "FirstOnly"), XVal::Num(1.0), "in 1st person (default), ModelHasBlock queries FirstPerson");
+        assert_eq!(has(g, "PlayerREF", "ThirdOnly"), XVal::Num(0.0));
+        g.set_first_person(false);
+        assert_eq!(has(g, "PlayerREF", "ThirdOnly"), XVal::Num(1.0), "in 3rd person, ModelHasBlock queries ThirdPerson");
+        assert_eq!(has(g, "PlayerREF", "FirstOnly"), XVal::Num(0.0));
         g.scene.set_tree(FIRST, tree(""));
         assert_eq!(has(g, "OwnedRefA", ""), XVal::Num(0.0), "retain the file helper's empty-name result even with an unnamed scene node");
         assert!(g.scene.take_edits().is_empty(), "queries do not queue scene edits");
@@ -71,7 +74,7 @@ fn host_forget_and_save_restore_drop_session_model_publications() {
         let bytes = serde_json::to_vec(&g.checked_snapshot().unwrap()).unwrap();
         let snapshot: GameSnapshot = serde_json::from_slice(&bytes).unwrap();
         let world = World::restore(g.world.forms, g.world.placed, &snapshot.sim).unwrap();
-        let mut back = Game::restore(g.data, world, g.cfg, &snapshot).unwrap();
+        let mut back = fnv_extender::restore(g.data, world, g.cfg, &snapshot).unwrap();
         assert_eq!(has(&mut back, "OwnedRefB", "SavedSession"), XVal::Num(0.0));
         assert_eq!(has(g, "OwnedRefB", "SavedSession"), XVal::Num(1.0), "saving does not mutate the running mirror");
         back.scene.set_tree(SECOND, tree("AfterLoad"));
@@ -101,7 +104,9 @@ fn base_weapon_insert_node_replays_into_equipped_player_weapon_and_formats_block
         );
 
         // ModelHasBlock takes a formatted block name (`object, blockName, format_args...`),
-        // not a `pcModel` selector: `2` formats `"Node%g"` -> `"Node2"`.
+        // not a `pcModel` selector: in 3rd person, `2` formats `"Node%g"` -> `"Node2"` on
+        // the active 3rd-person model and does not switch to 1st person.
+        g.set_first_person(false);
         g.scene.set_tree_for(FormId::PLAYER_REF, ModelView::ThirdPerson, tree("Node2"));
         g.scene.set_tree_for(FormId::PLAYER_REF, ModelView::FirstPerson, tree("FirstOnly"));
         assert_eq!(query(g, "SetFunctionValue (ModelHasBlock PlayerREF \"Node%g\" 2)"), XVal::Num(1.0), "formats Node%g with 2 -> Node2");
@@ -280,5 +285,123 @@ fn non_weapon_reference_with_bare_attach_model_path_returns_zero_and_queues_no_a
         assert_eq!(ret, XVal::Num(0.0), "non-weapon reference with bare path must return 0");
         assert!(g.scene.take_edits().is_empty(), "must queue no SceneEdit::Attach");
         assert!(g.scene.take_attachment_changes().is_empty(), "must queue no attachment_change");
+    });
+}
+
+#[test]
+fn model_has_block_follows_active_player_camera_view_after_first_person_rename() {
+    with_game(|g| {
+        let mk_nodes = |extra: &str| {
+            vec![
+                fnv_game::nif_blocks::SceneNode {
+                    name: "Weapon".into(),
+                    parent: None,
+                    translation: [0.0; 3],
+                    rotation: [0.0; 3],
+                    scale: 1.0,
+                    flags: 0,
+                    material: None,
+                    info: None,
+                },
+                fnv_game::nif_blocks::SceneNode {
+                    name: "##SightingNode".into(),
+                    parent: Some(0),
+                    translation: [0.0; 3],
+                    rotation: [0.0; 3],
+                    scale: 1.0,
+                    flags: 0,
+                    material: None,
+                    info: None,
+                },
+                fnv_game::nif_blocks::SceneNode {
+                    name: "NewIS".into(),
+                    parent: Some(0),
+                    translation: [0.0; 3],
+                    rotation: [0.0; 3],
+                    scale: 1.0,
+                    flags: 0,
+                    material: None,
+                    info: None,
+                },
+                fnv_game::nif_blocks::SceneNode {
+                    name: extra.into(),
+                    parent: Some(0),
+                    translation: [0.0; 3],
+                    rotation: [0.0; 3],
+                    scale: 1.0,
+                    flags: 0,
+                    material: None,
+                    info: None,
+                },
+            ]
+        };
+        g.scene.set_tree_for(FormId::PLAYER_REF, ModelView::FirstPerson, mk_nodes("FirstOnly"));
+        g.scene.set_tree_for(FormId::PLAYER_REF, ModelView::ThirdPerson, mk_nodes("ThirdOnly"));
+        g.scene.use_separate_player_models();
+
+        // In third person (default), ModelHasBlock queries ThirdPerson.
+        g.set_first_person(false);
+        assert_eq!(has(g, "PlayerREF", "ThirdOnly"), XVal::Num(1.0));
+        assert_eq!(has(g, "PlayerREF", "FirstOnly"), XVal::Num(0.0));
+
+        // In first person, ModelHasBlock queries FirstPerson.
+        g.set_first_person(true);
+        assert_eq!(has(g, "PlayerREF", "FirstOnly"), XVal::Num(1.0));
+        assert_eq!(has(g, "PlayerREF", "ThirdOnly"), XVal::Num(0.0));
+        assert_eq!(has(g, "PlayerREF", "NewIS"), XVal::Num(1.0));
+
+        // First-person-only sighting swap (`pcModel = 2`, as scripted optics perform on ADS #1).
+        query(g, "PlayerREF.RenameNifBlock \"##SightingNode\" \"OldIS\" 2");
+        query(g, "PlayerREF.RenameNifBlock \"NewIS\" \"##SightingNode\" 2");
+
+        // In first person, NewIS is now gone while ##SightingNode and OldIS exist,
+        // preventing a second ADS from re-running the swap and destroying ##SightingNode.
+        assert_eq!(has(g, "PlayerREF", "NewIS"), XVal::Num(0.0), "1P NewIS was renamed to ##SightingNode");
+        assert_eq!(has(g, "PlayerREF", "##SightingNode"), XVal::Num(1.0));
+        assert_eq!(has(g, "PlayerREF", "OldIS"), XVal::Num(1.0));
+
+        // Third person remains untouched when switching back to 3P.
+        g.set_first_person(false);
+        assert_eq!(has(g, "PlayerREF", "NewIS"), XVal::Num(1.0), "3P still has its untouched NewIS");
+        assert_eq!(has(g, "PlayerREF", "OldIS"), XVal::Num(0.0));
+    });
+}
+
+#[test]
+fn base_weapon_attach_model_replay_uses_legacy_target_across_rig_rebuild() {
+    with_game(|g| {
+        let mut nodes = tree("Weapon");
+        nodes[0].info = Some(Box::new(fnv_game::nif_blocks::NodeInfo {
+            identity: Some(fnv_game::nif_blocks::SceneIdentity { model: 0xDEAD, node: 0x1111 }),
+            ..Default::default()
+        }));
+        g.scene.set_identified_model_for(FormId::PLAYER_REF, ModelView::FirstPerson, 0xDEAD, nodes.clone());
+        g.scene.set_identified_model_for(FormId::PLAYER_REF, ModelView::ThirdPerson, 0xBEEF, nodes);
+        g.scene.use_separate_player_models();
+
+        g.world.add_item(FormId::PLAYER_REF, RIFLE, 1).unwrap();
+        query(g, "AttachModel OwnedRifle 1 \"opt\\lens.nif\"");
+        let _ = g.scene.take_attachment_changes();
+
+        g.world.equip(FormId::PLAYER_REF, RIFLE).unwrap();
+        g.tick();
+        let changes = g.scene.take_attachment_changes();
+        for view in [ModelView::FirstPerson, ModelView::ThirdPerson] {
+            let change = changes
+                .iter()
+                .find(|c| {
+                    c.reference == FormId::PLAYER_REF
+                        && c.view == view
+                        && c.target == "Weapon"
+                        && c.model == "opt\\lens.nif"
+                        && c.mode == 3
+                })
+                .unwrap_or_else(|| panic!("expected mode-3 replay for {view:?}, got {changes:?}"));
+            assert_eq!(
+                change.captured,
+                fnv_game::nif_blocks::SceneTarget::Legacy,
+                "base-WEAP replay must not pin to pre-rebuild rig identity {view:?}"
+            );
+        }
     });
 }

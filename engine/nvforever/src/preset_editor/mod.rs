@@ -10,7 +10,8 @@
 //!   the editor's presets row waits while there are unsaved edits.
 //! - **Save** writes the active preset's own file in place (`draft::save`); built-in
 //!   presets, a file with keys this build does not read and a file changed on disk since it
-//!   was read are refused (Duplicate keeps them). **Duplicate** writes a new file in the
+//!   was read are refused (Duplicate keeps them). Save is on whenever there are edits: on a
+//!   built-in preset it opens a notice that says why and offers Duplicate (#7667). **Duplicate** writes a new file in the
 //!   Tonemapping folder under a new name and makes it active through the Graphics row, so
 //!   the pick is kept as the row keeps it.
 //! - **The panel** (`panel`, drawn with `nvf_play::tool_kit` on the tool panel,
@@ -133,6 +134,9 @@ pub enum Modal {
     Name,
     /// Closing with unsaved edits: Save, Discard or Back.
     CloseAsk,
+    /// Save pressed on a built-in preset (#7667): it cannot be overwritten; Duplicate or
+    /// Cancel.
+    BuiltIn,
 }
 
 /// What the panel (or the test aid) asks of the editor.
@@ -529,10 +533,16 @@ fn apply(world: &mut World, intent: Intent) {
                         close_in(world);
                     }
                 }
+                Err(draft::Refused::BuiltIn) => {
+                    // Save stays pressable on a built-in preset, so the refusal says why and
+                    // offers Duplicate in a dialog rather than a greyed button (#7667).
+                    info!("visual preset editor: save refused ({}); offering Duplicate", draft::Refused::BuiltIn.why());
+                    let mut e = world.resource_mut::<PresetEditor>();
+                    (e.modal, e.status) = (Modal::BuiltIn, None);
+                }
                 Err(r) => {
                     info!("visual preset editor: save refused ({})", r.why());
                     let line = match r {
-                        draft::Refused::BuiltIn => tr("Built-in looks cannot be overwritten: use Duplicate.").into(),
                         draft::Refused::UnknownKeys(_) => tr("This file has settings this build does not read: use Duplicate.").into(),
                         draft::Refused::Changed => tr("The file changed on disk: revert, or use Duplicate.").into(),
                         other => trf("Could not save: {why}", &[("why", &other.why())]),
@@ -718,7 +728,7 @@ mod tests {
         ask(&mut app, Intent::Close);
         ask(&mut app, Intent::SaveAndClose);
         assert!(open(&app), "a built-in preset is not saved, so it stays open");
-        assert!(app.world().resource::<PresetEditor>().status.is_some());
+        assert_eq!(app.world().resource::<PresetEditor>().modal, Modal::BuiltIn, "and the notice says why");
         ask(&mut app, Intent::Discard);
         assert!(!open(&app));
         assert_eq!(app.world().resource::<TonePresets>().active_preset_ref(), &base);
@@ -822,6 +832,34 @@ mod tests {
         assert_eq!(s.active, "My Mojave");
         assert!(s.draft.is_none() && s.active_preset_ref().exposure == 0.4);
         assert_eq!(app.world().resource::<PresetEditor>().modal, Modal::None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_on_a_built_in_preset_offers_duplicate() {
+        // #7667: Save on a built-in preset writes nothing and opens the notice; its
+        // Duplicate goes on to the name dialog, which keeps the edits as a new preset.
+        let dir = std::env::temp_dir().join(format!("nvf-preset-editor-mod-builtin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = app();
+        app.world_mut().resource_mut::<PresetEditor>().dir = Some(dir.clone());
+        press(&mut app, KeyCode::F10);
+        edit_exposure(&mut app, 0.7);
+        ask(&mut app, Intent::Save);
+        let e = app.world().resource::<PresetEditor>();
+        assert_eq!(e.modal, Modal::BuiltIn);
+        assert!(e.status.is_none(), "the notice says it, not the status line");
+        assert!(app.world().resource::<TonePresets>().draft.is_some(), "the edits are kept");
+        ask(&mut app, Intent::Back);
+        assert_eq!(app.world().resource::<PresetEditor>().modal, Modal::None, "Cancel leaves the draft as it was");
+        assert!(app.world().resource::<TonePresets>().draft.is_some());
+        ask(&mut app, Intent::Save);
+        ask(&mut app, Intent::AskName);
+        assert_eq!(app.world().resource::<PresetEditor>().modal, Modal::Name);
+        ask(&mut app, Intent::Duplicate("Kept Look".into()));
+        let s = app.world().resource::<TonePresets>();
+        assert_eq!(s.active, "Kept Look");
+        assert!(s.draft.is_none() && s.active_preset_ref().exposure == 0.7);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

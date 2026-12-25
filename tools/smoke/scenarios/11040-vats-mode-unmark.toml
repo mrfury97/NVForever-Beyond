@@ -10,8 +10,12 @@ run_seconds = 16
 order = [[
   { re = 'vats mode: on \(WeapNV357Revolver', label = "V enters VATS mode" },
   { re = 'vats mode: marked .* mark 1;', label = "one mark" },
+  { text = "vats mode: sound UIVATSMove", label = "with the original's sound for a mark (#9480)" },
   { re = 'vats mode: unmarked .*, 0 marks left', label = "the right click takes it back" },
+  { text = "vats mode: sound UIMenuCancel", label = "with the menus' cancel sound (#9480)" },
+  { text = "vats mode: sound UIVATSExit", label = "leaving plays the leaving sound (#9480)" },
   { re = 'vats mode: off \(0 shots fired, 0 AP spent; right click with no marks\)', label = "a right click with no marks ends the mode" },
+  { text = "vats mode: sound UIMenuCancel", label = "and the cancel sound beside it (#9480)" },
 ]]
 expect = [
   { re = 'vats mode summary: entered 1 times, 1 marks, 0 shots, 0 AP spent', label = "nothing fired or spent" },

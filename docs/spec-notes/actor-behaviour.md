@@ -182,8 +182,7 @@ visual term, and the detector's skill minus the target's skill times a factor
   captures run15b_t1 and run15b_t2, 2026-11-15, §2.1a]. The page's formula instead
   writes the last term `IsCombatTarget * fSneakCombatMod`, and IsCombatTarget is 1
   for the detector's own combat targets [documented: GECK wiki IsCombatTarget].
-  The Fallout Wiki's Sneak (New Vegas) page also gives 0.8 against its own targets,
-  1.2 otherwise [documented: owner's saved copy, 2026-10-24]. The captures settle
+  The captures settle
   this disagreement in favour of the GECK setting description: 1.2 against its own
   targets, 0.8 against anyone else while in Combat [observed: §2.1a]. Lost remains
   1.2 [design: docs/design/detection.md §9; not State::Combat].
@@ -224,7 +223,7 @@ were fewer because line of sight came and went. This settles the direction in
 favour of the setting's description: fSneakCombatMod applies to a detector in
 Combat against actors outside its combat target list, giving 0.8 at defaults;
 its own targets retain 1 + fSneakAlertMod = 1.2. The wiki formula's IsCombatTarget
-reading and the Fallout Wiki's 0.8 / 1.2 table are reversed (§2.1).
+reading is reversed (§2.1).
 
 [observed: captures run15b_t1 and run15b_t2, 2026-11-15] `SetRestrained 1` on a
 combatant ended combat (IsInCombat 0 from the next sample), as `tcai` did.
@@ -303,6 +302,34 @@ watcher 91 in all five pairs (FAIL).
     events on the alert list.
   - Lost → Combat: any target detected again. Lost → Normal: every target below −20 and
     the alert timer run out.
+- **A cloaked hostile** (Invisibility or Chameleon at least 1, so no visual term) starts no
+  fight by being detected, and is no reason to search to an actor that knows nothing of it
+  and hears no shot of its (`Game::fights_cloaked`, `Game::knows_of`, `Detection::cloaked`)
+  [design, #9149, #9881: the simplest rule that fits every trial of the original]. The
+  trials [observed: captures of 2026-12-24, one Powder Ganger in daylight; the tables are in
+  docs/design/detection.md §9]:
+  - a player standing still with a Stealth Boy was not detected and GetPCDetectionState
+    stayed hidden, down to about 170 units, sneaking down to about 100; standing against
+    the hostile it was detected for 2.7 s;
+  - one running was detected at once out to about 1,200 units, from 600, 300 and 150, and no
+    fight began; without a Stealth Boy combat began within 0.4 s at 300 to 1,200;
+  - one shot past the hostile from 600 units, standing still: detected for about 5 s with
+    GetPCDetectionState 2, the hostile came within 148 units, no fight.
+  By the formula alone the standing player is *noticed* near the hostile (above −20): the
+  visual term is 0, but the detector's skill term stands with no target skill against it,
+  as the player does not sneak. That put the hostile on Alert, and the running player
+  straight into a fight. The detection value itself is left as the formula gives it, so
+  GetDetected and the sneak word's `[DETECTED]` still read a running one as detected, also
+  while the hostile searches after a shot.
+  - A shot, or knowing of it from before, has the actor search (Alert), whatever band it is
+    in. An actor that fights already (Combat, Lost), was hurt by the hostile, was called by
+    an ally or was set on it by a script fights it as before [hypothesis for the hit and the
+    call: not tried].
+  - Applies to every target, not the player alone [hypothesis: only the player was tried].
+  - Different here: a cloak put on in a fight ended it 1 to 2 s later in the original; ours
+    keeps the target for 10 s (alert.md §2, #9213). After the shot GetPCDetectionState was 0
+    once the player was no longer detected; ours reads 1 while the hostile searches.
+  - Not known: a walk (observer check 9149-stealth-boy-walk-and-distance).
 - **Target list**: a target that drops below −20 starts a timer; when it runs out and the
   target is still undetected and not being searched for, it leaves the list [documented].
 - Alert and Lost actors search (Combat Search page, not in the export) if their package

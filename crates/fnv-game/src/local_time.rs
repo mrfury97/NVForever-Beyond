@@ -3,7 +3,7 @@
 use jiff::tz::TimeZone;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub(crate) fn system_zone() -> TimeZone {
+pub fn system_zone() -> TimeZone {
     static WARNED: AtomicBool = AtomicBool::new(false);
     match TimeZone::try_system() {
         Ok(zone) => zone,

@@ -11,7 +11,8 @@
 //! 3. `Location` is the place entered;
 //! 4. the simulation's player stands there, in the cell entered; the game completes the
 //!    door's deferred activation (`Game::complete_door_crossing`: the door's arrival, the cell
-//!    entered, the teammates and followers brought along) unless it did already (a door a
+//!    entered, the teammates and followers brought along, and pursuing fighters noted) unless
+//!    it did already (a door a
 //!    script activated, `Crossing::completed`), and the script runtime takes the cell as
 //!    entered (`Runtime::crossed_into`), so it is not entered twice; a conversation whose
 //!    speaker stays in the place left ends ([`speaker_left_behind`]), as nobody there can be
@@ -342,5 +343,72 @@ mod tests {
         let staged = app.world().resource::<Staged>().place.expect("still staged");
         assert_eq!((staged.link, staged.phase), (link, Phase::Ready));
         assert!(stage_events(&app).is_empty());
+    }
+
+    /// #5580 / #5771: a seamless crossing through `apply_swap` completes the door activation
+    /// and notes fighters pursuing the player near the door; stepping straight back through
+    /// the partner door before the pursuit is due cancels it immediately.
+    #[test]
+    fn a_seamless_crossing_notes_a_pursuer_and_stepping_back_cancels_it() {
+        use fnv_game::awareness::{Awareness, State, Target};
+        use fnv_game::detection::Band;
+
+        let link = saloon();
+        let pursuer = FormId(0x30);
+        let mut refs = fnv_sim::RefTable::default();
+        refs.cell_world.insert(FormId(STREET), FormId(OUTSIDE.world));
+        for d in doors(&link) {
+            refs.refs.insert(d.id, d);
+        }
+        refs.refs.insert(
+            pursuer,
+            PlacedRef {
+                sig: *b"ACHR",
+                cell: Some(FormId(STREET)),
+                stored_in: Some(FormId(STREET)),
+                pos: [120.0, 230.0, 0.0],
+                ..crate::sim::placed_ref(pursuer.0)
+            },
+        );
+        let forms: &'static fnv_sim::FormStore = Box::leak(Box::default());
+        let refs: &'static fnv_sim::RefTable = Box::leak(Box::new(refs));
+        let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) };
+        {
+            let me = sim.world.get(FormId::PLAYER_REF).expect("the player's reference");
+            (me.cell, me.pos) = (Some(FormId(STREET)), FEET);
+        }
+        let mut script = ScriptState::over_no_plugins();
+        let mut aw = Awareness { state: State::Combat, ..Default::default() };
+        aw.targets.insert(
+            FormId::PLAYER_REF,
+            Target { band: Band::Detected, value: 100.0, at: FEET, detected: Some(0.0), hidden_since: None },
+        );
+        script.rt.as_mut().unwrap().game.awareness.actors.insert(pursuer, aw);
+
+        let mut app = app(link);
+        app.insert_resource(sim);
+        app.insert_resource(script);
+
+        // Cross into the saloon: pursuer outside is noted.
+        app.world_mut().write_message(crossing(&link));
+        app.update();
+        let noted = app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.door_pursuit(pursuer);
+        assert_eq!(noted, Some(FormId(link.door)), "pursuer outside is noted at the seamless crossing");
+
+        // Step straight back outside through the partner door before the pursuit delay elapses.
+        let back = app.world().resource::<Staged>().place.expect("street restaged").link;
+        app.world_mut().write_message(PlaceSwap {
+            from: SALOON,
+            to: OUTSIDE,
+            door: back.door,
+            partner: back.partner,
+            cell: back.cell,
+            feet: back.arrival.0,
+            heading_deg: back.arrival.1,
+            mode: super::super::SwapMode::Cut,
+        });
+        app.update();
+        let after_back = app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.door_pursuit(pursuer);
+        assert_eq!(after_back, None, "stepping back into the staged place cancels the pending pursuit immediately");
     }
 }

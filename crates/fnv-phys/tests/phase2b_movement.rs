@@ -83,6 +83,7 @@ fn empty_layer_fast_path_preserves_vanilla_movement_exactly() {
             jump: i == 15,
             vertical: 0.0,
             view: Some([1.0, 0.0]),
+            ..Default::default()
         };
         let sa = w_vanilla.move_character(&mut a, input);
         let sb = w_mod.move_character(&mut b, input);

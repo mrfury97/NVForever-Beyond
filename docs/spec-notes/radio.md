@@ -144,6 +144,15 @@ conditions are run on.
   `JukeBoxCleanVault101` [observed]. The player cannot activate an unnamed activator and
   no script activates them, yet the Tops performers' broadcasts (§5) can only be heard
   through them: they start switched on [hypothesis].
+- **Saves** (#8284): a save keeps which receivers are switched on
+  (`GameSnapshot::radios_switched`) [design]. The start-on scripts switch theirs on once
+  and keep that they ran in a script variable, which a save has always kept, so without
+  the receivers' own state every radio, casino and Strip speaker of that kind fell silent
+  for good at the first load. A save from before that state (and a converted `.fos`)
+  does not say: a receiver whose script calls Activate in its OnLoad block and has a
+  variable set counts as switched on, any other as never switched; what the player
+  switched by hand is not known there [design]. Not mended in such saves: receivers whose
+  script switches them outside OnLoad (Dead Money's collar speakers, in GameMode).
 - In the Prospector Saloon both receivers play Mojave Music Radio: the jukebox
   `00107D73` (`JukeBoxDirtyNVCountry`, StartOn script) and the broken radio.
 
@@ -221,6 +230,27 @@ conditions are run on.
     alternates songs with whole segments (eight or more in 120 lines, each line once,
     each ending with its line back to RadioHello), RadioBMSegment12 among them.
 
+- **Elijah's station never gets to its ending lines** (#9766; NVDLC01RadioStationElijah,
+  quest NVDLC01RadioElijah 0x0100F2BB):
+  - Its RadioHello lines are the same signal sound with different links, stored in this
+    order [observed: `fnvtool esm decode`, DeadMoney.esm]: 0x01010934 to the first act
+    while NVDLC01MQ01d (0x01013C69) is not completed; two for the
+    later acts; 0x0101212C to the lines after his trapping (topic 0x01011B12) when
+    NVDLC01MQ03 is completed.
+  - No other script of DeadMoney.esm, line, stage or package script included, names
+    NVDLC01MQ01d [observed: `fnvtool script decompile` over FalloutNV.esm and
+    DeadMoney.esm: only its own stages 10 and 100]. So it is never completed in play, the
+    first line always passes, and the first in stored order wins.
+  - The original does so too [observed: capture `o50x_elijah_end_var_9766`, 2026-12-23, a
+    player's save with Dead Money finished: MQ02 and MQ03 completed, MQ01d not, Elijah not
+    dead]. `bEndBreathing`, which only the ending's last lines set to 1, stayed 0 through
+    six tunings of 40 samples each (30 frames apart). After `CompleteQuest` on MQ01d by
+    console it was 1 by the seventh sample of the first tuning; in `o50r` it read 1
+    from the first look after the same command. Which line sounds was not read: the
+    extender's track functions return nothing for voice lines.
+  - NVForever picks 0x01010934 as well, so it matches. Playing the ending would be a fix
+    of the original's data, not of the engine.
+
 ## 6. Playback (`nvforever --play`, `nvf-play` `radio.rs`)
 
 - A receiver plays while it is on (§4), enabled, not destroyed, its station has a
@@ -236,6 +266,13 @@ conditions are run on.
   current position, heard by the station's template, while it is enabled and in the
   player's cell or worldspace. The filter on lines the actor is not the speaker of
   [documented: SetNPCRadio] is not built.
+- A dead actor made a radio is silent (#8292) [hypothesis: the original not checked].
+  The Enclave eyebots (`CrEyebotEnclave`, Fallout3.esm/TTW) broadcast through an
+  ability whose effect script `EnclaveBroadcastEffectSCRIPT` runs `SetNPCRadio 1
+  RadioEnclaveREF` on ScriptEffectStart when `GetDead == 0`, and `SetNPCRadio 0` only
+  on ScriptEffectFinish [observed: fnvtool]. A death does not end an ability here, so
+  the station would play on from the corpse; the engine skips dead actors instead, and
+  keeps the actor's station, so one brought back plays again.
 - One programme per station, shared by its receivers; it starts when one of its
   receivers is first heard and runs on from then, heard or not [design]. A receiver that
   starts while a line is under way joins at the point reached (the file is sought to it)
@@ -251,8 +288,21 @@ conditions are run on.
   (full within the minimum, falling as minimum ÷ distance, faded out at the maximum).
   The template's own static attenuation is not applied. Receivers and actors are panned
   as the sound effects are (`crate::sfx::Panned`, audio.md §14.5) [design].
+- Play Music off [design: #8455, a player's report; the owner may reverse it]: with the
+  settings page's Play Music switch off (`music`, `--no-music`; `nvf-play`
+  `music::MusicSettings::play`) a song (a line whose response names a sound form, §3) is
+  played at no level by every receiver, actor, the poker table and the Pip-Boy; talk (a
+  voice file: DJ lines, news), the stations' loops and static are heard as before
+  (`radio::heard_part`). Only the level changes: the programme, the lines' lengths and
+  end scripts and the cover the sound gives are as with the switch on, so a song goes on
+  unheard, as the place's music does (audio.md), and switching it on in the middle of a
+  song is heard from where the station has got to. The switch acts at once, in the
+  middle of a song too. Log: `radio: Play Music off: the stations' songs are silent …`
+  when it changes, a song begun under it `… (response N, gain 0.000)`, and at the end
+  `radio: Play Music off at exit; N songs begun unheard with it off`. Not covered: a
+  Code Mod's own station (its stream is not known to be a song).
 - Pause: the Esc menu and loading screens hold sounds and programmes, as for placed
-  loops (audio.md §7).
+  loops (audio.md §7), but for the Pip-Boy radio behind a travel's loading screen (§8).
 - No subtitles: a station's talk lines are heard and never subtitled (owner, list 5
   item 27; until then the loudest talk line was subtitled [design]).
 - Log: `radio: <station> says <topic> <info>: <file> <seconds> s`, `radio: <receiver>
@@ -319,7 +369,31 @@ No texts are printed.
   is turned down to silence and fades back in, where it has got to, when it stops;
   static alone leaves the music alone, battle music still plays over the radio, and
   world receivers do not turn the music down [hypothesis: observer check 266; design:
-  the 8 s hold; audio.md §13.2 item 9].
+  the 8 s hold; audio.md §13.2 item 9]. With Play Music off the Pip-Boy's songs are
+  silent (§6), so they do not count as heard here; the music is silent then anyway.
+- **Through a loading screen** (#8039): behind the screen of a travel (a door, fast
+  travel, a script moving the player, a seamless door's black) the Pip-Boy goes on with
+  what it plays, with no gap, while its station is received; where it is not received at
+  the destination it falls silent on arrival [hypothesis: a player's memory of the
+  original; observer check 8039-pipboy-radio-through-loading-screens]. How it is done
+  [design]:
+  - The line's or song's own sound is not touched, and the radios' clock runs with it to
+    the end of that line, its later responses too, and stops there. Ending a line runs its
+    end script and picks the next, and scripts do not run behind a loading screen: both
+    wait for it to come down, and the station then goes on after its usual pause with
+    nothing skipped or repeated. So a line that ends behind the screen is followed by
+    silence until the screen is down (short talk lines on a long load). A conversation a
+    script asked for waits the same way.
+  - Every other station stands still. Placed radios and actors made radios are held as
+    before; one on the Pip-Boy's own station stops instead and joins it again after the
+    screen, where it has got to.
+  - The Esc menu, a film, a save loading, the return to the main menu and the screen at the
+    start of a game hold or end the Pip-Boy radio as before.
+  - The place's music stays turned down under it. Other music already went on behind
+    loading screens and is unchanged (audio.md §13).
+  - In co-op each player's game does this for its own Pip-Boy; nothing is sent.
+  - Log: `pipboy radio: <station> goes on through the loading screen`.
+  - It always does: no settings row for the old silence (owner decision 2026-12-22, #9633).
 - **Controls** [design; there is no Pip-Boy screen yet]: `]` tunes to the next station
   received (off → first → … → last → off), `[` to the previous; not while a script has
   turned the Pip-Boy off (DisablePlayerControls). Turned on without a station it takes

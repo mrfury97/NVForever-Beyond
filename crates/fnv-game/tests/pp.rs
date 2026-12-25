@@ -1,7 +1,8 @@
-//! The weapon-instance plugin's functions (ppNVSE; fnv_game::nvse_pp and the file
+//! The weapon-instance plugin's functions (ppNVSE; fnv_extender::nvse_pp and the file
 //! functions in fnv_game::mod_files) through compiled scripts, on a synthetic plugin
 //! written for the test (no game data, made-up names): docs/spec-notes/ext-pp.md.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -124,7 +125,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig::default())
+    fnv_extender::new_game(&f.data, world, GameConfig::default())
 }
 
 fn query(g: &mut Game, body: &str) -> XVal {
@@ -226,7 +227,7 @@ fn form_instances_stand_for_their_base_and_are_saved() {
     assert_eq!(snap.form_instances.len(), 2);
     let session = g.take_session();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut h = Game::restore(&f.data, world, GameConfig::default(), &snap).unwrap();
+    let mut h = fnv_extender::restore(&f.data, world, GameConfig::default(), &snap).unwrap();
     h.put_session(session);
     assert!(!h.pp.instances.contains_key(&FormId(inst)));
     assert!(h.pp.instances.contains_key(&FormId(second)));
@@ -328,8 +329,11 @@ fn the_player_the_sights_and_the_rest() {
     // The degradation multiplier: fDamageToWeaponValue until set.
     let XVal::Num(d) = val(&mut g, "SetWeaponDegradationMult Gun") else { panic!() };
     assert!((d - 0.2).abs() < 1e-6, "{d}");
+    // The weapon's wear sees no script's value until one is set (#9157).
+    assert_eq!(g.pp_degradation_override(FormId(WEAP)), None);
     query(&mut g, "SetWeaponDegradationMult Gun 0.5");
     assert_eq!(val(&mut g, "SetWeaponDegradationMult Gun"), x(0.5));
+    assert_eq!(g.pp_degradation_override(FormId(WEAP)), Some(0.5));
     // EvaluateString [documented: its example].
     assert_eq!(val(&mut g, "EvaluateString \"IsFormValid Gun\""), x(1.0));
     assert_eq!(val(&mut g, "EvaluateString \"Counter > 3\""), x(0.0));
@@ -390,10 +394,10 @@ fn evaluate_string_is_bounded() {
     assert_eq!(val(&mut g, "EvaluateString \"NoSuchThing ((\""), x(0.0));
     assert_eq!(val(&mut g, "EvaluateString \"NoSuchThing ((\""), x(0.0));
     assert_eq!(g.pp.evaluated.len(), 2);
-    for n in 0..fnv_game::nvse_pp::EVALUATE_MAX {
+    for n in 0..fnv_extender::nvse_pp::EVALUATE_MAX {
         let _ = val(&mut g, &format!("EvaluateString \"Counter < {n}\""));
     }
-    assert_eq!(g.pp.evaluated.len(), fnv_game::nvse_pp::EVALUATE_MAX);
+    assert_eq!(g.pp.evaluated.len(), fnv_extender::nvse_pp::EVALUATE_MAX);
     // Texts already compiled still work; a new one past the cap gives 0.
     assert_eq!(val(&mut g, "EvaluateString \"Counter < 3\""), x(1.0));
     assert_eq!(val(&mut g, "EvaluateString \"Counter < 100000\""), x(0.0));
@@ -409,7 +413,7 @@ fn clean_room_devkit_loader() {
     let _ = std::fs::remove_dir_all(&tmp);
     let empty_root = tmp.join("vanilla_data");
     std::fs::create_dir_all(&empty_root).unwrap();
-    assert_eq!(fnv_game::nvse_pp_devkit::load_devkit_from_roots(&[empty_root], &f.data, &mut g.pp), 0);
+    assert_eq!(fnv_extender::nvse_pp_devkit::load_devkit_from_roots(&[empty_root], &f.data, &mut g.pp), 0);
     assert!(g.pp.slots.is_empty());
     assert!(g.pp.slot_mods.is_empty());
     assert!(g.pp.traits.is_empty());
@@ -443,7 +447,7 @@ Link: Gun {
     )
     .unwrap();
 
-    let count = fnv_game::nvse_pp_devkit::load_devkit_from_roots(&[mod_root], &f.data, &mut g.pp);
+    let count = fnv_extender::nvse_pp_devkit::load_devkit_from_roots(&[mod_root], &f.data, &mut g.pp);
     let _ = std::fs::remove_dir_all(&tmp);
     assert_eq!(count, 2);
 

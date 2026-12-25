@@ -1,0 +1,306 @@
+{
+ "format": "fnv.capture.steps/1",
+ "name": "obs_smoke_01_town",
+ "title": "obs_smoke_01_town",
+ "start": "Observer session town of campaign smoke: load the campaign's save.",
+ "steps": [
+  {
+   "query": "float fV\nBegin Function { }\nlet fV := GetModIndex \"FalloutNV.esm\"\nSetFunctionValue fV\nEnd\n",
+   "label": "__modindex__",
+   "field": "FalloutNV.esm"
+  },
+  {
+   "frames": 2
+  },
+  {
+   "remember": "float fV\nBegin Function { }\nlet fV := GameDaysPassed\nSetFunctionValue fV\nEnd\n",
+   "as": "t0"
+  },
+  {
+   "observe": {
+    "label": "town",
+    "fields": {
+     "header": [
+      [
+       "days",
+       "num"
+      ],
+      [
+       "hour",
+       "num"
+      ],
+      [
+       "timescale",
+       "num"
+      ],
+      [
+       "player_x",
+       "num"
+      ],
+      [
+       "player_y",
+       "num"
+      ],
+      [
+       "player_z",
+       "num"
+      ],
+      [
+       "player_heading",
+       "num"
+      ],
+      [
+       "player_cell",
+       "ref"
+      ],
+      [
+       "player_in_combat",
+       "num"
+      ]
+     ],
+     "parts": [
+      [
+       [
+        "id",
+        "ref"
+       ],
+       [
+        "base",
+        "ref"
+       ],
+       [
+        "cell",
+        "ref"
+       ],
+       [
+        "x",
+        "num"
+       ],
+       [
+        "y",
+        "num"
+       ],
+       [
+        "z",
+        "num"
+       ],
+       [
+        "heading",
+        "num"
+       ],
+       [
+        "package",
+        "ref"
+       ],
+       [
+        "package_type",
+        "num"
+       ],
+       [
+        "procedure",
+        "num"
+       ],
+       [
+        "package_target",
+        "ref"
+       ]
+      ],
+      [
+       [
+        "in_combat",
+        "num"
+       ],
+       [
+        "combat_target",
+        "ref"
+       ],
+       [
+        "detects_player",
+        "num"
+       ],
+       [
+        "alerted",
+        "num"
+       ],
+       [
+        "alarmed",
+        "num"
+       ],
+       [
+        "sitting",
+        "num"
+       ],
+       [
+        "sleeping",
+        "num"
+       ],
+       [
+        "knocked",
+        "num"
+       ],
+       [
+        "talking",
+        "num"
+       ],
+       [
+        "dead",
+        "num"
+       ],
+       [
+        "unconscious",
+        "num"
+       ],
+       [
+        "disabled",
+        "num"
+       ],
+       [
+        "sneaking",
+        "num"
+       ],
+       [
+        "running",
+        "num"
+       ],
+       [
+        "weapon_out",
+        "num"
+       ],
+       [
+        "moving",
+        "num"
+       ],
+       [
+        "health",
+        "num"
+       ],
+       [
+        "persistent",
+        "num"
+       ],
+       [
+        "creature",
+        "num"
+       ],
+       [
+        "teammate",
+        "num"
+       ]
+      ],
+      [
+       [
+        "dialogue_target",
+        "ref"
+       ],
+       [
+        "anim_action",
+        "num"
+       ],
+       [
+        "weapon",
+        "ref"
+       ],
+       [
+        "weapon_anim",
+        "num"
+       ],
+       [
+        "furniture",
+        "num"
+       ],
+       [
+        "attacked",
+        "num"
+       ]
+      ]
+     ],
+     "tracked": [],
+     "set": "full",
+     "events": [
+      "OnHit",
+      "OnDeath",
+      "OnStartCombat",
+      "OnCombatEnd"
+     ],
+     "event_fields": [
+      [
+       "first",
+       "ref"
+      ],
+      [
+       "second",
+       "ref"
+      ],
+      [
+       "days",
+       "num"
+      ],
+      [
+       "hour",
+       "num"
+      ],
+      [
+       "health",
+       "num"
+      ],
+      [
+       "knocked",
+       "num"
+      ],
+      [
+       "dead",
+       "num"
+      ]
+     ]
+    },
+    "header": [
+     "float fV\nBegin Function { }\nlet fV := GameDaysPassed\nSetFunctionValue fV\nEnd\n",
+     "float fV\nBegin Function { }\nlet fV := GameHour\nSetFunctionValue fV\nEnd\n",
+     "float fV\nBegin Function { }\nlet fV := TimeScale\nSetFunctionValue fV\nEnd\n",
+     "float fV\nBegin Function { }\nlet fV := player.GetPos X\nSetFunctionValue fV\nEnd\n",
+     "float fV\nBegin Function { }\nlet fV := player.GetPos Y\nSetFunctionValue fV\nEnd\n",
+     "float fV\nBegin Function { }\nlet fV := player.GetPos Z\nSetFunctionValue fV\nEnd\n",
+     "float fV\nBegin Function { }\nlet fV := player.GetAngle Z\nSetFunctionValue fV\nEnd\n",
+     "ref rX\nBegin Function { }\nlet rX := player.GetParentCell\nSetFunctionValue (GetFormIDString rX)\nEnd\n",
+     "float fV\nBegin Function { }\nlet fV := player.IsInCombat\nSetFunctionValue fV\nEnd\n"
+    ],
+    "groups": [
+     {
+      "name": "nearby",
+      "count": "float fV\nBegin Function { }\nlet fV := GetNumRefs 200 1\nSetFunctionValue fV\nEnd\n",
+      "probe": [
+       "ref rA\nref rX1\nref rX2\nref rX7\nref rX10\nint iN\nfloat fS\nfloat fV3\nfloat fV4\nfloat fV5\nfloat fV6\nfloat fV8\nfloat fV9\nBegin Function { }\nlet rA := GetFirstRef 200 1\nlet iN := 0\nwhile iN < %{i}\n  let rA := GetNextRef\n  let iN := iN + 1\nloop\nlet fS := 0\nif rA\n  let fS := 1\n  if rA.GetDisabled\n    let fS := 0\n  endif\nendif\nif fS == 0\n  SetFunctionValue 0\nelse\n  let rX1 := rA.GetBaseObject\n  let rX2 := rA.GetParentCell\n  let fV3 := rA.GetPos X\n  let fV4 := rA.GetPos Y\n  let fV5 := rA.GetPos Z\n  let fV6 := rA.GetAngle Z\n  let rX7 := rA.GetCurrentPackage\n  let fV8 := rA.GetCurrentAIPackage\n  let fV9 := rA.GetCurrentAIProcedure\n  let rX10 := rA.GetPackageTarget\n  SetFunctionValue ((GetFormIDString rA) + \"|\" + (GetFormIDString rX1) + \"|\" + (GetFormIDString rX2) + \"|\" + ($ fV3) + \"|\" + ($ fV4) + \"|\" + ($ fV5) + \"|\" + ($ fV6) + \"|\" + (GetFormIDString rX7) + \"|\" + ($ fV8) + \"|\" + ($ fV9) + \"|\" + (GetFormIDString rX10))\nendif\nEnd\n",
+       "ref rA\nref rX1\nint iN\nfloat fS\nfloat fV0\nfloat fV2\nfloat fV3\nfloat fV4\nfloat fV5\nfloat fV6\nfloat fV7\nfloat fV8\nfloat fV9\nfloat fV10\nfloat fV11\nfloat fV12\nfloat fV13\nfloat fV14\nfloat fV15\nfloat fV16\nfloat fV17\nfloat fV18\nfloat fV19\nBegin Function { }\nlet rA := GetFirstRef 200 1\nlet iN := 0\nwhile iN < %{i}\n  let rA := GetNextRef\n  let iN := iN + 1\nloop\nlet fS := 0\nif rA\n  let fS := 1\n  if rA.GetDisabled\n    let fS := 0\n  endif\nendif\nif fS == 0\n  SetFunctionValue 0\nelse\n  let fV0 := rA.IsInCombat\n  let rX1 := rA.GetCombatTarget\n  let fV2 := rA.GetDetected player\n  let fV3 := rA.GetIsAlerted\n  let fV4 := rA.GetAlarmed\n  let fV5 := rA.GetSitting\n  let fV6 := rA.GetSleeping\n  let fV7 := rA.GetKnockedState\n  let fV8 := rA.IsTalking\n  let fV9 := rA.GetDead\n  let fV10 := rA.GetUnconscious\n  let fV11 := rA.GetDisabled\n  let fV12 := rA.IsSneaking\n  let fV13 := rA.IsRunning\n  let fV14 := rA.IsWeaponOut\n  let fV15 := rA.IsMoving\n  let fV16 := rA.GetAV Health\n  let fV17 := rA.IsPersistent\n  let fV18 := rA.GetIsCreature\n  let fV19 := rA.GetPlayerTeammate\n  SetFunctionValue (($ fV0) + \"|\" + (GetFormIDString rX1) + \"|\" + ($ fV2) + \"|\" + ($ fV3) + \"|\" + ($ fV4) + \"|\" + ($ fV5) + \"|\" + ($ fV6) + \"|\" + ($ fV7) + \"|\" + ($ fV8) + \"|\" + ($ fV9) + \"|\" + ($ fV10) + \"|\" + ($ fV11) + \"|\" + ($ fV12) + \"|\" + ($ fV13) + \"|\" + ($ fV14) + \"|\" + ($ fV15) + \"|\" + ($ fV16) + \"|\" + ($ fV17) + \"|\" + ($ fV18) + \"|\" + ($ fV19))\nendif\nEnd\n",
+       "ref rA\nref rX0\nref rX2\nint iN\nfloat fS\nfloat fV1\nfloat fV3\nfloat fV4\nfloat fV5\nBegin Function { }\nlet rA := GetFirstRef 200 1\nlet iN := 0\nwhile iN < %{i}\n  let rA := GetNextRef\n  let iN := iN + 1\nloop\nlet fS := 0\nif rA\n  let fS := 1\n  if rA.GetDisabled\n    let fS := 0\n  endif\nendif\nif fS == 0\n  SetFunctionValue 0\nelse\n  let rX0 := rA.GetDialogueTarget\n  let fV1 := rA.GetAnimAction\n  let rX2 := rA.GetEquippedObject 5\n  let fV3 := rA.GetWeaponAnimType\n  let fV4 := rA.GetFurnitureMarkerID\n  let fV5 := rA.GetAttacked\n  SetFunctionValue ((GetFormIDString rX0) + \"|\" + ($ fV1) + \"|\" + (GetFormIDString rX2) + \"|\" + ($ fV3) + \"|\" + ($ fV4) + \"|\" + ($ fV5))\nendif\nEnd\n"
+      ],
+      "max": 128
+     }
+    ],
+    "every": 5,
+    "until": "float fV\nBegin Function { }\nif GameDaysPassed >= %{t0} + 0.00125\n  let fV := 1\nendif\nSetFunctionValue fV\nEnd\n",
+    "max_samples": 183,
+    "events": [
+     {
+      "name": "OnHit",
+      "probe": "ref rEa\nref rEb\nfloat fD\nfloat fH\nfloat fA\nfloat fK\nfloat fX\nfloat fV\nBegin Function {rEa, rEb}\nlet fD := GameDaysPassed\nlet fH := GameHour\nlet fA := -1\nlet fK := -1\nlet fX := -1\nlet fV := 0\nif IsFormValid rEa\n  let fV := 1\n  if IsReference rEa\n    if rEa.IsActor\n      let fA := rEa.GetAV Health\n      let fK := rEa.GetKnockedState\n      let fX := rEa.GetDead\n    endif\n  endif\nendif\nif IsFormValid rEb\n  let fV := fV + 2\nendif\nif fV == 0\n  SetFunctionValue (\"0\" + \"|\" + \"0\" + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 1\n  SetFunctionValue ((GetFormIDString rEa) + \"|\" + \"0\" + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 2\n  SetFunctionValue (\"0\" + \"|\" + (GetFormIDString rEb) + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 3\n  SetFunctionValue ((GetFormIDString rEa) + \"|\" + (GetFormIDString rEb) + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nendif\nEnd\n"
+     },
+     {
+      "name": "OnDeath",
+      "probe": "ref rEa\nref rEb\nfloat fD\nfloat fH\nfloat fA\nfloat fK\nfloat fX\nfloat fV\nBegin Function {rEa, rEb}\nlet fD := GameDaysPassed\nlet fH := GameHour\nlet fA := -1\nlet fK := -1\nlet fX := -1\nlet fV := 0\nif IsFormValid rEa\n  let fV := 1\n  if IsReference rEa\n    if rEa.IsActor\n      let fA := rEa.GetAV Health\n      let fK := rEa.GetKnockedState\n      let fX := rEa.GetDead\n    endif\n  endif\nendif\nif IsFormValid rEb\n  let fV := fV + 2\nendif\nif fV == 0\n  SetFunctionValue (\"0\" + \"|\" + \"0\" + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 1\n  SetFunctionValue ((GetFormIDString rEa) + \"|\" + \"0\" + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 2\n  SetFunctionValue (\"0\" + \"|\" + (GetFormIDString rEb) + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 3\n  SetFunctionValue ((GetFormIDString rEa) + \"|\" + (GetFormIDString rEb) + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nendif\nEnd\n"
+     },
+     {
+      "name": "OnStartCombat",
+      "probe": "ref rEa\nref rEb\nfloat fD\nfloat fH\nfloat fA\nfloat fK\nfloat fX\nfloat fV\nBegin Function {rEa, rEb}\nlet fD := GameDaysPassed\nlet fH := GameHour\nlet fA := -1\nlet fK := -1\nlet fX := -1\nlet fV := 0\nif IsFormValid rEa\n  let fV := 1\n  if IsReference rEa\n    if rEa.IsActor\n      let fA := rEa.GetAV Health\n      let fK := rEa.GetKnockedState\n      let fX := rEa.GetDead\n    endif\n  endif\nendif\nif IsFormValid rEb\n  let fV := fV + 2\nendif\nif fV == 0\n  SetFunctionValue (\"0\" + \"|\" + \"0\" + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 1\n  SetFunctionValue ((GetFormIDString rEa) + \"|\" + \"0\" + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 2\n  SetFunctionValue (\"0\" + \"|\" + (GetFormIDString rEb) + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 3\n  SetFunctionValue ((GetFormIDString rEa) + \"|\" + (GetFormIDString rEb) + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nendif\nEnd\n"
+     },
+     {
+      "name": "OnCombatEnd",
+      "probe": "ref rEa\nref rEb\nfloat fD\nfloat fH\nfloat fA\nfloat fK\nfloat fX\nfloat fV\nBegin Function {rEa, rEb}\nlet fD := GameDaysPassed\nlet fH := GameHour\nlet fA := -1\nlet fK := -1\nlet fX := -1\nlet fV := 0\nif IsFormValid rEa\n  let fV := 1\n  if IsReference rEa\n    if rEa.IsActor\n      let fA := rEa.GetAV Health\n      let fK := rEa.GetKnockedState\n      let fX := rEa.GetDead\n    endif\n  endif\nendif\nif IsFormValid rEb\n  let fV := fV + 2\nendif\nif fV == 0\n  SetFunctionValue (\"0\" + \"|\" + \"0\" + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 1\n  SetFunctionValue ((GetFormIDString rEa) + \"|\" + \"0\" + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 2\n  SetFunctionValue (\"0\" + \"|\" + (GetFormIDString rEb) + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nelseif fV == 3\n  SetFunctionValue ((GetFormIDString rEa) + \"|\" + (GetFormIDString rEb) + \"|\" + ($ fD) + \"|\" + ($ fH) + \"|\" + ($ fA) + \"|\" + ($ fK) + \"|\" + ($ fX))\nendif\nEnd\n"
+     }
+    ]
+   }
+  },
+  {
+   "frames": 10
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+[[scenario]]
+name = "vats-mode-no-reload-mark-and-fire"
+source = "owner 2026-12-15: the mid-queue reload of #6480 is Classic's only; Mark and Fire's marks stop at the rounds loaded, whatever is carried (docs/design/vats-mode.md §7.2)"
+note = "vats-mode-reload-mid-queue's setup (a .357 with one round loaded and 4 spare, no god mode, 5000 health) in the Mark and Fire style: the AP covers three 26 AP shots, but the second mark is refused for the rounds; E fires the one mark and nothing reloads. Written 2026-12-15 by a cloud session without game data: not yet run"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "crates/fnv-combat/src/vats.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "6:player.setav health 5000;6.2:player.additem 0008ED02 4;6.5:close", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:1", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.3:aimvats,10.36:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.32:mouse-left,10.38:mouse-left,10.42:e", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 16
+order = [[
+  { re = 'vats mode: on \(WeapNV357Revolver, 26 AP a shot, 1 rounds loaded, ', label = "one round loaded, the spare rounds not counted" },
+  { re = 'vats mode: marked .* mark 1;', label = "the first mark" },
+  { re = 'vats mode: mark refused: No more rounds loaded\.', label = "the second mark is refused for the rounds, spare rounds or not" },
+  { re = 'vats mode: off \(1 shots fired, 26 AP spent; all shots fired\)', label = "the one mark is fired" },
+]]
+forbid = [
+  { text = "spare; at most", label = "Mark and Fire does not count the spare rounds" },
+  { text = "reloading from", label = "Mark and Fire never reloads mid-queue" },
+]

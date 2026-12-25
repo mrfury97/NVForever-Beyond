@@ -123,19 +123,11 @@ fn steps(slider: &Slider) -> Vec<menu::Step> {
     if slider.shown.is_none() {
         return Vec::new();
     }
-    let step = slider.step.max(1e-3);
-    let (first, last) = ((slider.min / step - 1e-4).ceil() as i64, (1.0 / step).round() as i64);
-    if last - first + 1 > MOST_STEPS as i64 {
+    let values = crate::settings::slider_positions(slider);
+    if values.len() > MOST_STEPS {
         return Vec::new();
     }
-    let mut out: Vec<menu::Step> = Vec::new();
-    for k in first..=last {
-        let value = slider.fit(k as f32 * step);
-        if out.last().is_none_or(|s| s.value != value) {
-            out.push(menu::Step { value, label: on_page(&slider.text(value)) });
-        }
-    }
-    out
+    values.into_iter().map(|value| menu::Step { value, label: on_page(&slider.text(value)) }).collect()
 }
 
 /// Write the page beside the settings file when it differs from the one there.

@@ -1,0 +1,992 @@
+{
+ "format": "fnv.capture.steps/1",
+ "name": "mcm_menu",
+ "title": "mcm-menu, runtime-compiled",
+ "start": "any save (read-only)",
+ "steps": [
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (IsModLoaded \"The Mod Configuration Menu.esp\")\nEnd\n",
+   "label": "mm.loaded.mcm",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (IsModLoaded \"JustAssortedMods.esp\")\nEnd\n",
+   "label": "mm.loaded.mod",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (MenuMode 1013)\nEnd\n",
+   "label": "mm.menumode.before",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/visible\")\nEnd\n",
+   "label": "mm.mcm.visible.before",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nTapKey 1\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle21",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle22",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle23",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle24",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle25",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle26",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle27",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle28",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle29",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.open.settle30",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (MenuMode 1013)\nEnd\n",
+   "label": "mm.menumode",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetActiveMenuMode)\nEnd\n",
+   "label": "mm.activemenu",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/NOGLOW_BRANCH/main_container/childcount\")\nEnd\n",
+   "label": "mm.column.childcount",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/NOGLOW_BRANCH/main_container/_enabled\")\nEnd\n",
+   "label": "mm.column.enabled",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/visible\")\nEnd\n",
+   "label": "mm.mcm.visible",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/_MCM\")\nEnd\n",
+   "label": "mm.mcm.version",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/MCM_Trigger/_enabled\")\nEnd\n",
+   "label": "mm.trigger.enabled",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIString \"StartMenu/MCM/MCM_Trigger/text/string\")\nEnd\n",
+   "label": "mm.trigger.text",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (sv_Construct \"%g %g %g %g %g\" (GetUIFloat \"StartMenu/MCM/_Menu\") (GetUIFloat \"StartMenu/MCM/_Reset\") (GetUIFloat \"StartMenu/MCM/_NewValue\") (GetUIFloat \"StartMenu/MCM/_ActiveMod\") (GetUIFloat \"StartMenu/MCM/_ActiveOption\"))\nEnd\n",
+   "label": "mm.requests.closed",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetUIFloat \"StartMenu/MCM/MCM_Trigger/_clicked\" 1\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.click",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet fRes := GetUIFloat \"StartMenu/MCM/_Menu\"\nSetUIFloat \"StartMenu/MCM/MCM_Trigger/_clicked\" 0\nSetFunctionValue fRes\nEnd\n",
+   "label": "mm.click.release",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.click.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.click.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.click.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.click.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.click.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/_Menu\")\nEnd\n",
+   "label": "mm.click.opened",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet fRes := (GetUIFloat \"StartMenu/MCM/_Menu\") == 0\nif fRes\n  SetUIFloat \"StartMenu/MCM/MCM_Trigger/clicked\" 1\nendif\nSetFunctionValue fRes\nEnd\n",
+   "label": "mm.click.native",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.click.native.hold",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetUIFloat \"StartMenu/MCM/MCM_Trigger/clicked\" 0\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.click.native.release",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.window.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.window.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.window.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.window.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.window.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.window.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.window.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.window.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.window.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.window.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (sv_Construct \"%g %g %g %g %g\" (GetUIFloat \"StartMenu/MCM/_Menu\") (GetUIFloat \"StartMenu/MCM/_Reset\") (GetUIFloat \"StartMenu/MCM/_NewValue\") (GetUIFloat \"StartMenu/MCM/_ActiveMod\") (GetUIFloat \"StartMenu/MCM/_ActiveOption\"))\nEnd\n",
+   "label": "mm.requests.open",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/MCM_ModList/_visible\")\nEnd\n",
+   "label": "mm.list.visible",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/MCM_ModList/_count\")\nEnd\n",
+   "label": "mm.list.count",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/MCM_ModList/Mod1/_enable\")\nEnd\n",
+   "label": "mm.mod1.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue ((GetUIFloat \"StartMenu/MCM/MCM_ModList/Mod1/_modIndex\") == (GetModIndex \"JustAssortedMods.esp\"))\nEnd\n",
+   "label": "mm.mod1.is.mod",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue ((GetMCMFloat 5 1 \"_modIndex\") == (GetUIFloat \"StartMenu/MCM/MCM_ModList/Mod1/_modIndex\"))\nEnd\n",
+   "label": "mm.mod1.shorthand",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/MCM_ModList/Mod1/_modIndex2\")\nEnd\n",
+   "label": "mm.mod1.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIString \"StartMenu/MCM/MCM_ModList/Mod1/text/string\")\nEnd\n",
+   "label": "mm.mod1.text",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMListWidth 1 1)\nEnd\n",
+   "label": "mm.mod1.width",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/MCM_ModList/Mod2/_enable\")\nEnd\n",
+   "label": "mm.mod2.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue ((GetMCMFloat 1 1 \"_enable\") + (GetMCMFloat 1 2 \"_enable\") + (GetMCMFloat 1 3 \"_enable\"))\nEnd\n",
+   "label": "mm.options.before",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetUIFloat \"StartMenu/MCM/MCM_ModList/Mod1/clicked\" 1\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.pick",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetUIFloat \"StartMenu/MCM/MCM_ModList/Mod1/clicked\" 1\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/MCM_ModList/_index\")\nEnd\n",
+   "label": "mm.pick.hold",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetUIFloat \"StartMenu/MCM/MCM_ModList/Mod1/clicked\" 0\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.pick.release",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.pick.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.pick.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.pick.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.pick.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.pick.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue ((GetUIFloat \"StartMenu/MCM/_ActiveMod\") == (GetUIFloat \"StartMenu/MCM/MCM_ModList/Mod1/_modIndex\"))\nEnd\n",
+   "label": "mm.pick.chosen",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet fRes := (GetUIFloat \"StartMenu/MCM/_ActiveMod\") != (GetUIFloat \"StartMenu/MCM/MCM_ModList/Mod1/_modIndex\")\nif fRes\n  SetUIFloat \"StartMenu/MCM/_ActiveMod\" (GetUIFloat \"StartMenu/MCM/MCM_ModList/Mod1/_modIndex\")\n  SetUIFloat \"StartMenu/MCM/_ActiveMenu\" (GetUIFloat \"StartMenu/MCM/MCM_ModList/Mod1/_modIndex2\")\n  SetUIFloat \"StartMenu/MCM/_Reset\" 1\nendif\nSetFunctionValue fRes\nEnd\n",
+   "label": "mm.pick.direct",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.page.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.page.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.page.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.page.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.page.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.page.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.page.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.page.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.page.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.page.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (sv_Construct \"%g %g %g %g %g\" (GetUIFloat \"StartMenu/MCM/_Menu\") (GetUIFloat \"StartMenu/MCM/_Reset\") (GetUIFloat \"StartMenu/MCM/_NewValue\") (GetUIFloat \"StartMenu/MCM/_ActiveMod\") (GetUIFloat \"StartMenu/MCM/_ActiveOption\"))\nEnd\n",
+   "label": "mm.requests.page",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue ((GetMCMFloat 0 0 \"_ActiveMod\") == (GetModIndex \"JustAssortedMods.esp\"))\nEnd\n",
+   "label": "mm.page.activemod",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/MCM_Options/_columns\")\nEnd\n",
+   "label": "mm.page.columns",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet fI := 1\nlet fRes := 0\nwhile fI <= 36\n  if (GetMCMFloat 1 fI \"_enable\") > 0\n    let fRes += 1\n  endif\n  let fI += 1\nloop\nSetFunctionValue fRes\nEnd\n",
+   "label": "mm.page.shown",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 1 \"_enable\")\nEnd\n",
+   "label": "mm.option1.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 1 \"_type\")\nEnd\n",
+   "label": "mm.option1.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 1 \"_value\")\nEnd\n",
+   "label": "mm.option1.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 2 \"_enable\")\nEnd\n",
+   "label": "mm.option2.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 2 \"_type\")\nEnd\n",
+   "label": "mm.option2.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 2 \"_value\")\nEnd\n",
+   "label": "mm.option2.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 3 \"_enable\")\nEnd\n",
+   "label": "mm.option3.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 3 \"_type\")\nEnd\n",
+   "label": "mm.option3.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 3 \"_value\")\nEnd\n",
+   "label": "mm.option3.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 4 \"_enable\")\nEnd\n",
+   "label": "mm.option4.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 4 \"_type\")\nEnd\n",
+   "label": "mm.option4.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 4 \"_value\")\nEnd\n",
+   "label": "mm.option4.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 5 \"_enable\")\nEnd\n",
+   "label": "mm.option5.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 5 \"_type\")\nEnd\n",
+   "label": "mm.option5.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 5 \"_value\")\nEnd\n",
+   "label": "mm.option5.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 6 \"_enable\")\nEnd\n",
+   "label": "mm.option6.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 6 \"_type\")\nEnd\n",
+   "label": "mm.option6.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 6 \"_value\")\nEnd\n",
+   "label": "mm.option6.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 7 \"_enable\")\nEnd\n",
+   "label": "mm.option7.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 7 \"_type\")\nEnd\n",
+   "label": "mm.option7.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 7 \"_value\")\nEnd\n",
+   "label": "mm.option7.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 8 \"_enable\")\nEnd\n",
+   "label": "mm.option8.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 8 \"_type\")\nEnd\n",
+   "label": "mm.option8.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 8 \"_value\")\nEnd\n",
+   "label": "mm.option8.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 9 \"_enable\")\nEnd\n",
+   "label": "mm.option9.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 9 \"_type\")\nEnd\n",
+   "label": "mm.option9.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 9 \"_value\")\nEnd\n",
+   "label": "mm.option9.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 10 \"_enable\")\nEnd\n",
+   "label": "mm.option10.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 10 \"_type\")\nEnd\n",
+   "label": "mm.option10.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 10 \"_value\")\nEnd\n",
+   "label": "mm.option10.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 11 \"_enable\")\nEnd\n",
+   "label": "mm.option11.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 11 \"_type\")\nEnd\n",
+   "label": "mm.option11.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 11 \"_value\")\nEnd\n",
+   "label": "mm.option11.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 12 \"_enable\")\nEnd\n",
+   "label": "mm.option12.enable",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 12 \"_type\")\nEnd\n",
+   "label": "mm.option12.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 12 \"_value\")\nEnd\n",
+   "label": "mm.option12.value",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/*:1/*:1/_enable\")\nEnd\n",
+   "label": "mm.option1.star",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/MCM_Options/Option1/_enable\")\nEnd\n",
+   "label": "mm.option1.named",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIString \"StartMenu/MCM/MCM_Options/Option1/title/string\")\nEnd\n",
+   "label": "mm.option1.title",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIString \"StartMenu/MCM/MCM_Options/Option1/value/string\")\nEnd\n",
+   "label": "mm.option1.valuetext",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/*:1/*:3/_type\")\nEnd\n",
+   "label": "mm.option3.star",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/MCM_Options/_optionID\")\nEnd\n",
+   "label": "mm.pointer.option",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet fI := 1\nlet fRes := 0\nwhile fI <= 36\n  let fV := GetMCMFloat 1 fI \"_type\"\n  if fRes == 0 && (GetMCMFloat 1 fI \"_enable\") == 1 && fV >= 4 && fV <= 6\n    let fRes := fI\n  endif\n  let fI += 1\nloop\nrPlayer.AuxVarSetFlt \"*nvfMMo\" fRes\nlet fV := 0\nif fRes > 0\n  let fV := GetMCMFloat 1 fRes \"_value\"\nendif\nrPlayer.AuxVarSetFlt \"*nvfMMv\" fV\nSetFunctionValue (fRes > 0)\nEnd\n",
+   "label": "mm.toggle.find",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetMCMFloat 1 (rPlayer.AuxVarGetFlt \"*nvfMMo\") \"_type\")\nEnd\n",
+   "label": "mm.toggle.type",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet fI := rPlayer.AuxVarGetFlt \"*nvfMMo\"\nif fI > 0\n  SetUIFloat \"StartMenu/MCM/_ActiveOption\" fI\n  SetUIFloat \"StartMenu/MCM/_Value\" (1 - (rPlayer.AuxVarGetFlt \"*nvfMMv\"))\n  SetUIFloat \"StartMenu/MCM/_NewValue\" 1\nendif\nSetFunctionValue fI\nEnd\n",
+   "label": "mm.toggle.flip",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (sv_Construct \"%g %g %g %g %g\" (GetUIFloat \"StartMenu/MCM/_Menu\") (GetUIFloat \"StartMenu/MCM/_Reset\") (GetUIFloat \"StartMenu/MCM/_NewValue\") (GetUIFloat \"StartMenu/MCM/_ActiveMod\") (GetUIFloat \"StartMenu/MCM/_ActiveOption\"))\nEnd\n",
+   "label": "mm.toggle.flip.f1",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (sv_Construct \"%g %g %g %g %g\" (GetUIFloat \"StartMenu/MCM/_Menu\") (GetUIFloat \"StartMenu/MCM/_Reset\") (GetUIFloat \"StartMenu/MCM/_NewValue\") (GetUIFloat \"StartMenu/MCM/_ActiveMod\") (GetUIFloat \"StartMenu/MCM/_ActiveOption\"))\nEnd\n",
+   "label": "mm.toggle.flip.f2",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.flip.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.flip.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.flip.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.flip.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.flip.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.flip.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.flip.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.flip.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/_NewValue\")\nEnd\n",
+   "label": "mm.toggle.flip.newvalue",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/_Reset\")\nEnd\n",
+   "label": "mm.toggle.flip.reset",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet fI := rPlayer.AuxVarGetFlt \"*nvfMMo\"\nlet fRes := -1\nif fI > 0\n  let fRes := (GetMCMFloat 1 fI \"_value\") != (rPlayer.AuxVarGetFlt \"*nvfMMv\")\nendif\nSetFunctionValue fRes\nEnd\n",
+   "label": "mm.toggle.flip.changed",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet fI := rPlayer.AuxVarGetFlt \"*nvfMMo\"\nif fI > 0\n  SetUIFloat \"StartMenu/MCM/_ActiveOption\" fI\n  SetUIFloat \"StartMenu/MCM/_Value\" (rPlayer.AuxVarGetFlt \"*nvfMMv\")\n  SetUIFloat \"StartMenu/MCM/_NewValue\" 1\nendif\nSetFunctionValue fI\nEnd\n",
+   "label": "mm.toggle.back",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.back.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.back.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.back.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.back.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.back.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.back.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.back.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.toggle.back.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/_NewValue\")\nEnd\n",
+   "label": "mm.toggle.back.newvalue",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet fI := rPlayer.AuxVarGetFlt \"*nvfMMo\"\nlet fRes := -1\nif fI > 0\n  let fRes := (GetMCMFloat 1 fI \"_value\") == (rPlayer.AuxVarGetFlt \"*nvfMMv\")\nendif\nSetFunctionValue fRes\nEnd\n",
+   "label": "mm.toggle.back.same",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nrPlayer.AuxVarErase \"*nvfMMo\"\nrPlayer.AuxVarErase \"*nvfMMv\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.cleanup",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nTapKey 1\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (GetUIFloat \"StartMenu/MCM/_Menu\")\nEnd\n",
+   "label": "mm.close.menu",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (MenuMode 1013)\nEnd\n",
+   "label": "mm.close.menumode",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet fRes := MenuMode 1013\nif fRes\n  TapKey 1\nendif\nSetFunctionValue fRes\nEnd\n",
+   "label": "mm.close.again",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.again.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.again.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.again.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.again.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.again.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.again.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.again.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.again.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.again.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "mm.close.again.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (MenuMode 1013)\nEnd\n",
+   "label": "mm.menumode.after",
+   "field": "value"
+  }
+ ]
+}

@@ -458,6 +458,8 @@ mod tests {
     const LAYER_NPC_REF: FormId = FormId(0x400);
     const LAYER_BOONE_REF: FormId = FormId(0x401);
 
+    const CREATURE: FormId = FormId(0x00ee_1122);
+
     fn actor_fixture() -> ActorFixture {
         use crate::common::{group, record, sub, tes4, top, z};
 
@@ -517,6 +519,7 @@ mod tests {
         let bytes = [
             tes4(),
             top(b"NPC_", &npcs),
+            top(b"CREA", &record(b"CREA", 0, CREATURE.0, &[sub(b"EDID", z("TestCreature")), aidt(2, 2)])),
             top(
                 b"CELL",
                 &group(
@@ -544,6 +547,56 @@ mod tests {
             &refs,
         );
         ActorFixture { data, forms, refs }
+    }
+
+    #[test]
+    fn spawned_creature_hostility_tracks_live_aggression_during_detection() {
+        use crate::actor_values::AGGRESSION;
+        use crate::functions::actor::actor_value;
+        use crate::game::{GameConfig, RunCtx};
+
+        let f = actor_fixture();
+        let mut g = Game::new(
+            &f.data,
+            World::new(&f.forms, &f.refs, fnv_sim::SimConfig::default()),
+            GameConfig { strict: true, ..Default::default() },
+        );
+        let actor = g.create_at(CREATURE, Some(LAYER_CELL), [0.; 3], [0.; 3]).unwrap();
+        g.world.mark_transient_reference(actor).unwrap();
+        let player = FormId::PLAYER_REF;
+        g.begin_detection_round();
+        g.prepare_round_hostility(&[actor, player]);
+        assert_eq!(g.aggression_of(actor), 2.0);
+        assert!(g.would_attack(actor, player));
+        g.set_codemod_av_layers(actor, AGGRESSION, vec![AvLayer {
+            priority: 0,
+            load_ordinal: 0,
+            mod_id: "test".into(),
+            name: "calm".into(),
+            weight: 1.0,
+            mode: AvLayerMode::Override,
+            value: 0.0,
+        }]);
+        assert_eq!(actor_value(&mut g, actor, AGGRESSION).unwrap(), 0.0);
+        assert_eq!(g.aggression_of(actor), 0.0);
+        assert!(!g.would_attack(actor, player));
+        assert!(g.hostility_reason(actor, player).is_none());
+        assert_eq!(g.round_hostility(actor, player), Some(false));
+
+        g.set_codemod_av_layers(actor, AGGRESSION, Vec::new());
+        assert!(g.would_attack(actor, player));
+        g.run_query(
+            "Begin Function { }
+SetActorValue Aggression 0
+End
+",
+            RunCtx { self_ref: Some(actor), ..Default::default() },
+        ).unwrap();
+        assert_eq!(actor_value(&mut g, actor, AGGRESSION).unwrap(), 0.0);
+        assert!(!g.would_attack(actor, player));
+        assert_eq!(g.aggression_of(actor), 0.0);
+        g.end_detection_round();
+        assert!(!g.would_attack(actor, player));
     }
 
     #[test]

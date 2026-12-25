@@ -28,6 +28,7 @@ fnv-collide = { path = "../fnv-collide" }
 fnv-sim = { path = "../fnv-sim" }
 fnv-script = { path = "../fnv-script" }
 fnv-game = { path = "../fnv-game" }
+fnv-extender = { path = "../fnv-extender" }
 fnv-save = { path = "../fnv-save" }
 fnv-actor = { path = "../fnv-actor" }
 fnv-combat = { path = "../fnv-combat" }

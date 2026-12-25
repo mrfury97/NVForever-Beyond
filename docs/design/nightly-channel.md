@@ -192,6 +192,11 @@ mods, logs. A nightly may write data a stable build cannot read yet.
 - **Settings (`NVForever.ini`), `plugins.txt`, mods: shared.** A nightly may add INI keys; a
   stable build must keep unknown keys and ignore them (to check: the INI writer keeps lines
   it does not know). A row whose value a stable build does not know falls back to its default.
+- **DLSS files: shared** (#8793). The `dlss` folder sits beside each install's
+  `nvforever.exe`, but the INI's DLSS choice is shared, so an install without the four
+  upscaling files uses the other install's `dlss` folder (`nvf-dlss-files` `resolve_folder`);
+  Remove Nightly moves the nightly's folder into the stable install when that has none.
+  Nothing is copied on a switch or an update ([DLSS](../dlss.md#stable-and-nightly-share-one-dlss-folder)).
 - **Caches: separate.** `%LOCALAPPDATA%\NVForever\cache\nightly\` for the nightly, because
   every nightly calls itself 0.9.2 and a cache keyed by version alone would mix formats.
   Overwritten, not kept per build.

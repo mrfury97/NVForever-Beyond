@@ -3,6 +3,7 @@
 //! state, multi-cell `GetRefs` walks, cached `GetLoadedTypeArray`, `GetFollowers`
 //! filtering, and zero-alloc `SetUIFloatAlt`/`GetUIFloat` UI path walks.
 
+use crate::traits::*;
 use crate::common::*;
 use crate::game::{Game, GameConfig, RunCtx};
 use crate::GameData;

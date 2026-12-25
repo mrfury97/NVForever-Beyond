@@ -1,0 +1,262 @@
+# Smoke selection beyond the scenarios' `paths` (#7893; tools/smoke/smoke/fallback.py).
+#
+# `--changed` (the default selection) takes the scenarios whose `paths` match a changed
+# file. A file no scenario names selected nothing: on 2026-12-13, 703 of the source files
+# under crates/ and engine/. This file adds two things:
+#
+# - [[rule]] `paths` (globs, as in a scenario), `areas` and/or `scenarios`, `why`: a change
+#   to a matching file selects every scenario with one of those areas and the named ones.
+#   `always = true`: whatever else the file selects (a compiler or VM change selects every
+#   extender scenario); without it, only when no scenario's `paths` match the file. An area
+#   may hold at most 40 scenarios (fallback.MAX_AREA): name scenarios for a broader one.
+# - [[crate]] `dir` and `baseline` (a few broad scenarios) or `none` (why no smoke test
+#   applies): a changed `.rs`, shader or Cargo.toml file of the crate, not a test, that no
+#   scenario's `paths` and no `always` rule match selects the crate's baseline and the
+#   baseline of every crate that depends on it directly (the [dependencies] of their
+#   Cargo.toml files). Every crate with source files is listed (a test checks it).
+#
+# Baselines prefer fnvtool scenarios and short games, and scenarios that need nothing beyond
+# the game's Data (`requires`, `data_files`) where the crate has one; they were picked from
+# the scenarios that name the most of the crate's files (2026-12-13).
+#
+# `python tools/smoke plan --uncovered` lists the source files no scenario's `paths` match
+# and what the fallback gives each. tools/smoke/tests/test_fallback.py fails for a source
+# file a branch adds (against the merge base with origin/main, or NVF_SMOKE_BASE; in CI the
+# pull request's base) that no scenario's `paths` match, and for any file with no fallback
+# either; the total is printed, not capped. A new source file: add it to a scenario's
+# `paths` where one tests it, rather than leaning on the fallback.
+
+# ------------------------------------------------------------------ rules
+
+[[rule]]
+name = "extender"
+always = true
+why = "#7893: a change to the script compiler or VM, or to the extender functions, can break every mod that uses the extenders; vm.rs alone selected 3 scenarios and 70 of 95 nvse-named files none."
+paths = [
+  "crates/fnv-script/src/lib.rs", "crates/fnv-script/src/compile/", "crates/fnv-script/src/vm.rs",
+  "crates/fnv-script/src/vm/", "crates/fnv-script/src/table.rs", "crates/fnv-script/src/unit.rs",
+  "crates/fnv-extender/src/", "crates/fnv-game/src/knvse*.rs", "crates/fnv-game/src/jip*.rs",
+  "crates/fnv-game/src/ext_*.rs", "crates/fnv-game/src/script_runner.rs", "crates/fnv-game/src/source_compile.rs",
+]
+areas = ["extender", "nvse"]
+
+[[rule]]
+name = "mcm-quests"
+always = true
+why = "#1232: ResetQuest in functions/quest.rs broke the MCM pages for three weeks, and no scenario that opens them named the file."
+paths = ["crates/fnv-game/src/functions/quest.rs", "crates/fnv-game/src/quest.rs"]
+scenarios = ["pause-mods-page", "pause-mods-page-jam", "pause-mods-json-menu"]
+
+[[rule]]
+name = "dependencies"
+always = true
+why = "#7893: a lock-file or workspace change (a dependency's version, a profile) selected no scenario or a few; it changes every build: the game starts, loads, plays and saves, and the tools read the data."
+paths = ["Cargo.lock", "Cargo.toml", "engine/Cargo.lock", "engine/Cargo.toml", ".cargo/config.toml"]
+scenarios = [
+  "load-phases-goodsprings", "new-game-pipeline-gate", "tiles-hud-hardcore", "save-write", "save-load",
+  "esm-coverage", "script-sweep",
+]
+
+[[rule]]
+name = "vendored-rapier"
+why = "vendor/rapier3d is the physics engine of crates/fnv-phys (the root [patch.crates-io])."
+paths = ["vendor/rapier3d/"]
+scenarios = ["nav-walks", "shoot-bottles", "ragdoll-floats", "physics-drawn-between-steps"]
+
+[[rule]]
+name = "vendored-bevy"
+why = "engine/vendor holds patched copies of Bevy crates (engine/vendor/README.md), which every game run uses."
+paths = ["engine/vendor/"]
+scenarios = ["load-phases-goodsprings", "new-game-pipeline-gate", "pbr-authored-field", "frame-generation", "rtgi-entry-start"]
+
+[[rule]]
+name = "coop"
+why = "Co-op modules no scenario names; the co-op scenarios are the ones that run them."
+paths = ["engine/nvforever/src/coop/", "engine/nvforever/src/coop.rs", "engine/nvf-play/src/coop_*/", "engine/nvf-play/src/coop_*.rs"]
+areas = ["coop"]
+
+# ------------------------------------------------------------------ crates
+
+[[crate]]
+dir = "crates/fnv-actor"
+baseline = ["actor-creator", "worn-addons-lucky", "fist-addon-first-person"]
+
+[[crate]]
+dir = "crates/fnv-ai"
+baseline = ["ai-packages", "npc-scripted-doors"]
+
+[[crate]]
+dir = "crates/fnv-bsa"
+baseline = ["bsa-check-shipped", "damaged-archive-stops-start"]
+
+[[crate]]
+dir = "crates/fnv-codemod"
+baseline = ["codemod-hello"]
+
+[[crate]]
+dir = "crates/fnv-collide"
+baseline = ["nav-walks", "shoot-bottles"]
+
+[[crate]]
+dir = "crates/fnv-combat"
+baseline = ["frag-grenade-tap", "combat-bloom-recoil", "vats-mode-hit-chance"]
+
+[[crate]]
+dir = "crates/fnv-dds"
+baseline = ["pbr-selftest", "bc5-signed-normal-owned-field"]
+
+[[crate]]
+dir = "crates/fnv-esm"
+baseline = ["esm-coverage", "code-page-936"]
+
+[[crate]]
+dir = "crates/fnv-extender"
+baseline = ["script-sweep", "script-stubs-play"]
+
+[[crate]]
+dir = "crates/fnv-font"
+baseline = ["cjk-font-fallback", "language-choice"]
+
+[[crate]]
+dir = "crates/fnv-game"
+baseline = ["script-sweep", "quest-sweep", "mq-new-game", "walkthrough-roundtrip", "script-stubs-play"]
+
+[[crate]]
+dir = "crates/fnv-inflate"
+baseline = ["bsa-check-shipped", "esm-coverage"]
+
+[[crate]]
+dir = "crates/fnv-install"
+baseline = ["settings-write", "settings-read", "reports-off-in-smoke-runs"]
+
+[[crate]]
+dir = "crates/fnv-nav"
+baseline = ["nav-walks", "mick-secret-door-paths"]
+
+[[crate]]
+dir = "crates/fnv-nif"
+baseline = ["auto-fly", "vertex-morphs"]
+
+[[crate]]
+dir = "crates/fnv-pbr"
+baseline = ["pbr-selftest", "pbr-authored-field"]
+
+[[crate]]
+dir = "crates/fnv-phys"
+baseline = ["nav-walks", "shoot-bottles", "ragdoll-floats"]
+
+[[crate]]
+dir = "crates/fnv-save"
+baseline = ["save-write", "save-load", "walkthrough-roundtrip"]
+
+[[crate]]
+dir = "crates/fnv-script"
+baseline = ["script-runner-tool", "console-compiled-source", "scripts-from-source", "script-sweep"]
+
+[[crate]]
+dir = "crates/fnv-sim"
+baseline = ["sleep-goodsprings-24h", "perk-weights", "activation-prompt-door"]
+
+[[crate]]
+dir = "crates/fnv-spt"
+baseline = ["spt-shape"]
+
+[[crate]]
+dir = "crates/fnv-ui"
+baseline = ["ui-menus", "ui-tree-in-game"]
+
+[[crate]]
+dir = "crates/fnv-util"
+baseline = ["code-page-936", "language-choice"]
+
+[[crate]]
+dir = "crates/fnv-vfs"
+baseline = ["vfs-order-shipped", "damaged-archive-stops-start", "load-phases-goodsprings"]
+
+[[crate]]
+dir = "crates/fnv-voice"
+baseline = ["voice-sloan-unrecorded", "lip-head-turn"]
+
+[[crate]]
+dir = "crates/fnv-world"
+baseline = ["auto-fly", "texture-swaps", "greenhouse-flat-land"]
+
+[[crate]]
+dir = "crates/fnvtool"
+baseline = ["esm-coverage", "script-sweep", "ai-packages", "pbr-selftest", "ui-menus"]
+
+[[crate]]
+dir = "crates/nvf-build"
+baseline = ["save-nightly-warning"]
+
+[[crate]]
+dir = "crates/nvf-dlss-files"
+baseline = ["fsr-settings"]
+
+[[crate]]
+dir = "crates/nvf-launcher"
+baseline = ["settings-launcher-menu"]
+
+[[crate]]
+dir = "crates/nvf-nat"
+baseline = ["coop-online-local-duo-browse"]
+
+[[crate]]
+dir = "crates/nvf-relay"
+none = "The co-op relay a player hosts is a program of its own (crates/nvf-relay/src/lib.rs); no smoke scenario starts it."
+
+[[crate]]
+dir = "crates/nvf-settings-layout"
+baseline = ["settings-launcher-menu", "gore-shake-on"]
+
+[[crate]]
+dir = "crates/nvf-signal"
+baseline = ["coop-online-local-duo-browse"]
+
+[[crate]]
+dir = "crates/nvf-signal-server"
+baseline = ["coop-online-local-duo-browse"]
+
+[[crate]]
+dir = "crates/nvf-test-data"
+none = "Test support only: how the game-data tests find the Data folder (a dev-dependency); cargo test runs it, no game build includes it."
+
+[[crate]]
+dir = "crates/nvforever-codemod"
+baseline = ["codemod-hello"]
+
+[[crate]]
+dir = "engine/nvf-android"
+baseline = ["android-start-options"]
+
+[[crate]]
+dir = "engine/nvf-assets"
+baseline = ["auto-fly", "pbr-authored-field", "placed-smoke-scroll"]
+
+[[crate]]
+dir = "engine/nvf-coop"
+baseline = ["coop-online-local-duo-browse"]
+
+[[crate]]
+dir = "engine/nvf-play"
+baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "tiles-container", "save-write", "save-load", "pause-mods-page"]
+
+[[crate]]
+dir = "engine/nvf-rtgi"
+baseline = ["rtgi-entry-start", "rtgi-window-goodsprings"]
+
+[[crate]]
+dir = "engine/nvf-rtgi-live"
+baseline = ["rtgi-entry-start", "rtgi-window-goodsprings"]
+
+[[crate]]
+dir = "engine/nvf-shader-tests"
+none = "Shader unit tests only (its tests/ folder); cargo test runs them."
+
+[[crate]]
+dir = "engine/nvf-viewer"
+none = "The model viewer is a program of its own; no smoke scenario starts it."
+
+[[crate]]
+dir = "engine/nvforever"
+baseline = ["load-phases-goodsprings", "new-game-pipeline-gate", "frame-generation", "save-write", "save-load"]

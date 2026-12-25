@@ -133,7 +133,7 @@ End
         &json,
         &refs,
     );
-    let mut g = Game::new(
+    let mut g = fnv_extender::new_game(
         &data,
         World::new(&forms, &refs, SimConfig::default()),
         GameConfig {
@@ -421,7 +421,7 @@ fn on_crosshair_off_fires_on_leave_and_target_switch_before_on_crosshair_on() {
         &json,
         &refs,
     );
-    let mut g = Game::new(
+    let mut g = fnv_extender::new_game(
         &data,
         World::new(&forms, &refs, SimConfig::default()),
         GameConfig {

@@ -28,9 +28,21 @@
 //!   with its weapon drawn also gets one segment along the weapon model's longest side
 //!   ([`weapon_segment`]), numbered `hitvol::WEAPON_PART`, so a shot can strike the
 //!   weapon. A holstered weapon has none: a shot at the hip or the back hits the actor.
+//! - **A model on a creature's head bone** (#9131) [hypothesis]: a creature
+//!   ([`CreatureBody`]) whose head part's bones carry a drawn, unskinned model of their own
+//!   (the protectron's glass dome, `blowawaydome.nif` on `Bip01 Head`; dog eyes and
+//!   skull caps are the others, docs/spec-notes/actors.md §10.2) also gets one head segment
+//!   fitted to that model's box ([`model_capsule`]): along the box's longest side, as wide
+//!   as its wider other side, and `hitvol::part_capsules` keeps the torso's cap below it.
+//!   The head's share of the body's size (0.065) was far thinner than the dome, and the
+//!   robot's wide torso (its ragdoll body) took the shots at it. Only the meshes hanging
+//!   from the head bones themselves count, not those of other skeleton nodes below them;
+//!   a hidden model (a dome blown away) none. NPCs are left as they were: their head
+//!   models (hair, hats) are no part of this rule.
 
 use bevy::camera::primitives::Aabb;
 use bevy::math::Affine3A;
+use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use fnv_combat::data::Limb;
 use fnv_sim::FormId;
@@ -75,6 +87,11 @@ pub struct ActorRig {
     pub base_scale: f32,
 }
 
+/// On a creature's root, beside its [`ActorRig`] (`actors::spawn_creature_body`): its head
+/// part takes in a model hung on the head bones (see the module notes, #9131).
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct CreatureBody;
+
 /// An actor's body parts on its node entities.
 #[derive(Component, Clone, Debug)]
 pub struct LimbRig {
@@ -86,6 +103,9 @@ pub struct LimbRig {
     /// Per chain, the widest ragdoll shape on its bones in the skeleton's units
     /// ([`BoneRadii`]); `None` without one.
     pub radii: Vec<Option<f32>>,
+    /// A creature's head parts: the part index and the bones whose own models make the
+    /// head's fitted segment ([`model_capsule`]). Empty for NPCs and the player.
+    pub models: Vec<(u8, Vec<Entity>)>,
 }
 
 pub struct LimbsPlugin;
@@ -252,6 +272,14 @@ pub type ShapeBox = (Affine3A, Vec3, Vec3);
 /// its shapes, through the box's middle. The box is taken in the first shape's frame
 /// (the shapes of one model hang rigidly from one node). `None` without shapes.
 pub fn weapon_segment(shapes: &[ShapeBox]) -> Option<(Vec3, Vec3)> {
+    model_capsule(shapes).map(|(a, b, _)| (a, b))
+}
+
+/// The capsule around a model's shapes ([`weapon_segment`]'s box): the ends of the box's
+/// longest side through its middle, and the larger of its other two half-extents as the
+/// radius, scaled as the first shape's frame is. A capsule along those ends, pulled in by
+/// the radius (`hitvol::part_capsules`), reaches the box's ends. `None` without shapes.
+pub fn model_capsule(shapes: &[ShapeBox]) -> Option<(Vec3, Vec3, f32)> {
     let frame = shapes.first()?.0;
     let inv = frame.inverse();
     let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
@@ -265,20 +293,42 @@ pub fn weapon_segment(shapes: &[ShapeBox]) -> Option<(Vec3, Vec3)> {
         }
     }
     let (c, h) = ((lo + hi) / 2.0, (hi - lo) / 2.0);
-    let axis = if h.x >= h.y && h.x >= h.z {
-        Vec3::X * h.x
+    let (axis, side) = if h.x >= h.y && h.x >= h.z {
+        (Vec3::X * h.x, h.y.max(h.z))
     } else if h.y >= h.z {
-        Vec3::Y * h.y
+        (Vec3::Y * h.y, h.x.max(h.z))
     } else {
-        Vec3::Z * h.z
+        (Vec3::Z * h.z, h.x.max(h.y))
     };
-    Some((frame.transform_point3(c - axis), frame.transform_point3(c + axis)))
+    let scale = frame.matrix3.x_axis.length();
+    Some((frame.transform_point3(c - axis), frame.transform_point3(c + axis), side * scale))
+}
+
+/// The drawn, unskinned meshes [`bone_models`] looks at.
+type BoneMeshes<'w, 's> = Query<'w, 's, (&'static Aabb, &'static GlobalTransform, &'static InheritedVisibility), (With<Mesh3d>, Without<SkinnedMesh>)>;
+
+/// The shapes of the models hung on `bones` ([`LimbRig::models`]): the drawn, unskinned
+/// meshes below them, not entering another skeleton node (`skeleton`), in world space.
+fn bone_models(bones: &[Entity], skeleton: &[Entity], children: &Query<&Children>, meshes: &BoneMeshes, place: impl Fn(Entity, &GlobalTransform) -> Affine3A) -> Vec<ShapeBox> {
+    let mut out = Vec::new();
+    let mut stack: Vec<Entity> = bones.iter().filter_map(|&b| children.get(b).ok()).flat_map(|c| c.iter()).filter(|e| !skeleton.contains(e)).collect();
+    while let Some(e) = stack.pop() {
+        if let Ok((aabb, g, vis)) = meshes.get(e) {
+            if vis.get() {
+                out.push((place(e, g), Vec3::from(aabb.center), Vec3::from(aabb.half_extents)));
+            }
+        }
+        if let Ok(c) = children.get(e) {
+            stack.extend(c.iter().filter(|e| !skeleton.contains(e)));
+        }
+    }
+    out
 }
 
 /// Match spawned actors' skeletons to their body part data, once.
-fn rig_limbs(mut commands: Commands, combat: Res<Combat>, data: Option<Res<nvf_assets::GameData>>, radii: Res<BoneRadii>, rigs: Query<(Entity, &ActorRig), Without<LimbRig>>) {
-    for (e, rig) in &rigs {
-        let mut limb = LimbRig { data: FormId(0), chains: Vec::new(), radii: Vec::new() };
+fn rig_limbs(mut commands: Commands, combat: Res<Combat>, data: Option<Res<nvf_assets::GameData>>, radii: Res<BoneRadii>, rigs: Query<(Entity, &ActorRig, Has<CreatureBody>), Without<LimbRig>>) {
+    for (e, rig, creature) in &rigs {
+        let mut limb = LimbRig { data: FormId(0), chains: Vec::new(), radii: Vec::new(), models: Vec::new() };
         let widths = data.as_deref().map(|d| radii.of(d, &rig.skeleton));
         // A body part data FormID that is missing or not a BPTD (a broken mod): no limbs.
         let found = combat.forms.body_parts_for(FormId(rig.body), &rig.skeleton).and_then(|d| match combat.forms.body_parts.get(&d) {
@@ -303,6 +353,9 @@ fn rig_limbs(mut commands: Commands, combat: Res<Combat>, data: Option<Res<nvf_a
                     .zip(chain.last().and_then(|&e| rig.skel.bind_world.get(e)))
                     .map(|(t, end)| end.inverse().transform_point3(t));
                 let width = widths.as_ref().and_then(|w| chain.iter().filter_map(|&i| rig.skel.names.get(i).cloned().flatten()).filter_map(|n| w.get(&n.to_ascii_lowercase()).copied()).reduce(f32::max));
+                if creature && kind == Limb::Head {
+                    limb.models.push((k as u8, ents.clone()));
+                }
                 limb.chains.push((k as u8, kind, ents, tip));
                 limb.radii.push(width);
             }
@@ -392,6 +445,8 @@ fn publish_limbs(
     visual_base: Option<Res<crate::codemod_visual::BaseGlobals>>,
     posed_actors: Option<Res<crate::locomotion::PosedActorsThisFrame>>,
     mut seen_weapons: Local<HashMap<u32, Option<FormId>>>,
+    children: Query<&Children>,
+    meshes: BoneMeshes,
 ) {
     let base = |entity| visual_base.as_deref().and_then(|poses| poses.get(entity));
     let node = |entity| base(entity).or_else(|| nodes.get(entity).ok());
@@ -431,13 +486,21 @@ fn publish_limbs(
             }
             match pts.len() {
                 0 => {}
-                1 => posed.segments.push(PartSegment { part: *part, limb: *kind, a: pts[0], b: pts[0], radius }),
-                _ => posed.segments.extend(pts.windows(2).map(|w| PartSegment { part: *part, limb: *kind, a: w[0], b: w[1], radius })),
+                1 => posed.segments.push(PartSegment { part: *part, limb: *kind, a: pts[0], b: pts[0], radius, fitted: false }),
+                _ => posed.segments.extend(pts.windows(2).map(|w| PartSegment { part: *part, limb: *kind, a: w[0], b: w[1], radius, fitted: false })),
+            }
+        }
+        // A creature's head model (the protectron's dome): one more head segment fitted to
+        // it (#9131).
+        for (part, bones) in &limb.models {
+            let shapes = bone_models(bones, &rig.nodes, &children, &meshes, |e, g| base(e).unwrap_or(g).affine());
+            if let Some((a, b, r)) = model_capsule(&shapes) {
+                posed.segments.push(PartSegment { part: *part, limb: Limb::Head, a: nvf_play::space::to_game(a), b: nvf_play::space::to_game(b), radius: Some(r), fitted: true });
             }
         }
         if let Some((weapon, shapes)) = weapons.get(&rig.reference).filter(|_| hold.is_some_and(|h| h.drawn)) {
             if let Some((a, b)) = weapon_segment(shapes) {
-                posed.segments.push(PartSegment { part: WEAPON_PART, limb: Limb::Other, radius: None, a: nvf_play::space::to_game(a), b: nvf_play::space::to_game(b) });
+                posed.segments.push(PartSegment { part: WEAPON_PART, limb: Limb::Other, radius: None, fitted: false, a: nvf_play::space::to_game(a), b: nvf_play::space::to_game(b) });
                 posed.weapon = Some(*weapon);
             }
         }
@@ -503,6 +566,51 @@ mod tests {
         assert_eq!(weapon_segment(&[]), None);
     }
 
+    #[test]
+    fn a_dome_box_makes_a_capsule_as_wide_as_the_dome() {
+        // A dome 12.8 across (x and y, the spec note's −6.4..6.4) and 9 high, centred 5
+        // above a head node at (0, 0, 70) that is scaled 1.5: the capsule runs along the
+        // longest side (x; ties go to x) through the middle, as wide as the wider other side.
+        let node = Affine3A::from_scale_rotation_translation(Vec3::splat(1.5), Quat::IDENTITY, Vec3::new(0.0, 0.0, 70.0));
+        let dome = (node, Vec3::new(0.0, 0.0, 5.0), Vec3::new(6.4, 6.4, 4.5));
+        let (a, b, r) = model_capsule(&[dome]).unwrap();
+        assert!((r - 9.6).abs() < 1e-4, "{r}");
+        assert!(a.distance(Vec3::new(-9.6, 0.0, 77.5)) < 1e-3 && b.distance(Vec3::new(9.6, 0.0, 77.5)) < 1e-3, "{a} {b}");
+        // A tall model runs up its height.
+        let tall = (Affine3A::IDENTITY, Vec3::ZERO, Vec3::new(3.0, 4.0, 10.0));
+        let (a, b, r) = model_capsule(&[tall]).unwrap();
+        assert_eq!((a, b, r), (Vec3::new(0.0, 0.0, -10.0), Vec3::new(0.0, 0.0, 10.0), 4.0));
+        assert_eq!(model_capsule(&[]), None);
+    }
+
+    #[test]
+    fn only_the_models_hung_on_the_head_bones_count() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let mesh = |world: &mut World, visible: bool, at: f32| {
+            let vis = if visible { InheritedVisibility::VISIBLE } else { InheritedVisibility::HIDDEN };
+            world.spawn((Mesh3d(Handle::default()), Aabb::from_min_max(Vec3::splat(-1.0), Vec3::splat(1.0)), GlobalTransform::from_translation(Vec3::new(at, 0.0, 0.0)), vis)).id()
+        };
+        // The head bone, a skeleton node below it (the protectron's `DomeRoot`) with a mesh
+        // of its own, and a played model's holder below the bone with its mesh: the dome.
+        let dome = mesh(&mut world, true, 10.0);
+        let holder = world.spawn(GlobalTransform::IDENTITY).add_child(dome).id();
+        let other = mesh(&mut world, true, 50.0);
+        let node = world.spawn(GlobalTransform::IDENTITY).add_child(other).id();
+        // A skinned mesh and a hidden one (a dome blown away) below the bone.
+        let skinned = mesh(&mut world, true, 60.0);
+        world.entity_mut(skinned).insert(SkinnedMesh::default());
+        let hidden = mesh(&mut world, false, 70.0);
+        let head = world.spawn(GlobalTransform::IDENTITY).add_children(&[holder, node, skinned, hidden]).id();
+        let found = world
+            .run_system_once(move |children: Query<&Children>, meshes: BoneMeshes| {
+                bone_models(&[head], &[head, node], &children, &meshes, |_, g| g.affine())
+            })
+            .unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0.translation, Vec3::new(10.0, 0.0, 0.0).into());
+    }
+
     /// A bloatfly as its skeleton is laid out [observed: `creatureslowfly\skeleton.nif`
     /// names; places made up]: flying, Bip01 at the body; the abdomen along the tail to
     /// the stinger (a part), a leg hanging below that is no part, and the head and brain
@@ -563,7 +671,7 @@ mod tests {
         assert!((126.5..129.0).contains(&tip.z) && tip.y > 0.4, "{tip}");
         // The capsule (a 128-unit actor) now holds the face and the crown, not only the
         // neck: it once shrank to a ball at z 110.
-        let seg = nvf_play::hitvol::PartSegment { part: 0, limb: Limb::Head, radius: None, a: bind[3].to_array(), b: tip.to_array() };
+        let seg = nvf_play::hitvol::PartSegment { part: 0, limb: Limb::Head, radius: None, fitted: false, a: bind[3].to_array(), b: tip.to_array() };
         let cap = nvf_play::hitvol::part_capsules(&[seg], 128.0)[0];
         let inside = |p: Vec3| {
             let (a, b) = (Vec3::from(cap.a), Vec3::from(cap.b));

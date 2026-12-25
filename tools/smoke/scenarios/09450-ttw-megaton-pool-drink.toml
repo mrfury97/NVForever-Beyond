@@ -1,0 +1,13 @@
+[[scenario]]
+name = "ttw-megaton-pool-drink"
+source = "#9450: Megaton's bomb pool (TTW: MegatonPlaza, XCLW 11674, XCWT MegatonBombWater 0x0001F55D, actor effect WaterHeal5Terrible) offers Drink to a player wading in it at an ordinary downward look: open water's reach is counted across the ground (activate.rs water_in_reach)"
+note = "The player is put at (-2760, -25560) on the crater floor, walks 4.5 s south-south-west into the pool, then looks down 45°; 4.6 s later E drinks once. Before #9450 the eye, 110.8 over the surface, met it 156.7 along the view, past the reach of 150"
+areas = ["activation", "water", "ttw"]
+paths = ["engine/nvf-play/src/activate.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOTO = "4:-2760:-25560:12400", NVF_PLAY_TEST_LOOK = "5:200:-10,10.5:200:-45", NVF_PLAY_TEST_MOVE = "5.5:1:0:walk,10:0:0", NVF_PLAY_TEST_KEYS = "12:e" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--world", "MegatonWorld", "--pos", "-2760,-25560,12400", "--hour", "12", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  "radiation: the player is wading in water MegatonBombWater",
+  { re = 'target 0x0001F55D Water \(Drink\) by Water at', label = "the bomb pool's water is the crosshair's target, Drink" },
+]

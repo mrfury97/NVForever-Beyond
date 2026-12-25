@@ -1,6 +1,7 @@
+use fnv_extender::traits::*;
 use crate::common::{record, sub, tes4, top, z};
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::{Game, GameData};
+use fnv_game::GameData;
 use fnv_script::FunctionTable;
 use fnv_sim::{FormId, FormStore, RefTable, World};
 
@@ -16,7 +17,7 @@ fn itr_radio_track_distinguishes_paths_stations_and_radio_off() {
     let forms = FormStore::build(&load, &schema);
     let refs = RefTable::build(&load, &schema);
     let data = GameData::build(&load, &schema, FunctionTable::load(functions).unwrap(), &catalog, &refs);
-    let mut g = Game::new(&data, World::new(&forms, &refs, Default::default()), Default::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, Default::default()), Default::default());
     let track = (FormId(0x801), FormId(0x811), "radio/a.wav", false);
     g.report_itr_radio_track(Some(track));
     assert!(g.console_out.is_empty());
@@ -43,7 +44,7 @@ End)"#;
 
     let snapshot = g.snapshot();
     let world = World::restore(g.world.forms, g.world.placed, &snapshot.sim).unwrap();
-    let mut loaded = Game::restore(g.data, world, g.cfg, &snapshot).unwrap();
+    let mut loaded = fnv_extender::restore(g.data, world, g.cfg, &snapshot).unwrap();
     loaded.put_session(g.take_session());
     // Lambda handlers belong to the old game, so register a fresh listener.
     loaded.run_source(handler, Default::default()).unwrap();

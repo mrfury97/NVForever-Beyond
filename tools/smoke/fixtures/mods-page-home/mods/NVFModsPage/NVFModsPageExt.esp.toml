@@ -1,0 +1,85 @@
+# NVFModsPageExt.esp, the stand-in for MCM Extender (#7901). Built by tools/smoke/smoke/esp.py
+# [design: our own scripts, doing what docs/spec-notes/mcm.md 2.5 says the extender does]:
+# the start menu's opening adds a temporary clone to MCM's list and starts a menu-mode
+# main-loop callback, which fills that menu's page (mod index 255); its closing resets
+# MCM's quest.
+
+masters = ["NVFModsPage.esp"]
+
+[[form]]
+type = "MISC"
+id = 0x801
+edid = "NVFModsPageExtItem"
+name = "Smoke JSON Menu"
+
+[[form]]
+type = "SCPT"
+id = 0x810
+edid = "NVFModsPageExtScript"
+quest = true
+source = '''
+scn NVFModsPageExtScript
+short iStarted
+short iListed
+
+Begin GameMode
+  if iStarted == 0
+    set iStarted to 1
+    SetOnMenuOpenEventHandler NVFModsPageExtOpen 1 1013
+    SetOnMenuCloseEventHandler NVFModsPageExtClose 1 1013
+  endif
+End
+'''
+
+[[form]]
+type = "QUST"
+id = 0x811
+edid = "NVFModsPageExtQuest"
+script = 0x810
+
+[[form]]
+type = "SCPT"
+id = 0x820
+edid = "NVFModsPageExtOpen"
+source = '''
+scn NVFModsPageExtOpen
+int iMenu
+ref rClone
+Begin Function { iMenu }
+  if NVFModsPageExtQuest.iListed == 0
+    set NVFModsPageExtQuest.iListed to 1
+    set rClone to TempCloneForm NVFModsPageExtItem
+    ListAddForm MCMMods rClone
+  endif
+  SetGameMainLoopCallback NVFModsPageExtLoop 1 1 2
+End
+'''
+
+[[form]]
+type = "SCPT"
+id = 0x821
+edid = "NVFModsPageExtClose"
+source = '''
+scn NVFModsPageExtClose
+int iMenu
+Begin Function { iMenu }
+  ResetQuest MCM
+End
+'''
+
+[[form]]
+type = "SCPT"
+id = 0x822
+edid = "NVFModsPageExtLoop"
+source = '''
+scn NVFModsPageExtLoop
+Begin Function { }
+  if GetUIFloat "StartMenu/MCM/_ActiveMod" == 255
+    if GetUIFloat "StartMenu/MCM/_Reset" == 1
+      SetUIString "StartMenu/MCM/MCM_Options/Option1/title/string" "JSON option"
+      SetUIFloat "StartMenu/MCM/MCM_Options/Option1/_enable" 1
+      SetUIFloat "StartMenu/MCM/_Reset" 0
+    endif
+  endif
+End
+'''

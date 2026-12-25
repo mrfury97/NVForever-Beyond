@@ -143,7 +143,7 @@ fn install_wearable(app: &mut App) {
     forms.sigs.insert(FormId::PLAYER_BASE,*b"NPC_");
     let id = FormId(0xF201);
     let item = fnv_sim::forms::Item {
-        kind: fnv_sim::forms::ItemKind::Armor, value: None, money: None, weight: None,
+        kind: fnv_sim::forms::ItemKind::Armor, value: None, money: None, auto_worth: None, weight: None,
         slots: Some(1 << 6), projectile: None, health: None, non_playable: false,
         cant_drop: false, armor_class: default(), power_armor: false, armor_dr: None, armor_dt: None,
         weapon_damage: None, weight_mods: [0.; 3], drawable: false, not_for_npcs: false,

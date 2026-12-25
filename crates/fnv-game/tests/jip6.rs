@@ -1,6 +1,7 @@
 //! JIP LN NVSE batch 6 (#1006; docs/spec-notes/jip-records-6.md) on a synthetic plugin:
 //! destruction data, creature data and messages.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -110,7 +111,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 /// The value a query's last line sets.
@@ -249,6 +250,56 @@ fn creature_data_and_models() {
     assert_eq!(n(&mut g, "CreatureHasModel \"eyessetvicious.nif\" TestCreature"), 0.0);
 }
 
+/// The skeleton and model list scripts gave a creature reach the renderer
+/// (`Game::creature_model_changes`, #9134): the drawn body follows them.
+#[test]
+fn script_creature_models_reach_the_renderer() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert!(g.creature_model_changes().is_empty(), "nothing changed yet");
+    q(&mut g, "SetCRESkeletonModel TestCreature \"creatures\\smspinebreaker\\skeleton.nif\"");
+    q(&mut g, "ToggleCreatureModel \"nv_sm_v2_N_base.nif\" 1 TestCreature");
+    q(&mut g, "ToggleCreatureModel \"dogbody.nif\" 0 TestCreature");
+    let changes = g.creature_model_changes();
+    let c = &changes[&FormId(CREA)];
+    assert_eq!(c.skeleton.as_deref(), Some("creatures\\smspinebreaker\\skeleton.nif"));
+    assert_eq!(c.models.as_deref(), Some(&["eyessetvicious.nif".to_string(), "nv_sm_v2_N_base.nif".to_string()][..]));
+    assert_eq!(changes.len(), 1);
+    // A skeleton on something that is not a creature is not taken (SetCRESkeletonModel
+    // wants a CREA).
+    q(&mut g, "SetCRESkeletonModel TestBox \"x\\skeleton.nif\"");
+    assert_eq!(g.creature_model_changes().len(), 1);
+}
+
+/// `Game::creature_model_stamp`, which the renderer compares every frame instead of
+/// building `creature_model_changes`: 0 with nothing changed, the same while nothing
+/// changes, a new value on each change of either input, and never a value an earlier game
+/// of the process gave.
+#[test]
+fn creature_model_stamp_moves_with_every_change_and_only_then() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(g.creature_model_stamp(), 0, "nothing changed yet");
+    q(&mut g, "SetCRESkeletonModel TestCreature \"creatures\\smspinebreaker\\skeleton.nif\"");
+    let s1 = g.creature_model_stamp();
+    assert_ne!(s1, 0);
+    assert_eq!(g.creature_model_stamp(), s1, "asked again, nothing changed");
+    q(&mut g, "ToggleCreatureModel \"nv_sm_v2_N_base.nif\" 1 TestCreature");
+    let s2 = g.creature_model_stamp();
+    assert!(s2 > s1, "a model list change moves it");
+    // Turning off a model that is not on changes nothing, and nothing is told.
+    q(&mut g, "ToggleCreatureModel \"not_a_model.nif\" 0 TestCreature");
+    assert_eq!(g.creature_model_stamp(), s2);
+    q(&mut g, "SetCRESkeletonModel TestCreature \"creatures\\other\\skeleton.nif\"");
+    let s3 = g.creature_model_stamp();
+    assert!(s3 > s2, "a skeleton change moves it");
+    // Another game: 0 until it changes something, then a value the first never gave.
+    let mut g2 = game(&f);
+    assert_eq!(g2.creature_model_stamp(), 0);
+    q(&mut g2, "ToggleCreatureModel \"nv_sm_v2_N_base.nif\" 1 TestCreature");
+    assert!(g2.creature_model_stamp() > s3);
+}
+
 #[test]
 fn message_flags_time_and_disabling() {
     let f = fixture();
@@ -348,7 +399,7 @@ fn destruction_health_reaches_damage_and_survives_same_run_session() {
     // 4a. Fresh-run restore (without Session transfer) resets session destruction edits to authored DEST.
     let snap: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.checked_snapshot().unwrap()).unwrap()).unwrap();
     let fresh_world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let mut fresh = Game::restore(&f.data, fresh_world, GameConfig::default(), &snap).unwrap();
+    let mut fresh = fnv_extender::restore(&f.data, fresh_world, GameConfig::default(), &snap).unwrap();
     assert_eq!(n(&mut fresh, "GetDestructionDataHealth TestBox"), 100.0);
     assert_eq!(n(&mut fresh, "GetDestructionDataTargetable TestBox"), 1.0);
     assert_eq!(n(&mut fresh, "GetDestructionDataHealth TestPlain"), 0.0);
@@ -359,7 +410,7 @@ fn destruction_health_reaches_damage_and_survives_same_run_session() {
     let world_session = g.world.take_session();
     let mut same_world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
     same_world.put_session(world_session);
-    let mut same_run = Game::restore(&f.data, same_world, GameConfig::default(), &snap).unwrap();
+    let mut same_run = fnv_extender::restore(&f.data, same_world, GameConfig::default(), &snap).unwrap();
     same_run.put_session(session);
     assert_eq!(n(&mut same_run, "GetDestructionDataHealth TestBox"), 200.0);
     assert_eq!(n(&mut same_run, "GetDestructionDataTargetable TestBox"), 0.0);

@@ -63,6 +63,21 @@ pub fn word(name: &str, ours: &'static str) -> &'static str {
     label(name, fnv_util::words::tr(ours))
 }
 
+/// An armour's class as the item cards write it: the setting `sArmorWeightLight`,
+/// `sArmorWeightMedium` or `sArmorWeightHeavy` when the load order defines it [documented: the
+/// names, GECK wiki "Settings"; hypothesis: that the original's card reads them, from their
+/// names], else NVForever's own word in the chosen language, on a line of its own: "Light" is
+/// a lamp's and "Medium" a size elsewhere in the language files (#3399) [design].
+pub fn armour_class(class: fnv_sim::forms::ArmorClass) -> &'static str {
+    use fnv_sim::forms::ArmorClass;
+    use fnv_util::words::tr_for;
+    match class {
+        ArmorClass::Light => label("sArmorWeightLight", tr_for("Light", "Light (armour class)")),
+        ArmorClass::Medium => label("sArmorWeightMedium", tr_for("Medium", "Medium (armour class)")),
+        ArmorClass::Heavy => label("sArmorWeightHeavy", tr_for("Heavy", "Heavy (armour class)")),
+    }
+}
+
 /// A prompt's verb as [`word`], without the `:` a localized install's setting ends with
 /// (`sTargetTypeOpen`, `sTargetTypeTake`, `sSteal`, `sSearch` … end with one) [observed:
 /// the GMST records of a Russian install's `FalloutNV_lang.esp`, read with `fnvtool esm decode --edid`, 2026-12-14, #5956]: the prompt puts the name on the line below the verb [design; hypothesis:

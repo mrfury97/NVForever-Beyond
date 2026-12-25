@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ragdoll-gate-settle"
+source = "#8946: a hostile killed about 50 units in front of Freeside's closed east gate (outside door 0x0011641F, VFSFreesideEastGateExtDoor, a forcefield model) came to rest against it and its bones never stopped moving"
+note = "A gecko is placed, moved 50 units in front of the gate (on the player's side, about 70 units from the gate's collision slab) and killed by console. It falls against the gate; how long it moves depends on how it lands. In six runs on main (2026-12-20) it rested in 3.2-5.5 s four times and was held at its 8 s limit twice, once with its tail tip pressed 0.5 units into the gate's slab and still turning; with the gate disabled it rested in 3.1 s. The probe line names the bones and contacts"
+areas = ["physics", "combat"]
+paths = ["engine/nvf-play/src/phys.rs", "engine/nvforever/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_RAGDOLL_PROBE = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "2:call:player:PlaceAtMe:NVCrGecko:1,3.9:moveto:0xFF000000:0x0011641F:50:12:0", NVF_PLAY_TEST_CONSOLE = "4:killall;4.3:close", NVF_PLAY_TEST_LOOK = "4.2:-100:-10", NVF_PLAY_TEST_SHOTS = "20:ragdoll_gate.png" }
+args = ["--play", "--pos=-9561,102788,4360", "--heading", "257", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 24
+expect = [
+  { re = 'script: 0xFF000000 moved to ', label = "the gecko is at the gate" },
+  { re = 'console: > killall', label = "it is killed there" },
+  { re = 'ragdoll: actor FF000000 at rest at \(-?\d+, -?\d+, (?P<n>-?\d+)\)', label = "its body comes to rest on the ground by the gate", range = [4320, 4365] },
+  { re = 'ragdoll: actor FF000000 at rest at .* after (?P<n>[\d.]+) s of physics', label = "within its time limit", range = [0, 8.5] },
+  { re = 'ragdoll: actor FF000000 at rest at .*, trunk (?P<n>\d+) units over its lowest bone', label = "lying, not standing", range = [0, 25] },
+]

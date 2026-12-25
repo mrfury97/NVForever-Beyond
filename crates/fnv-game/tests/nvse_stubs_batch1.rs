@@ -1,5 +1,6 @@
 //! Integration tests for replaced NVSE stubs: `IsInCharGen` and `HasKeywordCond`.
 
+use fnv_extender::traits::*;
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{menus, Game, GameConfig, RaceMenu, RunCtx};
@@ -48,7 +49,7 @@ fn fixture() -> Fixture {
 }
 
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
+    fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -63,7 +64,7 @@ fn n(g: &mut Game, expr: &str) -> f64 {
 }
 
 fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XVal]) -> XVal {
-    fnv_game::nvse::call(g, &RunCtx::default(), name, subject, args).unwrap().unwrap()
+    fnv_extender::nvse::call(g, &RunCtx::default(), name, subject, args).unwrap().unwrap()
 }
 
 // Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.

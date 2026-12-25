@@ -90,6 +90,9 @@ fn medium_corner(tile: vec2<u32>, size: vec2<u32>, phase: u32, side: u32) -> vec
 
 // A transmittance from this up stores as one in a half float (1 - 2^-12 rounds to 1): empty sky.
 const EMPTY_T: f32 = 0.99975586;
+// Threshold separating depth-culled opaque tiles (-2.0, medium.rs `OCCLUDED_DISTANCE`) from
+// traced clear-sky rays (-1.0, `EMPTY_DISTANCE`) and cloud hits (> 0.0).
+const OCCLUDED_D: f32 = -1.5;
 
 // The distance from this frame's camera of the point at `dist` along last frame's ray through
 // `prev_uv` (last frame's buffer coordinates), the camera having moved by `delta` (medium.rs
@@ -209,6 +212,17 @@ fn medium_resolve(in: FullscreenVertexOutput) -> ResolveOutput {
     let phase = u32(resolve.grid.z);
     let fresh = all(texel == side * tile + medium_corner(tile, size, phase, side));
     let own = textureLoad(trace_light, vec2<i32>(tile), 0);
+    var near_d = textureLoad(trace_distance, vec2<i32>(tile), 0).r;
+    // Deep opaque tiles skipped by scene-depth sky culling (#8587 slice 1) hold OCCLUDED_DISTANCE:
+    // emit canonical empty light and mark history aux with -2.0 so newly disoccluded sky texels
+    // never blend stale empty history.
+    if near_d < OCCLUDED_D {
+        var out: ResolveOutput;
+        out.published = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        out.light = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        out.aux = vec2<f32>(-2.0, 0.0);
+        return out;
+    }
 
     // The box of the fresh rays of the 3x3 tiles around (the light and the transmittance), and
     // the cast ray nearest this texel among them (its distance seeds the history's
@@ -220,7 +234,6 @@ fn medium_resolve(in: FullscreenVertexOutput) -> ResolveOutput {
     var rays = array<vec4<f32>, 9>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     var ray_w = array<f32, 9>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     var ray_count = 0u;
-    var near_d = textureLoad(trace_distance, vec2<i32>(tile), 0).r;
     let own_cast = vec2<i32>(side * tile + medium_corner(tile, size, phase, side));
     var near_sq = dot(vec2<f32>(own_cast - vec2<i32>(texel)), vec2<f32>(own_cast - vec2<i32>(texel)));
     let last = vec2<i32>(tiles) - 1;
@@ -228,19 +241,24 @@ fn medium_resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         for (var dx = -1; dx <= 1; dx++) {
             let at = vec2<i32>(tile) + vec2<i32>(dx, dy);
             let t = clamp(at, vec2<i32>(0), last);
+            let d_tile = textureLoad(trace_distance, t, 0).r;
+            let traced = d_tile >= OCCLUDED_D;
             let s = textureLoad(trace_light, t, 0);
-            lo = min(lo, s);
-            hi = max(hi, s);
+            if traced {
+                lo = min(lo, s);
+                hi = max(hi, s);
+            }
             rays[ray_count] = s;
             let cast_at = vec2<i32>(side * vec2<u32>(t) + medium_corner(vec2<u32>(t), size, phase, side));
             let off = vec2<f32>(cast_at - vec2<i32>(texel));
             let sq = dot(off, off);
-            // A tile held to the buffer's counts where it lies, not here again (side 1 as before).
-            ray_w[ray_count] = select(0.0, medium_ray_weight(sq, side), side == 1u || all(t == at));
+            // A tile held to the buffer's counts where it lies, not here again (side 1 as before);
+            // depth-culled opaque tiles carry weight 0 so they never pull neighbouring clouds toward empty sky.
+            ray_w[ray_count] = select(0.0, medium_ray_weight(sq, side), traced && (side == 1u || all(t == at)));
             ray_count += 1u;
-            if sq < near_sq {
+            if traced && sq < near_sq {
                 near_sq = sq;
-                near_d = textureLoad(trace_distance, t, 0).r;
+                near_d = d_tile;
             }
         }
     }
@@ -282,6 +300,23 @@ fn medium_resolve(in: FullscreenVertexOutput) -> ResolveOutput {
     var hist_count = 0.0;
     var moved = 0.0;
     var motion = 0.0;
+    var h0 = vec2<i32>(0);
+    var h1 = vec2<i32>(0);
+    let h_last = vec2<i32>(size) - vec2<i32>(1);
+    if valid {
+        // Reject history whenever any texel of the 2x2 bilinear footprint was depth-culled last
+        // frame so disoccluded sky fills immediately from valid traced neighbours without ghosting.
+        let h_coord = prev_uv * fsize - vec2<f32>(0.5);
+        h0 = clamp(vec2<i32>(floor(h_coord)), vec2<i32>(0), h_last);
+        h1 = min(h0 + vec2<i32>(1), h_last);
+        if textureLoad(history_aux, h0, 0).r < OCCLUDED_D
+            || textureLoad(history_aux, vec2<i32>(h1.x, h0.y), 0).r < OCCLUDED_D
+            || textureLoad(history_aux, vec2<i32>(h0.x, h1.y), 0).r < OCCLUDED_D
+            || textureLoad(history_aux, h1, 0).r < OCCLUDED_D
+        {
+            valid = false;
+        }
+    }
     if valid {
         var h = textureSampleLevel(history_light, history_sampler, prev_uv, 0.0);
         let at = min(vec2<i32>(prev_uv * fsize), vec2<i32>(size) - 1);
@@ -289,7 +324,23 @@ fn medium_resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         motion = length((prev_uv - uv) * fsize);
         let fraction = fract(prev_uv * fsize - 0.5);
         if resolve.clamp_mode.z >= 1.0 && motion > 0.02 {
-            h = medium_history_cubic(prev_uv, fsize, fraction, h, lo, hi);
+            // Only apply cubic curvature when all outer cross taps (±1 texel in x/y from the
+            // 2x2 bilinear footprint) also hold traced history, so occluded sentinels never skew it.
+            let lx = max(h0.x - 1, 0);
+            let rx = min(h1.x + 1, h_last.x);
+            let uy = max(h0.y - 1, 0);
+            let dy = min(h1.y + 1, h_last.y);
+            let cubic_ok = textureLoad(history_aux, vec2<i32>(lx, h0.y), 0).r >= OCCLUDED_D
+                && textureLoad(history_aux, vec2<i32>(lx, h1.y), 0).r >= OCCLUDED_D
+                && textureLoad(history_aux, vec2<i32>(rx, h0.y), 0).r >= OCCLUDED_D
+                && textureLoad(history_aux, vec2<i32>(rx, h1.y), 0).r >= OCCLUDED_D
+                && textureLoad(history_aux, vec2<i32>(h0.x, uy), 0).r >= OCCLUDED_D
+                && textureLoad(history_aux, vec2<i32>(h1.x, uy), 0).r >= OCCLUDED_D
+                && textureLoad(history_aux, vec2<i32>(h0.x, dy), 0).r >= OCCLUDED_D
+                && textureLoad(history_aux, vec2<i32>(h1.x, dy), 0).r >= OCCLUDED_D;
+            if cubic_ok {
+                h = medium_history_cubic(prev_uv, fsize, fraction, h, lo, hi);
+            }
         }
         // The rays' spread from the deviations (no cancellation: nine equal rays give a band of
         // no width, to rounding), under the mean's weights: the band is not one over a tile.

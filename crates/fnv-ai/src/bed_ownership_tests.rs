@@ -98,7 +98,7 @@ impl Case {
             data.cells.insert(CELL, CellDef { owner: Some(owner), interior: true, ..Default::default() });
         }
         let forms = FormStore::default();
-        let mut game = Game::new(&data, World::new(&forms, &refs, Default::default()), GameConfig::default());
+        let mut game = fnv_extender::new_game(&data, World::new(&forms, &refs, Default::default()), GameConfig::default());
         if let Some(rank) = self.rank {
             game.extra.entry(ACTOR).or_default().factions.insert(FACTION, rank);
         }

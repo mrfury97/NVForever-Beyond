@@ -22,10 +22,10 @@ choice shows.
 | Topic | Top-level | Line | Conditions (besides `GetIsID vRRCAnders`) | What it leads to |
 |---|---|---|---|---|
 | GREETING | | 0x00142AA5 | andersfreed == 0 | the topic list |
-| AndersCross "Who did this to you?" 0x00142A8C | yes | 0x00142AA3 | andersfreed == 0 | adds AndersDrugs |
-| AndersDrugs "You're smuggling drugs?" 0x00142A8B | no | 0x00142AA0 | andersfreed == 0 | the topic list |
-| AndersJackandDiane "Are you Anders? Jack and Diane sent me to look for you." 0x00142A89 | no | 0x00142A9A | andersfreed == 0 | choices AndersFree, AndersRot |
-| AndersFree "Let's get you down from there." 0x00142A8A | no | 0x00142A9C (Goodbye) | andersfreed == 0 | end script, §3 |
+| AndersCross (who did this) 0x00142A8C | yes | 0x00142AA3 | andersfreed == 0 | adds AndersDrugs |
+| AndersDrugs 0x00142A8B | no | 0x00142AA0 | andersfreed == 0 | the topic list |
+| AndersJackandDiane 0x00142A89 | no | 0x00142A9A | andersfreed == 0 | choices AndersFree, AndersRot |
+| AndersFree (cut him down) 0x00142A8A | no | 0x00142A9C (Goodbye) | andersfreed == 0 | end script, §3 |
 | AndersRot 0x00142A88 | no | 0x00142A98 (Goodbye) | andersfreed == 0 | he stays |
 
 [observed] The top-level column is the DIAL DATA flag (dialogue.md §1: bit 1). Only a

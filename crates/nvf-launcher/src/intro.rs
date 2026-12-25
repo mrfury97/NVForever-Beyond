@@ -10,7 +10,7 @@
 //! The words are NVForever's own. The facts come from the docs and the launcher's code:
 //! - the two looks: docs/status.md "Enhanced graphics" (`--graphics enhanced` or the
 //!   settings page; Vanilla is the default) and docs/design/graphics-enhanced.md;
-//! - the settings: the launcher's four tabs (`catalog::LAUNCHER_TABS`, docs/design/launcher.md
+//! - the settings: the launcher's tabs (`catalog::LAUNCHER_TABS`, docs/design/launcher.md
 //!   "Settings"; a test holds the words to it), the pause menu's Settings (docs/settings-reference.md, the game's Escape in
 //!   `engine/nvf-play/src/pause.rs`), the launcher's own keys on the Game folder page (#3483);
 //! - mods: the home's `mods` folder, never the game's Data (`fnv_install::EngineHome::mods`);
@@ -68,14 +68,9 @@ pub struct Page {
     pub folders: Vec<(Folder, &'static str)>,
 }
 
-/// The pages, in order. `code_mods_page`: whether the launcher shows its CODE MODS page
-/// (`NVF_LAUNCHER_CODEMODS_UI`), which the mods page then names.
-pub fn pages(code_mods_page: bool) -> Vec<Page> {
-    let code_mods = if code_mods_page {
-        "Code mods are small programs that run inside the engine itself. They live in the home's codemods folder; the CODE MODS page lists them, and their options are on the Code Mods tab of Settings."
-    } else {
-        "Code mods are small programs that run inside the engine itself. They live in the home's codemods folder, and their options are on the Code Mods tab of Settings."
-    };
+/// The pages, in order.
+pub fn pages() -> Vec<Page> {
+    let code_mods = "Code mods are small programs that run inside the engine itself. They live in the home's codemods folder; the CODE MODS page lists them, and their options are on the Code Mods tab of Settings.";
     vec![
         Page {
             title: "Welcome to NVForever",
@@ -98,7 +93,7 @@ pub fn pages(code_mods_page: bool) -> Vec<Page> {
         Page {
             title: "Settings, in two places",
             body: vec![
-                "SETTINGS here shows the game's own Gameplay, Display, Graphics, Tweaks and Code Mods tabs, so you can change them before you play.",
+                "SETTINGS here shows the game's own Gameplay, Display, Graphics, Co-op, Tweaks and Code Mods tabs, so you can change them before you play.",
                 "In the game, press Esc and choose Settings for every tab, Audio, Controls and NVF Features among them. Both write the same NVForever.ini.",
                 "The launcher's own options (news, closing when the game starts, the program to start) are on the GAME FOLDER page.",
             ],
@@ -214,13 +209,13 @@ mod tests {
 
     #[test]
     fn the_pages_are_short_and_cover_the_issue() {
-        for code_mods_page in [false, true] {
-            let pages = pages(code_mods_page);
+        {
+            let pages = pages();
             let all: String = pages.iter().flat_map(|p| p.body.iter().copied().chain([p.title])).collect::<Vec<_>>().join(" ");
             for want in ["Vanilla", "Enhanced", "Settings", "Esc", "MODS", "Code mods", "logs", "Photos", "GAME FOLDER", "INTRODUCTION"] {
                 assert!(all.contains(want), "the introduction names {want}");
             }
-            assert_eq!(all.contains("CODE MODS page"), code_mods_page, "the CODE MODS page is named only when the launcher shows it");
+            assert!(all.contains("CODE MODS page"), "the introduction names the CODE MODS page");
             let settings = pages.iter().find(|p| p.title.starts_with("Settings")).expect("the settings page");
             for tab in crate::catalog::LAUNCHER_TABS {
                 assert!(settings.body[0].contains(tab), "the launcher's Settings tabs are named as catalog::LAUNCHER_TABS has them: {tab}");

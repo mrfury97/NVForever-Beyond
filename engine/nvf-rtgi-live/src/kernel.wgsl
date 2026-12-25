@@ -696,12 +696,17 @@ fn clear_from_lift(start: vec3<f32>, l: f32, to: vec3<f32>) -> bool {
 }
 
 // A directional's shadow ray from `start`, lifted `l` off a surface, along `toward` to no end (FAR, past every corner;
-// trace.rs `sees_towards`): stopped from `past_half_lift` on, as a lamp's. Of a length of 1e-6 at least and half a
-// lift of 0.2 at most (100,000, the corners' limit) the window starts by 2e5, before FAR; a `near` past FAR, for
-// looking into differences, traces nothing rather than a window that starts past its end. The solver has no FAR there.
+// trace.rs `sees_towards`): stopped from `past_half_lift` on, as a lamp's. `toward` must be unit-length (`(0.99, 1.01)`),
+// leaving invalid or non-finite directions untraced; with half a lift of 0.2 at most (100,000, the corners' limit) the
+// window starts well before FAR, and a non-finite or `> FAR` start (e.g. a `near` past FAR for looking into differences)
+// traces nothing rather than an invalid window. The solver has no FAR there.
 fn clear_towards_from_lift(start: vec3<f32>, l: f32, toward: vec3<f32>) -> bool {
-    let begin = past_half_lift(l, max(length(toward), 1e-6));
-    if begin > FAR {
+    let len = length(toward);
+    if !(len > 0.99 && len < 1.01) {
+        return true;
+    }
+    let begin = past_half_lift(l, len);
+    if !(begin <= FAR) {
         return true;
     }
     return clear_window(start, toward, begin, FAR);

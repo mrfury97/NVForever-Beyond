@@ -67,6 +67,33 @@ fn the_10mm_pistol_breaks_after_about_395_rounds() {
 }
 
 #[test]
+fn a_scripts_degradation_mult_takes_the_place_of_the_multiplier() {
+    // SetWeaponDegradationMult (#9157): the script's value is the health a shot takes,
+    // over the setting and the record's own override; unset, nothing changes.
+    let r = Rules::defaults();
+    let plain = pistol();
+    let record = WeaponStats { damage_to_weapon_mult: Some(0.4), ..pistol() };
+    assert!(close(condition::weapon_wear_with(&r, &plain, &[], None), condition::weapon_wear(&r, &plain, &[])));
+    assert!(close(condition::weapon_wear_with(&r, &plain, &[], None), r.damage_to_weapon_value));
+    assert!(close(condition::weapon_wear_with(&r, &record, &[], None), 0.4));
+    assert!(close(condition::weapon_wear_with(&r, &plain, &[], Some(0.5)), 0.5));
+    assert!(close(condition::weapon_wear_with(&r, &record, &[], Some(0.5)), 0.5));
+    assert!(close(condition::weapon_wear_with(&r, &plain, &[], Some(0.0)), 0.0));
+    // The ammunition's condition effect scales the script's value as it does the setting's.
+    let hot = AmmoEffect { kind: Some("Weapon Condition Mod".into()), operation: Some("Multiply".into()), value: 1.25, ..AmmoEffect::default() };
+    assert!(close(condition::weapon_wear_with(&r, &plain, &[&hot], Some(0.5)), 0.625));
+    // On the carried pistol: 0.5 a shot, 80 health, 160 shots instead of 400.
+    let mut inv = Inventory::new();
+    inv.add(PISTOL, 1);
+    inv.set_equipped(PISTOL);
+    let mut n = 0;
+    while !condition::wear_item(&mut inv, PISTOL, condition::weapon_wear_with(&r, &plain, &[], Some(0.5)), plain.health).expect("carried").broke {
+        n += 1;
+    }
+    assert_eq!(n + 1, 160);
+}
+
+#[test]
 fn wear_is_kept_with_the_unit_in_use() {
     let mut inv = Inventory::new();
     inv.add(PISTOL, 2);

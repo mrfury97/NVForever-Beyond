@@ -24,6 +24,43 @@ use crate::activate::outcome::Action;
 use crate::player::Player;
 use crate::PlaySet;
 
+/// The picture of a player's head on the maps (a Vault Boy face of the game's message icons,
+/// under `textures\`) [design: the plain face for every player].
+pub const HEAD: &str = "interface\\icons\\message icons\\glow_message_vaultboy_neutral.dds";
+
+/// The part of the head picture that holds the face, as parts of its width and height (left,
+/// top, right, bottom): a square round the face art in [`HEAD`] [design: visual crop choice,
+/// pending independent visual verification]. The whole picture drawn at a marker's 24 units
+/// leaves the face a few pixels, and the map marker template's zoom and crop (made for the
+/// marker icons' small textures) show only a corner of it, so the maps draw this part,
+/// stretched over the box.
+pub const HEAD_ART: [f32; 4] = [0.165, 0.165, 0.845, 0.845];
+
+/// Whether `path` names the head picture ([`HEAD`]) by its file name.
+pub fn is_head(path: &str) -> bool {
+    crate::interface::file_name(path) == crate::interface::file_name(HEAD)
+}
+
+/// `whole` (a picture's part of its texture, in texels) cut to [`HEAD_ART`].
+pub fn head_part(whole: Rect) -> Rect {
+    let [l, t, r, b] = HEAD_ART;
+    let size = whole.size();
+    Rect::new(whole.min.x + l * size.x, whole.min.y + t * size.y, whole.min.x + r * size.x, whole.min.y + b * size.y)
+}
+
+#[cfg(test)]
+mod head_art_tests {
+    use super::*;
+
+    #[test]
+    fn the_head_is_cut_to_its_art_inside_its_own_part() {
+        assert!(is_head("Interface\\Icons\\Message Icons\\Glow_Message_Vaultboy_Neutral.dds") && !is_head("interface\\icons\\world map\\icon_map_vault.dds"));
+        let part = head_part(Rect::new(100.0, 200.0, 228.0, 328.0));
+        assert!(part.min.x > 100.0 && part.max.x < 228.0 && part.min.y > 200.0 && part.max.y < 328.0);
+        assert!((part.width() - part.height()).abs() < 1e-3, "square, so the head is not stretched");
+    }
+}
+
 /// Another player, as this game draws it ([`SocialMates`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Mate {
@@ -41,6 +78,17 @@ pub struct Mate {
     pub body: Option<[f32; 3]>,
     /// Its connection is lost for now.
     pub lost: bool,
+    /// Where it is: the interior cell it stands in (`Some`), else the worldspace it stands
+    /// in outdoors (`world`). For the maps' heads and the fast travel to it
+    /// (`crate::pipboy::data`).
+    pub interior: Option<u32>,
+    pub world: u32,
+    /// In a fight, or somewhere fast travel to it is turned off: the others' fast travel to
+    /// this player is refused (`crate::pipboy::data::travel`).
+    pub combat: bool,
+    pub no_travel: bool,
+    /// Behind a loading screen: where it was last seen is not where it is.
+    pub loading: bool,
 }
 
 /// The other players in this co-op game (empty outside co-op).

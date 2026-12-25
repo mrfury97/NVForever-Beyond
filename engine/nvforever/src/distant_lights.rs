@@ -955,10 +955,10 @@ pub fn sky_overcast(sky: &SkyState) -> f32 {
         }
     };
     let cur = of(&sky.weather);
-    let class_overcast = match &sky.prev {
+    let class_overcast = match &sky.look.prev {
         Some(p) => {
             let old = of(p);
-            old + (cur - old) * sky.fade.clamp(0.0, 1.0)
+            old + (cur - old) * sky.look.fade.clamp(0.0, 1.0)
         }
         None => cur,
     };

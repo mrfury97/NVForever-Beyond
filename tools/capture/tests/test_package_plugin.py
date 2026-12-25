@@ -135,7 +135,7 @@ class Archive(unittest.TestCase):
         # The shipped ini must leave the default directory alone: no active dir= line.
         ini = (pkg / "nvf_capture.ini").read_text(encoding="utf-8")
         self.assertFalse([line for line in ini.splitlines() if line.strip().startswith("dir=")])
-        self.assertGreaterEqual(pp.plugin_version((pp.PLUGIN / "src" / "lib.rs").read_text(encoding="utf-8")), 7)
+        self.assertGreaterEqual(pp.plugin_version((pp.PLUGIN / "src" / "runner.rs").read_text(encoding="utf-8")), 7)
 
 
 if __name__ == "__main__":

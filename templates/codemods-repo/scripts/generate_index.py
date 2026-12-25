@@ -21,8 +21,14 @@ MAX_EXPANDED = 64 * 1024 * 1024
 MAX_METADATA = 1024 * 1024
 MAX_MANIFEST = 64 * 1024
 MAX_FILES = 1024
+# The game's script package rules (fnv_codemod::MAX_SCRIPT_*).
+MAX_SCRIPT_FILES = 32
+MAX_SCRIPT_BYTES = 128 * 1024
+MAX_TOTAL_SCRIPT_BYTES = 512 * 1024
 # What the game takes; schemas/codemod/codemods-index.schema.json in NVForever lists the same.
 APIS = ("0.1", "0.2", "0.3", "0.3.1", "0.4")
+MOTION_PERMISSIONS = {"anim.pose", "anim.movement", "physics.rig", "debug.draw", "anim.assets"}
+SCRIPT_APIS = ("0.1", "0.2", "0.3", "0.3.1", "0.4")
 ASSET_CLUTTER = {"thumbs.db", "ehthumbs.db", "desktop.ini"}
 ASSET_WORKING_SUFFIXES = (".blend", ".blend1", ".psd", ".bak")
 PERMISSIONS = {
@@ -33,6 +39,8 @@ PERMISSIONS = {
     "vehicles.control", "net.sync", "world.build", "render.rtt", "render.material", "interop.export",
     "interop.call", "anim.rig", "ui.menus", "world.sim", "render.shader", "assets.preload",
     "audio.control", "anim.pose", "anim.movement", "physics.rig", "debug.draw", "anim.assets",
+    "audio.radio", "combat.vats", "camera.cinematic", "world.destruct",
+    "vfx.procedural", "net.localhost", "net.http", "dialogue.scene",
 }
 ID = re.compile(r"[a-z0-9-]{3,40}")
 TOKEN = re.compile(r"[A-Za-z0-9._-]+")
@@ -49,12 +57,13 @@ COMPARATOR = re.compile(
 )
 TIME = "%Y-%m-%dT%H:%M:%SZ"
 MANIFEST_FIELDS = {
-    "id", "name", "version", "api", "component", "description",
-    "authors", "license", "permissions", "function-prefix", "limits", "load", "runtime", "dependencies",
+    "id", "name", "version", "api", "component", "runtime", "scripts", "description",
+    "authors", "license", "permissions", "script-permissions", "function-prefix", "limits", "load", "dependencies",
 }
-RELEASE_FIELDS = (MANIFEST_FIELDS - {"id", "load", "runtime", "dependencies"}) | {
+RELEASE_FIELDS = (MANIFEST_FIELDS - {"id", "load", "runtime", "dependencies", "scripts", "script-permissions"}) | {
     "requires", "after", "plugins", "tier", "tag", "download_url", "sha256", "size_bytes", "changelog",
 }
+SCRIPT_RELEASE_FIELDS = (RELEASE_FIELDS - {"component"}) | {"runtime", "scripts", "script-permissions"}
 
 
 def expect(condition, message):
@@ -105,6 +114,25 @@ def safe_leaf(value):
 
 def safe_relative(value):
     return isinstance(value, str) and len(value.encode("utf-8")) <= 220 and all(map(safe_leaf, value.split("/")))
+
+
+def safe_script_path(value):
+    # The game's rule (fnv_codemod::Manifest::parse): a relative .lua/.luau path with forward
+    # slashes, no ./../target/.git segments and no trailing space or dot in any segment.
+    if not isinstance(value, str) or len(value.encode("utf-8")) > 220:
+        return False
+    stem, _, extension = value.rsplit("/", 1)[-1].rpartition(".")
+    if ":" in value or "\\" in value or not stem or extension.lower() not in ("lua", "luau"):
+        return False
+    for part in value.split("/"):
+        if (
+            not part or part in {".", ".."}
+            or part.lower() in {"target", ".git"}
+            or part.endswith((" ", "."))
+            or any(c in '<>"|?*' or ord(c) < 32 or 127 <= ord(c) <= 159 for c in part)
+        ):
+            return False
+    return True
 
 
 def asset_excluded(name, is_dir):
@@ -170,11 +198,40 @@ def validate_info(info):
     expect(all(nonempty(info.get(k)) for k in ("name", "description", "license")), "Missing name, description or license")
     expect(precedence(info.get("version")) is not None, "Invalid SemVer version")
     expect(info.get("api") in APIS, f"API must be one of {', '.join(APIS)}")
-    component = info.get("component")
-    expect(component_name(component) is not None, "Invalid component path")
     expect(matches(re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*"), info.get("function-prefix")), "Invalid function-prefix")
     expect(strings(info.get("authors"), nonempty) and info["authors"], "Invalid authors")
     expect(strings(info.get("permissions"), lambda p: isinstance(p, str) and p in PERMISSIONS), "Invalid permission token")
+    runtime = info.get("runtime", "wasm")
+    if runtime == "js":
+        raise ValueError('Script code mods are Luau-only; runtime = "js" is unsupported')
+    expect(runtime in ("wasm", "luau", "script-host"), "Invalid runtime")
+    if runtime == "wasm":
+        expect(component_name(info.get("component")) is not None, "Invalid component path")
+        expect(not info.get("scripts"), 'scripts require runtime = "script-host" or "luau"')
+        expect(not info.get("script-permissions"), 'script-permissions require runtime = "script-host" or "luau"')
+    else:
+        expect(MOTION_PERMISSIONS.isdisjoint(info["permissions"]), "Motion-tier permissions require Wasm")
+        expect(info["api"] in SCRIPT_APIS, f"Script mods need an API of {', '.join(SCRIPT_APIS)}")
+        expect(not info.get("component"), "Script runtimes use a bundled script host component")
+        scripts = info.get("scripts")
+        expect(
+            isinstance(scripts, list) and 1 <= len(scripts) <= MAX_SCRIPT_FILES,
+            f"scripts must list 1 to {MAX_SCRIPT_FILES} script files",
+        )
+        seen = set()
+        for script in scripts:
+            expect(safe_script_path(script), f"Invalid script path: {script}")
+            expect(script.lower() not in seen, f"Duplicate script: {script}")
+            seen.add(script.lower())
+        script_permissions = info.get("script-permissions", [])
+        expect(
+            strings(script_permissions, lambda p: isinstance(p, str) and p in PERMISSIONS),
+            "Invalid script-permission token",
+        )
+        expect(
+            set(script_permissions) <= set(info["permissions"]),
+            "script-permissions must be a subset of permissions",
+        )
     limits = info.get("limits")
     expect(
         isinstance(limits, dict) and set(limits) - {"motion-workers"} == {"memory-mb"}
@@ -206,7 +263,14 @@ def manifest(folder):
     expect(isinstance(load, dict) and load.keys() <= {"after", "requires", "plugins"}, "Invalid load table")
     for key in ("after", "requires", "plugins"):
         data[key] = load.get(key, [])
-    expect(data.pop("runtime", "wasm") == "wasm", "Script code mods can't be published yet")
+    runtime = data.pop("runtime", "wasm")
+    if runtime == "js":
+        raise ValueError('Script code mods are Luau-only; runtime = "js" is unsupported')
+    expect(runtime in ("wasm", "luau", "script-host"), "Invalid runtime")
+    if runtime != "wasm":
+        data["runtime"] = runtime
+    data.setdefault("scripts", [])
+    data.setdefault("script-permissions", [])
     # The game needs [dependencies] that aren't optional, so the catalog lists them as required.
     dependencies = data.pop("dependencies", {})
     expect(isinstance(dependencies, dict), "Invalid dependencies table")
@@ -225,12 +289,34 @@ def manifest(folder):
     data["limits"] = {"memory-mb": 32, **limits}
     data.setdefault("permissions", [])
     validate_info(data)
+    # The game clamps out-of-range limits, so earlier releases keep theirs; new ones must fit.
+    expect(
+        1 <= data["limits"]["memory-mb"] <= 256 and 1 <= data["limits"].get("motion-workers", 1) <= 4,
+        "Invalid limits: memory-mb is 1 to 256 and motion-workers 1 to 4",
+    )
     data["permissions"] = sorted(set(data["permissions"]))
+    if runtime == "wasm":
+        data.pop("scripts", None)
+        data.pop("script-permissions", None)
+    else:
+        data["runtime"] = runtime
+        if data.get("script-permissions"):
+            data["script-permissions"] = sorted(set(data["script-permissions"]))
+        else:
+            data.pop("script-permissions", None)
     return data
 
 
 def validate_release(release, repo):
-    expect(isinstance(release, dict) and release.keys() == RELEASE_FIELDS, "Invalid catalog release fields")
+    expect(isinstance(release, dict), "Invalid catalog release fields")
+    if "scripts" in release or release.get("runtime") not in (None, "wasm"):
+        expect(
+            release.keys() == SCRIPT_RELEASE_FIELDS
+            or release.keys() == SCRIPT_RELEASE_FIELDS - {"script-permissions"},
+            "Invalid catalog release fields",
+        )
+    else:
+        expect(release.keys() == RELEASE_FIELDS, "Invalid catalog release fields")
     validate_info(release)
     expect(release["tier"] in ("visual", "gameplay"), "Invalid tier")
     expect(token(release["tag"], 128), "Invalid tag")
@@ -318,10 +404,43 @@ def build_wasm(folder, target):
     return outputs[0]
 
 
+def linked(folder, name):
+    # Whether any part of the path below the mod folder is a symlink or a Windows junction.
+    path = folder
+    for part in name.split("/"):
+        path /= part
+        if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+            return True
+    return False
+
+
 def package(folder, info, component, output, fnvtool):
-    expect(component.is_file() and not component.is_symlink(), f"Missing Wasm component: {component}")
-    expect(component.stat().st_size <= MAX_COMPONENT, f"Wasm component exceeds {MAX_COMPONENT} bytes")
-    files = {"codemod.toml": folder / "codemod.toml", component_name(info["component"]): component}
+    files = {"codemod.toml": folder / "codemod.toml"}
+    if info.get("runtime", "wasm") == "wasm":
+        expect(component.is_file() and not component.is_symlink(), f"Missing Wasm component: {component}")
+        # A --build component comes from Cargo's target folder, not from inside the mod.
+        expect(
+            component != folder / info["component"] or not linked(folder, component_name(info["component"])),
+            f"Symbolic link in package: {component}",
+        )
+        expect(component.stat().st_size <= MAX_COMPONENT, f"Wasm component exceeds {MAX_COMPONENT} bytes")
+        files[component_name(info["component"])] = component
+    else:
+        total = 0
+        for name in info["scripts"]:
+            source = folder / name
+            expect(not linked(folder, name), f"Symbolic link in package: {name}")
+            expect(source.is_file(), f"Missing script file: {name}")
+            size = source.stat().st_size
+            expect(size <= MAX_SCRIPT_BYTES, f"Script file {name} exceeds {MAX_SCRIPT_BYTES} bytes")
+            total += size
+            expect(total <= MAX_TOTAL_SCRIPT_BYTES, f"Script files exceed {MAX_TOTAL_SCRIPT_BYTES} bytes in total")
+            try:
+                source.read_bytes().decode("utf-8")
+            except UnicodeDecodeError:
+                raise ValueError(f"Script file {name} is not valid UTF-8") from None
+            expect(name not in files, f"Duplicate package path: {name}")
+            files[name] = source
     for name in ("config.toml", "README.md", "LICENSE", "LICENSE.md"):
         if (folder / name).exists():
             expect(name not in files, f"Duplicate package path: {name}")
@@ -333,7 +452,8 @@ def package(folder, info, component, output, fnvtool):
             expect(not path.is_symlink(), f"Symbolic link in package: {path}")
             if not path.is_dir():
                 name = path.relative_to(folder).as_posix()
-                expect(name not in files, f"Duplicate package path: {name}")
+                # A listed script under ui/ is already in; it is packaged once.
+                expect(files.get(name, path) == path, f"Duplicate package path: {name}")
                 files[name] = path
     assets = folder / "assets"
     if assets.exists():
@@ -349,7 +469,7 @@ def package(folder, info, component, output, fnvtool):
             expect(not path.is_symlink(), f"Symbolic link in package: {path}")
             if not path.is_dir():
                 name = path.relative_to(folder).as_posix()
-                expect(name not in files, f"Duplicate package path: {name}")
+                expect(files.get(name, path) == path, f"Duplicate package path: {name}")
                 files[name] = path
         if skipped:
             print(f"Skipped assets: {', '.join(skipped)}", file=sys.stderr)
@@ -379,7 +499,7 @@ def package(folder, info, component, output, fnvtool):
     with tempfile.TemporaryDirectory() as directory:
         staged = Path(directory)
         for name, source in sorted(files.items()):
-            expect(safe_relative(name) and name.split("/")[0].lower() != ".nvforever-source.json", f"Unsafe archive path: {name}")
+            expect(safe_relative(name) and name.split("/")[0].lower() not in (".nvforever-source.json", ".nvforever-source.sha256"), f"Unsafe archive path: {name}")
             expect(source.is_file() and not source.is_symlink(), f"Non-file in package: {source}")
             parts = name.split("/")
             for i in range(1, len(parts) + 1):
@@ -395,7 +515,8 @@ def package(folder, info, component, output, fnvtool):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
         if fnvtool is not None:
-            subprocess.run([str(fnvtool), "codemod", "check", str(staged)], check=True)
+            # --game-files refuses a package that holds any of the game's own files.
+            subprocess.run([str(fnvtool), "codemod", "check", str(staged), "--game-files"], check=True)
         with zipfile.ZipFile(output, "x") as archive:
             for name in sorted(files):
                 entry = zipfile.ZipInfo(name)
@@ -459,7 +580,10 @@ def generate(root, output, repo, tag, timestamp, *, build=False, fnvtool=None, p
             notes = release_notes(folder, info)
             key = f"{id_}-{info['version'].replace('+', '_')}.zip"
             expect(token(key, 180), f"Release asset name is too long for {id_}")
-            component = build_wasm(folder, Path(tmp) / "target") if build else folder / info["component"]
+            if info.get("runtime", "wasm") == "wasm":
+                component = build_wasm(folder, Path(tmp) / "target") if build else folder / info["component"]
+            else:
+                component = None
             size, digest = package(folder, info, component, staged / key, fnvtool)
             current = {
                 **info, **notes, "tag": tag, "size_bytes": size, "sha256": digest,

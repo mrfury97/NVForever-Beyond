@@ -1,0 +1,18 @@
+[[scenario]]
+name = "quick-loot-empty-container"
+source = "[design] #9163, docs/design/quick-loot.md §1: with Quick Loot on, E on an empty container opens the full container menu, as it does without Quick Loot, instead of doing nothing"
+note = "the Refrigerator of quick-loot-container, emptied by a test aid (RemoveAllItems at 2 s); Quick Loot is turned on through the settings page (pause at 10 s, the row flipped at 10.5 s, resumed at 12 s); the player starts looking at it (NEAR) and presses E at 15 s. Not yet run: written in a container without game data"
+areas = ["activate", "menus", "hud"]
+paths = ["engine/nvf-play/src/quick_loot.rs", "engine/nvf-play/src/activate.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00105658", NVF_PLAY_TEST_PAUSE = "10:12", NVF_PLAY_TEST_SETTINGS = "10.5:quick-loot", NVF_PLAY_TEST_SCRIPT = "2:call:0x00105658:RemoveAllItems", NVF_PLAY_TEST_KEYS = "15:e" }
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 18
+order = [[
+  "settings: quick-loot on",
+  { re = 'quick loot: shown on 0x00105658 "Refrigerator" \(Container(, theft)?, 0 rows\)', label = "the list shows on the emptied refrigerator" },
+  { re = 'quick loot: the full menu on 0x00105658 "Refrigerator" \(Activate on an empty list\)', label = "E on the empty list asks for the full menu" },
+  { re = 'menu: open Container\(0x00105658\)', label = "the container menu opens" },
+]]
+forbid = [
+  { re = 'quick loot: (Stack|TakeAll) on 0x00105658', label = "a take from an empty list" },
+]

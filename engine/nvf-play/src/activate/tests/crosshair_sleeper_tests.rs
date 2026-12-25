@@ -25,7 +25,7 @@ fn sleeper_scene(body_x: f32, asleep: bool) -> App {
     script.rt.as_mut().unwrap().game.set_furniture_use(FormId(SETTLER_REF), using);
     let mut app = scene(&[(BED_REF, 80.0)]);
     app.insert_resource(script);
-    let bone = PartSegment { part: 0, limb: Limb::Torso, a: [body_x, 0.0, 80.0], b: [body_x + 20.0, 0.0, 80.0], radius: None };
+    let bone = PartSegment { part: 0, limb: Limb::Torso, a: [body_x, 0.0, 80.0], b: [body_x + 20.0, 0.0, 80.0], radius: None, fitted: false };
     let mut parts = ActorParts::default();
     parts.by_ref.insert(SETTLER_REF, PosedParts { data: FormId(0), segments: vec![bone], weapon: None });
     app.insert_resource(parts);

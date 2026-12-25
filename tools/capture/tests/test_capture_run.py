@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -271,6 +272,36 @@ class TestInput(Base):
 
     def test_real_game_check(self):
         self.assertIn(cr.LOADER_EXE, cr.Game(self.root).check())
+
+    def test_launcher_starts_the_game_in_its_own_folder(self):
+        open(os.path.join(self.root, cr.LOADER_EXE), "wb").close()
+        manager = os.path.join(self.root, "mo2", "ModOrganizer.exe")
+        words = [manager, "-p", "NVForever", "run", "loader"]
+        game = cr.Game(self.root, words)
+        self.assertIn("ModOrganizer.exe", game.check())
+        os.makedirs(os.path.dirname(manager))
+        open(manager, "wb").close()
+        self.assertIsNone(game.check())
+        with mock.patch.object(cr.subprocess, "Popen") as popen:
+            game.launch()
+            cr.Game(self.root).launch()
+        self.assertEqual(popen.call_args_list[0], mock.call(words, cwd=os.path.dirname(manager)))
+        self.assertEqual(popen.call_args_list[1], mock.call([os.path.join(self.root, cr.LOADER_EXE)], cwd=self.root))
+
+    def test_a_run_without_a_save_needs_menu_console_lines(self):
+        def main(*extra):
+            game = FakeGame(self.cap, self.clock)
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+                code = cr.main(["--game", self.root, "--capture-dir", self.cap, "--saves-dir", "", "--timeout", "600",
+                                *extra, self.write_job("a1")], game=game, clock=self.clock, sleep=game.sleep)
+            return code, err.getvalue(), game
+        code, err, game = main()
+        self.assertEqual(code, 1)
+        self.assertIn("--menu-console", err)
+        self.assertFalse(game.launched)
+        code, _, game = main("--menu-console", "coc Vault87a")
+        self.assertEqual(code, 0)
+        self.assertEqual(game.auto["menu_console"], ["coc Vault87a"])
 
 
 if __name__ == "__main__":

@@ -69,7 +69,7 @@ Each runs in its own process with a dedicated `NVF_STEWIE_PROFILE_HOME`, `--igno
 and `--test-threads=1`. Since #7904 the ordinary control
 `stewie_profile_controls_run_each_in_a_fresh_process` starts those processes itself, so
 every `cargo test` of nvf-play's library runs them (CI on Linux, and on Windows in
-`windows-play-tests`).
+`windows-play-tests`, which runs on main).
 
 [implementation evidence: head `68a9c978`, 2026-11-17] The
 [natural hosted run](https://github.com/LootJunkieAzza/NVForever/actions/runs/44155882635)

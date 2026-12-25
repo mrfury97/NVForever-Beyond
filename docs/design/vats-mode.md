@@ -93,8 +93,8 @@ drawn); the refusal sound tells the player]:
    thrown weapon (§16); not a mine. Message: "VATS mode needs a weapon to aim."
    (Until 2026-10-20 guns only: "VATS mode needs a gun.")
 3. It is not reloading or jammed. Message: "Not while reloading."
-4. It has a round loaded, or spare rounds of its ammunition to load (the first shot then
-   reloads first, §9.1; #6480). Message: "Out of ammo."
+4. It has a round loaded, or, in the Classic style only, spare rounds of its ammunition
+   to load (the first shot then reloads first, §9.1; #6480). Message: "Out of ammo."
 5. The player has the AP for one shot (§7). Message: "Not enough action points."
 
 With the weapon away, V draws it and enters as soon as it is out [design: a press that
@@ -186,7 +186,9 @@ the screen"]:
 - **Body parts**: an actor whose hit volume has body parts (BPTD, combat step C8,
   `hitvol::ActorParts`) is struck by the ray on one part capsule; the mark is on that
   part (its index in the BPTD, its name from the BPTD's part name). An actor with a single
-  capsule is marked whole, aimed at its centre. The weapon an NPC holds
+  capsule is marked whole, aimed at its centre. The original offers one choice for all the
+  parts that share a limb condition (a radscorpion's legs of a side), where we offer each
+  part [observed: combat-data.md §1.5, #9449; not built]. The weapon an NPC holds
   (`hitvol::WEAPON_PART`) can be marked: the shot then wears that weapon (combat §17)
   [design].
 - **The same actor** can be marked more than once, on the same or other parts; each mark
@@ -243,9 +245,13 @@ change the AP cost [hypothesis].
 - **A mark reserves** the cost; nothing is spent while marking. A mark is refused
   (`UIVATSInsufficientAP`, logged "Not enough action points") when `reserved + cost`
   would exceed the AP left now.
-- **Ammunition**: a mark is refused (the same sound, logged "No more rounds loaded") when
-  the marks would need more rounds than the magazine holds now and the spare rounds of
-  its ammunition carried could load (`fnv_combat::vats::MarkQueue::with_spare`). A mark
+- **Ammunition**: in Mark and Fire a mark is refused (the same sound, logged "No more
+  rounds loaded") when the marks would need more rounds than the magazine holds now:
+  `marks × ammo_use ≤ magazine`, the spare rounds carried not counted and nothing
+  reloaded mid-queue [design: the owner, 2026-12-15, "i dont want this to affect mark and
+  fire"; `vats_mode::entry_queue`]. In the Classic style it is refused when the marks
+  would need more rounds than the magazine holds now and the spare rounds of its
+  ammunition carried could load (`fnv_combat::vats::MarkQueue::with_spare`). A mark
   whose first shot would find fewer rounds loaded than the weapon's Ammo Use counts on a
   reload before it, up to the magazine's size from the spare rounds; a burst takes what
   is loaded (a short one when fewer than a full burst remain, §16.1) and the mark after
@@ -316,7 +322,7 @@ AP, rounds needed, the shots in order). The engine module only feeds it.
 
 ### 9.1 The sequence
 
-On E with at least one mark (`UIVATSReady`):
+On E with at least one mark (`UIVATSReady` and `UIVATSExit` together, §10):
 
 1. The clock goes to `FIRE_SCALE` (0.5, half speed) at once; the grade stays.
 2. Every `SHOT_INTERVAL = 0.2 s` of game time, 0.4 s of real time at half speed [design:
@@ -335,7 +341,9 @@ On E with at least one mark (`UIVATSReady`):
      recoil** (owner: 100 % accuracy) and never jams [design];
    - the shot's AP is spent (§7.2).
    Before each shot of a gun (single or burst) the magazine is looked at
-   (`fnv_combat::vats::magazine_step`, `VatsMode::magazine_holds`) [design: #6480]:
+   (`fnv_combat::vats::magazine_step`, `VatsMode::magazine_holds`) [design: #6480]; in
+   Mark and Fire the spare rounds are passed as none, so it never reloads and a magazine
+   run dry ends the sequence:
    - fewer rounds loaded than the shot takes and spare rounds carried: the queue waits
      and asks combat for the reload (`VatsMode::take_reload`, as the player's Reload
      would, which the mode holds, §11.5) every frame until it begins; it plays at the
@@ -349,8 +357,7 @@ On E with at least one mark (`UIVATSReady`):
      unfired and their AP not spent (§9.3).
    Nothing is reloaded after the last shot: the magazine stays as the sequence left it.
 3. After the last shot, `AFTER_LAST = 0.3 s` of game time (0.6 s real) [design], the
-   mode is Off, the clock back at 1
-   (`UIVATSExit`) and the grade fades out.
+   mode is Off, the clock back at 1 and the grade fades out, with no sound of its own (§10).
 
 ### 9.2 What a hit is
 
@@ -365,7 +372,7 @@ docs/spec-notes/combat-rules.md §2] [design: kept, as the original's VATS has i
 
 ### 9.3 Cut short
 
-The sequence stops (Off, `UIVATSExit`, the rest of the marks dropped and their AP not
+The sequence stops (Off, the rest of the marks dropped and their AP not
 spent) when the player dies, a menu opens, a script disables the fighting controls, or
 the weapon leaves the hand (it broke on a shot, a script unequipped it). A mark whose
 actor died before its turn is still shot at its last point [design: the body is a
@@ -373,21 +380,47 @@ target, as a shot at a corpse is].
 
 ## 10. Sounds
 
-The base game's VATS SOUN records [observed: FalloutNV.esm SOUN Editor IDs; which
-moment each belongs to is a hypothesis from its name unless said otherwise]:
+The base game's SOUN records [observed: FalloutNV.esm SOUN Editor IDs], at the moments the
+original plays them where the table below has them (#9480); the loop, a refused entry and a
+mark on anything but a body part are a [hypothesis] from the names and that table:
 
 | Moment | SOUN | FormID |
 |---|---|---|
 | Entering | `UIVATSEnter` | 0x00015630 |
 | While marking (a loop) | `UIVATSLoop` | 0x0015511B |
-| A mark on an actor without parts | `UIVATSSelectTarget` | 0x0002764D |
-| A mark on a body part | `UIVATSSelectTargetPart` | 0x00014C35 |
-| Unmarking [design: a camera move in the original] | `UIVATSMove` | 0x00015633 |
+| Another target (the classic style) | `UIVATSSelectTarget` | 0x0002764D |
+| Another body part (the classic style) | `UIVATSSelectTargetPart` | 0x00014C35 |
+| A mark: on a body part, a whole actor, an object, a projectile | `UIVATSMove` | 0x00015633 |
+| Taking a mark back | `UIMenuCancel` | 0x00014BF8 |
 | A refused mark (AP or rounds) | `UIVATSInsufficientAP` | 0x00022E16 |
-| Accepting (E) | `UIVATSReady` | 0x00015632 |
-| Leaving (after firing or unmarked) | `UIVATSExit` | 0x00015631 |
+| Accepting (E) | `UIVATSReady` and `UIVATSExit` | 0x00015632, 0x00015631 |
+| Leaving before accepting | `UIVATSExit`; by a right click `UIMenuCancel` too | 0x00015631, 0x00014BF8 |
+| The sequence over, or cut short | none | |
 | Entering refused (§3) | `UIVATSEnterFail` | 0x000039F7 |
 | Not used | `UIVATSCameraIn`, `UIVATSCameraOut` | 0x000158D3, 0x000158D4 |
+
+**What the original plays** [observed: capture `o50f_vats_sounds_9480`, save nvfgsout, a
+giant radscorpion, 9mm pistol, 2026-12-23, #9480; JIP LN's `IsSoundPlaying` asked of eleven
+`UIVATS*` records and five menu sounds every frame or so after each press]:
+
+| Action | The original | NVForever now |
+|---|---|---|
+| Entering (V) | `UIVATSEnter` | the same |
+| Marking a part (left click), 6 of 6 | `UIVATSMove` | the same |
+| Taking a mark back (right click), 3 of 3 | `UIMenuCancel` | the same |
+| Moving to another part, 1 of 1 | `UIVATSSelectTargetPart` | the same |
+| Next target (A) | `UIVATSSelectTarget` | the same |
+| A mark refused for AP, 3 of 3 | `UIVATSInsufficientAP` | the same |
+| Accepting (E) with marks | `UIVATSReady` and `UIVATSExit` together | the same |
+| Leaving with no mark (right click) | `UIVATSExit` and `UIMenuCancel` | the same |
+
+Moving the pointer from one body part to another plays `UIVATSSelectTargetPart`; moving it
+within a part plays nothing [observed: `o50w_vats_part_sound_9480`, the same scene, one change of
+part (body to stinger) and 17 other moves].
+`UIVATSLoop` was never reported playing in either job; NVForever plays it while marking
+[hypothesis]. Mark and Fire changes part and target with the view, silently [design]. Real Time
+(§22) has no marks: it plays the entering, the leaving and the refusal only.
+Log: `vats mode: sound <Editor ID>`.
 
 They play at the listener (`PlaySound { at: None }`, the UI category), found by Editor ID
 in `Sfx::forms` (no FormID is written in the code). The loop starts on entering and
@@ -432,6 +465,14 @@ not overlap.
 - In Marking and Firing the mode takes Use (left mouse: mark), Block (right mouse:
   unmark) and Activate (E: accept) for itself: `PlayerControl::trigger` is cleared and
   activation is held (`activate.rs`) [design].
+- The trigger is held back, not let go (`PlayerControl::suspend_trigger`): a Use (left
+  mouse, a controller's right trigger) still held when the mode ends, or when a kill
+  camera after it ends, fires at once without a new press, and an automatic weapon keeps
+  firing (#9034) [design: a player's report; the original's behaviour is not captured].
+  Only a trigger held before the mode took Use, or pressed during the playback: a Use
+  pressed while the mode chooses targets (or draws the weapon) is its mark key, and held
+  through the mode's end it fires nothing (peer review on #9076) [design]. A modal, the
+  developer tools and the weapon wheel still want a new press.
 - **Aiming down the sights** (owner 2026-10-23: "vats mode to also work whilst the
   player is aiming down sight … so that snipers scopes are still usable in vats … let
   the player aim or not whilst vats slow time is running"):
@@ -472,8 +513,8 @@ not overlap.
     `vats mode: sights up while marking in R s real time (G s game time, first person)`.
 - Movement, looking and the camera (Toggle POV too) keep working, slowed with
   the world (but for the aim while marking, above); sneaking ends the mode since 2026-10-25 (§11.8). Ready Item's reload and Ammo Swap are held while the mode is on [design: no
-  ammunition change mid-mode; the only reload is the queue's own when the magazine runs
-  short, §9.1, #6480].
+  ammunition change mid-mode; the only reload is a Classic queue's own when the magazine
+  runs short, §9.1, #6480].
 - Controller: the same controls on their pad bindings (`Bindings::pad`), nothing extra.
 - `DisablePlayerControls` with the fighting group off refuses entering and ends the mode
   (§3, §9.3).
@@ -515,7 +556,16 @@ marks) or if he dies. i dont want the player to get stuck in vats" [design].
   the controller's classic screen, where B is also the screen's Return, only returns; its
   release opens no Pip-Boy and its hold switches no flashlight, and the next press out
   of the mode opens the Pip-Boy as usual [design, #2311: B, a controller's back button,
-  left Dead Eye and opened the Pip-Boy on its release; Tab the same]. The
+  left Dead Eye and opened the Pip-Boy on its release; Tab the same]. On the
+  controller's classic screen its own buttons (A accepts, B returns, Y is the special
+  attack, the right trigger marks; `vats_mode::SCREEN_BUTTONS`) are the screen's alone:
+  while it is up, and after it goes until let go, no other control bound to one of
+  them acts, so B leaving the screen with Sneak bound to B keeps the player crouched;
+  only V.A.T.S. itself still reads its button (`vats_mode::ScreenButtons`, held in
+  `ControlInput`, worked out in `PreUpdate` before any control is read) [design,
+  #9251: B left the screen and stood a sneaking player up; how the original treats a
+  control bound to the screen's buttons is not known, observer check
+  `docs/handoff/observer-checks/9251-vats-b-and-sneak.md`]. The
   check runs in `read_keys`, before activation, so the same frame's E
   reaches the target. Use, Block, V, movement, looking and Toggle POV stay the mode's
   or go on as before. Log: `vats mode: off (…; Wait pressed)`, the control's name from
@@ -528,6 +578,56 @@ marks) or if he dies. i dont want the player to get stuck in vats" [design].
 - **Drawing** (V with the weapon away) gives up when the weapon is put away again or is
   not out within `DRAW_LIMIT` = 3 real seconds [design]. Log: `vats mode: entering
   cancelled (the weapon did not come out)`.
+
+### 11.9 The player stays where they stood (#8919)
+
+A player report (R-FYJWPM6N) had the player moving on their own while the attacks played,
+so that shots missed or hit scenery [observed: report R-FYJWPM6N]. The keys were already
+cleared (the classic style in `read_keys`, a kill camera in `kill_cam::hold_input`), but
+the player's step (`player::step`) still moved them with no key held: Movement Inertia's
+glide from the speed VATS was opened at (slowed with the world's clock, so it lasted
+through the attacks), a walking actor pushing a player who stands still (a standing
+player gives way, `crate::blocking`), a blow's knockback and an attack clip's travel
+(`Lunge`).
+
+- **Held** (`VatsMode::holds_player`, `player::vats_hold`): the classic style while it
+  chooses targets [documented: vats-classic.md §5, the player cannot move or dodge], and
+  either style while the attacks play [design: the hit chance was worked out from where
+  the player stood], as long as no movement key is asked for (Dead Eye's walk while
+  firing is the player's own, §11.5). Then the inertia comes to rest at once, the
+  player's block does not give way to walking actors and is not pushed, a knockback is
+  dropped (log `vats mode: a knockback on the player is dropped …`) and a ranged
+  attack's clip travel is dropped. A script's `SetActorVelocity` on the player is dropped
+  along the ground too, with one log line a stay, and keeps its vertical axis (#8370)
+  [design: as the knockback it was before it became a one-frame override]. Melee keeps
+  its teleport and its swing's carry, which are the attack's own. Falling and swimming
+  keep their own rules [hypothesis: the original lets a fall go on; observer check 8919].
+- **Log** (`player::VatsWatch`, the frame after each): `vats mode: the player at (x, y, z),
+  moving N units/s on opening (held still | free to walk)`, `vats mode: shot K: the player
+  D units from where VATS opened, moving N units/s`, and `vats mode: closing: the player
+  at (x, y, z), D units from where VATS opened, moving N units/s`.
+- What the original does with a knockback, a push or a fall during the attacks:
+  `docs/handoff/observer-checks/8919-vats-player-still.md`.
+
+### 11.10 The body's aim at each shot (#9478)
+
+Two player reports had the third-person body crouch or bend over during the attacks
+[observed: reports R-7T5D8VDS, R-EJAUQEBJ]; no log said how it was posed.
+
+- **Which pitch:** the third-person aim clips (level, up, down) blend by `Player::pitch`
+  (`player_body.rs`, `aim_weights`). As each shot leaves, `face` sets it to the mark: the
+  line through the crosshair seen from outside, the eye's line in first person. The attack
+  cameras (`kill_cam.rs`) only read the player, the mouse is held, and a marked shot kicks
+  no view, so no camera's look gets into it. The weights stay within 0 and 1, so the body
+  bends no further than the aim-up and aim-down clips. For the reported shot (an ant 811
+  units away) the aim-down clip's share is under a tenth. The body does not turn to the
+  next mark until its shot leaves, as before [design].
+- **Log** (`player_body/vats_aim.rs`, the pose after each shot, seen from outside): `vats
+  mode: body aim at shot K: pitch P° (Q° from the eye to the mark), stance S; clips: NAME
+  weight (to target, faded in ease), …`, the clips being the hold's and the attack's. A mod's
+  own clip in their place is named here.
+- **Open:** what bent the body in the reports. A mod's animations in place of the aim or
+  attack clips are the likelier cause [hypothesis]; the line tells.
 
 ## 12. Script functions
 
@@ -627,7 +727,7 @@ nothing here is matched to it. The weapon's kind is decided on entering
 
 | Kind | Which weapons | A mark is | Rounds limit | Mark reach |
 |---|---|---|---|---|
-| Single | guns without the WEAP "Is Automatic" flag (shotguns: one shot of all their pellets) | one shot | rounds loaded and the spare rounds a reload loads (§7.2) | projectile range, else 8,192 |
+| Single | guns without the WEAP "Is Automatic" flag (shotguns: one shot of all their pellets) | one shot | rounds loaded; in Classic also the spare rounds a reload loads (§7.2) | projectile range, else 8,192 |
 | Burst | guns with "Is Automatic" | one burst (§16.1) | as Single | as Single |
 | Melee | melee and unarmed weapons, the Fists | a teleport beside the mark and one swing (§16.2) | none | `MELEE_MARK_REACH` 350 (5 m) |
 | Thrown | weapons that spend themselves (Grenade Throw, Thrown; not mines) | one throw (§16.3) | the count carried | projectile range, no farther than the throw reaches (§16.3) |
@@ -834,6 +934,13 @@ cone   = the VATS actor spread (below) and the weapon's Min Spread, in degrees, 
   melee share.
 - The distance is from the eye to the mark's point now. The chance is worked out again
   every frame while marking and firing, so it changes as the actor and the player move.
+- **The cone with the weapon away** (#9286): the gun's VATS cone is worked out every frame
+  a gun is in hand, drawn or still holstered, with no attack cycle yet, so a mode entered
+  before the weapon is out marks at the chance its shots roll once it is. Before, the cone
+  was set only on a frame with the weapon out, and marking without one showed the chance
+  with no cone (the 95 % cap) while the shots rolled at about 20 % [observed: report
+  R-ALX5682N]. The VATS actor spread does not depend on drawing the weapon (it leaves the
+  stance out, above), so the cone is the same either way [design].
 - **perks**: the player's Calculate To Hit Chance entries with the tabs Weapon and
   Target (the conditions of each tab as for the other entry points,
   perk-entry-points.md §3), read when the mark is made, with GetVATSValue answering for
@@ -890,6 +997,31 @@ cone   = the VATS actor spread (below) and the weapon's Min Spread, in degrees, 
   wording and look]. Same font as the marks' labels, the marks' amber, the same size on
   the screen at any range; a label that would overlap one drawn before it moves down a
   line [design].
+- **One choice for each limb condition** (#9449) [observed: combat-data.md §1.5; the actor
+  value as the key is that note's hypothesis]: the parts that damage the same condition
+  actor value have one label or box, one name and one chance, in every style, so a
+  radscorpion's four legs of a side are one choice (`vats_mode::parts_of`). A part without
+  a condition actor value, and the held weapon, stand alone. All of a choice's parts are lit on the
+  body (`VatsMode::lit_parts`), and marks on any of them count together (the label's "xN",
+  Concentrated Fire, the one "x" Mark and Fire draws). Which of
+  them a mark is aimed at:
+  - **Classic**: the one with the lowest body part type (`fixed_part`), wherever the pointer
+    was, however many attacks are queued and whichever is nearest [observed: captures `p53i`,
+    `p53m`, `p53q` and `p53s` (`…_9449`), 2026-12-24, a radscorpion's legs, a brahmin's heads
+    and legs and a cyber dog's legs, #9886; hypothesis: that the type is what decides]. A post
+    in the line of fire changes neither the part nor the choice's chance [observed: the same].
+    A part the world hides whole (`hidden`: its middle and six points 24 units off it) is
+    passed over for the next type; with all of them hidden the lowest is kept, at 0 %
+    [design: not seen in the original]. A crippled part stays the one aimed at: the parts of
+    a choice share one condition, so another would be as crippled.
+  - **Mark and Fire and Real-Time**, NVForever's own styles, go by the crosshair as before
+    (`aim_part`): the part under it, else the one aimed at before while it is in sight, else
+    the nearest in sight, else the nearest [design].
+  - A part that is gone is left out of its choice in every style, and a choice with none left
+    is not offered; an attack already queued on one is dropped (`drop_dead_marks`) [design,
+    #9886].
+
+  The chance shown is that part's.
 - The figure is the one a mark on that part shows: both come from the same work
   (`vats_mode::spot_on`: the part's BPTD To Hit Chance and size, the to-hit perks seeing
   it as the shot, then `chance_of` every frame: skill, the spread at range, the 95 %
@@ -1014,8 +1146,7 @@ ours (§1), so where they fit in it is [design]. What they do comes from the rec
 - **Counting**: each Stranger visit adds 1 to Mysterious Stranger Visits, so 15 visits
   complete "He Moves in Mysterious Ways" and give Friendly Help through its script. Miss
   Fortune's visits are not counted [observed: the statistic and the challenge name only
-  the Stranger; the fandom wiki's Friendly Help says "15 Mysterious Stranger or Miss
-  Fortune visits", which the records do not bear out].
+  the Stranger].
 - Not built: the helpers' own attack clips (the body stands while the shot leaves), the
   original's kill camera, a helper's line.
 
@@ -1303,3 +1434,56 @@ ends it where it is, its explosion going off there as the player's (`Combat::sho
 With Mines Too, an armed mine lying in the world is marked as a placed object (§20) and
 the shot sets it off as any destructible. The classic style's target list still holds
 actors only.
+
+## 22. Real time (2026-12-10; the owner's answers 2026-12-11)
+
+Classic stays the default [design: the owner's ruling of 2026-11-24]. Pick "Real Time"
+on the "V.A.T.S. style" row (`vats-style = Real Time`) or set
+`NVF_PLAY_TEST_VATS_STYLE=realtime`. Real Time uses the classic limb highlight and
+percentage-based auto aim. You can move and aim with the mouse or right stick without
+marking targets [design: the fork owner 2026-12-10]. `nvf_play::vats_mode::realtime` holds it.
+
+- V with a gun or a melee weapon in hand turns it on (V with the weapon away draws it
+  first); V again or B on a controller turns it off, and the controls bound to B are held
+  back while it is on, so B does nothing else (`ControlHold::pad_back`). Putting the weapon
+  away, switching weapons, opening a menu or conversation, starting a drink, loading, a
+  script's lock on fighting, death, or falling below one round's AP turns it off too. Nothing is queued: it is real time [design: 2026-12-11,
+  "there are NO queued shots at all. B just leaves VATS"]. The mode itself stays off
+  meanwhile: the world runs at its own speed and the player moves and aims as always.
+  Thrown weapons are refused ("Real-time V.A.T.S. needs a gun or a melee weapon."), and
+  so is entering with less than one round's AP ("Not enough action points.").
+- The actor under the crosshair, else the nearest within `PREVIEW_CONE` (§17.5's preview),
+  has one part lit: the one under the crosshair, else the one nearest the crosshair's line.
+  It is lit with the classic style's highlight (nvforever `vats_highlight`) and its name and
+  chance (§17) are drawn on it as the one label. Other co-op players are never lit.
+- Guns: with a part lit and the trigger held, rounds follow the weapon's normal firing
+  cycle [design: 2026-12-11, "hold to fire"]. If the trigger is released during an accepted
+  wind-up, the shot keeps the point and roll from the start of the wind-up. The cycle
+  discards that aim if it cancels the wind-up. A replacement weapon cannot inherit the
+  previous weapon's aim. Rounds fired in one update use the same roll (§17.4). A hit goes straight at the part with
+  no spread but crippled arms', a miss wide of it. The wide point is §9.1's `miss_point`,
+  drawn again (`MISS_DRAWS`) and then two and three times as far while its line from the eye
+  still meets the target. If all those rays meet it, the shot uses the last wide point
+  [design: 2026-12-11, "show the bullet actually going wide"; the first version could hit
+  with a miss].
+- Melee: a swing's blow with a part lit within the weapon's reach plus `CLOSE_SLACK`
+  across the ground lands straight on the part on a hit, as Mark and Fire's blow does
+  (§16.2), and on no one on a miss (`VatsMode::melee_mark`); a part out of reach leaves an
+  ordinary swing [design: 2026-12-11, "real-time VATS works for melee too"].
+- AP: each round or blow takes the attack's cost (`Combat::vats_weapon`, after the Action
+  Point Cost perks) shared over its rounds, a burst's (§16.1) or an automatic blade's blows
+  in a burst's time (`Combat::player_vats_blows`) [design: 2026-12-11, "a 3-shot burst
+  costing 9 AP means 3 AP per shot"]. They do not come back while the style is on, and
+  drain at `realtime::DRAIN` (2 a second) besides [design: 2026-12-11, "a slow drain the
+  whole time you're in VATS"]. Below one round's AP the style ends with "Not enough action
+  points." and the insufficient-AP sound; the player keeps shooting and swinging as always.
+  Passive drain stops on an explicit exit or when the preceding attack already leaves too
+  little AP. Loading discards the old session's state. The holster tweak applies only to the
+  same weapon drawn for entry if no attack took place, even if an attack would have used
+  ordinary aim.
+- Co-op: the host's lobby setting "Lock V.A.T.S. style" (`vats-style-lock`) makes one style what
+  every player's V.A.T.S. key starts, and greys each player's own row (`vats_classic::in_use`,
+  docs/design/coop-social.md) [design: the fork owner 2026-12-11].
+- Log: `vats realtime: on (<weapon>, <n> AP a round|blow (<n> an attack), <n> AP)`,
+  `vats realtime: shot|blow at <name> <part>: <c>% to hit: hit|missed (rolled <r>)[, <n>
+  rounds], <n> AP`, `vats realtime: off (<why>)`.

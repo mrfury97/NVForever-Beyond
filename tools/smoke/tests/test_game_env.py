@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from smoke import cli, player, runner  # noqa: E402
 from smoke.plan import plan  # noqa: E402
+from smoke.expect import ScenarioError  # noqa: E402
 from smoke.scenarios import load_text  # noqa: E402
 
 
@@ -274,6 +275,30 @@ if stored:
                 start.assert_not_called()
                 self.assertEqual([v.status for v in verdicts], ["SKIP"])
                 self.assertIn(name, verdicts[0].reason)
+
+    def test_own_data_folder_replaces_the_runs(self):
+        # A scenario naming its own data folder (TTW's, #5841) gets it in place of the
+        # run's, read from the environment; unset, the launch is refused before Popen.
+        suite = load_text('[[scenario]]\nname = "game-env"\npaths = ["tools/smoke/"]\n'
+                          'args = ["--play", "--data", "{env:NVF_SMOKE_SELFTEST_DATA}"]\nrun_seconds = 1\n'
+                          'requires = ["NVF_SMOKE_SELFTEST_DATA"]\n')
+        launch = plan(suite, suite.scenarios)[0]
+        with mock.patch.dict(os.environ, {"NVF_SMOKE_SELFTEST_DATA": "own data"}):
+            self.run_child(launch)
+        cmd = (self.out / "game-env.cmd.txt").read_text().splitlines()[-1]
+        self.assertIn('--data "own data"', cmd)
+        self.assertNotIn("owned data", cmd)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("NVF_SMOKE_SELFTEST_DATA", None)
+            with mock.patch.object(runner.subprocess, "Popen", side_effect=AssertionError("reached Popen")):
+                code, err, _ = runner.run_launch(launch, self.env, None)
+        self.assertIsNone(code)
+        self.assertIn("NVF_SMOKE_SELFTEST_DATA", err)
+        # Any other --data stays the runner's.
+        for args in ['"--data", "D"', '"--data={env:NVF_SMOKE_SELFTEST_DATA}"', '"--data", "{env:OTHER}"', '"--data"']:
+            with self.subTest(args=args), self.assertRaises(ScenarioError):
+                load_text('[[scenario]]\nname = "x"\npaths = ["a"]\nargs = ["--play", ' + args + ']\nrun_seconds = 1\n'
+                          'requires = ["NVF_SMOKE_SELFTEST_DATA"]\n')
 
     def test_context_empty_and_literal_values_reach_child_unchanged(self):
         # This must not borrow expand()'s tool-only glob/list behavior.

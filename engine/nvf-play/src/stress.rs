@@ -27,7 +27,7 @@
 
 use crate::loading::TravelRequest;
 use crate::phys::PhysState;
-use crate::player::Player;
+use crate::player::{MoveIntent, Player};
 use crate::script::{with_world, ScriptState};
 use crate::sim::SimState;
 use crate::{PlaySet, PlayState, Travel};
@@ -45,6 +45,12 @@ pub const TOUR_DWELL: f32 = 1.0;
 /// Height a travel to an exterior point puts the feet at before the ground there is
 /// found, game units [our choice: above every landscape of the base game's worldspaces].
 pub const DROP_FROM: f32 = 30_000.0;
+/// How close (game units) a walking tour must come to its next point to count as arrived
+/// [our choice: an eighth of the default step, well inside one cell].
+pub const WALK_ARRIVE: f32 = 200.0;
+/// Seconds a walking tour tries to reach one point before it puts the player on the point
+/// (a blocked route, a closed door) and goes on, so the run always ends [our choice].
+pub const WALK_TIMEOUT: f64 = 90.0;
 /// Spacing of a battle group's fighters, game units [our choice].
 pub const BATTLE_SPACING: f32 = 140.0;
 /// Exterior cell size, game units [documented: fnv_world, 4096 units a cell].
@@ -111,6 +117,19 @@ pub fn parse_cells(text: &str) -> Result<Vec<Stop>, String> {
     Ok(out)
 }
 
+/// How a tour goes from one point of its route to the next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Motion {
+    /// One step at a time: a point within the loaded ground is put straight on the player,
+    /// one beyond it goes by a travel behind the loading screen (the original tour).
+    Teleport,
+    /// Hold the movement keys (walk pace, Shift held) and face the next point until the
+    /// player arrives: a continuous walk, for frame distributions of real movement.
+    Walk,
+    /// The same, running (Shift not held).
+    Run,
+}
+
 /// A `NVF_PLAY_TEST_TOUR` route.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Route {
@@ -119,14 +138,17 @@ pub struct Route {
     pub step: f32,
     pub dwell: f32,
     pub laps: u32,
+    /// How the tour moves between points (`move <teleport|walk|run>`, default teleport).
+    pub motion: Motion,
     /// Waypoints (x, y), game units; the route closes back to the first.
     pub points: Vec<[f32; 2]>,
 }
 
-/// The route file: `world <FormID>`, `step <units>`, `dwell <seconds>`, `laps <n>` and
-/// one `<x> <y>` line per waypoint (at least two), `#` comments left out.
+/// The route file: `world <FormID>`, `step <units>`, `dwell <seconds>`, `laps <n>`,
+/// `move <teleport|walk|run>` and one `<x> <y>` line per waypoint (at least two), `#`
+/// comments left out.
 pub fn parse_route(text: &str) -> Result<Route, String> {
-    let mut r = Route { world: None, step: TOUR_STEP, dwell: TOUR_DWELL, laps: 1, points: Vec::new() };
+    let mut r = Route { world: None, step: TOUR_STEP, dwell: TOUR_DWELL, laps: 1, motion: Motion::Teleport, points: Vec::new() };
     for (n, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
@@ -140,8 +162,14 @@ pub fn parse_route(text: &str) -> Result<Route, String> {
             ("step", 2) => r.step = num(words[1])?.max(1.0),
             ("dwell", 2) => r.dwell = num(words[1])?.max(0.0),
             ("laps", 2) => r.laps = words[1].parse::<u32>().map_err(|_| at("not a lap count"))?.max(1),
+            ("move", 2) => r.motion = match words[1] {
+                "teleport" => Motion::Teleport,
+                "walk" => Motion::Walk,
+                "run" => Motion::Run,
+                _ => return Err(at("expected `move teleport`, `move walk` or `move run`")),
+            },
             (_, 2) => r.points.push([num(words[0])?, num(words[1])?]),
-            _ => return Err(at("expected `world`, `step`, `dwell`, `laps` or `<x> <y>`")),
+            _ => return Err(at("expected `world`, `step`, `dwell`, `laps`, `move` or `<x> <y>`")),
         }
     }
     if r.points.len() < 2 {
@@ -255,6 +283,8 @@ struct Tour {
     next: usize,
     leg: Leg,
     lap_started: f64,
+    /// When the walking tour began heading for its current point.
+    walk_started: f64,
     travels: usize,
 }
 
@@ -290,14 +320,15 @@ pub(crate) fn setup(app: &mut App) {
             Ok(route) => {
                 let points = lap_points(&route);
                 info!(
-                    "test aid NVF_PLAY_TEST_TOUR: {} waypoints, {} steps a lap ({} units, every {} s), {} laps",
+                    "test aid NVF_PLAY_TEST_TOUR: {} waypoints, {} steps a lap ({} units, every {} s), {} laps, motion {:?}",
                     route.points.len(),
                     points.len(),
                     route.step,
                     route.dwell,
-                    route.laps
+                    route.laps,
+                    route.motion
                 );
-                app.insert_resource(Tour { route, points, lap: 1, next: 0, leg: Leg::Idle, lap_started: 0.0, travels: 0 }).add_systems(Update, tour.in_set(PlaySet::Input));
+                app.insert_resource(Tour { route, points, lap: 1, next: 0, leg: Leg::Idle, lap_started: 0.0, walk_started: 0.0, travels: 0 }).add_systems(Update, tour.in_set(PlaySet::Input).after(crate::control::read_controls));
             }
             Err(e) => warn!("NVF_PLAY_TEST_TOUR {v}: {e}"),
         }
@@ -449,11 +480,17 @@ fn tour(
     mut t: ResMut<Tour>,
     mut phys: ResMut<PhysState>,
     mut player: ResMut<Player>,
+    mut intent: ResMut<MoveIntent>,
     mut travel: MessageWriter<TravelRequest>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let now = real.elapsed_secs_f64();
     if t.lap > t.route.laps {
+        return;
+    }
+    if t.route.motion != Motion::Teleport {
+        let state = *state.get();
+        walk_tour(now, state, &mut t, &mut phys, &mut player, &mut intent, &mut exit);
         return;
     }
     match t.leg {
@@ -507,6 +544,68 @@ fn tour(
                     info!("stress tour: lap {} starts", t.lap);
                 }
             }
+        }
+    }
+}
+
+/// Advance a walking (or running) tour: face the next point, hold the movement keys, and
+/// count the point reached once the player's feet are within [`WALK_ARRIVE`] of it. A point
+/// not reached in [`WALK_TIMEOUT`] seconds (a blocked way, a wall between) is put on the
+/// player instead ([`land`]) and the tour goes on, so the run always ends; where no ground
+/// is loaded the point is passed over, as the stepped tour does.
+#[allow(clippy::too_many_arguments)]
+fn walk_tour(
+    now: f64,
+    state: PlayState,
+    t: &mut Tour,
+    phys: &mut PhysState,
+    player: &mut Player,
+    intent: &mut MoveIntent,
+    exit: &mut MessageWriter<AppExit>,
+) {
+    if state != PlayState::Playing || !phys.loading_done() {
+        return;
+    }
+    if t.lap_started == 0.0 {
+        t.lap_started = now;
+        t.walk_started = now;
+        info!("stress tour: lap 1 starts");
+    }
+    let (p, wp) = t.points[t.next];
+    let feet = phys.player.as_ref().map_or(player.feet, |c| c.feet);
+    let (dx, dy) = (p[0] - feet[0], p[1] - feet[1]);
+    if dx.hypot(dy) > WALK_ARRIVE {
+        if now - t.walk_started <= WALK_TIMEOUT {
+            player.heading = dx.atan2(dy);
+            intent.forward = 1.0;
+            intent.right = 0.0;
+            intent.walk = t.route.motion == Motion::Walk;
+            return;
+        }
+        if land(phys, player, p).is_none() {
+            info!("stress tour: no ground at ({:.0}, {:.0}); passed over", p[0], p[1]);
+        } else {
+            info!("stress tour: ({:.0}, {:.0}) not reached in {:.0} s; put on it", p[0], p[1], WALK_TIMEOUT);
+        }
+    }
+    intent.forward = 0.0;
+    intent.right = 0.0;
+    intent.walk = false;
+    if t.next + 1 == t.points.len() || t.points.get(t.next + 1).is_some_and(|n| n.1 != wp) {
+        info!("stress tour: lap {} at waypoint {}/{} ({:.0}, {:.0})", t.lap, wp + 1, t.route.points.len(), p[0], p[1]);
+    }
+    t.next += 1;
+    t.walk_started = now;
+    if t.next == t.points.len() {
+        info!("stress tour: lap {} done in {:.1} s ({} travels so far)", t.lap, now - t.lap_started, t.travels);
+        t.next = 0;
+        t.lap += 1;
+        t.lap_started = now;
+        if t.lap > t.route.laps {
+            info!("stress tour: {} laps done; the run ends", t.route.laps);
+            exit.write(AppExit::Success);
+        } else {
+            info!("stress tour: lap {} starts", t.lap);
         }
     }
 }
@@ -773,6 +872,19 @@ mod tests {
         assert_eq!(pts[9], ([0.0, 0.0], 0));
         assert!(parse_route("0 0\n").is_err());
         assert!(parse_route("0 0\n1 x\n").is_err());
+    }
+
+    #[test]
+    fn a_route_moves_by_teleport_unless_it_says_walk_or_run() {
+        let motion = |text: &str| parse_route(text).unwrap().motion;
+        assert_eq!(motion("0 0\n1000 0\n"), Motion::Teleport);
+        assert_eq!(motion("move teleport\n0 0\n1000 0\n"), Motion::Teleport);
+        assert_eq!(motion("move walk\n0 0\n1000 0\n"), Motion::Walk);
+        assert_eq!(motion("move run\n0 0\n1000 0\n"), Motion::Run);
+        assert!(parse_route("move fly\n0 0\n1000 0\n").unwrap_err().starts_with("line 1"));
+        // A route's motion does not change its points or lap count.
+        let r = parse_route("move walk\nstep 1000\ndwell 0.5\nlaps 2\n0 0\n3000 0\n3000 2500 # corner\n").unwrap();
+        assert_eq!((r.motion, r.points.len(), lap_points(&r).len()), (Motion::Walk, 3, 10));
     }
 
     #[test]

@@ -247,7 +247,7 @@ impl ListMenu {
     /// facts under the words, for a drawing that words them itself (`crate::tiles::trait_menu`).
     pub fn trait_facts(&self, g: &Game) -> Option<(String, u8, String)> {
         let t = *self.trait_sheet()?.traits.get(self.selected)?;
-        let p = g.data.perks.get(&t)?;
+        let p = g.data.perk(t)?;
         Some((chargen::requirement_line(g, t), p.ranks, p.description.clone()))
     }
 
@@ -358,7 +358,7 @@ impl ListMenu {
     pub fn row_name(&self, g: &Game, i: usize) -> Option<String> {
         match &self.sheet {
             Sheet::Tags { now, .. } => now.skills.get(i).map(|&s| chargen::skill_name(g, s)),
-            Sheet::Traits { now, .. } => now.traits.get(i).and_then(|t| g.data.perks.get(t)).map(|p| p.name.clone()),
+            Sheet::Traits { now, .. } => now.traits.get(i).and_then(|t| g.data.perk(*t)).map(|p| p.name.clone()),
             Sheet::Special { .. } => SPECIALS.clone().nth(i).map(|c| chargen::skill_name(g, c)),
         }
     }
@@ -367,7 +367,7 @@ impl ListMenu {
     pub fn chosen_names(&self, g: &Game) -> Vec<String> {
         match &self.sheet {
             Sheet::Tags { now, .. } => now.skills.iter().filter(|s| now.tagged.contains(s)).map(|&s| chargen::skill_name(g, s)).collect(),
-            Sheet::Traits { now, .. } => now.traits.iter().filter(|t| now.chosen.contains(t)).filter_map(|t| g.data.perks.get(t)).map(|p| p.name.clone()).collect(),
+            Sheet::Traits { now, .. } => now.traits.iter().filter(|t| now.chosen.contains(t)).filter_map(|t| g.data.perk(*t)).map(|p| p.name.clone()).collect(),
             Sheet::Special { now, start } => SPECIALS
                 .enumerate()
                 .filter(|&(i, _)| now.values[i] != start.values[i])
@@ -400,7 +400,7 @@ impl ListMenu {
                     .iter()
                     .enumerate()
                     .map(|(i, t)| RowView {
-                        text: g.data.perks.get(t).map(|p| p.name.clone()).unwrap_or_else(|| t.to_string()),
+                        text: g.data.perk(*t).map(|p| p.name.clone()).unwrap_or_else(|| t.to_string()),
                         value: None,
                         marked: now.chosen.contains(t),
                         dim: !allowed.get(i).copied().unwrap_or(true) && !now.chosen.contains(t),
@@ -409,7 +409,7 @@ impl ListMenu {
                     })
                     .collect();
                 let t = now.traits.get(self.selected).copied();
-                let p = t.and_then(|t| g.data.perks.get(&t));
+                let p = t.and_then(|t| g.data.perk(t));
                 let info = match (t, p) {
                     // The player's tweak leaves the Ranks line out [design: docs/design/tweaks.md].
                     (Some(t), Some(p)) if g.tweaks.hide_trait_ranks => trait_info(&chargen::requirement_line(g, t), p.ranks, &p.description).replace(&format!("\nRanks: {}", p.ranks), ""),

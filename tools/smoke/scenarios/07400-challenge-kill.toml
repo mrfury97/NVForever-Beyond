@@ -13,7 +13,7 @@ order = [[
   { re = 'challenge: Animal Control 50/50, completed', label = "the second completes it" },
 ]]
 expect = [
-  { re = 'challenge notice: Challenge completed: Animal Control', label = "the completion's corner message" },
+  { re = 'challenge notice: Animal Control +50/50 / \S', label = "the completion's corner message" },
   { re = 'xp: \+50 XP from a script', label = "the reward script's RewardXP 50 (ChallengeAnimalSCRIPT)" },
   { re = 'challenge: Up to the Challenge 1/50', label = "the completion counts in Challenges Completed (a Miscellaneous Stat challenge)" },
   { re = 'challenge: A Fistful of Hollars 2/42', label = "the kills with no weapon count as unarmed kills (kill from a form list, animation type Hand to Hand)" },

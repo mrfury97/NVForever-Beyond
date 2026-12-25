@@ -74,8 +74,8 @@ fn limb_scene() -> App {
         PosedParts {
             data: BPTD_HUMAN,
             segments: vec![
-                PartSegment { part: 0, limb: Limb::Torso, a: [80.0, 0.0, 75.0], b: [80.0, 0.0, 102.0], radius: Some(12.0) },
-                PartSegment { part: 1, limb: Limb::Head, a: [80.0, 0.0, 118.0], b: [80.0, 0.0, 126.0], radius: Some(9.0) },
+                PartSegment { part: 0, limb: Limb::Torso, a: [80.0, 0.0, 75.0], b: [80.0, 0.0, 102.0], radius: Some(12.0), fitted: false },
+                PartSegment { part: 1, limb: Limb::Head, a: [80.0, 0.0, 118.0], b: [80.0, 0.0, 126.0], radius: Some(9.0), fitted: false },
             ],
             weapon: None,
         },

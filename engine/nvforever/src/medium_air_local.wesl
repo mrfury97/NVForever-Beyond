@@ -15,6 +15,11 @@
 //      the terrain shadow map (`terrain_map.r`) and the cloud shadow map (`cloud_map.r`).
 //    - Injects Physical windowed inverse-square local point/spot lamp halos with Mie forward
 //      scattering, gently enhanced by dusty air (`haze_sun.w`).
+//
+// The ground dust's noise, height fall-off, phase, colour and near fade (the mist shares the
+// fade, the noise and the phase) live in ground_dust.wesl, shared with a later near pass (#7083).
+
+import nvforever::ground_dust::{haze_phase, haze_wisps, ground_dust_density, ground_dust_colour, ground_dust_grid_weight};
 
 struct AirUniform {
     world_from_view: mat4x4<f32>,
@@ -56,7 +61,7 @@ struct AirLocalLights {
     haze_params: vec4<f32>,
     // xy: unused; z: dust scale height; w: mist scale height
     haze_wind: vec4<f32>,
-    // Wind drift of the haze noise in cells, each in [0, HAZE_LATTICE_PERIOD):
+    // Wind drift of the haze noise in cells, each in [0, HAZE_LATTICE_PERIOD) (ground_dust.wesl):
     // xy the coarse (1850-unit) layer's, zw the fine (680-unit) layer's
     haze_drift: vec4<f32>,
     // rgb: Physical linear HDR sun/moon scatter light for dust/mist; w: local lamp dust boost
@@ -100,54 +105,6 @@ fn air_local_phase(cos_a: f32) -> f32 {
     let d = max(1.0 + g * g - 2.0 * g * cos_a, 0.03);
     let hg = (1.0 - g * g) / (d * sqrt(d));
     return 0.20 + 0.80 * min(hg, 4.5);
-}
-
-// Dual-lobe Mie phase for Mojave dust and valley mist (forward golden rim + gentle isotropic body).
-fn haze_phase(cos_a: f32) -> f32 {
-    let g1 = 0.62;
-    let d1 = max(1.0 + g1 * g1 - 2.0 * g1 * cos_a, 0.05);
-    let fwd = min((1.0 - g1 * g1) / (d1 * sqrt(d1)), 5.5);
-    let g2 = -0.15;
-    let d2 = max(1.0 + g2 * g2 - 2.0 * g2 * cos_a, 0.05);
-    let back = (1.0 - g2 * g2) / (d2 * sqrt(d2));
-    return 0.55 * fwd + 0.45 * back;
-}
-
-fn hash21(p: vec2<f32>) -> f32 {
-    var q = fract(p * vec2<f32>(0.1031, 0.1030));
-    q += dot(q, q.yx + 33.33);
-    return fract((q.x + q.y) * q.x);
-}
-
-// The haze noise's lattice repeats every this many cells; the drift phases wrap at the same
-// count, so a wrap is invisible (#7925). Must match HAZE_LATTICE_PERIOD in medium_air_local.rs.
-const HAZE_LATTICE_PERIOD: f32 = 1024.0;
-
-// A lattice index reduced into [0, HAZE_LATTICE_PERIOD).
-fn haze_lattice(i: vec2<f32>) -> vec2<f32> {
-    return i - HAZE_LATTICE_PERIOD * floor(i / HAZE_LATTICE_PERIOD);
-}
-
-// Value noise whose lattice repeats every HAZE_LATTICE_PERIOD cells on each axis.
-fn value_noise_2d_periodic(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    let a = hash21(haze_lattice(i));
-    let b = hash21(haze_lattice(i + vec2<f32>(1.0, 0.0)));
-    let c = hash21(haze_lattice(i + vec2<f32>(0.0, 1.0)));
-    let d = hash21(haze_lattice(i + vec2<f32>(1.0, 1.0)));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-// 2-octave wind-drifted patchiness in [0.28, 1.38] so dust and valley mist read as organic
-// drifting veils rather than a uniform horizontal sheet. `drift_cells`: the uniform's
-// haze_drift (each layer's drift already in its own cells).
-fn haze_wisps(world_xz: vec2<f32>, drift_cells: vec4<f32>) -> f32 {
-    let p1 = world_xz * (1.0 / 1850.0) - drift_cells.xy;
-    let p2 = world_xz * (1.0 / 680.0) - drift_cells.zw + vec2<f32>(13.7, -9.2);
-    let n = 0.65 * value_noise_2d_periodic(p1) + 0.35 * value_noise_2d_periodic(p2);
-    return 0.28 + 1.10 * smoothstep(0.18, 0.85, n);
 }
 
 // Bilinear ground height + soft terrain shadow visibility at world position `p`.
@@ -309,7 +266,7 @@ fn air_local(@builtin(global_invocation_id) id: vec3<u32>) {
                     if h_g > -40.0 && h_g < 540.0 {
                         need_wisp = true;
                         let h_pos = max(h_g, 0.0);
-                        dust_rho = dust_sigma * exp(-h_pos / dust_h_scale) * (1.0 - smoothstep(260.0, 540.0, h_pos));
+                        dust_rho = ground_dust_density(dust_sigma, h_pos, dust_h_scale);
                     }
                 }
                 if mist_sigma > 1e-8 {
@@ -342,7 +299,7 @@ fn air_local(@builtin(global_invocation_id) id: vec3<u32>) {
 
                 if need_wisp {
                     wisp = haze_wisps(p.xz, local_lights.haze_drift);
-                    let near_fade = smoothstep(near_start, near_start * 3.4, dist);
+                    let near_fade = ground_dust_grid_weight(dist, near_start);
                     let far_fade = 1.0 - smoothstep(haze_max_dist * 0.72, haze_max_dist, dist);
                     let env = wisp * near_fade * far_fade;
                     dust_rho *= env;
@@ -353,7 +310,7 @@ fn air_local(@builtin(global_invocation_id) id: vec3<u32>) {
                         let t_vis = terr.y;
                         let sun_lit = sun_rgb * (phase_h * t_vis * cloud_vis);
                         let amb_lit = amb_rgb * mix(0.65, 1.0, cloud_vis);
-                        let dust_col = sun_lit * 1.15 + amb_lit * 0.55;
+                        let dust_col = ground_dust_colour(sun_lit, amb_lit);
                         let mist_col = sun_lit * 0.82 + amb_lit * 0.88;
                         let scatter_col = (dust_col * dust_rho + mist_col * mist_rho) / total_rho;
                         let step_trans = exp(-total_rho * ds_slice);

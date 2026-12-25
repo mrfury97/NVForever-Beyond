@@ -128,7 +128,7 @@ impl ParamTypes {
                 continue;
             }
             let Some(name) = f.get("name").and_then(Json::as_str) else { continue };
-            let Some(op) = crate::nvse_debug::opcode_of(name).and_then(|o| u16::try_from(o).ok()).filter(|o| *o >= 0x1000) else { continue };
+            let Some(op) = crate::command_opcodes::opcode_of(name).and_then(|o| u16::try_from(o).ok()).filter(|o| *o >= 0x1000) else { continue };
             if let Some(t) = extender_param_types(name, f.get("params").and_then(Json::as_array).map(Vec::as_slice).unwrap_or(&[])) {
                 m.entry(op - 0x1000).or_insert(t);
             }
@@ -225,7 +225,7 @@ const XEDIT_ONLY: &[(u16, &[&str])] = &[
 /// record are FormIDs (mapped through the plugin's master list); enumerations are codes;
 /// the rest are integers (a quest stage, an objective, a variable index) [documented:
 /// xEdit parameter types; the reading per type is ours].
-pub(crate) fn param(ty: Option<&str>, raw: u32, map: &dyn Fn(u32) -> Option<u32>) -> ArgValue {
+pub fn param(ty: Option<&str>, raw: u32, map: &dyn Fn(u32) -> Option<u32>) -> ArgValue {
     const INTS: &[&str] = &["ptInteger", "ptQuestStage", "ptQuestObjective", "ptVariableName", "ptVATSValueParam"];
     const ENUMS: &[&str] = &[
         "ptActorValue",

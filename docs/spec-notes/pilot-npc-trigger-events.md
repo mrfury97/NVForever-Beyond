@@ -10,5 +10,7 @@
   load door. Actor names and aliases use the resolved reference to distinguish
   player steps from NPC steps.
 - The headless runner dispatches separate enter and leave events. The engine
-  trigger runtime suppresses NPC leave events when the trigger unloads or is
-  disabled or deleted.
+  trigger runtime suppresses NPC leave events when the trigger is disabled or
+  deleted. When its cell unloads, an NPC inside is kept as inside and leaves, with
+  the event, once the cell is loaded again and the NPC is no longer there (#8724,
+  [trigger-occupancy.md](trigger-occupancy.md)).

@@ -83,6 +83,19 @@ pub fn hint_text(name: &str, count: i32) -> String {
 
 pub use fnv_game::item_text::{avif_form, changes_text, whole, Change};
 
+/// The figure beside a Status meter (RAD, and H2O, FOD and SLP in Hardcore), on the tile page
+/// and the hand-built one alike: the value as a whole number, half away from zero ([`whole`];
+/// [hypothesis: how the original rounds it is not captured, observer check
+/// 9273-meter-figure-rounding]), and none below half a unit [design], as the original's rads read
+/// empty at 0 [observed: run07].
+pub fn meter_figure(v: f64) -> String {
+    if v >= 0.5 {
+        whole(v)
+    } else {
+        String::new()
+    }
+}
+
 // The karma's alignment, the titles and their columns live with the rules
 // (`fnv_game::karma_titles`), which GetPlayerKarmaTitle reads too.
 pub use fnv_game::karma_titles::{karma_alignment, karma_column, karma_title, karma_title_setting, karma_title_with_ttw, TtwKarmaTitles};
@@ -277,6 +290,15 @@ mod tests {
         assert_eq!(avif_form(54), Some(0x5E4));
         assert_eq!(avif_form(76), Some(0x5FA));
         assert_eq!(avif_form(77), None);
+    }
+
+    /// A meter's figure is the whole number, half away from zero, and none below half a unit
+    /// (#9273).
+    #[test]
+    fn meter_figures_are_whole() {
+        for (v, want) in [(0.0, ""), (0.49, ""), (0.5, "1"), (1.49, "1"), (12.34, "12"), (12.5, "13"), (99.99, "100"), (250.6, "251"), (1000.0, "1000")] {
+            assert_eq!(meter_figure(v), want, "{v}");
+        }
     }
 
     #[test]

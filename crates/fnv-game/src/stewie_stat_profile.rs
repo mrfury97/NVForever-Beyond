@@ -9,7 +9,7 @@ impl Game<'_> {
         self.small.stewie_stat_settings_loaded = true;
     }
 
-    pub(crate) fn loaded_stewie_stat_value(&self, key: &str, section: &str) -> Option<f64> {
+    pub fn loaded_stewie_stat_value(&self, key: &str, section: &str) -> Option<f64> {
         if !self.small.stewie_stat_settings_loaded {
             return None;
         }

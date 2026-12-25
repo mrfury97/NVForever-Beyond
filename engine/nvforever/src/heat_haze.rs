@@ -33,7 +33,8 @@
 //!   distance mask covers them without undoing the squeeze.
 //! - **The strength** follows the sun and the live weather ([`sky_heat`], pure, from
 //!   [`SkyState`] every frame; the weather records hold no temperature): the sun's elevation
-//!   with an afternoon lag; per weather the brightness of its sunlight colour, its own fog at
+//!   with an afternoon lag; per weather the brightness of its sunlight colour, its fog as the
+//!   sky draws it (a script's and a code mod's fog changes included, #8598) at
 //!   [`FOG_REFERENCE`], strong wind and a Cloudy classification; none at night, indoors and in
 //!   rain or snow. Each weather's share is blended through a transition with the sky's fade,
 //!   so nothing pops. The base game's overcast (NVBlackMountainWeather) is NOT weakened: it is
@@ -50,7 +51,7 @@
 //! `NVF_PLAY_DEBUG_HEAT_HAZE_FORCE=1` holds the weather-derived strength at 1.
 
 use crate::fly::FlyCam;
-use crate::sky::SkyState;
+use crate::sky::{SkyState, WeatherFog};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::core_pipeline::{Core3d, Core3dSystems, FullscreenShader};
@@ -227,7 +228,7 @@ impl Heat {
 }
 
 /// What of a weather the strength reads, at the hour (pure input of [`weather_heat`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WeatherTraits {
     /// WTHR DATA classification bits (1 Pleasant, 2 Cloudy, 4 Rainy, 8 Snow).
     pub classification: u8,
@@ -237,8 +238,19 @@ pub struct WeatherTraits {
     pub sunlight: f32,
     /// Fog near, far and power at the hour; `None`: no fog.
     pub fog: Option<(f32, f32, f32)>,
+    /// How strongly that fog is drawn, 0..1 (the drawn fog colour's alpha, `SkyState::fog`'s
+    /// strength): 1 for a weather's own fog and for `--fog`; a code mod's `fog_density` in its
+    /// place; 0 for a weather without fog that takes the other weather's range in a fade under
+    /// a code mod's fog (`SkyState::weather_fogs`). A value that is not a number counts as 1.
+    pub fog_strength: f32,
     /// Wind strength 0..1 (DATA wind speed / 255).
     pub wind: f32,
+}
+
+impl Default for WeatherTraits {
+    fn default() -> Self {
+        Self { classification: 0, rainy: false, sunlight: 0.0, fog: None, fog_strength: 1.0, wind: 0.0 }
+    }
 }
 
 /// Rec. 709 luma of a colour given as 0..255 bytes (display values), 0..1.
@@ -262,19 +274,22 @@ pub fn sun_heat(now_deg: f32, lagged_deg: f32) -> f32 {
 
 /// The share of fog colour at distance `d` under a fog of near, far and power, by the curve
 /// the fog shader draws (`fog.rs` `GAME_FOG`: the span held to at least 1, a power not above
-/// 0 read as 1); 0 without fog. A value that is not a number counts as thick fog (1).
+/// 0 read as 1); 0 without fog. A value that is not a number counts as thick fog (1). Its own
+/// guards around fog.rs's steps (`span_t`, `power_step`): a power that is not a number or
+/// infinite is 1, a NaN distance share is 1 [design, #6469 slice D1: same bits as before].
 pub fn fog_share(fog: Option<(f32, f32, f32)>, d: f32) -> f32 {
     let Some((near, far, power)) = fog else { return 0.0 };
     let p = if power.is_finite() && power > 0.0 { power } else { 1.0 };
-    let t = ((d - near) / (far - near).max(1.0)).clamp(0.0, 1.0);
+    let t = crate::fog::span_t(near, far, d);
     if t.is_nan() {
         return 1.0;
     }
-    if t <= 0.0 { 0.0 } else { t.powf(p) }
+    crate::fog::power_step(t, p)
 }
 
 /// A weather's share (0..1): 0 in rain or snow; less with dim sunlight (its sunlight colour),
-/// with its own fog at [`FOG_REFERENCE`], with strong wind and when classified Cloudy.
+/// with its own fog at [`FOG_REFERENCE`] (that fog's share times its strength), with strong
+/// wind and when classified Cloudy.
 /// Cloud cover from the cloud textures themselves is not read: #2904's composed cloud cover
 /// goes here, beside `cloudy`, once it lands; until then the base game's overcast keeps the
 /// clear weather's share (module notes).
@@ -284,25 +299,49 @@ pub fn weather_heat(t: &WeatherTraits) -> f32 {
     }
     let cloudy = if t.classification & CLOUDY != 0 { CLOUDY_SHARE } else { 1.0 };
     let sunlit = if t.sunlight.is_finite() { smoothstep(SUNLIGHT_DARK, SUNLIGHT_BRIGHT, t.sunlight) } else { 0.0 };
-    let fog = 1.0 - smoothstep(FOG_CLEAR, FOG_THICK, fog_share(t.fog, FOG_REFERENCE));
+    let strength = if t.fog_strength.is_finite() { t.fog_strength.clamp(0.0, 1.0) } else { 1.0 };
+    let fog = 1.0 - smoothstep(FOG_CLEAR, FOG_THICK, fog_share(t.fog, FOG_REFERENCE) * strength);
     let wind = if t.wind.is_finite() { t.wind.clamp(0.0, 1.0) } else { 1.0 };
     let calm = 1.0 - smoothstep(WIND_CALM, WIND_MIXED, wind);
     unit(cloudy * sunlit * fog * calm)
 }
 
-/// What [`weather_heat`] reads of a weather at `hour`: its fog as the sky draws it
-/// (`Weather::fog_at`, `fog_power_at`; `--fog` in its place, linear, as `SkyState::fog_power`
-/// has it), classification, Rainy flag, sunlight colour at the hour and wind.
+/// What [`weather_heat`] reads of a weather at `hour` from its record alone: the record's fog
+/// (`Weather::fog_at`, `fog_power_at`, at full strength; `--fog` in its place, linear, as
+/// `SkyState::fog_power` has it), classification, Rainy flag, sunlight colour at the hour and
+/// wind. The live sky's fog, with a script's and a code mod's fog changes, is
+/// [`sky_traits`]'s.
 pub fn traits(w: &Weather, climate: &Climate, hour: f32, fog_override: Option<(f32, f32)>) -> WeatherTraits {
     let fog = match fog_override {
         Some((near, far)) => Some((near, far, 1.0)),
         None => w.fog_at(climate, hour).map(|(near, far)| (near, far, w.fog_power_at(climate, hour))),
     };
+    with_fog(w, climate, hour, fog, 1.0)
+}
+
+/// What [`weather_heat`] reads of `w`, one of the live sky's weathers, with `fog` its part of
+/// the fog the sky draws (`SkyState::weather_fogs`: the session's `SetWeatherTraitNumeric` fog
+/// values for it and a code mod's fog, #8598). `--fog` still wins over both, as it does for the
+/// drawn fog: [`traits`] with it in place of every weather's fog, at full strength.
+pub(crate) fn sky_traits(sky: &SkyState, w: &Weather, fog: Option<WeatherFog>) -> WeatherTraits {
+    if sky.fog_override.is_some() {
+        return traits(w, &sky.climate, sky.hour, sky.fog_override);
+    }
+    let (fog, strength) = match fog {
+        Some(f) => (Some((f.near, f.far, f.power)), f.strength),
+        None => (None, 1.0),
+    };
+    with_fog(w, &sky.climate, sky.hour, fog, strength)
+}
+
+/// [`WeatherTraits`] of `w` at `hour` with the given fog (near, far, power) and its strength.
+fn with_fog(w: &Weather, climate: &Climate, hour: f32, fog: Option<(f32, f32, f32)>, fog_strength: f32) -> WeatherTraits {
     WeatherTraits {
         classification: w.classification,
         rainy: w.rainy,
         sunlight: display_luma(w.color_bytes(climate, ColorType::Sunlight, hour)),
         fog,
+        fog_strength,
         wind: f32::from(w.wind_speed) / 255.0,
     }
 }
@@ -314,16 +353,18 @@ pub fn blend(prev: f32, cur: f32, fade: f32) -> f32 {
 }
 
 /// The strength from the live sky: none indoors; the sun's share times the weathers' shares
-/// blended across a transition.
+/// blended across a transition. Each weather's share reads its part of the fog the sky draws
+/// ([`sky_traits`]).
 pub fn sky_heat(sky: &SkyState) -> Heat {
     if sky.interior.is_some() {
         return Heat { indoors: true, ..default() };
     }
     let sun = sun_heat(sky.sun_elevation(), sky.sun_elevation_at(sky.hour - SUN_LAG_HOURS));
-    let at = |w: &Weather| weather_heat(&traits(w, &sky.climate, sky.hour, sky.fog_override));
-    let cur = at(&sky.weather);
-    let weather = match &sky.prev {
-        Some(p) => blend(at(p), cur, sky.fade),
+    let (cur_fog, prev_fog) = sky.weather_fogs();
+    let at = |w: &Weather, fog: Option<WeatherFog>| weather_heat(&sky_traits(sky, w, fog));
+    let cur = at(&sky.weather, cur_fog);
+    let weather = match &sky.look.prev {
+        Some(p) => blend(at(p, prev_fog), cur, sky.look.fade),
         None => cur,
     };
     Heat { strength: unit(sun * weather), sun, weather, indoors: false }
@@ -614,7 +655,7 @@ mod tests {
     /// A clear weather as the base game's records have it (weather-facts: NVWastelandClear's
     /// classification, day fog, wind and sunlight luma).
     fn clear() -> WeatherTraits {
-        WeatherTraits { classification: 1, rainy: false, sunlight: display_luma([255.0, 227.0, 170.0]), fog: Some((-10.0, 200_000.0, 0.6)), wind: 50.0 / 255.0 }
+        WeatherTraits { classification: 1, rainy: false, sunlight: display_luma([255.0, 227.0, 170.0]), fog: Some((-10.0, 200_000.0, 0.6)), fog_strength: 1.0, wind: 50.0 / 255.0 }
     }
 
     /// A weather record with a sunlight colour at every time of day and four cloud layers,
@@ -787,9 +828,11 @@ mod tests {
                     for &wind in &winds {
                         for classification in 0..16u8 {
                             for sunlight in [0.0, 0.5, 1.0, -1.0, 2.0, f32::NAN] {
-                                let t = WeatherTraits { classification, rainy: false, sunlight, fog: Some((near, far, power)), wind };
-                                let w = weather_heat(&t);
-                                assert!(w.is_finite() && (0.0..=1.0).contains(&w), "{w} for {t:?}");
+                                for fog_strength in [0.0, 0.5, 1.0, -1.0, 2.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                                    let t = WeatherTraits { classification, rainy: false, sunlight, fog: Some((near, far, power)), fog_strength, wind };
+                                    let w = weather_heat(&t);
+                                    assert!(w.is_finite() && (0.0..=1.0).contains(&w), "{w} for {t:?}");
+                                }
                             }
                         }
                     }
@@ -822,7 +865,7 @@ mod tests {
         let mut sky = SkyState::default();
         sky.climate = climate();
         sky.weather = record([255, 227, 170]);
-        sky.fade = 1.0;
+        sky.look.fade = 1.0;
         sky.hour = 13.0;
         let day = sky_heat(&sky);
         assert!(day.strength > 0.99 && day.weather == 1.0 && !day.indoors, "{day:?}");
@@ -830,17 +873,279 @@ mod tests {
         assert_eq!(sky_heat(&sky).strength, 0.0, "night");
         sky.hour = 13.0;
         // Mid-transition into a rainy weather: half.
-        sky.prev = Some(sky.weather.clone());
+        sky.look.prev = Some(sky.weather.clone());
         sky.weather = Weather { rainy: true, ..sky.weather.clone() };
-        sky.fade = 0.5;
+        sky.look.fade = 0.5;
         assert!((sky_heat(&sky).strength - day.strength * 0.5).abs() < 1e-4);
-        sky.prev = None;
-        sky.fade = 1.0;
+        sky.look.prev = None;
+        sky.look.fade = 1.0;
         assert_eq!(sky_heat(&sky).strength, 0.0, "rain");
         sky.weather.rainy = false;
         sky.interior = Some(fnv_world::lighting::CellLighting::default());
         let indoors = sky_heat(&sky);
         assert!(indoors.indoors && indoors.strength == 0.0);
+    }
+
+    /// A clear weather's six fog values (day near, far, night near, far, day and night power),
+    /// made-up values: a light fog that leaves the full shimmer.
+    const CLEAR: [f32; 6] = [0.0, 180_000.0, 0.0, 180_000.0, 0.55, 0.45];
+
+    /// A hazy weather's six fog values, made-up values: the fog is full before
+    /// [`FOG_REFERENCE`], so none of the shimmer, whatever the power.
+    const HAZY: [f32; 6] = [1_500.0, 24_000.0, 1_500.0, 24_000.0, 0.7, 0.5];
+
+    /// A climate with made-up sunrise and sunset: full day at 13:00, full night at 23:00.
+    fn made_up_climate() -> Climate {
+        Climate { sunrise: (5.0, 6.5), sunset: (19.0, 20.5), ..default() }
+    }
+
+    /// A weather with made-up values: Pleasant, a calm wind, bright `sunlight` at every time
+    /// of day, and the six fog values `fog`.
+    fn lit(form_id: u32, fog: [f32; 6], sunlight: [u8; 3]) -> Weather {
+        let mut colors = vec![vec![[120u8, 125, 130]; 6]; 10];
+        colors[ColorType::Sunlight as usize] = vec![sunlight; 6];
+        Weather { form_id, classification: 1, wind_speed: 40, fog, colors, ..default() }
+    }
+
+    /// [`lit`] with a bright sunlight: every share full but the fog's.
+    fn made_up(form_id: u32, fog: [f32; 6]) -> Weather {
+        lit(form_id, fog, [250, 230, 190])
+    }
+
+    /// A code mod that sets no fog field (an ambient strength and a cloud opacity): the fog
+    /// readers must not see it.
+    fn no_fog_mod() -> Box<crate::codemod_weather::CodemodSkyOverride> {
+        Box::new(crate::codemod_weather::CodemodSkyOverride { ambient_intensity: Some(1.3), cloud_opacity: Some(0.5), ..Default::default() })
+    }
+
+    /// A live sky at 13:00 under `w`, outside a fade.
+    fn live_sky(w: Weather) -> SkyState {
+        let mut sky = SkyState::default();
+        sky.climate = made_up_climate();
+        sky.weather = w;
+        sky.look.fade = 1.0;
+        sky.hour = 13.0;
+        sky
+    }
+
+    /// The fog the sky draws for one weather alone, as `SkyState::fog` and `fog_power` give it:
+    /// near, far, power, strength.
+    fn drawn(sky: &SkyState) -> Option<(f32, f32, f32, f32)> {
+        sky.fog().map(|(near, far, strength)| (near, far, sky.fog_power(), strength))
+    }
+
+    /// What heat haze reads of a weather's fog: near, far, power, strength.
+    fn read(t: &WeatherTraits) -> Option<(f32, f32, f32, f32)> {
+        t.fog.map(|(near, far, power)| (near, far, power, t.fog_strength))
+    }
+
+    /// [`sky_heat`]'s weather share as it was before #8598 (each weather's record fog, `--fog`
+    /// in its place, the fog share unscaled), copied here to hold the change bit for bit while
+    /// no script and no code mod changes the fog.
+    fn old_weather_share(sky: &SkyState) -> f32 {
+        let at = |w: &Weather| {
+            let fog = match sky.fog_override {
+                Some((near, far)) => Some((near, far, 1.0)),
+                None => w.fog_at(&sky.climate, sky.hour).map(|(near, far)| (near, far, w.fog_power_at(&sky.climate, sky.hour))),
+            };
+            let sunlight = display_luma(w.color_bytes(&sky.climate, ColorType::Sunlight, sky.hour));
+            let wind = f32::from(w.wind_speed) / 255.0;
+            if w.rainy || w.classification & (RAINY | SNOW) != 0 {
+                return 0.0;
+            }
+            let cloudy = if w.classification & CLOUDY != 0 { CLOUDY_SHARE } else { 1.0 };
+            let sunlit = if sunlight.is_finite() { smoothstep(SUNLIGHT_DARK, SUNLIGHT_BRIGHT, sunlight) } else { 0.0 };
+            let fog = 1.0 - smoothstep(FOG_CLEAR, FOG_THICK, fog_share(fog, FOG_REFERENCE));
+            let wind = if wind.is_finite() { wind.clamp(0.0, 1.0) } else { 1.0 };
+            let calm = 1.0 - smoothstep(WIND_CALM, WIND_MIXED, wind);
+            unit(cloudy * sunlit * fog * calm)
+        };
+        let cur = at(&sky.weather);
+        match &sky.look.prev {
+            Some(p) => blend(at(p), cur, sky.look.fade),
+            None => cur,
+        }
+    }
+
+    #[test]
+    fn without_a_scripts_or_a_code_mods_fog_the_shimmer_is_unchanged_bit_for_bit() {
+        let weathers = [
+            made_up(0x10, CLEAR),
+            made_up(0x11, HAZY),
+            made_up(0x12, [-3_000.0, 60_000.0, 800.0, 45_000.0, 0.4, 0.9]),
+            made_up(0x13, [0.0, 0.0, 700.0, 48_000.0, 1.0, 1.0]),
+            made_up(0x14, [0.0; 6]),
+            Weather { wind_speed: 90, ..lit(0x15, [200.0, 70_000.0, 200.0, 70_000.0, 0.8, 0.8], [190, 110, 70]) },
+        ];
+        let mut sky = live_sky(weathers[0].clone());
+        // A script's fog values for a weather not in the sky change nothing.
+        sky.weather_fog_overrides.insert(0x99, [Some(1_500.0), Some(24_000.0), None, None, Some(0.7), None]);
+        // Nor does a code mod that sets no fog field.
+        for codemod in [None, Some(no_fog_mod())] {
+            sky.codemod_override = codemod;
+            for fog_override in [None, Some((300.0, 90_000.0))] {
+                sky.fog_override = fog_override;
+                for hour in [0.0, 3.5, 5.25, 6.5, 9.5, 13.0, 19.4, 20.5, 22.0] {
+                    sky.hour = hour;
+                    for cur in &weathers {
+                        sky.weather = cur.clone();
+                        sky.look.prev = None;
+                        sky.look.fade = 1.0;
+                        assert_eq!(sky_heat(&sky).weather.to_bits(), old_weather_share(&sky).to_bits(), "{hour} {fog_override:?} {cur:?}");
+                        let (fog, _) = sky.weather_fogs();
+                        let now = sky_traits(&sky, cur, fog);
+                        let before = traits(cur, &sky.climate, hour, fog_override);
+                        let bits = |t: &WeatherTraits| t.fog.map(|(n, f, p)| (n.to_bits(), f.to_bits(), p.to_bits()));
+                        assert_eq!(bits(&now), bits(&before), "{hour} {fog_override:?} {:x}", cur.form_id);
+                        assert_eq!(now.fog_strength, 1.0);
+                        for prev in &weathers {
+                            sky.look.prev = Some(prev.clone());
+                            for fade in [0.0, 0.3, 0.5, 1.0] {
+                                sky.look.fade = fade;
+                                assert_eq!(sky_heat(&sky).weather.to_bits(), old_weather_share(&sky).to_bits(), "{hour} {fog_override:?} {fade}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_scripts_fog_change_moves_the_shimmer_as_it_moves_the_drawn_fog() {
+        // SetWeatherTraitNumeric 15..=20 turns the clear weather's fog into the hazy one's.
+        let mut sky = live_sky(made_up(0x10, CLEAR));
+        assert_eq!(sky_heat(&sky).weather, 1.0);
+        sky.weather_fog_overrides.insert(0x10, HAZY.map(Some));
+        let (cur, prev) = sky.weather_fogs();
+        assert_eq!(prev, None);
+        let t = sky_traits(&sky, &sky.weather, cur);
+        assert_eq!(t.fog, Some((1_500.0, 24_000.0, 0.7)));
+        assert_eq!(read(&t), drawn(&sky), "the fog the sky draws");
+        assert_eq!(sky_heat(&sky).weather, 0.0, "the hazy fog takes the shimmer");
+        // A script's fog powers alone, unlike both of the record's: read at the hour, by day
+        // and by night.
+        sky.weather_fog_overrides.insert(0x10, [None, None, None, None, Some(0.8), Some(0.3)]);
+        for (hour, power) in [(13.0, 0.8), (23.0, 0.3)] {
+            sky.hour = hour;
+            let (cur, _) = sky.weather_fogs();
+            assert_eq!(cur.map(|f| f.power), Some(power), "{hour}");
+            assert_eq!(read(&sky_traits(&sky, &sky.weather, cur)), drawn(&sky), "{hour}");
+        }
+        // And the other way: a script clears the hazy weather's fog.
+        let mut sky = live_sky(made_up(0x11, HAZY));
+        assert_eq!(sky_heat(&sky).weather, 0.0);
+        sky.weather_fog_overrides.insert(0x11, [Some(0.0), Some(180_000.0), Some(0.0), Some(180_000.0), None, None]);
+        let (cur, _) = sky.weather_fogs();
+        assert_eq!(read(&sky_traits(&sky, &sky.weather, cur)), drawn(&sky));
+        assert_eq!(sky_heat(&sky).weather, 1.0);
+    }
+
+    #[test]
+    fn a_code_mods_fog_moves_the_shimmer_as_it_moves_the_drawn_fog() {
+        use crate::codemod_weather::CodemodSkyOverride;
+        let mut sky = live_sky(made_up(0x10, CLEAR));
+        sky.codemod_override = Some(Box::new(CodemodSkyOverride { fog_start: Some(1_500.0), fog_end: Some(24_000.0), ..Default::default() }));
+        let (cur, _) = sky.weather_fogs();
+        let t = sky_traits(&sky, &sky.weather, cur);
+        assert_eq!(read(&t), drawn(&sky));
+        assert_eq!(t.fog.map(|(n, f, _)| (n, f)), Some((1_500.0, 24_000.0)));
+        assert_eq!(sky_heat(&sky).weather, 0.0, "the code mod's hazy range takes the shimmer");
+        // Its density: the fog drawn at 0 gives the full shimmer back; at 0.75, part of it.
+        sky.codemod_override.as_mut().unwrap().fog_density = Some(0.0);
+        let (cur, _) = sky.weather_fogs();
+        assert_eq!(read(&sky_traits(&sky, &sky.weather, cur)), drawn(&sky));
+        assert_eq!(cur.unwrap().strength, 0.0);
+        assert_eq!(sky_heat(&sky).weather, 1.0);
+        sky.codemod_override.as_mut().unwrap().fog_density = Some(0.75);
+        let w = sky_heat(&sky).weather;
+        assert!(w > 0.0 && w < 1.0, "{w}");
+        // A weather without fog of its own takes the code mod's range over the drawn default.
+        let mut bare = live_sky(made_up(0x14, [0.0; 6]));
+        assert_eq!(sky_heat(&bare).weather, 1.0);
+        bare.codemod_override = Some(Box::new(CodemodSkyOverride { fog_end: Some(24_000.0), ..Default::default() }));
+        let (cur, _) = bare.weather_fogs();
+        assert_eq!(read(&sky_traits(&bare, &bare.weather, cur)), drawn(&bare));
+        assert_eq!(drawn(&bare).map(|(n, f, _, s)| (n, f, s)), Some((500.0, 24_000.0, 1.0)));
+    }
+
+    #[test]
+    fn a_fade_reads_the_scripts_fog_for_the_changed_weather_only() {
+        let plain = made_up(0x10, CLEAR);
+        let scripted = made_up(0x20, CLEAR);
+        let plain_fog = traits(&plain, &made_up_climate(), 13.0, None).fog;
+        for scripted_fades_in in [true, false] {
+            let mut sky = live_sky(if scripted_fades_in { scripted.clone() } else { plain.clone() });
+            sky.look.prev = Some(if scripted_fades_in { plain.clone() } else { scripted.clone() });
+            sky.weather_fog_overrides.insert(0x20, HAZY.map(Some));
+            for fade in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                sky.look.fade = fade;
+                let (cur, prev) = sky.weather_fogs();
+                let (cur, prev) = (sky_traits(&sky, &sky.weather, cur), sky_traits(&sky, sky.look.prev.as_ref().unwrap(), prev));
+                let (changed, unchanged) = if scripted_fades_in { (cur, prev) } else { (prev, cur) };
+                assert_eq!(changed.fog, Some((1_500.0, 24_000.0, 0.7)), "{fade}");
+                assert_eq!(unchanged.fog, plain_fog, "{fade}: the plain weather keeps its record's fog");
+                let want = if scripted_fades_in { blend(1.0, 0.0, fade) } else { blend(0.0, 1.0, fade) };
+                assert_eq!(sky_heat(&sky).weather, want, "{fade}");
+            }
+            // At the fade's two ends each weather's fog is the drawn one.
+            sky.look.fade = 0.0;
+            assert_eq!(read(&sky_traits(&sky, sky.look.prev.as_ref().unwrap(), sky.weather_fogs().1)), drawn(&sky));
+            sky.look.fade = 1.0;
+            assert_eq!(read(&sky_traits(&sky, &sky.weather, sky.weather_fogs().0)), drawn(&sky));
+        }
+    }
+
+    #[test]
+    fn a_fade_to_a_weather_without_fog_under_a_code_mods_fog_ends_at_the_drawn_fog() {
+        use crate::codemod_weather::CodemodSkyOverride;
+        let fog = made_up(0x10, HAZY);
+        // Two weathers without a fog range whose powers differ (made-up values).
+        let bare = made_up(0x14, [0.0, 0.0, 0.0, 0.0, 0.7, 0.7]);
+        let other_bare = made_up(0x15, [0.0, 0.0, 0.0, 0.0, 0.4, 0.4]);
+        for (from, to) in [(&fog, &bare), (&bare, &fog), (&bare, &other_bare)] {
+            for ov in [
+                CodemodSkyOverride { fog_start: Some(200.0), ..Default::default() },
+                CodemodSkyOverride { fog_end: Some(150_000.0), ..Default::default() },
+                CodemodSkyOverride { fog_density: Some(0.5), ..Default::default() },
+            ] {
+                let mut sky = live_sky(to.clone());
+                sky.look.prev = Some(from.clone());
+                sky.codemod_override = Some(Box::new(ov));
+                sky.look.fade = 0.0;
+                assert_eq!(read(&sky_traits(&sky, from, sky.weather_fogs().1)), drawn(&sky), "{:x} -> {:x} at 0", from.form_id, to.form_id);
+                sky.look.fade = 1.0;
+                assert_eq!(read(&sky_traits(&sky, to, sky.weather_fogs().0)), drawn(&sky), "{:x} -> {:x} at 1", from.form_id, to.form_id);
+                if to.form_id == other_bare.form_id {
+                    // Neither fogged: both terms take the power the drawn fog keeps, the one
+                    // fading out's (`SkyState::fog_power`), not the one fading in's.
+                    let (cur, prev) = sky.weather_fogs();
+                    assert_eq!((prev.map(|f| f.power), cur.map(|f| f.power)), (Some(0.7), Some(0.7)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fog_on_the_command_line_still_wins_over_a_scripts_and_a_code_mods_fog() {
+        use crate::codemod_weather::CodemodSkyOverride;
+        let mut sky = live_sky(made_up(0x11, HAZY));
+        sky.weather_fog_overrides.insert(0x11, HAZY.map(Some));
+        sky.codemod_override = Some(Box::new(CodemodSkyOverride { fog_start: Some(1_500.0), fog_end: Some(24_000.0), fog_density: Some(1.0), ..Default::default() }));
+        assert_eq!(sky_heat(&sky).weather, 0.0);
+        // `--fog 0,180000`: clear, linear, at full strength, whatever the script and the mod say.
+        sky.fog_override = Some((0.0, 180_000.0));
+        let (cur, _) = sky.weather_fogs();
+        let t = sky_traits(&sky, &sky.weather, cur);
+        assert_eq!(t, traits(&sky.weather, &sky.climate, sky.hour, sky.fog_override));
+        assert_eq!(read(&t), Some((0.0, 180_000.0, 1.0, 1.0)));
+        assert_eq!(sky_heat(&sky).weather, 1.0);
+        assert_eq!(sky_heat(&sky).weather.to_bits(), old_weather_share(&sky).to_bits());
+        // `--fog 0,0` over a script and a mod that clear it: none.
+        sky.weather_fog_overrides.insert(0x11, [Some(0.0), Some(180_000.0), Some(0.0), Some(180_000.0), None, None]);
+        sky.codemod_override.as_mut().unwrap().fog_density = Some(0.0);
+        sky.fog_override = Some((0.0, 0.0));
+        assert_eq!(sky_heat(&sky).weather, 0.0);
     }
 
     #[test]

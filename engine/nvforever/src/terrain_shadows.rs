@@ -55,14 +55,16 @@
 //! [documented: wgpu-types 30.0.2 texture/format.rs]. A fragment pass would need the same
 //! format as a render target, which is also guaranteed; compute needs no vertex stage or
 //! render pass for a full-map write. It runs in the render graph's `Begin` set (before any
-//! view draws), only on a frame with a new job.
+//! view draws), only on frames with an active job.
 //!
 //! **The march** ("The march" in docs/design/terrain-shadows.md): a maximum-mipmap walk
 //! [documented: A. Tevs, I. Ihrke, H.-P. Seidel, "Maximum mipmaps for fast, accurate, and
 //! scalable dynamic height field rendering", I3D 2008] from the receiver texel's centre along
 //! L, up to the ray's reach: the nearer of the map's edge and the distance
 //! `(max − min) / tan(elevation)` past which nothing can rise above the map's lowest valid
-//! height. T0's image carries the max-height chain (`sun_heightfield::build_max_mip_pyramid`).
+//! height. T0's persistent `Rg32Float` GPU texture carries the max-height chain, rebuilt on
+//! the GPU by `sun_heightfield::update_heightfield_mips` before this pass runs
+//! (`sun_heightfield::build_max_mip_pyramid` is the CPU reference for tests).
 //! At level m the cell under the ray is skipped to its exit, one level up, when it has no
 //! valid texel or its maximum minus the fall at its entry cannot beat the best so far; else
 //! the walk goes one level down, and at level 0 scores the texel exactly as the CPU reference
@@ -102,18 +104,24 @@
 //! the light's sine under 0.1·sin 0.1, [`MIN_LIGHT_SIN`]) nothing is computed and
 //! "no terrain shadow" is published.
 //!
-//! **Double buffering**: two target images, made on the first job; a job writes the one not
-//! published, and the map is published only when the render world has recorded the whole
-//! dispatch ([`JobsDone`], read by the main world a frame or two later), so a receiver never
-//! sees a half-written map. Each job binds T0's image by handle at dispatch, in a bind group
-//! made for that dispatch, so it reads whatever texture T0's image has then. A new T0
-//! version is usually *not* a new texture: Bevy's `GpuImage` preparation (engine/vendor
-//! bevy_render `texture/gpu_image.rs`) writes a version of the same size and usage into the
-//! existing texture and keeps its view, so nothing here relies on a new texture or view per
-//! version, and nothing needs rebuilding when the view is kept and its contents change. A
-//! job's parameters and the heights it reads are extracted in the same frame (a pending job
-//! is asked again with the new heights in the update T0 publishes them), so the in-place
-//! write does not mix two versions in one dispatch.
+//! **Double buffering and time-slicing**: two target images, made on the first job; a job writes
+//! the one not published, and the map is published only when the render world has recorded the
+//! whole job ([`JobsDone`], read by the main world a frame or two later), so a receiver never
+//! sees a half-written map. The first publication (when no map is published yet) dispatches the
+//! full map in one frame so terrain shadows appear immediately. Subsequent updates while a front
+//! map is already published time-slice each march across frames in horizontal bands of
+//! [`TIME_SLICE_ROWS`] rows (at most one band of one map per frame, near then far; [design:
+//! #8587 slice 2a; Bauer 2019, SIGGRAPH Advances in Real-Time Rendering, slides 34–35]), then
+//! run any texture copy and flip atomically on the final band. Each job binds T0's image by
+//! handle at dispatch, in a bind group made for that dispatch, so it reads whatever texture T0's
+//! image has then. A new T0 version is usually *not* a new texture: Bevy's `GpuImage` preparation
+//! (engine/vendor bevy_render `texture/gpu_image.rs`) writes a version of the same size and usage
+//! into the existing texture and keeps its view, so nothing here relies on a new texture or view
+//! per version, and nothing needs rebuilding when the view is kept and its contents change. A
+//! job's parameters and the heights it reads are extracted in the same frame (a pending job is
+//! asked again with a new job id whenever the near or far heightfield version changes mid-job,
+//! restarting its slice counter from row 0), so an in-place write never mixes two heightfield
+//! versions in one back buffer.
 //!
 //! **The published resource**: [`TerrainShadows`], a main-world resource extracted to the
 //! render world whenever it changes (T2 reads it there for its bind group).
@@ -229,9 +237,12 @@ pub const NO_SHADOW_F16_CUTOFF: f32 = -60_000.0;
 pub const DIST_SCALE: f32 = 32.0;
 /// Invocations per workgroup side (`terrain_shadows.wesl` `@workgroup_size`).
 pub const WORKGROUP: u32 = 8;
-/// Bytes of the shader's `Params` uniform (since the far map: its row, its flag and the skip
-/// rectangle after `max_mip`).
-pub const PARAMS_BYTES: usize = 64;
+/// Horizontal rows marched per frame during a time-sliced back-buffer update
+/// (`[design: #8587 slice 2a]`: multiple of [`WORKGROUP`]; 4 frames for a 512×512 Display map,
+/// 8 frames for a 1024×1024 Physical map, capping per-frame work at 131,072 texels).
+pub const TIME_SLICE_ROWS: u32 = 128;
+/// Bytes of the shader's `Params` uniform (near/far march fields plus `row_start` and `row_end`).
+pub const PARAMS_BYTES: usize = 72;
 /// The shortest time between two far marches (real seconds) [design: docs/design/far-shadows.md
 /// §4, T0's publication floor `PUBLISH_INTERVAL_SECS`; a moved near window is not held to it].
 pub const FAR_MIN_INTERVAL_SECS: f32 = 0.5;
@@ -615,17 +626,70 @@ pub fn far_skip_rect(near_origin: Vec2, near_span: f32, far_origin: Vec2, far_te
     (lo, lo + Vec2::splat(near_span / far_texel))
 }
 
+/// Number of horizontal bands needed to cover `side` rows at `band_rows` rows per frame.
+pub fn band_count(side: u32, band_rows: u32) -> u32 {
+    if side == 0 {
+        return 0;
+    }
+    side.div_ceil(band_rows.max(1))
+}
+
+/// Exclusive row range `[row_start, row_end)` for band `index` of a `side`-row map.
+pub fn row_band(side: u32, band_rows: u32, index: u32) -> (u32, u32) {
+    let stride = band_rows.max(1);
+    let start = index.saturating_mul(stride).min(side);
+    let end = start.saturating_add(stride).min(side);
+    (start, end)
+}
+
+/// Which map and horizontal row range `[row_start, row_end)` a single frame of a time-sliced
+/// job dispatches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DispatchSlice {
+    Near(u32, u32),
+    Far(u32, u32),
+}
+
+/// Plan one step of a time-sliced job: returns `(slice_to_dispatch, is_final_step)`.
+/// Near bands run first (`0..bands`), followed by far bands (`0..bands`), so at most one band
+/// of one map executes per frame. When neither map needs marching (`total == 0`), returns
+/// `(None, true)` so any texture copy completes in one frame.
+fn slice_step(near_march: bool, far_march: bool, side: u32, band_rows: u32, step: u32) -> (Option<DispatchSlice>, bool) {
+    let bands = band_count(side, band_rows);
+    let near_steps = if near_march { bands } else { 0 };
+    let far_steps = if far_march { bands } else { 0 };
+    let total = near_steps + far_steps;
+    if total == 0 || step >= total {
+        return (None, true);
+    }
+    let slice = if step < near_steps {
+        let (start, end) = row_band(side, band_rows, step);
+        DispatchSlice::Near(start, end)
+    } else {
+        let (start, end) = row_band(side, band_rows, step - near_steps);
+        DispatchSlice::Far(start, end)
+    };
+    (Some(slice), step + 1 >= total)
+}
+
 /// The shader's `Params` bytes (little-endian, the WGSL uniform layout: offsets 0 dir, 8
 /// tan_texel, 12 texel, 16 top, 20 bottom, 24 side, 28 steps, 32 step_min, 36 max_mip, 40
-/// out_row, 44 far_map, 48 skip_min, 56 skip_max), for the near map: row 0, no far flag, an
-/// empty skip rectangle.
+/// out_row, 44 far_map, 48 skip_min, 56 skip_max, 64 row_start, 68 row_end), for the near map
+/// over all rows `0..p.side`: row 0, no far flag, an empty skip rectangle.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn params_bytes(p: &MarchParams, max_mip: u32) -> [u8; PARAMS_BYTES] {
     params_bytes_with(p, max_mip, None)
 }
 
 /// [`params_bytes`] with the far map's part (`Some`: its row, the far flag and its skip
-/// rectangle).
+/// rectangle), covering all rows `0..p.side`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn params_bytes_with(p: &MarchParams, max_mip: u32, far: Option<&FarPart>) -> [u8; PARAMS_BYTES] {
+    params_bytes_rows(p, max_mip, far, 0, p.side)
+}
+
+/// [`params_bytes_with`] restricted to the horizontal row band `[row_start, row_end)`.
+pub fn params_bytes_rows(p: &MarchParams, max_mip: u32, far: Option<&FarPart>, row_start: u32, row_end: u32) -> [u8; PARAMS_BYTES] {
     let part = far.copied().unwrap_or_default();
     let words = [
         p.dir.x.to_bits(),
@@ -644,6 +708,8 @@ pub fn params_bytes_with(p: &MarchParams, max_mip: u32, far: Option<&FarPart>) -
         part.skip_min.y.to_bits(),
         part.skip_max.x.to_bits(),
         part.skip_max.y.to_bits(),
+        row_start,
+        row_end,
     ];
     let mut out = [0u8; PARAMS_BYTES];
     for (i, w) in words.iter().enumerate() {
@@ -999,13 +1065,17 @@ struct Job {
     /// The far half (docs/design/far-shadows.md): marched, copied from the published target, or
     /// none (the target's far rows are not read then).
     far: Option<FarJob>,
+    /// True while a published map is already on screen: the render world amortizes marches
+    /// across frames in [`TIME_SLICE_ROWS`]-row bands into the back buffer before flipping.
+    /// False on a first publication so shadows appear without extra frame delay.
+    time_sliced: bool,
 }
 
 /// The near half of a [`Job`].
 #[derive(Clone, Debug)]
 enum NearJob {
-    /// March the near heightfield `heights` into rows `0..side` of the target.
-    March { heights: Handle<Image>, params: MarchParams },
+    /// March the near heightfield `heights` (at `heightfield_version`) into rows `0..side` of the target.
+    March { heights: Handle<Image>, heightfield_version: u64, params: MarchParams },
     /// Copy rows `0..side` of `from` (the published target) into the target.
     Copy { from: Handle<Image> },
 }
@@ -1013,8 +1083,8 @@ enum NearJob {
 /// The far half of a [`Job`].
 #[derive(Clone, Debug)]
 enum FarJob {
-    /// March the far heightfield `heights` into rows `part.out_row..` of the target.
-    March { heights: Handle<Image>, params: MarchParams, part: FarPart },
+    /// March the far heightfield `heights` (at `heightfield_version`) into rows `part.out_row..` of the target.
+    March { heights: Handle<Image>, heightfield_version: u64, params: MarchParams, part: FarPart },
     /// Copy rows `side..2·side` of `from` (the published target) into the target.
     Copy { from: Handle<Image> },
 }
@@ -1169,9 +1239,12 @@ impl Plugin for TerrainShadowsPlugin {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app.insert_resource(done).insert_resource(far_done).init_resource::<ProducerPipeline>().add_systems(
             RenderGraph,
-            // Before every view's passes, so a map published later is complete on the GPU
-            // before anything samples it.
-            produce_terrain_shadows.in_set(RenderGraphSystems::Begin).run_if(|job: Option<Res<ShadowJob>>| job.is_some_and(|j| j.0.is_some())),
+            // After T0's GPU mip-0 upload + max-mip compute pass and before every view's passes,
+            // so a map published later is complete on the GPU before anything samples it.
+            produce_terrain_shadows
+                .in_set(RenderGraphSystems::Begin)
+                .after(crate::sun_heightfield::update_heightfield_mips)
+                .run_if(|job: Option<Res<ShadowJob>>| job.is_some_and(|j| j.0.is_some())),
         );
     }
 }
@@ -1325,25 +1398,31 @@ fn update_terrain_shadows(
         Ok(p) => p,
         Err(why) => return go_dark(why, producer, &mut job, &mut out),
     };
-    // One job at a time; one asked for older heights is asked again with the new ones. Its far
-    // half stays as it was asked for while the near window stands; when the near window moved,
-    // the far half's skip rectangle (or the copied half's) is of the old window, so it is
-    // marched again for the new one, or dropped when the far map cannot be marched now.
+    // One job at a time; one asked for older heights is asked again with the new ones (bumping
+    // `id` so any multi-frame time-sliced render restarts cleanly from row 0 instead of mixing
+    // two heightfield versions in one back buffer). When the near window moves, the far half's
+    // skip rectangle (or copied half) is of the old window, so it is marched again for the new
+    // one, or dropped when the far map cannot be marched now. Likewise, if a marching far
+    // heightfield changes version or generation mid-job, restart with the current far heights.
     if let Some(p) = producer.pending.as_mut() {
-        if p.heightfield_version != field.version {
-            let moved = p.origin != field.origin;
-            producer.last_id += 1;
-            p.id = producer.last_id;
-            p.params = params;
-            p.heightfield_version = field.version;
-            p.origin = field.origin;
-            p.toward_bevy = toward_bevy;
-            p.toward_game = toward_game;
-            p.requested_at = now;
-            p.reason = "heightfield changed while computing".into();
-            p.near_copied = false;
+        let near_stale = p.heightfield_version != field.version;
+        let far_marching = p.far_reason.is_some();
+        let far_stale = far_marching && p.far.is_some_and(|fb| far_field.is_none_or(|ff| ff.version != fb.heightfield_version || ff.generation != fb.generation));
+        if near_stale || far_stale {
+            let moved = near_stale && p.origin != field.origin;
+            let existing_near = job.0.as_ref().map(|j| j.near.clone());
             let mut far = job.0.as_ref().and_then(|j| j.far.clone());
-            if moved && far.is_some() {
+            if near_stale {
+                p.params = params;
+                p.heightfield_version = field.version;
+                p.origin = field.origin;
+                p.toward_bevy = toward_bevy;
+                p.toward_game = toward_game;
+                p.requested_at = now;
+                p.reason = "heightfield changed while computing".into();
+                p.near_copied = false;
+            }
+            if (moved && far.is_some()) || far_stale {
                 let plan = far_field.and_then(|ff| far_march(ff, &field, toward_game).map(|plan| (ff, plan)));
                 match plan {
                     Some((ff, (far_params, part))) if ff.image.is_some() => {
@@ -1358,8 +1437,8 @@ fn update_terrain_shadows(
                             params: far_params,
                             part,
                         });
-                        p.far_reason = Some(Reason::NearMoved.to_string());
-                        far = Some(FarJob::March { heights: ff.image.clone().unwrap_or_default(), params: far_params, part });
+                        p.far_reason = Some(if moved { Reason::NearMoved.to_string() } else { "far heightfield changed while computing".into() });
+                        far = Some(FarJob::March { heights: ff.image.clone().unwrap_or_default(), heightfield_version: ff.version, params: far_params, part });
                         producer.last_far_request = Some(now);
                     }
                     _ => {
@@ -1369,8 +1448,24 @@ fn update_terrain_shadows(
                     }
                 }
             }
+            // A far-only job (copying the current near map) whose far heightfield disappeared
+            // has nothing left to publish: cancel it instead of swapping an identical near copy.
+            if p.near_copied && far.is_none() {
+                producer.pending = None;
+                if job.0.is_some() {
+                    job.0 = None;
+                }
+                return;
+            }
+            producer.last_id += 1;
+            p.id = producer.last_id;
+            let near = if near_stale {
+                NearJob::March { heights, heightfield_version: field.version, params }
+            } else {
+                existing_near.unwrap_or(NearJob::March { heights, heightfield_version: field.version, params })
+            };
             if let Some(targets) = producer.targets.as_ref() {
-                job.0 = Some(Job { id: p.id, near: NearJob::March { heights, params }, target: targets[p.target].clone(), side, far });
+                job.0 = Some(Job { id: p.id, near, target: targets[p.target].clone(), side, far, time_sliced: out.is_active() });
             }
         }
         return;
@@ -1411,7 +1506,7 @@ fn update_terrain_shadows(
         && out.origin == field.origin;
     let (near_job, near_copied) = match (can_copy_near, producer.front) {
         (true, Some(front)) => (NearJob::Copy { from: targets[front].clone() }, true),
-        _ => (NearJob::March { heights, params }, false),
+        _ => (NearJob::March { heights, heightfield_version: field.version, params }, false),
     };
     // The far half: marched when due, else the published one's rows copied while it is still
     // valid for this near window, else none.
@@ -1430,7 +1525,7 @@ fn update_terrain_shadows(
             };
             let heights = ff.image.clone().unwrap_or_default();
             producer.last_far_request = Some(now);
-            (Some(FarJob::March { heights, params: far_params, part }), Some(basis), Some(reason.to_string()))
+            (Some(FarJob::March { heights, heightfield_version: ff.version, params: far_params, part }), Some(basis), Some(reason.to_string()))
         }
         _ => match (producer.front, producer.far_basis.filter(|b| out.far.is_some() && b.near_origin == field.origin && rows == 2 * side)) {
             (Some(front), Some(basis)) => (Some(FarJob::Copy { from: targets[front].clone() }), Some(basis), None),
@@ -1439,7 +1534,7 @@ fn update_terrain_shadows(
     };
     producer.last_id += 1;
     let id = producer.last_id;
-    job.0 = Some(Job { id, near: near_job, target: targets[target].clone(), side, far: far_job });
+    job.0 = Some(Job { id, near: near_job, target: targets[target].clone(), side, far: far_job, time_sliced: out.is_active() });
     producer.pending = Some(Pending {
         id,
         target,
@@ -1545,13 +1640,16 @@ fn publish(p: &Pending, image: Handle<Image>, now: f32, far_ok: bool, producer: 
 }
 
 /// The render world's side: the pipeline (asked for on the first job), persistent uniform
-/// buffers for the near and far dispatches, and the last job run.
+/// buffers for the near and far dispatches, the active time-sliced job progress, and the last
+/// completed job id.
 #[derive(Resource, Default)]
 struct ProducerPipeline {
     layout: Option<BindGroupLayoutDescriptor>,
     id: Option<CachedComputePipelineId>,
     params_buf: Option<Buffer>,
     far_params_buf: Option<Buffer>,
+    active_job_id: u64,
+    next_step: u32,
     last_dispatched: u64,
     warned: bool,
     far_warned: bool,
@@ -1577,6 +1675,7 @@ fn layout_descriptor() -> BindGroupLayoutDescriptor {
 fn produce_terrain_shadows(
     job: Res<ShadowJob>,
     (done, far_done): (Res<JobsDone>, Option<Res<FarJobsDone>>),
+    mip_state: Option<Res<crate::sun_heightfield::HeightfieldMipState>>,
     mut pipe: ResMut<ProducerPipeline>,
     cache: Res<PipelineCache>,
     gpu_images: Res<RenderAssets<GpuImage>>,
@@ -1607,10 +1706,12 @@ fn produce_terrain_shadows(
     };
     let (Some(pipeline), Some(layout_desc)) = (cache.get_compute_pipeline(id), pipe.layout.as_ref()) else { return };
     let Some(target) = gpu_images.get(&job.target) else { return };
-    // Wait for every heightfield / source image this job reads to be uploaded.
+    // Wait for every heightfield / source image this job reads to be uploaded AND have its
+    // GPU max-height mip pyramid built (`HeightfieldMipState`).
+    let mips_ready = |h: &Handle<Image>, v: u64| mip_state.as_ref().is_none_or(|s| s.is_ready(h.id(), v));
     match &job.near {
-        NearJob::March { heights, .. } => {
-            if gpu_images.get(heights).is_none() {
+        NearJob::March { heights, heightfield_version, .. } => {
+            if gpu_images.get(heights).is_none() || !mips_ready(heights, *heightfield_version) {
                 return;
             }
         }
@@ -1620,8 +1721,8 @@ fn produce_terrain_shadows(
             }
         }
     }
-    if let Some(FarJob::March { heights: far_heights, .. }) = &job.far {
-        if gpu_images.get(far_heights).is_none() {
+    if let Some(FarJob::March { heights: far_heights, heightfield_version, .. }) = &job.far {
+        if gpu_images.get(far_heights).is_none() || !mips_ready(far_heights, *heightfield_version) {
             return;
         }
     }
@@ -1630,7 +1731,7 @@ fn produce_terrain_shadows(
         && (target.texture.height() == side || target.texture.height() == 2 * side)
         && target.texture.format() == OUTPUT_FORMAT;
     let near_fits = match &job.near {
-        NearJob::March { heights, params } => gpu_images.get(heights).is_some_and(|h| {
+        NearJob::March { heights, params, .. } => gpu_images.get(heights).is_some_and(|h| {
             target_ok
                 && params.side == side
                 && h.texture.width() == side
@@ -1661,44 +1762,14 @@ fn produce_terrain_shadows(
     }
     let layout = cache.get_bind_group_layout(layout_desc);
     let pipe = &mut *pipe;
-    let (near_group, near_copy) = match &job.near {
-        NearJob::March { heights, params } => {
-            let h = gpu_images.get(heights).expect("checked above");
-            let max_mip = crate::sun_heightfield::max_mip_level(side as usize).min(h.texture.mip_level_count().saturating_sub(1));
-            let buf = pipe.params_buf.get_or_insert_with(|| {
-                device.create_buffer(&BufferDescriptor {
-                    label: Some("terrain_shadows_params"),
-                    size: PARAMS_BYTES as u64,
-                    usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            });
-            queue.write_buffer(buf, 0, &params_bytes(params, max_mip));
-            let group = device.create_bind_group("terrain_shadows", &layout, &BindGroupEntries::sequential((&h.texture_view, &target.texture_view, buf.as_entire_binding())));
-            (Some((group, side.div_ceil(WORKGROUP))), None)
-        }
-        NearJob::Copy { from } => (None, gpu_images.get(from)),
+    let near_is_march = matches!(&job.near, NearJob::March { .. });
+    let near_copy = match &job.near {
+        NearJob::Copy { from } => gpu_images.get(from),
+        NearJob::March { .. } => None,
     };
-    // The far half (docs/design/far-shadows.md): its march in the same pass, with its own
-    // heights and parameters, into the target's rows under the near map; or the published
-    // target's far rows copied after the pass. Either only where the textures fit; a far half
-    // not recorded is not published (`FarJobsDone`).
-    let far_group = match &job.far {
-        Some(FarJob::March { heights: far_heights, params: far_params, part }) => gpu_images.get(far_heights).filter(|h| far_fits(h, target, far_params, part)).map(|h| {
-            let far_max_mip = crate::sun_heightfield::max_mip_level(far_params.side as usize).min(h.texture.mip_level_count().saturating_sub(1));
-            let far_buf = pipe.far_params_buf.get_or_insert_with(|| {
-                device.create_buffer(&BufferDescriptor {
-                    label: Some("terrain_shadows_far_params"),
-                    size: PARAMS_BYTES as u64,
-                    usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            });
-            queue.write_buffer(far_buf, 0, &params_bytes_with(far_params, far_max_mip, Some(part)));
-            let far_bind = device.create_bind_group("terrain_shadows_far", &layout, &BindGroupEntries::sequential((&h.texture_view, &target.texture_view, far_buf.as_entire_binding())));
-            (far_bind, far_params.side.div_ceil(WORKGROUP))
-        }),
-        _ => None,
+    let far_march_fits = match &job.far {
+        Some(FarJob::March { heights: far_heights, params: far_params, part, .. }) => gpu_images.get(far_heights).is_some_and(|h| far_fits(h, target, far_params, part)),
+        _ => false,
     };
     let far_copy = match &job.far {
         Some(FarJob::Copy { from }) => gpu_images.get(from).filter(|src| {
@@ -1706,47 +1777,106 @@ fn produce_terrain_shadows(
         }),
         _ => None,
     };
-    if job.far.is_some() && far_group.is_none() && far_copy.is_none() && !pipe.far_warned {
+    if job.far.is_some() && !far_march_fits && far_copy.is_none() && !pipe.far_warned {
         pipe.far_warned = true;
         warn!("terrain shadows (far): the far half's textures do not fit its job (side {side}, target {}x{}); published without it", target.texture.width(), target.texture.height());
     }
-    if near_group.is_some() || far_group.is_some() {
+    if pipe.active_job_id != job.id {
+        pipe.active_job_id = job.id;
+        pipe.next_step = 0;
+    }
+    let prepare_near_band = |pipe: &mut ProducerPipeline, row_start: u32, row_end: u32| {
+        let NearJob::March { heights, params, .. } = &job.near else { return None };
+        let rows = row_end.saturating_sub(row_start);
+        if rows == 0 {
+            return None;
+        }
+        let h = gpu_images.get(heights)?;
+        let max_mip = crate::sun_heightfield::max_mip_level(side as usize).min(h.texture.mip_level_count().saturating_sub(1));
+        let buf = pipe.params_buf.get_or_insert_with(|| {
+            device.create_buffer(&BufferDescriptor {
+                label: Some("terrain_shadows_params"),
+                size: PARAMS_BYTES as u64,
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        queue.write_buffer(buf, 0, &params_bytes_rows(params, max_mip, None, row_start, row_end));
+        let group = device.create_bind_group("terrain_shadows", &layout, &BindGroupEntries::sequential((&h.texture_view, &target.texture_view, buf.as_entire_binding())));
+        Some((group, side.div_ceil(WORKGROUP), rows.div_ceil(WORKGROUP)))
+    };
+    let prepare_far_band = |pipe: &mut ProducerPipeline, row_start: u32, row_end: u32| {
+        let Some(FarJob::March { heights: far_heights, params: far_params, part, .. }) = &job.far else { return None };
+        let rows = row_end.saturating_sub(row_start);
+        if !far_march_fits || rows == 0 {
+            return None;
+        }
+        let h = gpu_images.get(far_heights)?;
+        let far_max_mip = crate::sun_heightfield::max_mip_level(far_params.side as usize).min(h.texture.mip_level_count().saturating_sub(1));
+        let far_buf = pipe.far_params_buf.get_or_insert_with(|| {
+            device.create_buffer(&BufferDescriptor {
+                label: Some("terrain_shadows_far_params"),
+                size: PARAMS_BYTES as u64,
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        queue.write_buffer(far_buf, 0, &params_bytes_rows(far_params, far_max_mip, Some(part), row_start, row_end));
+        let far_bind = device.create_bind_group("terrain_shadows_far", &layout, &BindGroupEntries::sequential((&h.texture_view, &target.texture_view, far_buf.as_entire_binding())));
+        Some((far_bind, far_params.side.div_ceil(WORKGROUP), rows.div_ceil(WORKGROUP)))
+    };
+    let (near_dispatch, far_dispatch, is_final) = if job.time_sliced {
+        let (slice, is_final) = slice_step(near_is_march, far_march_fits, side, TIME_SLICE_ROWS, pipe.next_step);
+        pipe.next_step += 1;
+        match slice {
+            Some(DispatchSlice::Near(row_start, row_end)) => (prepare_near_band(pipe, row_start, row_end), None, is_final),
+            Some(DispatchSlice::Far(row_start, row_end)) => (None, prepare_far_band(pipe, row_start, row_end), is_final),
+            None => (None, None, true),
+        }
+    } else {
+        (prepare_near_band(pipe, 0, side), prepare_far_band(pipe, 0, side), true)
+    };
+    if near_dispatch.is_some() || far_dispatch.is_some() {
         let diagnostics = ctx.diagnostic_recorder();
         let diagnostics = diagnostics.as_deref();
         let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("terrain_shadows"), timestamp_writes: None });
         let span = diagnostics.time_span(&mut pass, "terrain_shadows");
         pass.set_pipeline(pipeline);
-        if let Some((group, groups)) = near_group.as_ref() {
+        if let Some((group, gx, gy)) = near_dispatch.as_ref() {
             pass.set_bind_group(0, group, &[]);
-            pass.dispatch_workgroups(*groups, *groups, 1);
+            pass.dispatch_workgroups(*gx, *gy, 1);
         }
-        if let Some((far_bind, far_groups)) = far_group.as_ref() {
+        if let Some((far_bind, gx, gy)) = far_dispatch.as_ref() {
             pass.set_bind_group(0, far_bind, &[]);
-            pass.dispatch_workgroups(*far_groups, *far_groups, 1);
+            pass.dispatch_workgroups(*gx, *gy, 1);
         }
         span.end(&mut pass);
     }
-    if let Some(src) = near_copy {
-        let from = src.texture.as_image_copy();
-        let to = target.texture.as_image_copy();
-        ctx.command_encoder().copy_texture_to_texture(from, to, Extent3d { width: side, height: side, depth_or_array_layers: 1 });
-    }
-    if let Some(src) = far_copy {
-        let mut from = src.texture.as_image_copy();
-        from.origin.y = side;
-        let mut to = target.texture.as_image_copy();
-        to.origin.y = side;
-        ctx.command_encoder().copy_texture_to_texture(from, to, Extent3d { width: side, height: side, depth_or_array_layers: 1 });
-    }
-    pipe.last_dispatched = job.id;
-    // Recorded in this frame's command buffers, submitted with them: from here on anything
-    // drawn later reads a complete map. The far half's mark first, so a done job's is seen.
-    if far_group.is_some() || far_copy.is_some() {
-        if let Some(far_done) = far_done.as_ref() {
-            far_done.0.store(job.id, Ordering::Release);
+    if is_final {
+        if let Some(src) = near_copy {
+            let from = src.texture.as_image_copy();
+            let to = target.texture.as_image_copy();
+            ctx.command_encoder().copy_texture_to_texture(from, to, Extent3d { width: side, height: side, depth_or_array_layers: 1 });
         }
+        if let Some(src) = far_copy {
+            let mut from = src.texture.as_image_copy();
+            from.origin.y = side;
+            let mut to = target.texture.as_image_copy();
+            to.origin.y = side;
+            ctx.command_encoder().copy_texture_to_texture(from, to, Extent3d { width: side, height: side, depth_or_array_layers: 1 });
+        }
+        pipe.last_dispatched = job.id;
+        pipe.active_job_id = 0;
+        pipe.next_step = 0;
+        // Recorded in this frame's command buffers, submitted with them: from here on anything
+        // drawn later reads a complete map. The far half's mark first, so a done job's is seen.
+        if far_march_fits || far_copy.is_some() {
+            if let Some(far_done) = far_done.as_ref() {
+                far_done.0.store(job.id, Ordering::Release);
+            }
+        }
+        done.0.store(job.id, Ordering::Release);
     }
-    done.0.store(job.id, Ordering::Release);
 }
 
 /// Whether a far march's textures fit: its heights `side × side` in T0's format, the target
@@ -2443,6 +2573,8 @@ mod tests {
                     ("far_map", 44),
                     ("skip_min", 48),
                     ("skip_max", 56),
+                    ("row_start", 64),
+                    ("row_end", 68),
                 ] {
                     assert!(offsets.contains(&(name, offset)), "{name} at {offset}: {offsets:?}");
                 }
@@ -2472,14 +2604,20 @@ mod tests {
         let f = |o: usize| f32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
         let u = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
         assert_eq!((f(0), f(4), f(8), f(12), f(16), f(20), u(24), u(28), f(32), u(36)), (0.6, -0.8, 51.2, TEXEL, 900.0, -20.0, 512, STEPS, STEP_MIN, 9));
-        // The near map: row 0, no far flag, an empty skip rectangle (all zero).
-        assert_eq!((u(40), u(44), f(48), f(52), f(56), f(60)), (0, 0, 0.0, 0.0, 0.0, 0.0));
+        // The near map: row 0, no far flag, an empty skip rectangle, full row range 0..side.
+        assert_eq!((u(40), u(44), f(48), f(52), f(56), f(60), u(64), u(68)), (0, 0, 0.0, 0.0, 0.0, 0.0, 0, 512));
         // The far map's part, where the shader reads it.
         let part = FarPart { out_row: 512, skip_min: Vec2::new(192.0, 193.0), skip_max: Vec2::new(320.0, 321.0) };
         let bytes = params_bytes_with(&p, 9, Some(&part));
         let f = |o: usize| f32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
         let u = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
-        assert_eq!((u(36), u(40), u(44), f(48), f(52), f(56), f(60)), (9, 512, 1, 192.0, 193.0, 320.0, 321.0));
+        assert_eq!((u(36), u(40), u(44), f(48), f(52), f(56), f(60), u(64), u(68)), (9, 512, 1, 192.0, 193.0, 320.0, 321.0, 0, 512));
+        // Time-sliced row band parameters land at offsets 64 and 68.
+        let band_bytes = params_bytes_rows(&p, 9, Some(&part), 128, 256);
+        let bu = |o: usize| u32::from_le_bytes(band_bytes[o..o + 4].try_into().unwrap());
+        assert_eq!((bu(64), bu(68)), (128, 256));
+        assert!(source.contains("let row = params.row_start + id.y;"));
+        assert!(source.contains("if id.x >= params.side || row >= params.row_end || row >= params.side {"));
         // The far map's statements: S_out starts at box_exit, S_all in A only runs a bounded
         // pre-exit march for the 2-far-texel border ring (seeded with S_out), and the output row
         // is 0 for the near map so its texels land where they always did.
@@ -3086,6 +3224,207 @@ mod tests {
         // Extreme negative relative shadow height clamps cleanly above cutoff without colliding.
         let deep = encode_texel_f16(Vec4::new(-100_000.0, 0.0, 0.0, -100_000.0), base_y);
         assert!(deep.x.is_finite() && deep.x > NO_SHADOW_F16_CUTOFF);
+    }
+
+    /// #8587 slice 2a: time-sliced row bands partition every map size (exact multiples and
+    /// remainders) into contiguous non-overlapping rows `[0, side)`, run near bands before far
+    /// bands, and flag `is_final` only on the last step.
+    #[test]
+    fn time_slice_bands_partition_map_without_gaps_or_overlap() {
+        assert_eq!(TIME_SLICE_ROWS % WORKGROUP, 0, "band stride is whole workgroups");
+        for side in [16u32, 128, 300, 512, 1024] {
+            for (near_march, far_march) in [(true, false), (false, true), (true, true), (false, false)] {
+                let mut near_rows = vec![0u32; side as usize];
+                let mut far_rows = vec![0u32; side as usize];
+                let mut steps = 0u32;
+                let mut saw_far = false;
+                loop {
+                    let (slice, is_final) = slice_step(near_march, far_march, side, TIME_SLICE_ROWS, steps);
+                    match slice {
+                        Some(DispatchSlice::Near(s, e)) => {
+                            assert!(!saw_far, "near bands finish before far bands start");
+                            assert!(s < e && e <= side && e - s <= TIME_SLICE_ROWS);
+                            for r in s..e {
+                                near_rows[r as usize] += 1;
+                            }
+                        }
+                        Some(DispatchSlice::Far(s, e)) => {
+                            saw_far = true;
+                            assert!(s < e && e <= side && e - s <= TIME_SLICE_ROWS);
+                            for r in s..e {
+                                far_rows[r as usize] += 1;
+                            }
+                        }
+                        None => assert!(is_final),
+                    }
+                    steps += 1;
+                    if is_final {
+                        break;
+                    }
+                    assert!(steps <= 64, "bounded step count");
+                }
+                let expected_bands = band_count(side, TIME_SLICE_ROWS);
+                let expected_steps = (if near_march { expected_bands } else { 0 }) + (if far_march { expected_bands } else { 0 });
+                assert_eq!(steps, expected_steps.max(1), "side {side} near {near_march} far {far_march}");
+                assert!(near_rows.iter().all(|&c| c == u32::from(near_march)), "near coverage side {side}");
+                assert!(far_rows.iter().all(|&c| c == u32::from(far_march)), "far coverage side {side}");
+            }
+        }
+        assert_eq!(band_count(512, TIME_SLICE_ROWS), 4);
+        assert_eq!(band_count(1024, TIME_SLICE_ROWS), 8);
+    }
+
+    /// #8587 slice 2a: the first job (with no map published yet) runs immediately in one frame;
+    /// once a front map is published, subsequent updates are time-sliced into the back buffer;
+    /// after a worldspace reset drops the map, the next first job runs immediately again.
+    #[test]
+    fn first_job_is_immediate_and_later_updates_are_time_sliced() {
+        let mut app = producer_app();
+        publish_heights(&mut app, 1, 1, 640.0);
+        app.update();
+        let first = app.world().resource::<ShadowJob>().0.as_ref().expect("first job").clone();
+        assert!(!first.time_sliced, "first publication dispatches in one frame");
+        record(&app, first.id);
+        app.update();
+        assert!(app.world().resource::<TerrainShadows>().is_active());
+
+        // Advance past MIN_INTERVAL_SECS and publish updated heights: steady-state update is time-sliced.
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
+        publish_heights(&mut app, 1, 2, 720.0);
+        app.update();
+        let second = app.world().resource::<ShadowJob>().0.as_ref().expect("second job").clone();
+        assert!(second.id > first.id);
+        assert!(second.time_sliced, "update with a front map already published is time-sliced");
+        record(&app, second.id);
+        app.update();
+
+        // Worldspace change drops the published map: the new world's first job runs immediately again.
+        publish_heights(&mut app, 2, 3, 810.0);
+        app.update();
+        let after_reset = app.world().resource::<ShadowJob>().0.as_ref().expect("post-reset job").clone();
+        assert!(!after_reset.time_sliced, "first publication after world reset dispatches in one frame");
+    }
+
+    /// #8587 slice 2a: if the far heightfield changes version while a far march is pending, the
+    /// job bumps its id and refreshes its far march (preserving `NearJob::Copy` for a far-only
+    /// update) so a multi-frame time-sliced pass restarts from row 0 instead of mixing versions.
+    /// If the far map is switched off while a far-only copy job is pending, the job is cancelled.
+    #[test]
+    fn far_heightfield_change_mid_job_restarts_with_new_id() {
+        let mut app = producer_app();
+        app.insert_resource(FarHeightfieldWanted(true)).init_resource::<FarJobsDone>();
+        let side = 16usize;
+        let far_img = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        app.insert_resource(FarSunHeightfield(SunHeightfield {
+            heights: vec![0.0; side * side],
+            valid: vec![1; side * side],
+            origin: Vec2::splat(-6_144.0),
+            texel: TEXEL * FAR_TEXEL_RATIO as f32,
+            side,
+            version: 1,
+            generation: 1,
+            min: 0.0,
+            max: 620.0,
+            valid_texels: side * side,
+            image: Some(far_img),
+        }));
+        publish_heights(&mut app, 1, 1, 620.0);
+        app.update();
+        let first = job_id(&app);
+        app.world().resource::<FarJobsDone>().0.store(first, Ordering::Release);
+        record(&app, first);
+        app.update();
+
+        // Start a far-only time-sliced job (NearJob::Copy + FarJob::March v2).
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+        app.world_mut().resource_mut::<FarSunHeightfield>().0.version = 2;
+        app.update();
+        let j2 = app.world().resource::<ShadowJob>().0.as_ref().expect("far job").clone();
+        assert!(j2.time_sliced);
+        assert!(matches!(j2.near, NearJob::Copy { .. }));
+        assert!(matches!(j2.far, Some(FarJob::March { heightfield_version: 2, .. })));
+
+        // Mid-job, the far heightfield publishes v3: job id bumps, NearJob::Copy stays, far updates to v3.
+        app.world_mut().resource_mut::<FarSunHeightfield>().0.version = 3;
+        app.update();
+        let j3 = app.world().resource::<ShadowJob>().0.as_ref().expect("restarted far job").clone();
+        assert!(j3.id > j2.id, "job id bumped so render restarts from band 0");
+        assert!(j3.time_sliced);
+        assert!(matches!(j3.near, NearJob::Copy { .. }), "near copy preserved when only far changed");
+        assert!(matches!(j3.far, Some(FarJob::March { heightfield_version: 3, .. })));
+        assert_eq!(app.world().resource::<Producer>().pending.as_ref().and_then(|p| p.far).map(|b| b.heightfield_version), Some(3));
+
+        // Turning the far map off mid-job cancels the redundant far-only copy job cleanly.
+        app.world_mut().resource_mut::<FarHeightfieldWanted>().0 = false;
+        app.update();
+        assert!(app.world().resource::<Producer>().pending.is_none());
+        assert!(app.world().resource::<ShadowJob>().0.is_none());
+    }
+
+    /// #8587 slice 2a: mid-job restarts on combined `NearJob::March` + `FarJob::March` and
+    /// steady-state near-only time-sliced updates preserve `NearJob::March` and `time_sliced`.
+    #[test]
+    fn mid_job_near_and_combined_march_restarts_preserve_near_march() {
+        let mut app = producer_app();
+        app.insert_resource(FarHeightfieldWanted(true)).init_resource::<FarJobsDone>();
+        let side = 16usize;
+        let far_img = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        app.insert_resource(FarSunHeightfield(SunHeightfield {
+            heights: vec![0.0; side * side],
+            valid: vec![1; side * side],
+            origin: Vec2::splat(-6_144.0),
+            texel: TEXEL * FAR_TEXEL_RATIO as f32,
+            side,
+            version: 1,
+            generation: 1,
+            min: 0.0,
+            max: 580.0,
+            valid_texels: side * side,
+            image: Some(far_img),
+        }));
+        publish_heights(&mut app, 1, 1, 580.0);
+        app.update();
+        let first = job_id(&app);
+        app.world().resource::<FarJobsDone>().0.store(first, Ordering::Release);
+        record(&app, first);
+        app.update();
+
+        // Trigger a combined steady-state time-sliced job (both near and far due).
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+        publish_heights(&mut app, 1, 2, 610.0);
+        app.world_mut().resource_mut::<FarSunHeightfield>().0.version = 2;
+        app.update();
+        let j_both = app.world().resource::<ShadowJob>().0.as_ref().expect("combined job").clone();
+        assert!(j_both.time_sliced);
+        assert!(matches!(j_both.near, NearJob::March { heightfield_version: 2, .. }));
+        assert!(matches!(j_both.far, Some(FarJob::March { heightfield_version: 2, .. })));
+
+        // Near changes mid-job while steady-state map is active: id bumps, time_sliced stays true.
+        publish_heights(&mut app, 1, 3, 640.0);
+        app.update();
+        let j_near_bump = app.world().resource::<ShadowJob>().0.as_ref().expect("restarted near").clone();
+        assert!(j_near_bump.id > j_both.id);
+        assert!(j_near_bump.time_sliced);
+        assert!(matches!(j_near_bump.near, NearJob::March { heightfield_version: 3, .. }));
+        assert!(matches!(j_near_bump.far, Some(FarJob::March { heightfield_version: 2, .. })));
+
+        // Far changes mid-job during combined march: id bumps, NearJob::March stays at v3, far updates to v3.
+        app.world_mut().resource_mut::<FarSunHeightfield>().0.version = 3;
+        app.update();
+        let j_far_bump = app.world().resource::<ShadowJob>().0.as_ref().expect("restarted far").clone();
+        assert!(j_far_bump.id > j_near_bump.id);
+        assert!(j_far_bump.time_sliced);
+        assert!(matches!(j_far_bump.near, NearJob::March { heightfield_version: 3, .. }));
+        assert!(matches!(j_far_bump.far, Some(FarJob::March { heightfield_version: 3, .. })));
+
+        // Turning far off mid-job during combined march downgrades to near-only instead of cancelling.
+        app.world_mut().resource_mut::<FarHeightfieldWanted>().0 = false;
+        app.update();
+        let j_near_only = app.world().resource::<ShadowJob>().0.as_ref().expect("near kept").clone();
+        assert!(j_near_only.id > j_far_bump.id);
+        assert!(j_near_only.time_sliced);
+        assert!(matches!(j_near_only.near, NearJob::March { heightfield_version: 3, .. }));
+        assert!(j_near_only.far.is_none());
     }
 }
 

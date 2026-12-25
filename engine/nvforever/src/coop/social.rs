@@ -11,6 +11,8 @@
 //!   (module tests). A duel's or a trade's messages must name one the host saw begin
 //!   ([`Open`]: the invitations it let through and its own).
 //! - [`EmoteBounds`]: a guest's state names an emote of this build's catalog.
+//! - Chat ([`ChatPart`]): a guest's parts are the host's alone, never relayed; the host's game
+//!   sends each player its own copy of a message, the action's table naming that player.
 //!
 //! Log lines: `co-op actions: …` (a refused send, the first of each game heard).
 
@@ -334,9 +336,36 @@ impl GameRule for Party {
                 Some(forms) if !forms.actor(actor) && actor >> 24 != 0xFF => Verdict::Drop(Reason::Rule("party: not a placed actor")),
                 _ => Verdict::Accept,
             },
-            Some(Msg::Items { .. } | Msg::Stats { .. } | Msg::Pick { .. } | Msg::Leave { .. }) => Verdict::Accept,
-            Some(Msg::Reply { .. }) => Verdict::Drop(Reason::HostOnly),
+            Some(Msg::Activate { reference, .. }) => {
+                if reference == 0 {
+                    Verdict::Drop(Reason::Bounds)
+                } else {
+                    Verdict::Accept
+                }
+            }
+            Some(Msg::Items { .. } | Msg::Stats { .. } | Msg::Pick { .. } | Msg::Leave { .. } | Msg::Button { .. }) => Verdict::Accept,
+            Some(Msg::Reply { .. } | Msg::MenuReply { .. } | Msg::Traits { .. }) => Verdict::Drop(Reason::HostOnly),
             None => Verdict::Drop(Reason::Rule("party: unreadable")),
+        }
+    }
+}
+
+/// A guest's chat message part (`nvf_play::coop_chat`): one that parses, of a kind a guest
+/// sends (an overheard whisper is the host's to make), a public one for everyone and a
+/// whisper for the other player it names, never the sender. The host's game puts the parts
+/// together, cleans and cuts the text at the lobby's limit and keeps each sender's message
+/// budget (`nvf_play::coop_chat::HostChat`); this is the parse and the names [design, #8124].
+struct ChatPart;
+
+impl GameRule for ChatPart {
+    fn check(&self, _: &Ctx, from: u8, table: u32, blob: &[u8]) -> Verdict {
+        use nvf_play::coop_chat::{Kind, Part};
+        let Some(p) = Part::decode(blob) else { return Verdict::Drop(Reason::Rule("chat: unreadable")) };
+        match p.kind {
+            Kind::Overheard => Verdict::Drop(Reason::HostOnly),
+            Kind::Public if table != game::EVERYONE => Verdict::Drop(Reason::Rule("chat: a public message for one player")),
+            Kind::Whisper if table != u32::from(p.other) || !a_player(table) || table == u32::from(from) => Verdict::Drop(Reason::Rule("chat: a whisper for no other player")),
+            _ => Verdict::Accept,
         }
     }
 }
@@ -460,6 +489,9 @@ pub(super) fn host_rules(open: Open) -> Actions {
     // [design: the count of taps goes every 0.08 s while tapping and again every few seconds; a
     // seat, a leave and a call for the opponent are a few a minute.]
     a.register(game::ARMWRESTLE, Rate { burst: 20.0, per_sec: 14.0 }, Box::new(super::arm::ArmWrestle::new(open)));
+    // [design: a message is one part, or up to 45 for the longest; the host's game keeps the
+    // message budget (`nvf_play::coop_chat::SPAM_BURST`), this bounds the parts.]
+    a.register(game::CHAT, Rate { burst: 48.0, per_sec: 24.0 }, Box::new(ChatPart));
     a
 }
 
@@ -479,8 +511,18 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     let host = link.is_host();
     let names = coop.peers.iter().map(|(&id, p)| (id, label(id, &p.name))).chain(me.map(|id| (id, coop.name.clone()))).collect();
     let on = me.is_some();
-    if tables.on != on || tables.me != me || tables.host != host || tables.names != names {
-        (tables.on, tables.me, tables.host, tables.names) = (on, me, host, names);
+    let chat = on && link.supports_peer(0, nvf_coop::net::CHAT_FEATURE);
+    let mut chat_peers: Vec<u8> = if host && chat {
+        std::iter::once(0)
+            .chain(coop.peers.keys().copied().filter(|&id| link.supports_peer(id, nvf_coop::net::CHAT_FEATURE)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    chat_peers.sort_unstable();
+    chat_peers.dedup();
+    if tables.on != on || tables.me != me || tables.host != host || tables.names != names || tables.chat != chat || tables.chat_peers != chat_peers {
+        (tables.on, tables.me, tables.host, tables.names, tables.chat, tables.chat_peers) = (on, me, host, names, chat, chat_peers);
     }
     // The guests' actors in this world, for the host's party-mode reach checks.
     let actors: std::collections::HashMap<u8, u32> = if host { coop.peers.iter().filter_map(|(&id, p)| Some((id, p.actor?.0))).collect() } else { Default::default() };
@@ -506,23 +548,36 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
                 coop.social_open.invited(nonce, from, table as u8);
             }
         }
+        if g == game::CHAT && !chat {
+            continue;
+        }
         let Some(item) = (Action { game: g, from, table, blob }).encode() else {
             warn!("co-op actions: an action of game {g} is too long to send");
             continue;
         };
-        // A party-mode answer is for the one guest it names (its items are its own).
-        let to = (host && g == game::PARTY).then(|| u8::try_from(table).ok()).flatten();
+        // A party-mode answer is for the one guest it names (its items are its own), and so
+        // is a chat part: the host sends each negotiated player its own copy (`nvf_play::coop_chat`).
+        let to = (host && (g == game::PARTY || g == game::CHAT)).then(|| u8::try_from(table).ok()).flatten();
+        if host && g == game::CHAT && !to.is_some_and(|target| link.supports_peer(target, nvf_coop::net::CHAT_FEATURE)) {
+            continue;
+        }
         if !link.send_reliable(to, item) {
             warn!("co-op actions: the stream refused an action of game {g} (full)");
         }
     }
     for (id, item) in inbox {
         let Some(a) = Action::decode(&item) else { continue };
+        if a.game == game::CHAT {
+            let sender = if host { id } else { 0 };
+            if !link.supports_peer(sender, nvf_coop::net::CHAT_FEATURE) {
+                continue;
+            }
+        }
         let a = if host {
             // Admitted by the guard already; to the other guests, the sender stamped.
             let a = action::relay(id, a);
-            // A guest's party-mode request is the host's alone to take.
-            if let Some(item) = a.encode().filter(|_| a.game != game::PARTY) {
+            // A guest's party-mode request and chat parts are the host's alone to take.
+            if let Some(item) = a.encode().filter(|_| a.game != game::PARTY && a.game != game::CHAT) {
                 for &guest in coop.peers.keys().filter(|&&g| g != id && g != 0) {
                     if !link.send_reliable(Some(guest), item.clone()) {
                         warn!("co-op actions: player {}'s stream refused a relayed action (full)", guest + 1);
@@ -1215,6 +1270,27 @@ mod tests {
     }
 
     #[test]
+    fn party_menu_messages_check_sender_table_bounds_and_host_only() {
+        use fnv_game::coop_party::Refusal;
+        use fnv_game::coop_party_menu::MenuReply;
+        use nvf_play::coop_party::Msg;
+        let acts = host_rules(Open::default());
+        let now = Instant::now();
+        let activate = Msg::Activate { seq: 1, reference: 0x000A_CDA3 }.encode();
+        let zero_ref = Msg::Activate { seq: 1, reference: 0 }.encode();
+        let button = Msg::Button { seq: 2, index: 2 }.encode();
+        let reply = Msg::MenuReply { seq: 1, reply: MenuReply::refused(Refusal::Busy) }.encode();
+        assert_eq!(check(&acts, 1, game::PARTY, 0, activate.clone(), now), Verdict::Accept);
+        assert_eq!(check(&acts, 1, game::PARTY, 1, activate, now), Verdict::Drop(Reason::Rule("party: not for the host")));
+        assert_eq!(check(&acts, 1, game::PARTY, 0, zero_ref, now), Verdict::Drop(Reason::Bounds));
+        assert_eq!(check(&acts, 1, game::PARTY, 0, button, now), Verdict::Accept);
+        assert_eq!(check(&acts, 1, game::PARTY, 0, reply, now), Verdict::Drop(Reason::HostOnly));
+        // A guest cannot give itself karma, perks or reputation: the report is the host's to send (#8660).
+        let traits = Msg::Traits { karma: 500.0, perks: vec![(1, 1)], reps: vec![(2, 0.0, 9.0)], source: None }.encode();
+        assert_eq!(check(&acts, 1, game::PARTY, 0, traits, now), Verdict::Drop(Reason::HostOnly));
+    }
+
+    #[test]
     fn pings_and_talks_are_checked_and_kept_to_their_rates() {
         let acts = host_rules(Open::default());
         let now = Instant::now();
@@ -1229,5 +1305,72 @@ mod tests {
         assert_eq!(check(&acts, 2, game::TALK, 0, vec![1, 2, 3], now), Verdict::Drop(Reason::Rule("talk: not one reference")));
         assert_eq!(check(&acts, 2, game::TALK, 5, 0u32.to_le_bytes().to_vec(), now), Verdict::Drop(Reason::Rule("talk: not one reference")));
         assert_eq!(check(&acts, 2, 99, 0, Vec::new(), now), Verdict::Drop(Reason::Rule("action of no known game")));
+    }
+
+    #[test]
+    fn chat_parts_are_checked_at_the_host_and_overheard_from_a_guest_is_refused() {
+        use nvf_play::coop_chat::{split, Kind, Part, NO_ONE};
+        let acts = host_rules(Open::default());
+        let now = Instant::now();
+        let pub_blob = split("hello", Kind::Public, NO_ONE, NO_ONE, 1).remove(0);
+        assert_eq!(check(&acts, 1, game::CHAT, game::EVERYONE, pub_blob.clone(), now), Verdict::Accept);
+        assert_eq!(check(&acts, 1, game::CHAT, 2, pub_blob, now), Verdict::Drop(Reason::Rule("chat: a public message for one player")));
+        let w_blob = split("psst", Kind::Whisper, 2, NO_ONE, 2).remove(0);
+        assert_eq!(check(&acts, 1, game::CHAT, 2, w_blob.clone(), now), Verdict::Accept);
+        assert_eq!(check(&acts, 1, game::CHAT, 0, w_blob.clone(), now), Verdict::Drop(Reason::Rule("chat: a whisper for no other player")));
+        let self_w = split("psst", Kind::Whisper, 1, NO_ONE, 3).remove(0);
+        assert_eq!(check(&acts, 1, game::CHAT, 1, self_w, now), Verdict::Drop(Reason::Rule("chat: a whisper for no other player")));
+        let overheard = Part { kind: Kind::Overheard, other: 2, sender: 1, id: 4, index: 0, count: 1, text: b"hi".to_vec() }.encode();
+        assert_eq!(check(&acts, 1, game::CHAT, 0, overheard, now), Verdict::Drop(Reason::HostOnly));
+        assert_eq!(check(&acts, 1, game::CHAT, game::EVERYONE, vec![0, 1], now), Verdict::Drop(Reason::Rule("chat: unreadable")));
+    }
+
+    #[test]
+    fn pump_gates_chat_by_peer_negotiation_and_drops_unsolicited_inbound() {
+        use nvf_play::coop_chat::{split, Kind, NO_ONE};
+        struct NullTransport;
+        impl nvf_coop::seam::Transport for NullTransport {
+            fn send_to(&self, bytes: &[u8], _: std::net::SocketAddr) -> std::io::Result<usize> { Ok(bytes.len()) }
+            fn recv_from(&mut self, _: &mut [u8]) -> std::io::Result<Option<(usize, std::net::SocketAddr)>> { Ok(None) }
+            fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
+                Ok("127.0.0.1:0".parse().unwrap())
+            }
+        }
+        let secret = || Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap());
+        // Host with unnegotiated peer 1: host tables.chat is true, chat_peers has only [0],
+        // unsolicited inbound CHAT from peer 1 is dropped and outbound CHAT to peer 1 is skipped.
+        let host_session = nvf_coop::net::Session::host_on(Box::new(NullTransport), secret());
+        let mut app = App::new();
+        app.insert_resource(Coop::new("Host".into()));
+        app.world_mut().resource_mut::<Coop>().link = Some(nvf_coop::net::Link::new(host_session).unwrap());
+        let bad_blob = split("unsolicited", Kind::Public, NO_ONE, NO_ONE, 1).remove(0);
+        let item = Action { game: game::CHAT, from: ANYONE, table: game::EVERYONE, blob: bad_blob.clone() }.encode().unwrap();
+        app.world_mut().resource_mut::<Coop>().actions_in.push((1, item));
+        app.init_resource::<Tables>();
+        app.world_mut().resource_mut::<Tables>().actions_out.push((1, game::CHAT, bad_blob));
+        app.add_systems(Update, pump);
+        app.update();
+        let tables = app.world().resource::<Tables>();
+        assert!(tables.chat);
+        assert_eq!(tables.chat_peers, vec![0]);
+        assert!(tables.actions_in.is_empty(), "unsolicited CHAT from unnegotiated peer 1 dropped");
+
+        // Unnegotiated guest (no Welcome agreement yet): tables.chat is false, CHAT actions skipped.
+        let guest_session = nvf_coop::net::Session::join_on(
+            Box::new(NullTransport),
+            secret(),
+            &["127.0.0.1:7777".parse().unwrap()],
+            0,
+            "Guest",
+            9,
+        );
+        let mut g_app = App::new();
+        g_app.insert_resource(Coop::new("Guest".into()));
+        g_app.world_mut().resource_mut::<Coop>().link = Some(nvf_coop::net::Link::new(guest_session).unwrap());
+        g_app.init_resource::<Tables>();
+        g_app.add_systems(Update, pump);
+        g_app.update();
+        assert!(!g_app.world().resource::<Tables>().chat);
+        assert!(g_app.world().resource::<Tables>().chat_peers.is_empty());
     }
 }

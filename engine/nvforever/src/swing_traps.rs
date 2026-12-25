@@ -7,7 +7,8 @@
 //!   [`TrapRig`] (world.rs; `nvf_assets::model::PreparedModel::jointed`). Until it is let
 //!   go its collision is the streamer's, held in place (physics.md §4.3.1).
 //! - **Let go** when the game has it live (its script's first `trapUpdate`,
-//!   `fnv_game::swing_traps`): the held collision stops taking part
+//!   `fnv_game::swing_traps`), or when a script has asked it to play `Unequip`
+//!   ([`RELEASE_GROUP`]): the held collision stops taking part
 //!   (`set_ref_keyframed_solid`) and the model's bodies become an object ragdoll
 //!   (`PhysWorld::add_object_ragdoll`) at their nodes' poses: the anchors fixed, the rest
 //!   falling and swinging on the constraints. From then on each moving body's pose is
@@ -47,6 +48,16 @@ const PLAYER_RADIUS: f32 = 20.0;
 /// A trap's swing is logged this many times, a second apart.
 const SWING_LOGS: u32 = 8;
 
+/// The group a script plays on a jointed trap to let its bodies go [hypothesis, #9160:
+/// both trap scripts that hold jointed bodies ask it when sprung. TrapMaceSCRIPT (the
+/// swinging log) plays `Unequip` in its OnActivate block before its `trapUpdate` calls;
+/// TrapSidewalk's script (TTW's sidewalk grates, `traps\swtrapgrate01.nif`, the grate a
+/// body on a limited hinge to the fixed frame) plays only `Unequip` and a sound and
+/// never calls `trapUpdate`, and the grate stayed flat under the player. The sequence
+/// itself is 0.03 s with no keys for the grate (`fnvtool nif decode`): it moves nothing,
+/// so what it is for is taken to be the release].
+pub const RELEASE_GROUP: &str = "Unequip";
+
 /// On the root of a drawn jointed activator: its reference, model and nodes by name.
 #[derive(Component)]
 pub struct TrapRig {
@@ -66,6 +77,9 @@ struct Swinging {
     scale: f32,
     /// The heaviest moving body (the log, the beam): logged as it swings.
     weight: usize,
+    /// Its node's rotation when let go (row-major), for how far it has turned since: a
+    /// body hinged at its node's origin (the sidewalk grate) swings without moving it.
+    start: [f32; 9],
     /// Seconds to the next log line of its swing.
     log_in: f32,
     /// Lines left to log.
@@ -77,6 +91,8 @@ struct SwingTraps {
     swinging: HashMap<u32, Swinging>,
     /// The models' jointed bodies, by model path (read once).
     cache: HashMap<String, Option<Arc<Ragdoll>>>,
+    /// Traps let go by [`RELEASE_GROUP`] (logged once each).
+    released: std::collections::HashSet<u32>,
     let_go: u32,
     hits: u32,
 }
@@ -133,6 +149,34 @@ fn sphere(b: &fnv_collide::ragdoll::RagdollBody) -> ([f32; 3], f32) {
     (c, r)
 }
 
+/// A trap's bodies as they are let go: a body the file stores keyframed but with a mass
+/// moves from then on, as a dynamic one [hypothesis, #9160: TTW's sidewalk grate
+/// (`traps\swtrapgrate01.nif`) stores its grate keyframed (motion system 6) with mass
+/// 10 and an inertia tensor, on a limited hinge to its fixed frame (motion system 7,
+/// mass 0); a body that only ever holds still would need neither. The swinging log's
+/// anchors are fixed with mass 0 and its moving bodies dynamic in the file, so it is
+/// let go as before]. Also the names of the bodies so freed, for the log.
+fn released(rag: Arc<Ragdoll>) -> (Arc<Ragdoll>, Vec<String>) {
+    let held = |b: &fnv_collide::ragdoll::RagdollBody| b.object.motion == Motion::Keyframed && b.object.mass > 0.0;
+    if !rag.bodies.iter().any(held) {
+        return (rag, Vec::new());
+    }
+    let mut out = (*rag).clone();
+    let mut names = Vec::new();
+    for b in out.bodies.iter_mut().filter(|b| held(b)) {
+        b.object.motion = Motion::Dynamic;
+        names.push(b.object.node.clone().unwrap_or_default());
+    }
+    (Arc::new(out), names)
+}
+
+/// The angle between two rotations (row-major 3×3), degrees.
+fn turned_degrees(a: &[f32; 9], b: &[f32; 9]) -> f32 {
+    // trace(aᵀ b) = 1 + 2 cos θ.
+    let t: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    ((t - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
 /// Let go the traps the game has live.
 #[allow(clippy::too_many_arguments)]
 fn let_go(
@@ -145,7 +189,17 @@ fn let_go(
 ) {
     let (Some(script), Some(data), Some(mut phys)) = (script, data, phys) else { return };
     let Some(rt) = script.rt.as_ref() else { return };
-    let live = rt.game.live_traps();
+    let mut live = rt.game.live_traps();
+    // Asked to play the release group (and still asked: no Reset3DState since).
+    for (_, rig) in &rigs {
+        let r = fnv_sim::FormId(rig.form_id);
+        if !live.contains(&r) && !traps.swinging.contains_key(&rig.form_id) && rt.game.anims.asked(r).is_some_and(|(_, n)| n.eq_ignore_ascii_case(RELEASE_GROUP)) {
+            if traps.released.insert(rig.form_id) {
+                info!("swing traps: {:08X} plays {RELEASE_GROUP}: let go", rig.form_id);
+            }
+            live.push(r);
+        }
+    }
     // Rigs gone with their cells take their ragdolls along.
     let gone: Vec<u32> = traps.swinging.iter().filter(|(_, s)| rigs.get(s.root).is_err()).map(|(id, _)| *id).collect();
     for id in gone {
@@ -159,6 +213,7 @@ fn let_go(
         }
         let Some((root, rig)) = rigs.iter().find(|(_, r)| r.form_id == t.0) else { continue };
         let Some(rag) = traps.data(&data, &rig.path) else { continue };
+        let (rag, freed_bodies) = released(rag);
         let Ok(root_g) = globals.get(root) else { continue };
         let scale = root_g.affine().matrix3.x_axis.length();
         let node = |b: &fnv_collide::ragdoll::RagdollBody| b.object.node.as_ref().and_then(|n| rig.nodes.get(n)).copied();
@@ -186,12 +241,14 @@ fn let_go(
         let name = |i: usize| rag.bodies.get(i).and_then(|b| b.object.node.clone()).unwrap_or_default();
         let freed: Vec<String> = r.freed.iter().filter_map(|&k| rag.joints.get(k)).map(|j| format!("{} - {}", name(j.a), name(j.b))).collect();
         let freed = if freed.is_empty() { String::new() } else { format!(" ({} started outside its limits and swings free of them: {})", freed.len(), freed.join(", ")) };
-        info!("swing traps: {:08X} let go: {} bodies ({moving} moving), {} joints{freed}", t.0, r.bodies, r.joints);
+        let keyframed = if freed_bodies.is_empty() { String::new() } else { format!(" (keyframed in the file, now moving: {})", freed_bodies.join(", ")) };
+        info!("swing traps: {:08X} let go: {} bodies ({moving} moving{keyframed}), {} joints{freed}", t.0, r.bodies, r.joints);
         traps.let_go += 1;
         let nodes = rag.bodies.iter().map(|b| node(b).filter(|_| b.object.motion == Motion::Dynamic)).collect();
         let spheres = rag.bodies.iter().map(sphere).collect();
         let weight = rag.bodies.iter().enumerate().filter(|(_, b)| b.object.motion == Motion::Dynamic).max_by(|a, b| a.1.object.mass.total_cmp(&b.1.object.mass)).map_or(0, |(i, _)| i);
-        traps.swinging.insert(t.0, Swinging { root, data: rag.clone(), nodes, spheres, scale, weight, log_in: 0.0, logs: SWING_LOGS });
+        let start = poses.get(weight).map_or(Iso::IDENTITY.rotation, |p| p.rotation);
+        traps.swinging.insert(t.0, Swinging { root, data: rag.clone(), nodes, spheres, scale, weight, start, log_in: 0.0, logs: SWING_LOGS });
     }
 }
 
@@ -229,7 +286,8 @@ fn swing(
                 let (worst, wj) = gaps.iter().copied().fold((0.0f32, 0), |a, b| if b.0 > a.0 { b } else { a });
                 let name = |i: usize| s.data.bodies.get(i).and_then(|b| b.object.node.clone()).unwrap_or_default();
                 let wj = s.data.joints.get(wj).map(|j| format!("{} - {}", name(j.a), name(j.b))).unwrap_or_default();
-                info!("swing traps: {id:08X} swings: body {} at ({:.0}, {:.0}, {:.0}), {v:.0} units/s; joints apart by at most {worst:.1} units ({wj})", s.weight, b.translation[0], b.translation[1], b.translation[2]);
+                let turned = turned_degrees(&s.start, &b.rotation);
+                info!("swing traps: {id:08X} swings: body {} at ({:.0}, {:.0}, {:.0}), turned {turned:.0}°, {v:.0} units/s; joints apart by at most {worst:.1} units ({wj})", s.weight, b.translation[0], b.translation[1], b.translation[2]);
             }
             s.log_in = 1.0;
             s.logs -= 1;
@@ -362,5 +420,47 @@ mod tests {
         assert!((capsule_gap([0.0, 0.0, 150.0], [0.0; 3], 20.0, 120.0) - 30.0).abs() < 1e-4);
         // Inside.
         assert!(capsule_gap([0.0, 0.0, 60.0], [0.0; 3], 20.0, 120.0) < 0.0);
+    }
+
+    #[test]
+    fn a_turn_about_x_is_measured_in_degrees() {
+        let (c, s) = (60f32.to_radians().cos(), 60f32.to_radians().sin());
+        let r = [1.0, 0.0, 0.0, 0.0, c, -s, 0.0, s, c];
+        assert!((turned_degrees(&Iso::IDENTITY.rotation, &r) - 60.0).abs() < 0.01);
+        assert!(turned_degrees(&r, &r) < 0.1);
+    }
+
+    fn body(node: &str, motion: Motion, mass: f32) -> fnv_collide::ragdoll::RagdollBody {
+        let object = fnv_collide::CollisionObject {
+            node: Some(node.into()),
+            node_block: 0,
+            node_transform: Iso::IDENTITY,
+            body_transform: Iso::IDENTITY,
+            motion,
+            layer: 1,
+            mass,
+            friction: 0.5,
+            restitution: 0.0,
+            shape: fnv_collide::Shape::Box { half_extents: [1.0; 3] }.into(),
+            shell: 0.0,
+            material: None,
+            wind: false,
+        };
+        fnv_collide::ragdoll::RagdollBody { object, linear_damping: 0.0, angular_damping: 0.0, stored: Iso::IDENTITY, unit: 7.0, inertia: None }
+    }
+
+    #[test]
+    fn a_keyframed_body_with_mass_moves_once_let_go() {
+        // The sidewalk grate: a fixed frame (no mass) and the grate, keyframed with mass.
+        let rag = Arc::new(Ragdoll { bodies: vec![body("Hinge", Motion::Static, 0.0), body("Grate", Motion::Keyframed, 10.0)], ..Default::default() });
+        let (out, names) = released(rag);
+        assert_eq!(names, vec!["Grate".to_string()]);
+        assert_eq!(out.bodies[1].object.motion, Motion::Dynamic);
+        assert_eq!(out.bodies[0].object.motion, Motion::Static);
+        // A keyframed anchor without mass stays held, and the data is not copied.
+        let rag = Arc::new(Ragdoll { bodies: vec![body("Anchor", Motion::Keyframed, 0.0), body("Ram", Motion::Dynamic, 80.0)], ..Default::default() });
+        let (out, names) = released(rag.clone());
+        assert!(names.is_empty());
+        assert!(Arc::ptr_eq(&out, &rag));
     }
 }

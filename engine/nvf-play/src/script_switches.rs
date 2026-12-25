@@ -1,4 +1,4 @@
-//! The engine side of JIP batch 9's switches (`fnv_game::nvse_jip9`;
+//! The engine side of JIP batch 9's switches (`fnv_extender::nvse_jip9`;
 //! docs/spec-notes/jip-ui-9.md): what scripts turned on or off reaches the controls each
 //! frame ([`ScriptSwitches`]: the HUD cursor, the mouse's axes, the vanity wheel, the
 //! camera's collision), SetCursorPos moves the pointer, SetGameVolume the volumes and

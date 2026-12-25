@@ -613,7 +613,8 @@ impl Plugin for DrinkCoopPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<StakePage>().init_resource::<DrinkCoop>().add_message::<DrinkActivate>().add_systems(
             Update,
-            (reset_when_off, open_page, page_keys, page_apply, hear, lobby_tick, invite_keys, during, settle, test_aid).chain().after(PlaySet::Activation).before(PlaySet::Ui),
+            // Before the scripts, as the contest's `open` it starts (#7899).
+            (reset_when_off, open_page, page_keys, page_apply, hear, lobby_tick, invite_keys, during, settle, test_aid).chain().after(PlaySet::Activation).before(PlaySet::Scripts),
         );
         app.add_systems(Update, (draw_page, draw_banner).after(PlaySet::Ui));
     }

@@ -10,7 +10,7 @@ expect = [
   { text = "settings: coop on", label = "the Co-op switch is on, which the voice rows need" },
   { text = "co-op voice: on", label = "Voice chat is turned on from its row (it starts off)" },
   { text = "co-op voice: talk mode Open Mic", label = "Talk mode takes Open Mic" },
-  { text = "settings layout: coop-voice-mic -> Gameplay > Co-op", label = "every row stands in Gameplay, Co-op" },
+  { text = "settings layout: coop-voice-mic -> Co-op", label = "every row stands on the Co-op tab" },
 ]
 order = [["settings: coop on", "co-op voice: on", "co-op voice: talk mode Open Mic"]]
 forbid = [{ text = "co-op voice: microphone", label = "no co-op game is running, so the microphone is never opened" }]

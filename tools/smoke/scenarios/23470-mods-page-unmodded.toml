@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mods-page-unmodded"
+source = "issue #7901, the cause of #6798 (docs/spec-notes/mcm.md 6): the twin of the scenarios above without a mod: the pause menu draws its own column, with no Mods entry, on every opening"
+note = "needs no mod in Data: the plugins, menu files and UIO list are the fixture home (its README.md). Run on 2026-12-24; engine/nvf-play/src/pause/mods_page_smoke_fixture.rs plays the same mod and clicks headless"
+areas = ["ui", "menus", "scripts"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/mods_page_smoke_fixture.rs", "engine/nvf-play/src/script.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-game/src/ui_functions.rs", "crates/fnv-ui/src/**", "tools/smoke/fixtures/mods-page-home/**", "tools/smoke/smoke/esp.py"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/mods-page-home", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PAUSE = "12:14,16:18" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm"]
+run_seconds = 20
+expect = [
+  { re = 'pause menu: the column draws Continue, Save, Load, (?:(?!Mods).)*Quit', label = "the pause column is drawn, with no Mods entry" },
+  { text = "pause menu: the column draws no entry", count = 0, label = "it is never drawn empty" },
+  { re = 'pause menu: the column draws .*Mods', count = 0, label = "nothing offers a Mods page" },
+]
+order = [
+  ["pause menu: open", "pause menu: the column draws Continue", "pause menu: open", "pause menu: the column draws Continue"],
+]

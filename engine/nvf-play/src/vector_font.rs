@@ -34,6 +34,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 /// The font file, built into the program.
 pub const FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/RobotoCondensed[wght].ttf");
 
+/// A text in this font whose Chinese and Korean letters come from the player's system.
+pub use crate::cjk_font::FallbackText;
+
 /// The font's asset, one handle for every screen ([`ensure_font`] puts the font under it).
 pub const FONT_HANDLE: Handle<bevy::text::Font> = bevy::asset::uuid_handle!("6b3c1f0e-5a8d-4e27-9c41-2f7d8e90a6b5");
 

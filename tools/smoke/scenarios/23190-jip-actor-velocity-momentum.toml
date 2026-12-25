@@ -1,0 +1,31 @@
+[[scenario]]
+name = "jip-actor-velocity-momentum"
+source = "issue #8370: a per-frame script echoing GetActorVelocity into SetActorVelocity while airborne during a running jump must not stack 0.5 s knockback pushes or throw the player out of the map"
+areas = ["scripts", "player", "physics"]
+paths = [
+  "crates/fnv-phys/src/character.rs",
+  "crates/fnv-phys/src/movement_mod.rs",
+  "crates/fnv-extender/src/nvse_jip13.rs",
+  "crates/fnv-extender/src/nvse_jip2.rs",
+  "crates/fnv-extender/src/nvse_jip11.rs",
+  "crates/fnv-extender/src/nvse_jg9.rs",
+  "engine/nvf-play/src/phys.rs",
+  "engine/nvf-play/src/jip_physics.rs",
+  "engine/nvf-play/src/player.rs",
+  "engine/nvf-play/src/script.rs",
+  "engine/nvf-play/src/script_input.rs",
+]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_MOVE = "9:1:0,12:0:0", NVF_PLAY_TEST_CONTROL = "9.5:jump,11:jump", NVF_PLAY_TEST_CONSOLE = '7.8:player.AuxVarSetFlt "*_nvf_mom_x0" (player.GetPos X);8.0:player.AuxVarSetFlt "*_nvf_mom_y0" (player.GetPos Y);8.2:SetGameMainLoopCallback ({} => (player.IsInAir) && ((player.SetActorVelocity X (player.GetActorVelocity X)) == 0) && ((player.SetActorVelocity Y (player.GetActorVelocity Y)) == 0) && ((player.AuxVarSetFlt "*_nvf_mom_air" ((player.AuxVarGetFlt "*_nvf_mom_air") + 1)) >= 0) && ((((Sqrt ((player.GetActorVelocity X) * (player.GetActorVelocity X) + (player.GetActorVelocity Y) * (player.GetActorVelocity Y))) > (player.AuxVarGetFlt "*_nvf_mom_peak")) && ((player.AuxVarSetFlt "*_nvf_mom_peak" (Sqrt ((player.GetActorVelocity X) * (player.GetActorVelocity X) + (player.GetActorVelocity Y) * (player.GetActorVelocity Y)))) >= 0)) || 1)) 1 1 1;8.5:close;12.5:PrintC "nvf mom air %g peak %.0f dist %.0f speed %.0f", (player.AuxVarGetFlt "*_nvf_mom_air"), (player.AuxVarGetFlt "*_nvf_mom_peak"), (Sqrt (((player.GetPos X) - (player.AuxVarGetFlt "*_nvf_mom_x0")) * ((player.GetPos X) - (player.AuxVarGetFlt "*_nvf_mom_x0")) + ((player.GetPos Y) - (player.AuxVarGetFlt "*_nvf_mom_y0")) * ((player.GetPos Y) - (player.AuxVarGetFlt "*_nvf_mom_y0")))), (player.GetActorVelocity);12.9:close' }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 15
+expect = [
+  { re = 'the player jumped 2 and landed 2 times', count = 1, label = "both running jumps landed normally" },
+  { re = 'script: print "nvf mom air (\d+) peak ', range = [2, 500], label = "airborne velocity-echo callback ran during the jumps" },
+  { re = 'script: print "nvf mom air \d+ peak (\d+) dist ', range = [100, 550], label = "mid-jump airborne horizontal speed stayed bounded" },
+  { re = 'script: print "nvf mom air \d+ peak \d+ dist (\d+) speed ', range = [100, 2000], label = "player travelled normally and stayed bounded near start" },
+  { re = 'script: print "nvf mom air \d+ peak \d+ dist \d+ speed (\d+)"', range = [0, 500], label = "final player velocity did not run away" },
+]
+forbid = [
+  { re = 'player: knocked back at', label = "SetActorVelocity must not emit knockback pushes" },
+  { re = 'player fell through', label = "player must not be thrown out of the map" },
+]

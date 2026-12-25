@@ -12,6 +12,10 @@ const MAX_ID_BYTES: usize = 40;
 const MAX_HEADER_ID_BYTES: usize = 1024;
 const MAX_RNG_WORD_POS: u128 = 1_u128 << 68;
 
+// [design] The engine writes one place record in the mod map and removes
+// it before handing guest state to the host. It is never a package ID.
+const WORLD_PLACE: &str = "__nvf_world_v04__";
+
 fn valid_id(id: &str) -> bool {
     (3..=MAX_ID_BYTES).contains(&id.len())
         && id
@@ -20,7 +24,10 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn validate_metadata(id: &str, state: &CodeModSaveState) -> Result<(), &'static str> {
-    if !valid_id(id) {
+    let place = id == WORLD_PLACE && state.version == "1"
+        && state.storage.len() == 1 && state.storage.contains_key("place_v1")
+        && state.rng.seed == [0;32] && state.rng.stream == 0 && state.rng.word_pos == 0;
+    if !place && !valid_id(id) {
         return Err("invalid code-mod save ID");
     }
     if state.version.is_empty() || state.version.len() > MAX_CODE_MOD_VERSION_BYTES {
@@ -36,7 +43,7 @@ fn validate_metadata(id: &str, state: &CodeModSaveState) -> Result<(), &'static 
 pub fn validate_code_mods(
     records: &BTreeMap<String, CodeModSaveState>,
 ) -> Result<(), &'static str> {
-    if records.len() > MAX_CODE_MODS {
+    if records.len() > MAX_CODE_MODS + usize::from(records.contains_key(WORLD_PLACE)) {
         return Err("too many code-mod save records");
     }
     for (id, state) in records {
@@ -170,7 +177,7 @@ pub(super) fn records<'de, D: Deserializer<'de>>(
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
             let mut records = BTreeMap::new();
             while let Some(id) = map.next_key_seed(Text(MAX_ID_BYTES))? {
-                if records.len() >= MAX_CODE_MODS {
+                if records.len() >= MAX_CODE_MODS + usize::from(id == WORLD_PLACE || records.contains_key(WORLD_PLACE)) {
                     return Err(Error::custom("too many code-mod save records"));
                 }
                 if records.contains_key(&id) {

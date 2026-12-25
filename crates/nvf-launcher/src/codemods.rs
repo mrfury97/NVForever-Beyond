@@ -1,7 +1,10 @@
 //! Repository catalogs and the launcher-owned code-mod install boundary.
 
+mod developer;
 mod install;
-pub(crate) use install::{has_package_manifests, lock as lock_home};
+mod needs;
+pub(crate) use developer::launch_args;
+pub(crate) use install::{has_package_manifests, lock as lock_home, metadata as checked_metadata};
 mod version;
 pub(crate) mod view;
 
@@ -21,6 +24,7 @@ const MAX_DOWNLOAD: u64 = 32 * 1024 * 1024;
 /// `capabilities::tokens`). The index schema lists the same ones: a test here compares these
 /// with it, and one in fnv-codemod compares it with the game.
 const APIS: &[&str] = &["0.1", "0.2", "0.3", "0.3.1", "0.4"];
+const SCRIPT_APIS: &[&str] = &["0.1", "0.2", "0.3", "0.3.1", "0.4"];
 
 const PERMISSIONS: &[(&str, &str)] = &[
     ("game.read", "Reads the game world"),
@@ -63,7 +67,100 @@ const PERMISSIONS: &[(&str, &str)] = &[
     ("physics.rig", "Drives characters' bodies with physics"),
     ("debug.draw", "Draws debug shapes (development only)"),
     ("anim.assets", "Reads its own animation files"),
+    ("audio.radio", "Adds Pip-Boy radio stations and adaptive music"),
+    ("combat.vats", "Adds custom VATS weakpoints"),
+    ("camera.cinematic", "Plays scripted camera cutscenes"),
+    ("world.destruct", "Makes props destructible with physics debris"),
+    ("vfx.procedural", "Creates dynamic canvas textures and procedural meshes"),
+    ("net.localhost", "Talks to local services on this computer (off by default)"),
+    ("net.http", "Makes web requests to approved hosts (off by default)"),
+    ("dialogue.scene", "Opens authored modal dialogue scenes with choices"),
 ];
+
+/// The heading a permission is listed under in a mod's details.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Game,
+    LooksAndSound,
+    MenusAndControls,
+    SavesAndSettings,
+    OtherMods,
+}
+
+impl Group {
+    const ALL: [(Self, &str); 5] = [
+        (Self::Game, "The game"),
+        (Self::LooksAndSound, "Looks and sound"),
+        (Self::MenusAndControls, "Menus and controls"),
+        (Self::SavesAndSettings, "Saves and settings"),
+        (Self::OtherMods, "Other mods and co-op"),
+    ];
+}
+
+/// Each permission's heading, and whether it is strong (it changes the game or the saves).
+const PERMISSION_KINDS: &[(&str, Group, bool)] = {
+    use Group::{
+        Game, LooksAndSound as Looks, MenusAndControls as Menus, OtherMods as Others,
+        SavesAndSettings as Saves,
+    };
+    &[
+        ("game.read", Game, false),
+        ("game.write", Game, true),
+        ("events", Game, false),
+        ("script.functions", Game, false),
+        ("hooks", Game, true),
+        ("save", Saves, true),
+        ("visual.bones", Looks, false),
+        ("visual.nif-data", Looks, false),
+        ("visual.world", Looks, false),
+        ("config", Saves, false),
+        ("net.sync", Others, false),
+        ("world.build", Game, true),
+        ("render.rtt", Looks, false),
+        ("render.material", Looks, false),
+        ("interop.export", Others, false),
+        ("interop.call", Others, false),
+        ("anim.rig", Looks, false),
+        ("ui.menus", Menus, false),
+        ("world.sim", Game, true),
+        ("render.shader", Looks, false),
+        ("assets.preload", Looks, false),
+        ("audio.control", Looks, false),
+        ("ui", Menus, false),
+        ("weather.write", Looks, true),
+        ("vfx.draw", Looks, false),
+        ("audio.play", Looks, false),
+        ("physics.write", Game, true),
+        ("input.bind", Menus, false),
+        ("anim.play", Looks, false),
+        ("ui.overlay", Menus, false),
+        ("combat.write", Game, true),
+        ("content.define", Game, true),
+        ("ai.control", Game, true),
+        ("dialogue.write", Game, true),
+        ("vehicles.control", Game, true),
+        ("anim.pose", Looks, false),
+        ("anim.movement", Game, true),
+        ("physics.rig", Game, true),
+        ("debug.draw", Looks, false),
+        ("anim.assets", Looks, false),
+        ("audio.radio", Looks, false),
+        ("combat.vats", Game, true),
+        ("camera.cinematic", Looks, false),
+        ("world.destruct", Game, true),
+        ("vfx.procedural", Looks, false),
+        ("net.localhost", Others, false),
+        ("net.http", Others, false),
+        ("dialogue.scene", Game, true),
+    ]
+};
+
+fn permission_kind(permission: &str) -> Option<(Group, bool)> {
+    PERMISSION_KINDS
+        .iter()
+        .find(|(token, ..)| *token == permission)
+        .map(|&(_, group, strong)| (group, strong))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SourceTrust {
@@ -218,6 +315,11 @@ fn add_source(input: &str) -> Result<Repo, String> {
     repo.replace("%2F", "/").replace("%2f", "/").try_into()
 }
 
+pub(crate) fn writable_home(home: &fnv_install::EngineHome) -> bool {
+    let ini = std::fs::read_to_string(home.config_file()).unwrap_or_default();
+    fnv_install::guard_write(&home.root, install::game_install(&ini).as_ref()).is_ok()
+}
+
 pub(crate) fn cli_source(
     args: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Option<Result<String, String>> {
@@ -285,7 +387,14 @@ struct ManifestInfo {
     name: String,
     version: String,
     api: String,
-    component: String,
+    /// The Wasm component, for compiled mods. Script mods have none (`scripts` instead).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    component: Option<String>,
+    /// `luau` or `script-host` for script mods; absent (compiled) or `wasm` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runtime: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scripts: Vec<String>,
     description: String,
     authors: Vec<String>,
     license: String,
@@ -293,8 +402,25 @@ struct ManifestInfo {
     function_prefix: String,
     #[serde(default)]
     permissions: BTreeSet<String>,
+    #[serde(
+        default,
+        rename = "script-permissions",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    script_permissions: BTreeSet<String>,
     #[serde(default)]
     limits: Limits,
+}
+
+impl ManifestInfo {
+    /// The form a catalog entry and a package's manifest are compared in: an absent `runtime`
+    /// and `runtime = "wasm"` mean the same (the source template leaves it out).
+    fn compared(&self) -> Self {
+        Self {
+            runtime: self.runtime.clone().filter(|r| r != "wasm"),
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -305,7 +431,6 @@ struct Manifest {
     info: ManifestInfo,
     #[serde(default)]
     load: Load,
-    runtime: Option<String>,
     #[serde(default)]
     dependencies: BTreeMap<String, Dependency>,
 }
@@ -340,6 +465,38 @@ enum Dependency {
     },
 }
 
+/// A release is compiled (a `component`, nothing script-shaped) or a script mod (a Luau
+/// `runtime` and `scripts`, no component), checked by the game's package rules
+/// (`fnv_codemod::Manifest::parse`): script-permissions are a subset of permissions, paths are
+/// safe relative Luau paths, and duplicates are refused without regard to case. Any other
+/// runtime (`js` included) is refused. The API a script mod asks for is `unsupported`'s, so one
+/// this build can't run stops only its own release.
+fn kind_valid(info: &ManifestInfo) -> bool {
+    match info.runtime.as_deref() {
+        None | Some("wasm") => {
+            info.component
+                .as_deref()
+                .is_some_and(|c| install::component_path(c).is_some())
+                && info.scripts.is_empty()
+                && info.script_permissions.is_empty()
+        }
+        Some("luau") | Some("script-host") => {
+            info.component.is_none()
+                && (1..=32).contains(&info.scripts.len())
+                && info.scripts.iter().all(|s| install::safe_script_path(s))
+                && info
+                    .scripts
+                    .iter()
+                    .map(|s| s.to_ascii_lowercase())
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    == info.scripts.len()
+                && info.script_permissions.is_subset(&info.permissions)
+        }
+        Some(_) => false,
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Release {
@@ -357,6 +514,22 @@ struct Release {
 }
 
 impl Release {
+    /// Visual or Gameplay, from the permissions alone, by the source template's rule
+    /// (`release_notes` in templates/codemods-repo/scripts/generate_index.py): Visual when it
+    /// has a `visual.*` permission and nothing else but `config` and `ui`, else Gameplay. The
+    /// index's own `tier` is not used [design].
+    fn tier_shown(&self) -> Tier {
+        let all = || self.info.permissions.union(&self.info.script_permissions);
+        let visual = all().any(|p| p.starts_with("visual."));
+        let gameplay =
+            all().any(|p| !matches!(p.as_str(), "config" | "ui") && !p.starts_with("visual."));
+        if visual && !gameplay {
+            Tier::Visual
+        } else {
+            Tier::Gameplay
+        }
+    }
+
     fn compatible(&self) -> bool {
         self.unsupported().is_none()
     }
@@ -370,6 +543,22 @@ impl Release {
                 APIS.join(", ")
             ));
         }
+        if matches!(self.info.runtime.as_deref(), Some("luau" | "script-host"))
+            && !SCRIPT_APIS.contains(&self.info.api.as_str())
+        {
+            return Some(format!(
+                "The game can't run script mods with code-mod API {}. It supports {} for scripts.",
+                self.info.api,
+                SCRIPT_APIS.join(", ")
+            ));
+        }
+        if matches!(self.info.runtime.as_deref(), Some("luau" | "script-host"))
+            && self.info.permissions.union(&self.info.script_permissions).any(|p| {
+                matches!(p.as_str(), "anim.pose" | "anim.movement" | "physics.rig" | "debug.draw" | "anim.assets")
+            })
+        {
+            return Some("Motion-tier permissions require a compiled Wasm component.".into());
+        }
         let unknown: Vec<_> = self.unknown_permissions().collect();
         (!unknown.is_empty()).then(|| {
             format!(
@@ -382,7 +571,7 @@ impl Release {
     fn unknown_permissions(&self) -> impl Iterator<Item = &str> {
         self.info
             .permissions
-            .iter()
+            .union(&self.info.script_permissions)
             .map(String::as_str)
             .filter(|p| !PERMISSIONS.iter().any(|(token, _)| p == token))
     }
@@ -404,8 +593,9 @@ impl Release {
             || info.authors.is_empty()
             || info.authors.iter().any(|s| s.trim().is_empty())
             || !valid_prefix
-            || install::component_path(&info.component).is_none()
+            || !kind_valid(info)
             || !info.permissions.iter().all(|p| permission_syntax(p))
+            || !info.script_permissions.iter().all(|p| permission_syntax(p))
             || self
                 .requires
                 .iter()
@@ -428,20 +618,40 @@ impl Release {
     }
 }
 
-#[derive(Debug, Deserialize)]
+/// An index entry as the launcher offers it: `current` is the newest release this build can
+/// read and run (the index's own current when it can), `previous_versions` the readable ones
+/// below it, `newer` the releases above it that this build can't use [design].
+#[derive(Debug)]
 struct Entry {
     id: String,
-    #[serde(flatten)]
     current: Release,
-    #[serde(default)]
     previous_versions: Vec<Release>,
+    newer: Vec<Newer>,
+}
+
+/// A release above the offered one that this build can't use. Only its version and the reason
+/// are kept, so it can never be installed.
+#[derive(Debug)]
+struct Newer {
+    version: String,
+    /// What this build lacks; `None` when it can't even read the release.
+    why: Option<String>,
+}
+
+impl Newer {
+    /// The line the details show for it.
+    fn line(&self) -> String {
+        match &self.why {
+            Some(why) => format!("Version {}: {why}", self.version),
+            None => format!("Version {} {RELEASE_UNREADABLE}", self.version),
+        }
+    }
 }
 
 #[derive(Debug)]
 struct Catalog {
     source_id: String,
     name: String,
-    repo: Repo,
     generated_at: String,
     mods: Vec<Entry>,
     /// IDs of entries that use something this build doesn't know. They can be listed but never
@@ -466,15 +676,17 @@ struct RawCatalog {
 /// holds these to the schema.
 const ENTRY_FIELDS: &[&str] = &["id", "previous_versions"];
 const RELEASE_FIELDS: &[&str] = &[
-    "name", "version", "api", "component", "description", "authors", "license", "function-prefix",
-    "permissions", "limits", "requires", "after", "plugins", "tier", "tag", "download_url",
-    "sha256", "size_bytes", "changelog",
+    "name", "version", "api", "component", "runtime", "scripts", "description", "authors",
+    "license", "function-prefix", "permissions", "script-permissions", "limits", "requires",
+    "after", "plugins", "tier", "tag", "download_url", "sha256", "size_bytes", "changelog",
 ];
 const REQUIREMENT_FIELDS: &[&str] = &["id", "version"];
 const LIMIT_FIELDS: &[&str] = &["memory-mb", "motion-workers"];
 
 /// Shown for an entry this build can't read; it doesn't promise that updating helps.
 const UNREADABLE: &str = "This entry uses something this NVForever doesn't understand.";
+/// Why a single release of an entry can't be used, when it has something this build doesn't know.
+const RELEASE_UNREADABLE: &str = "uses something this NVForever doesn't understand.";
 
 type Fields = serde_json::Map<String, serde_json::Value>;
 
@@ -495,15 +707,127 @@ fn release_is_newer(fields: &Fields, own: &[&str]) -> bool {
     })
 }
 
-fn entry_is_newer(fields: &Fields) -> bool {
-    release_is_newer(fields, ENTRY_FIELDS)
-        || fields
-            .get("previous_versions")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|old| {
-                old.iter()
-                    .any(|r| r.as_object().is_some_and(|f| release_is_newer(f, &[])))
-            })
+/// Whether a release (as written in the index) is too new for this build: a field, runtime or
+/// tier it doesn't know. `js` is not new: it stays refused by `kind_valid`.
+fn too_new(fields: &Fields, own: &[&str]) -> bool {
+    let unknown = |key: &str, known: &[&str]| {
+        fields
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|v| !known.contains(&v))
+    };
+    release_is_newer(fields, own)
+        || unknown("runtime", &["wasm", "luau", "script-host", "js"])
+        || unknown("tier", &["visual", "gameplay"])
+}
+
+/// A release this build can't read keeps only its version and asset; the known fields it has
+/// must all be there and are held to their rules, so a missing or bad one rejects the source as
+/// for any release.
+fn check_unread(fields: &Fields, repo: &Repo) -> Result<(String, (String, String)), String> {
+    let bad = || "Invalid release metadata in the code-mod index.".to_string();
+    let text = |key: &str| {
+        fields
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(bad)
+    };
+    let version = text("version")?;
+    if version::Version::parse(version).is_none() || !valid_hash(text("sha256")?) {
+        return Err(bad());
+    }
+    if !fields
+        .get("size_bytes")
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|n| (1..=MAX_DOWNLOAD).contains(&n))
+    {
+        return Err(bad());
+    }
+    let (tag, url) = (text("tag")?, text("download_url")?);
+    repo.check_asset_url(url, tag)?;
+    let file = url.rsplit('/').next().unwrap_or_default();
+    Ok((version.to_string(), (tag.to_string(), file.to_string())))
+}
+
+/// Reads one entry release by release: each is judged on its own, and the newest this build can
+/// read and run is offered. `None` when it can read none of them [design].
+fn read_entry(
+    id: String,
+    value: serde_json::Value,
+    repo: &Repo,
+    assets: &mut BTreeSet<(String, String)>,
+) -> Result<Option<Entry>, String> {
+    let invalid = |e: serde_json::Error| format!("Invalid code-mod index: {e}");
+    let serde_json::Value::Object(mut top) = value else {
+        return Err("Invalid code-mod index: an entry is not an object.".into());
+    };
+    let top_new = too_new(&top, ENTRY_FIELDS);
+    top.remove("id");
+    let old = match top.remove("previous_versions") {
+        None => Vec::new(),
+        Some(serde_json::Value::Array(old)) => old,
+        Some(_) => return Err("Invalid code-mod index: previous_versions is not a list.".into()),
+    };
+    let mut releases = vec![(top, top_new)];
+    for release in old {
+        let serde_json::Value::Object(fields) = release else {
+            return Err("Invalid code-mod index: a release is not an object.".into());
+        };
+        let new = too_new(&fields, &[]);
+        releases.push((fields, new));
+    }
+    // (version, the release when this build can read it)
+    let mut all: Vec<(String, Option<Release>)> = Vec::new();
+    for (fields, new) in releases {
+        if new {
+            let (version, asset) = check_unread(&fields, repo)?;
+            if !assets.insert(asset) {
+                return Err(format!("Duplicate release in the index for {id}."));
+            }
+            all.push((version, None));
+        } else {
+            let release: Release = serde_json::from_value(serde_json::Value::Object(fields)).map_err(invalid)?;
+            release.validate(repo)?;
+            if !assets.insert((release.tag.clone(), release.file().to_string())) {
+                return Err(format!("Duplicate release in the index for {id}."));
+            }
+            all.push((release.info.version.clone(), Some(release)));
+        }
+    }
+    let mut versions = BTreeSet::new();
+    if !all.iter().all(|(v, _)| versions.insert(v.clone())) {
+        return Err(format!("Duplicate release in the index for {id}."));
+    }
+    let declared = all[0].0.clone();
+    if all.iter().any(|(v, _)| version::compare(v, &declared).is_some_and(|o| o.is_gt())) {
+        return Err(format!(
+            "Historical release is newer than the current release for {id}."
+        ));
+    }
+    all.sort_by(|a, b| version::compare(&b.0, &a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let offered = all
+        .iter()
+        .position(|(_, r)| r.as_ref().is_some_and(Release::compatible))
+        .or_else(|| all.iter().position(|(_, r)| r.is_some()));
+    let Some(offered) = offered else {
+        return Ok(None);
+    };
+    let mut rest = all.into_iter();
+    let newer = rest
+        .by_ref()
+        .take(offered)
+        .map(|(version, release)| Newer {
+            why: release.and_then(|r| r.unsupported()),
+            version,
+        })
+        .collect();
+    let current = rest.next().and_then(|(_, r)| r).expect("the offered release is readable");
+    Ok(Some(Entry {
+        id,
+        current,
+        previous_versions: rest.filter_map(|(_, r)| r).collect(),
+        newer,
+    }))
 }
 
 impl Catalog {
@@ -525,11 +849,12 @@ impl Catalog {
                     .into(),
             );
         }
-        // An entry with a field this build doesn't know is set aside by its ID. Anything else
+        // An entry none of whose releases this build can read is set aside by its ID. Anything else
         // wrong with an entry (a bad hash, a foreign URL, a missing field) still rejects the source.
         let mut mods = Vec::new();
         let mut unreadable = Vec::new();
         let mut ids = BTreeSet::new();
+        let mut assets = BTreeSet::new();
         for value in raw.mods {
             let id = value
                 .get("id")
@@ -540,43 +865,18 @@ impl Catalog {
             if !ids.insert(id.clone()) {
                 return Err(format!("Invalid or duplicate mod ID: {id}"));
             }
-            if value.as_object().is_some_and(entry_is_newer) {
-                unreadable.push(id);
-            } else {
-                mods.push(
-                    serde_json::from_value::<Entry>(value)
-                        .map_err(|e| format!("Invalid code-mod index: {e}"))?,
-                );
+            match read_entry(id.clone(), value, &raw.repo, &mut assets)? {
+                Some(entry) => mods.push(entry),
+                None => unreadable.push(id),
             }
         }
         let catalog = Self {
             source_id: raw.source_id,
             name: raw.name,
-            repo: raw.repo,
             generated_at: raw.generated_at,
             mods,
             unreadable,
         };
-        let mut assets = BTreeSet::new();
-        for entry in &catalog.mods {
-            let mut versions = BTreeSet::new();
-            for release in std::iter::once(&entry.current).chain(&entry.previous_versions) {
-                release.validate(&catalog.repo)?;
-                if !versions.insert(&release.info.version)
-                    || !assets.insert((&release.tag, release.file()))
-                {
-                    return Err(format!("Duplicate release in the index for {}.", entry.id));
-                }
-                if version::compare(&release.info.version, &entry.current.info.version)
-                    .is_some_and(|o| o.is_gt())
-                {
-                    return Err(format!(
-                        "Historical release is newer than the current release for {}.",
-                        entry.id
-                    ));
-                }
-            }
-        }
         Ok(catalog)
     }
 }
@@ -687,7 +987,48 @@ fn redirect(repo: &Repo, from: &str, to: &str, file: &str) -> Result<String, Str
     }
 }
 
+/// Held by each test that sets `NVF_LAUNCHER_CODEMODS_DIR`, which the whole process sees.
+#[cfg(all(test, feature = "dev-source"))]
+static DEV_SOURCE_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Developer builds only (the `dev-source` feature, for testing the page with made-up mods):
+/// with `NVF_LAUNCHER_CODEMODS_DIR=<folder>` set, a source's files are read from
+/// `<folder>/<owner>/<repo>/<file>` instead of GitHub. Whoever sets it chooses what gets
+/// installed under a source's name, the official one included, so the feature must never be
+/// in a release or CI build.
+#[cfg(feature = "dev-source")]
+fn local_source(repo: &Repo, file: &str, cap: u64) -> Option<Result<Vec<u8>, String>> {
+    let mut path = std::path::PathBuf::from(std::env::var_os("NVF_LAUNCHER_CODEMODS_DIR")?);
+    path.extend(repo.0.split('/'));
+    path.push(file);
+    Some(
+        std::fs::File::open(path)
+            .map_err(|e| format!("Could not read {file} of {} locally: {e}", repo.0))
+            .and_then(|source| read_capped(source, file, cap)),
+    )
+}
+
+#[cfg(not(feature = "dev-source"))]
+fn local_source(_: &Repo, _: &str, _: u64) -> Option<Result<Vec<u8>, String>> {
+    None
+}
+
+fn read_capped(source: impl Read, file: &str, cap: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    source
+        .take(cap + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > cap {
+        return Err(format!("{file} exceeds its download size limit."));
+    }
+    Ok(bytes)
+}
+
 fn fetch(repo: &Repo, mut url: String, file: &str, cap: u64) -> Result<Vec<u8>, String> {
+    if let Some(local) = local_source(repo, file, cap) {
+        return local;
+    }
     for _ in 0..3 {
         let mut response = AGENT.get(&url).call().map_err(|e| match e {
             ureq::Error::StatusCode(code) => {
@@ -707,29 +1048,21 @@ fn fetch(repo: &Repo, mut url: String, file: &str, cap: u64) -> Result<Vec<u8>, 
         if response.status() != 200 {
             return Err(format!("Unexpected download status {}.", response.status()));
         }
-        let mut bytes = Vec::new();
-        response
-            .body_mut()
-            .as_reader()
-            .take(cap + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > cap {
-            return Err(format!("{file} exceeds its download size limit."));
-        }
-        return Ok(bytes);
+        return read_capped(response.body_mut().as_reader(), file, cap);
     }
     Err("Too many GitHub release redirects.".into())
 }
 
-fn fetch_catalog(repo: &Repo) -> Result<Catalog, String> {
+/// The catalog and the index bytes it was read from (which the browser keeps for offline use).
+fn fetch_index(repo: &Repo) -> Result<(Catalog, Vec<u8>), String> {
     let bytes = fetch(
         repo,
         format!("{}/releases/latest/download/{INDEX}", repo.url()),
         INDEX,
         MAX_METADATA,
     )?;
-    Catalog::parse(&bytes, repo)
+    let catalog = Catalog::parse(&bytes, repo)?;
+    Ok((catalog, bytes))
 }
 
 #[cfg(test)]

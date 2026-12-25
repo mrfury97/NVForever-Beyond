@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mods-page-late-mod"
+source = "issue #7901, the cause of #2944 (docs/spec-notes/mcm.md 6): a mod that joins MCM's list only under the Mods page itself is waited for, so the window does not open on an empty list"
+note = "needs no mod in Data: the plugins, menu files and UIO list are the fixture home (its README.md). Run on 2026-12-24; engine/nvf-play/src/pause/mods_page_smoke_fixture.rs plays the same mod and clicks headless"
+areas = ["ui", "menus", "scripts"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/mods_page_smoke_fixture.rs", "engine/nvf-play/src/script.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-game/src/ui_functions.rs", "crates/fnv-ui/src/**", "tools/smoke/fixtures/mods-page-home/**", "tools/smoke/smoke/esp.py"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/mods-page-home", NVF_PLAY_TEST_MOD_LOG = "1", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PAUSE = "16:30", NVF_PLAY_TEST_PAUSE_MENU = "17:mods,25:shot,27:back" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "NVFModsPage.esp", "NVFModsPageLate.esp"]
+run_seconds = 32
+expect = [
+  { re = "MCM's list of mods \\(MCMMods\\) holds Some\\(0\\)", label = "the list is empty as the page opens" },
+  { re = "tiles: MCM's trigger clicked: its window opens with the Mods page \\(1 mods in MCM's list", label = "the click waits for the mod" },
+  { text = "tiles: MCM's trigger clicked with no mod in MCM's list", count = 0, label = "it is not made on an empty list" },
+  { text = "tiles: MCM's window is open on the Mods page", count = 1, label = "MCM's window opens" },
+  { re = "MCM's list: .*rows on: Mod1 \"Smoke Late Mod\"", label = "the late mod's row is on the page" },
+  { text = "MCM's window did not open", count = 0, label = "no click is lost" },
+]

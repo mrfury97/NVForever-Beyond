@@ -1,0 +1,13 @@
+[[scenario]]
+name = "ttw-bog-entrance-no-xclw-plane"
+source = "#8305 (owner playtest, TTW): at Point Lookout's Bog Entrance a dark sheet without collision covered the cave path toward the swamp"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). DLC04BogEntrance stores XCLW 6414 with the has-water flag; its swamp water is the placed DLC04SeaCaveWater at the same height. The cell's XCLW plane, drawn across the whole interior, lay over the path where the floor dips below 6414; it is no longer drawn, and the placed water is"
+areas = ["water", "world"]
+paths = ["engine/nvforever/src/world.rs"]
+data_files = ["PointLookout.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--cell", "DLC04BogEntrance", "--play", "--no-voice", "--no-messages"]
+run_seconds = 10
+timeout = 900
+expect = [
+  { re = 'water: interior 0E00E91D: its XCLW plane is not drawn', label = "the Bog Entrance's XCLW plane is not drawn" },
+]

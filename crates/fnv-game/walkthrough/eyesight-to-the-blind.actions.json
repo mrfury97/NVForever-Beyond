@@ -5,6 +5,7 @@
   {"kind": "actor_value", "of": "player", "av": "Speech", "value": 50}
  ],
  "actions": [
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "ArmorPowerT45d", "label": "torres trunk before"},
   {"op": "note", "text": "Path (McNamara stays Elder): the brotherhood chain's walk through Still in the Dark (VMS55) to McNamara's lockdown lifted (copied from brotherhood.actions.json, stand-ins as noted there); then the player asks McNamara to join (VMS55b 10, he hands over the remote signal transmitter), installs it at the Black Mountain radar console (20) and reports back; McNamara's power armour training ends the quest (100)."},
   {"op": "note", "text": "Stand-in for finding the first lost patrol at REPCONN HQ and taking its holotape (the disc's OnAdd gives the note with the password)."},
   {"op": "add_item", "to": "player", "item": "HVMissionDisc01", "count": 1},
@@ -145,6 +146,16 @@
   {"op": "wait_talk"},
   {"op": "advance_seconds", "seconds": 1},
   {"op": "get_quest", "quest": "VMS55b", "fields": ["stage", "done.100", "completed"], "label": "final: VMS55b 100"},
-  {"op": "get_quest", "quest": "VDialogueHiddenValley", "fields": ["var.HVStore"], "label": "store opened"}
+  {"op": "get_quest", "quest": "VDialogueHiddenValley", "fields": ["var.HVStore"], "label": "store opened"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "ArmorPowerT45d", "label": "torres trunk: ArmorPowerT45d"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "ArmorPowerT45dHelmet", "label": "torres trunk: ArmorPowerT45dHelmet"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "ArmorPowerT51b", "label": "torres trunk: ArmorPowerT51b"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "ArmorPowerT51bHelmet", "label": "torres trunk: ArmorPowerT51bHelmet"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapNVGaussRifle", "label": "torres trunk: WeapNVGaussRifle"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapNVTriBeamLaserRifle", "label": "torres trunk: WeapNVTriBeamLaserRifle"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapNVLaserRCW", "label": "torres trunk: WeapNVLaserRCW"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapLaserRifle", "label": "torres trunk: WeapLaserRifle"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapLaserPistol", "label": "torres trunk: WeapLaserPistol"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapGatlingLaser", "label": "torres trunk: WeapGatlingLaser"}
  ]
 }

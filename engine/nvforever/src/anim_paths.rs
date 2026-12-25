@@ -2,10 +2,11 @@
 //! docs/design/knvse-anim.md: an actor with replacement paths plays from its own copy of
 //! the standing set, the replaced moves taken from the script's files
 //! (`ClipSet::with_replacements`); when the script takes them back the shared set
-//! returns. The paths come from the game (`fnv_game::nvse_anim::AnimPaths`), after the
+//! returns. The paths come from the game (`fnv_extender::nvse_anim::AnimPaths`), after the
 //! files kNVSE's AnimGroupOverride folders give the actor (`Game::anim_overrides`,
-//! `fnv_game::nvse_anim_folders`).
+//! `fnv_extender::nvse_anim_folders`).
 
+use fnv_extender::traits::*;
 use crate::limbs::ActorRig;
 use crate::locomotion::{Locomotion, ALERT_STANCE, SNEAK_STANCE, STANCE, SWIM_STANCES};
 use bevy::prelude::*;

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "cliff-trade-line"
+kind = "tool"
+source = "issue #9764 (player report): Cliff Briscoe's trade line (INFO 0x0008D08B) opens the barter menu from its begin script; the menu held the line, which he said after it was closed. Now the line is said, then the menu opens, once (fnv-game Game::open_held_barter)"
+note = "Before the fix the menu was open while he speaks"
+areas = ["dialogue", "barter"]
+paths = ["crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/functions/misc.rs"]
+commands = [["dialogue", "talk", "--schema", "schemas/fnv", "--no-voice-lengths", "--actions", "tools/smoke/actions/cliff-trade-line.actions.json", "{data}", "FalloutNV.esm"]]
+expect = [
+  { json = "observations.?label=while he speaks.menu.1053", equals = false },
+  { json = "observations.?label=after his line.menu.1053", equals = true },
+  { json = "observations.?label=closed.menu.1053", equals = false },
+  { json = "observations.?label=still closed.menu.1053", equals = false },
+]

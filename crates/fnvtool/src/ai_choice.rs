@@ -23,7 +23,7 @@ pub struct Seen {
 
 /// A game in its authored state: no quest started, no script run.
 fn blank_game<'a>(data: &'a GameData, forms: &'a FormStore, refs: &'a RefTable) -> Game<'a> {
-    Game::new(data, World::new(forms, refs, SimConfig::default()), GameConfig::default())
+    fnv_extender::new_game(data, World::new(forms, refs, SimConfig::default()), GameConfig::default())
 }
 
 fn set_global(g: &mut Game, edid: &str, v: f64) -> anyhow::Result<()> {

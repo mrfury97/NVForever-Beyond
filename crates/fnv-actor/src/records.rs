@@ -243,6 +243,12 @@ pub struct Weapon {
     /// the Backpack biped slot" [documented: GECK wiki Weapons]. Not part of any report.
     #[serde(skip)]
     pub hide_backpack: bool,
+    /// DNAM flags1 "Don't Use 1st Person IS Animations": "When checked, the player will
+    /// not use the weapon's iron sight animation in 1st person mode" [documented: GECK
+    /// wiki Weapons]; the player's arms rig keeps the hip clips while aimed
+    /// (docs/spec-notes/camera.md §4.1, #8381). Not part of any report.
+    #[serde(skip)]
+    pub no_first_person_is: bool,
     /// BIPL "Biped Model List": a form list of armour addons (ARMA) worn with the weapon,
     /// as for an ARMO ([`Armor::addons`]) [documented: xEdit WEAP BIPL]. Every
     /// hand-to-hand weapon of FalloutNV.esm with a hand model names one: the power fist's
@@ -256,7 +262,9 @@ pub struct Weapon {
 
 /// A WEAP's `MOD4` "World Model" when the third-person view holds it in place of `MODL`:
 /// when it differs from `MODL` and is not a ground object (a file named `…go.nif`,
-/// `…_go.nif` or `…worldobject.nif`) [documented: xEdit WEAP MOD4 "World Model";
+/// `…_go.nif`, `…go_<variant>.nif` or `…worldobject.nif`; the variant form is Old World
+/// Blues' heated Saturnite Fist, `NVDLC03SaturniteFistsGO_Heat.NIF`, the one such name in
+/// the official masters, #9482) [documented: xEdit WEAP MOD4 "World Model";
 /// observed: in FalloutNV.esm 42 weapons' MOD4 differs from their MODL, 41 of them such
 /// ground objects; the 42nd, Lucky's (`WeapNV357RevolverUnique`), is
 /// `357revolvercustom.nif`, the same nodes as its MODL `357revolver.nif` with the
@@ -267,7 +275,9 @@ pub fn held_world_model(model: Option<&str>, world: Option<&str>) -> Option<Stri
     let w = world?.trim();
     let l = w.to_ascii_lowercase();
     let stem = l.strip_suffix(".nif")?;
-    if model.is_some_and(|m| m.trim().eq_ignore_ascii_case(w)) || stem.ends_with("go") || stem.ends_with("worldobject") {
+    let ground = |s: &str| s.ends_with("go") || s.ends_with("worldobject");
+    let variant_of_ground = stem.rsplit_once('_').is_some_and(|(head, _)| head.ends_with("go"));
+    if model.is_some_and(|m| m.trim().eq_ignore_ascii_case(w)) || ground(stem) || variant_of_ground {
         return None;
     }
     Some(w.to_string())
@@ -901,6 +911,7 @@ fn weapon(lo: &LoadOrder, pi: usize, id: FormId, d: &[Decoded], issues: &mut Iss
         held_world_model: held_world_model(path(first(d, b"MODL")).as_deref(), path(first(d, b"MOD4")).as_deref()),
         grip: dnam.and_then(|v| v.get("grip_animation")).and_then(text).as_deref().and_then(hand_grip),
         hide_backpack: flags.is_some_and(|f| has_flag(f, "Hide Backpack")),
+        no_first_person_is: flags.is_some_and(|f| has_flag(f, "Don't Use 1st Person IS Animations")),
         addons: Vec::new(),
     }
 }
@@ -922,7 +933,7 @@ mod tests {
 
     #[test]
     fn a_modded_weapon_draws_the_model_of_its_mods() {
-        let mut w = Weapon { edid: None, model: Some("plain.nif".into()), anim_type: None, damage: 0, projectile: None, explosion_damage: 0.0, skill: None, embedded: false, non_playable: false, not_for_npcs: false, first_person: None, first_person_model: Some("1st.nif".into()), mod_models: Default::default(), mod_first_person: [None; 7], mod_first_person_models: Default::default(), held_world_model: None, grip: None, hide_backpack: false, addons: Vec::new() };
+        let mut w = Weapon { edid: None, model: Some("plain.nif".into()), anim_type: None, damage: 0, projectile: None, explosion_damage: 0.0, skill: None, embedded: false, non_playable: false, not_for_npcs: false, first_person: None, first_person_model: Some("1st.nif".into()), mod_models: Default::default(), mod_first_person: [None; 7], mod_first_person_models: Default::default(), held_world_model: None, grip: None, hide_backpack: false, no_first_person_is: false, addons: Vec::new() };
         w.mod_models[0] = Some("ext.nif".into());
         w.mod_models[2] = Some("ext_scope.nif".into());
         w.mod_first_person_models[2] = Some("1st_ext_scope.nif".into());
@@ -948,7 +959,7 @@ mod tests {
     /// #6087: the Weathered 10mm Pistol's mod models are in no archive, and it drew nothing.
     #[test]
     fn a_combination_whose_model_is_missing_draws_the_plain_model() {
-        let mut w = Weapon { edid: None, model: Some("plain.nif".into()), anim_type: None, damage: 0, projectile: None, explosion_damage: 0.0, skill: None, embedded: false, non_playable: false, not_for_npcs: false, first_person: None, first_person_model: Some("1st.nif".into()), mod_models: Default::default(), mod_first_person: [None; 7], mod_first_person_models: Default::default(), held_world_model: None, grip: None, hide_backpack: false, addons: Vec::new() };
+        let mut w = Weapon { edid: None, model: Some("plain.nif".into()), anim_type: None, damage: 0, projectile: None, explosion_damage: 0.0, skill: None, embedded: false, non_playable: false, not_for_npcs: false, first_person: None, first_person_model: Some("1st.nif".into()), mod_models: Default::default(), mod_first_person: [None; 7], mod_first_person_models: Default::default(), held_world_model: None, grip: None, hide_backpack: false, no_first_person_is: false, addons: Vec::new() };
         w.mod_models[0] = Some("Ext.nif".into());
         w.mod_models[1] = Some("Laser.nif".into());
         w.mod_first_person_models[1] = Some("1st_laser.nif".into());
@@ -975,7 +986,7 @@ mod tests {
         assert_eq!(held_mod_model(r"Weapons\2HandRifle\VarmintRifleScp.NIF", |_| true), None);
         assert_eq!(held_mod_model("go.dds", |_| true), None);
 
-        let mut w = Weapon { edid: None, model: Some(r"Weapons\2HandHandle\Flamer.NIF".into()), anim_type: None, damage: 0, projectile: None, explosion_damage: 0.0, skill: None, embedded: false, non_playable: false, not_for_npcs: false, first_person: None, first_person_model: Some(r"Weapons\2HandHandle\Flamer.NIF".into()), mod_models: Default::default(), mod_first_person: [None; 7], mod_first_person_models: Default::default(), held_world_model: None, grip: None, hide_backpack: false, addons: Vec::new() };
+        let mut w = Weapon { edid: None, model: Some(r"Weapons\2HandHandle\Flamer.NIF".into()), anim_type: None, damage: 0, projectile: None, explosion_damage: 0.0, skill: None, embedded: false, non_playable: false, not_for_npcs: false, first_person: None, first_person_model: Some(r"Weapons\2HandHandle\Flamer.NIF".into()), mod_models: Default::default(), mod_first_person: [None; 7], mod_first_person_models: Default::default(), held_world_model: None, grip: None, hide_backpack: false, no_first_person_is: false, addons: Vec::new() };
         w.mod_models[0] = Some(r"weapons\2handhandle\flamerExpandedTanksGO.nif".into());
         w.mod_models[1] = Some(r"weapons\2handhandle\other.nif".into());
         let held = w.hold_ground_object_mod_models(shipped);
@@ -989,7 +1000,7 @@ mod tests {
     #[test]
     fn a_weapon_without_first_person_forms_shows_its_mods_in_first_person() {
         // As a mod's weapon may be: MODL and MWD models, no WNAM or WNM forms.
-        let mut w = Weapon { edid: None, model: Some("plain.nif".into()), anim_type: None, damage: 0, projectile: None, explosion_damage: 0.0, skill: None, embedded: false, non_playable: false, not_for_npcs: false, first_person: None, first_person_model: None, mod_models: Default::default(), mod_first_person: [None; 7], mod_first_person_models: Default::default(), held_world_model: None, grip: None, hide_backpack: false, addons: Vec::new() };
+        let mut w = Weapon { edid: None, model: Some("plain.nif".into()), anim_type: None, damage: 0, projectile: None, explosion_damage: 0.0, skill: None, embedded: false, non_playable: false, not_for_npcs: false, first_person: None, first_person_model: None, mod_models: Default::default(), mod_first_person: [None; 7], mod_first_person_models: Default::default(), held_world_model: None, grip: None, hide_backpack: false, no_first_person_is: false, addons: Vec::new() };
         w.mod_models[3] = Some("ext.nif".into());
         assert_eq!(w.model_for(true, 0), Some("plain.nif"));
         assert_eq!(w.model_for(true, 4), Some("ext.nif"));
@@ -1008,5 +1019,11 @@ mod tests {
         assert_eq!(held(None, Some(r"weapons\hand2hand\powerfistworldobject.nif")), None);
         assert_eq!(held(Some(r"w\a.nif"), Some(r"W\A.NIF")), None);
         assert_eq!(held(Some("a.nif"), None), None);
+        // #9482: the heated Saturnite Fist's ground object, a variant after the GO.
+        let rigid = r"NVDLC03\Weapons\Hand2Hand\NVDLC03SaturniteFistsRigid_Heat.NIF";
+        assert_eq!(held(Some(rigid), Some(r"NVDLC03\Weapons\Hand2Hand\NVDLC03SaturniteFistsGO_Heat.NIF")), None);
+        assert_eq!(held(Some(r"NVDLC03\Weapons\Hand2Hand\NVDLC03SaturniteFistsRigid.NIF"), Some(r"NVDLC03\Weapons\Hand2Hand\NVDLC03SaturniteFistsGO.NIF")), None);
+        // An underscore with no GO before it is no ground object.
+        assert_eq!(held(Some("a.nif"), Some(r"weapons\x\gun_heat.nif")).as_deref(), Some(r"weapons\x\gun_heat.nif"));
     }
 }

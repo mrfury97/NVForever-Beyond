@@ -9,7 +9,7 @@ args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hou
 run_seconds = 29
 expect = [
   { re = 'tiles: MapMenu|MapMenu drawn by hand', count = 0, label = "switch off: nothing of the tile page runs without its switch" },
-  { re = 'pipboy hints: data misc: Active Notes \[X\], Challenges \[R\]$', min = 1, label = "switch off: Misc's hints as before" },
+  { re = 'pipboy hints: data misc: Show Active Quest Notes X\), Challenges R\)$', min = 1, label = "switch off: Misc's hints as before" },
   { re = 'pipboy data: note .+ \(0x001618BF\) picked', min = 1, label = "switch off: the aid picks the voice note, as before" },
   { text = "pipboy data: challenges shown", count = 1, label = "switch off: the Challenges hint's click, as before" },
   { text = "pipboy data: notes shown", count = 1, label = "switch off: and the notes again" },

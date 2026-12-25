@@ -1,0 +1,40 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "TTW fail MS11 The Power of the Atom (Lucas Simms and Mister Burke killed)",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "quest", "quest": "MS11", "running": true, "stage": 40, "done": [10, 40]}
+  ],
+  "actions": [
+    {"op": "move_player", "to": "LucasSimmsRef"},
+    {"op": "kill", "actor": "LucasSimmsRef", "killer": "player"},
+    {"op": "move_player", "to": "MisterBurkeRef"},
+    {"op": "kill", "actor": "MisterBurkeRef", "killer": "player"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "get_ref", "of": "LucasSimmsRef", "fields": ["dead"], "label": "lucas simms dead"},
+    {"op": "get_ref", "of": "MisterBurkeRef", "fields": ["dead"], "label": "mister burke dead"},
+    {"op": "get_quest", "quest": "DialogueMegaton", "fields": ["var.LucasSimmsDead"], "label": "simms death flag"},
+    {"op": "get_quest", "quest": "MS11", "fields": ["stage", "done.255", "failed", "running", "var.BurkeFailMsg"], "label": "ms11 failed"}
+  ]
+}

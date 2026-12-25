@@ -1700,6 +1700,9 @@ fn run(mut gpu: ResMut<LiveGpu>, now: Res<LiveNow>, state: Res<RtgiGpu>, link: R
                 if let Err(why) = live.set_order(queue, &nearest(room.owned().kept().points().positions(), eye)) {
                     error!("{}: {why}; no live updates in this visit", room.at());
                     g.room = None;
+                    // As any room let go: what the main world was told of it goes with it (#8342).
+                    let mut s = link.lock();
+                    (s.round_on, s.shown) = (None, None);
                     return;
                 }
                 queue.on_submitted_work_done(move || drop(write));

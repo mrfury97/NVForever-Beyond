@@ -1,7 +1,7 @@
 # SUP NVSE batch 7: NIF block interpolations, vertices, HUD bar sources (2026-11-08, #1008)
 
 12 SUP functions: the NIF block interpolations (8), the vertices of a NIF block (2) and
-the HUD bars' script-variable and UDF values (2). Code: `crates/fnv-game/src/nvse_sup7.rs`
+the HUD bars' script-variable and UDF values (2). Code: `crates/fnv-extender/src/nvse_sup7.rs`
 (the functions and `Game::sup7`), the scene mirror's helpers in
 `crates/fnv-game/src/nif_blocks.rs` (`push_edit`, `node_now`, `vertices`), the bars'
 `bar_id` and `set_value` in `crates/fnv-game/src/ui_hudbar.rs`, the VM's hand-over of a

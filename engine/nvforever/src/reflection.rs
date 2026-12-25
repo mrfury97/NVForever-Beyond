@@ -8,6 +8,14 @@
 //! One plane at a time [hypothesis: enough for the Mojave, where lakes do not overlap
 //! in height on screen]: water at another height reflects only the sky (water.wesl).
 //!
+//! The plane is a cell's water ([`reflection_height`]) or, with no cell water near, a
+//! placed reflecting pool's (#5125, [`placed_reflection_height`]): 17 of the base game's
+//! and DLC's 23 exterior references to reflecting PWATs have no visible cell water within
+//! two cells [observed: a read-only scan of the masters, #5125], e.g. the Monticello Park
+//! pools, and showed only the sky and screen-space reflections. A pool qualifies only when
+//! it is drawn, its material reflects, it is flat (its surface is its bounds' top), it lies
+//! below the camera and the camera stands within [`POOL_REACH`] of its edge.
+//!
 //! Only when water is seen: the camera renders while water lies within [`SEARCH`] cells
 //! and some water at the reflected height lay inside the main camera's view within the
 //! last [`KEEP_UNSEEN`] seconds ([`water_on_screen`]: the wet part of each cell and placed
@@ -87,6 +95,13 @@ const SCALE: u32 = 2;
 /// Cells (in grid steps from the camera's cell) searched for the water to reflect in.
 const SEARCH: i32 = 2;
 
+/// How far (game units, level) from a placed pool's edge the camera may stand for the
+/// pool to give the plane ([`placed_reflection_height`]): one cell. The mirror camera
+/// costs several ms a frame where it runs (module notes), and a pool farther away covers
+/// little of the screen [engineering choice, #5125: a 512-unit pool a cell away still
+/// spans about 7 degrees of the 75-degree view].
+const POOL_REACH: f32 = fnv_world::CELL_SIZE;
+
 /// Seconds the camera keeps rendering after water was last inside the view, so turning
 /// along the edge of a lake does not switch it on and off [engineering choice].
 const KEEP_UNSEEN: f32 = 1.0;
@@ -108,6 +123,33 @@ const CLIP_MARGIN: f32 = 1.0;
 
 #[derive(Component)]
 pub struct ReflectionCamera;
+
+/// Whether a camera with these layers draws water: any place slot's water layer
+/// (place_layers.rs; the cameras that follow the player move between slots).
+fn draws_water(layers: Option<&RenderLayers>) -> bool {
+    let layers = layers.cloned().unwrap_or_default();
+    crate::place_layers::Slot::ALL.iter().any(|slot| layers.intersects(&RenderLayers::layer(slot.layers().1)))
+}
+
+/// What the water materials are told about the mirror's texture: the plane row
+/// ([`crate::water::WaterParams::reflection_plane`]) and the matrix its lookup takes.
+///
+/// The mirror follows the main camera, so its texture holds the main view: a point's
+/// place in it is where the main camera's unjittered clip-from-world puts the point's
+/// mirror image. The main view finds it by its own matrix (w = 0, as before). Another
+/// camera drawing water (the 3D scope's lens, with its narrow square view; a picture in
+/// picture) found it by its own projection, so the reflection seen through it was
+/// stretched and shifted from the scenery it mirrors (#5071). While one is on, w = 1 and
+/// every view takes the main view's matrix [design: one uniform, no second mirror; the
+/// main view reads the same matrix its own would give]. With no other camera the row
+/// and the matrix (identity) stay as they are, so the materials do not change each frame.
+pub(crate) fn reflection_lookup(height: Option<f32>, ssr: f32, main_clip_from_world: Option<Mat4>, other_viewer: bool) -> (Vec4, Mat4) {
+    match (height, main_clip_from_world) {
+        (Some(h), Some(m)) if other_viewer => (Vec4::new(h, 1.0, ssr, 1.0), m),
+        (Some(h), _) => (Vec4::new(h, 1.0, ssr, 0.0), Mat4::IDENTITY),
+        (None, _) => (Vec4::new(0.0, 0.0, ssr, 0.0), Mat4::IDENTITY),
+    }
+}
 
 #[derive(Resource)]
 pub struct Reflection {
@@ -444,9 +486,16 @@ struct ReflectionGate {
 type PlacedWater<'w, 's> = Query<
     'w,
     's,
-    (&'static GlobalTransform, &'static Aabb, &'static RefVisual, &'static InheritedVisibility),
+    (&'static GlobalTransform, &'static Aabb, &'static RefVisual, &'static InheritedVisibility, &'static MeshMaterial3d<WaterMaterial>),
     (With<MeshMaterial3d<WaterMaterial>>, Without<ReflectionCamera>),
 >;
+
+/// Whether the camera is under water, and the other cameras (a 3D scope's lens, a picture
+/// in picture) with their render layers: whether one draws water.
+type SubmergedViewers<'w, 's> = (
+    Option<Res<'w, crate::underwater::CameraSubmerged>>,
+    Query<'w, 's, (&'static Camera, Option<&'static RenderLayers>), (Without<ReflectionCamera>, Without<crate::fly::FlyCam>)>,
+);
 
 /// What put water on screen (module notes, "Only when water is seen").
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -478,7 +527,7 @@ fn water_on_screen(
     cam: Vec3,
 ) -> Option<SeenWater> {
     cell_water_on_screen(world, &streamer.loaded, dw, clip_from_world, h, cam).or_else(|| {
-        placed_water_on_screen(placed.iter().map(|(t, aabb, r, v)| (t.affine(), aabb, r.0, v.get())), clip_from_world, h, cam)
+        placed_water_on_screen(placed.iter().map(|(t, aabb, r, v, _)| (t.affine(), aabb, r.0, v.get())), clip_from_world, h, cam)
     })
 }
 
@@ -523,29 +572,51 @@ fn placed_water_on_screen<'a>(
         if !visible {
             continue;
         }
-        let (c, e) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
-        let corners: [Vec3; 8] = std::array::from_fn(|i| {
-            let s = Vec3::new(
-                if i & 1 == 0 { -1.0 } else { 1.0 },
-                if i & 2 == 0 { -1.0 } else { 1.0 },
-                if i & 4 == 0 { -1.0 } else { 1.0 },
-            );
-            m.transform_point3(c + e * s)
-        });
-        // Bevy y is game z.
-        let (lo, hi) = corners.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+        let corners = placed_corners(m, aabb);
+        let (lo, hi) = height_range(&corners);
         if h < lo - SAME_HEIGHT || h > hi + SAME_HEIGHT {
             continue;
         }
         if box_in_view(clip_from_world, &corners) {
             // The nearest one seen, the lower FormID on a tie.
-            let d = m.transform_point3(c).distance_squared(cam);
+            let d = m.transform_point3(Vec3::from(aabb.center)).distance_squared(cam);
             if best.is_none_or(|(bd, bf)| (d, r) < (bd, bf)) {
                 best = Some((d, r));
             }
         }
     }
     best.map(|(_, f)| SeenWater::Placed(f))
+}
+
+/// The corners of a placed water object's bounds in Bevy space (bit 0: its first axis,
+/// bit 1: its second, bit 2: its third), as [`box_in_view`] takes them.
+fn placed_corners(m: bevy::math::Affine3A, aabb: &Aabb) -> [Vec3; 8] {
+    let (c, e) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
+    std::array::from_fn(|i| {
+        let s = Vec3::new(
+            if i & 1 == 0 { -1.0 } else { 1.0 },
+            if i & 2 == 0 { -1.0 } else { 1.0 },
+            if i & 4 == 0 { -1.0 } else { 1.0 },
+        );
+        m.transform_point3(c + e * s)
+    })
+}
+
+/// The lowest and highest Bevy y (game z) of `points`.
+fn height_range(points: &[Vec3]) -> (f32, f32) {
+    points.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)))
+}
+
+/// The level distance (Bevy x and z, game x and y) from `cam` to the footprint of
+/// `corners` (the box round them seen from above); 0 when the camera is over it.
+fn level_distance(corners: &[Vec3], cam: Vec3) -> f32 {
+    let (mut lo, mut hi) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+    for p in corners {
+        lo = lo.min(p.xz());
+        hi = hi.max(p.xz());
+    }
+    let c = cam.xz();
+    (lo - c).max(c - hi).max(Vec2::ZERO).length()
 }
 
 /// Cell `g`'s visible water (height, type) as it is drawn: a loaded cell's as the
@@ -651,6 +722,33 @@ fn reflection_height(world: &WorldData, loaded: &HashMap<(i32, i32), Entity>, dw
     })
 }
 
+/// Without cell water to reflect in ([`reflection_height`]): the surface (Bevy y, game z)
+/// of the placed water (a pool, PWAT) to reflect in (#5125). Each object as its transform,
+/// bounds, reference and whether it is drawn and its material reflects (a PWAT without
+/// "Reflects", the Ultra-Luxe fountain's, needs no mirror: `water::water_material`).
+///
+/// It qualifies when drawn and reflecting, flat (bounds no taller than [`SAME_HEIGHT`],
+/// whose top is the surface: a model with height, a waterfall, has no one plane [design]),
+/// below `cam` (Bevy space) as cell water must be, and with the camera within
+/// [`POOL_REACH`] of its footprint. Of those, the nearest below the camera (as the cells),
+/// then the nearer to stand by, then the lower FormID, so the choice does not depend on
+/// the order the objects come in.
+fn placed_reflection_height<'a>(placed: impl Iterator<Item = (bevy::math::Affine3A, &'a Aabb, u32, bool)>, cam: Vec3) -> Option<f32> {
+    placed
+        .filter(|&(.., shown)| shown)
+        .filter_map(|(m, aabb, r, _)| {
+            let corners = placed_corners(m, aabb);
+            let (lo, hi) = height_range(&corners);
+            if hi - lo > SAME_HEIGHT || hi >= cam.y {
+                return None;
+            }
+            let reach = level_distance(&corners, cam);
+            (reach <= POOL_REACH).then_some((cam.y - hi, reach, r, hi))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)))
+        .map(|(.., h)| h)
+}
+
 /// Test aid `NVF_PLAY_TEST_NO_REFLECTION=1`: the camera stays off (water reflects the sky),
 /// for measuring what it costs where water is seen (docs/design/frame-rate-audit.md §1).
 fn no_reflection() -> bool {
@@ -678,7 +776,8 @@ fn update_reflection(
     probe: ResMut<WaterProbe>,
     pixels: ResMut<WaterPixels>,
     gate: ResMut<ReflectionGate>,
-    submerged: Option<Res<crate::underwater::CameraSubmerged>>,
+    // The other cameras (a 3D scope's lens, a picture in picture): whether one draws water.
+    submerged_viewers: SubmergedViewers,
 ) {
     update_reflection_with_readback(
         world,
@@ -696,7 +795,7 @@ fn update_reflection(
         probe,
         pixels,
         gate,
-        submerged,
+        submerged_viewers,
         crate::water::water_seen_buffer_enabled(),
     );
 }
@@ -721,7 +820,8 @@ fn update_reflection_with_readback(
     mut probe: ResMut<WaterProbe>,
     mut pixels: ResMut<WaterPixels>,
     mut gate: ResMut<ReflectionGate>,
-    submerged: Option<Res<crate::underwater::CameraSubmerged>>,
+    // The other cameras (a 3D scope's lens, a picture in picture): whether one draws water.
+    (submerged, viewers): SubmergedViewers,
     readback_written_by_shader: bool,
 ) {
     let Ok((mut camera, mut t, mut gt, mut proj, mut fog)) = refl.single_mut() else { return };
@@ -735,7 +835,11 @@ fn update_reflection_with_readback(
         (None, Some((_, main_gt, Projection::Perspective(_), _))) if mirror && water_drawn && !under && !no_reflection() => {
             match &pool {
                 Some(pool) => (main_gt.translation().y > pool.center.y).then_some(pool.center.y),
-                None => reflection_height(&world, &streamer.loaded, &mut dw, bevy_to_game(main_gt.translation())),
+                None => reflection_height(&world, &streamer.loaded, &mut dw, bevy_to_game(main_gt.translation())).or_else(|| {
+                    let reflects = |m: &MeshMaterial3d<WaterMaterial>| materials.get(&m.0).is_some_and(|m| m.params.surface.x > 0.0);
+                    let pools = placed.iter().map(|(t, aabb, r, v, m)| (t.affine(), aabb, r.0, v.get() && reflects(m)));
+                    placed_reflection_height(pools, main_gt.translation())
+                }),
             }
         }
         _ => None,
@@ -783,11 +887,10 @@ fn update_reflection_with_readback(
     let height = near_water.filter(|_| keep_active || start);
     // z: screen-space reflections stand in where this plane is not (graphics.rs).
     let ssr = if graphics.is_some_and(|g| g.water_reflections) { 1.0 } else { 0.0 };
-    let plane = match height {
-        Some(h) => Vec4::new(h, 1.0, ssr, 0.0),
-        None => Vec4::new(0.0, 0.0, ssr, 0.0),
-    };
-    cache.set_reflection_plane(&mut materials, plane);
+    let other_viewer = height.is_some() && viewers.iter().any(|(c, layers)| c.is_active && draws_water(layers));
+    let main_clip_from_world = main.map(|(_, main_gt, main_proj, _)| main_proj.get_clip_from_view() * main_gt.to_matrix().inverse());
+    let (plane, lookup) = reflection_lookup(height, ssr, main_clip_from_world, other_viewer);
+    cache.set_reflection_plane(&mut materials, plane, lookup);
     if camera.is_active != height.is_some() {
         camera.is_active = height.is_some();
         match (height, seen) {
@@ -1202,6 +1305,131 @@ mod tests {
         assert_reflection(&mut app, true);
     }
 
+    /// The texture coordinate (0..1, y down) of a clip-space point.
+    fn uv(clip_from_world: Mat4, p: Vec3) -> Vec2 {
+        let c = clip_from_world * p.extend(1.0);
+        let ndc = c.truncate().truncate() / c.w;
+        Vec2::new(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5)
+    }
+
+    /// The mirror camera's own clip-from-world, built as [`update_reflection`] builds it
+    /// from a main camera at `eye` turned `pitch` degrees, for the plane y = h.
+    fn mirror_view(eye: Vec3, pitch: f32, h: f32) -> Mat4 {
+        let rotation = Quat::from_rotation_x(pitch.to_radians());
+        let normal = (rotation.inverse() * Vec3::NEG_Y).normalize();
+        let proj = PerspectiveProjection { fov: 75f32.to_radians(), aspect_ratio: 16.0 / 9.0, near: 5.0, near_clip_plane: normal.extend(h - CLIP_MARGIN - eye.y), ..default() };
+        let main = Transform::from_translation(eye).with_rotation(rotation).to_matrix();
+        let mirror = Mat4::from_translation(Vec3::Y * h) * Mat4::from_mat3a(reflection_matrix(Vec3::Y)) * Mat4::from_translation(Vec3::NEG_Y * h);
+        Projection::Perspective(proj).get_clip_from_view() * (mirror * main).inverse()
+    }
+
+    /// A scope lens camera at the main camera's eye and turn: the 3D scope's narrow,
+    /// square view (scope_view.rs `draw_lens`).
+    fn lens_view(eye: Vec3, pitch: f32) -> Mat4 {
+        let proj = PerspectiveProjection { fov: 0.1, aspect_ratio: 1.0, near: 5.0, ..default() };
+        let world_from_view = Transform::from_translation(eye).with_rotation(Quat::from_rotation_x(pitch.to_radians())).to_matrix();
+        Projection::Perspective(proj).get_clip_from_view() * world_from_view.inverse()
+    }
+
+    /// The water shader's lookup (water.wesl): the mirror image of a point above the
+    /// plane, projected by the view's own matrix or, with w = 1, the material's.
+    fn lookup_uv(plane: Vec4, material: Mat4, drawing_view: Mat4, point: Vec3) -> Vec2 {
+        let h = plane.x;
+        let mirrored = Vec3::new(point.x, 2.0 * h - point.y, point.z);
+        uv(if plane.w > 0.5 { material } else { drawing_view }, mirrored)
+    }
+
+    #[test]
+    fn the_scope_lens_finds_the_reflection_where_the_mirror_drew_it() {
+        // #5071: a hill top 10,000 units ahead of a camera 200 units above a lake at 0,
+        // looking 3° down, its reflection seen in the water through the 3D scope's lens.
+        let (eye, pitch, h) = (Vec3::new(0.0, 200.0, 0.0), -3.0, 0.0);
+        let hill = Vec3::new(200.0, 300.0, -10000.0);
+        let main = view(eye, pitch);
+        let lens = lens_view(eye, pitch);
+        let drawn_at = uv(mirror_view(eye, pitch, h), hill);
+        assert!(drawn_at.cmpge(Vec2::ZERO).all() && drawn_at.cmple(Vec2::ONE).all(), "{drawn_at}");
+        let in_lens = uv(lens, Vec3::new(hill.x, 2.0 * h - hill.y, hill.z));
+        assert!(in_lens.cmpge(Vec2::ZERO).all() && in_lens.cmple(Vec2::ONE).all(), "the reflection is inside the lens: {in_lens}");
+        // The main view finds it by its own matrix, as before (no other camera: w = 0).
+        let (plane, m) = reflection_lookup(Some(h), 1.0, Some(main), false);
+        assert_eq!((plane, m), (Vec4::new(h, 1.0, 1.0, 0.0), Mat4::IDENTITY));
+        assert!(lookup_uv(plane, m, main, hill).distance(drawn_at) < 1e-4, "the main view's lookup");
+        // The lens by its own projection lands elsewhere in the texture (the bug).
+        assert!(in_lens.distance(drawn_at) > 0.05, "the lens's own projection is the wrong lookup: {in_lens} against {drawn_at}");
+        // With the lens on, every view takes the main view's matrix: the lens and the
+        // main view both find the hill where the mirror drew it.
+        let (plane, m) = reflection_lookup(Some(h), 1.0, Some(main), true);
+        assert_eq!((plane, m), (Vec4::new(h, 1.0, 1.0, 1.0), main));
+        for drawing in [lens, main] {
+            assert!(lookup_uv(plane, m, drawing, hill).distance(drawn_at) < 1e-4, "lookup through {drawing:?}");
+        }
+    }
+
+    #[test]
+    fn the_lookup_matrix_is_left_alone_without_a_mirror_or_another_camera() {
+        let main = view(Vec3::new(0.0, 200.0, 0.0), -3.0);
+        // No plane: nothing to look up, whatever cameras are on.
+        assert_eq!(reflection_lookup(None, 0.0, Some(main), true), (Vec4::ZERO, Mat4::IDENTITY));
+        assert_eq!(reflection_lookup(None, 1.0, None, false), (Vec4::new(0.0, 0.0, 1.0, 0.0), Mat4::IDENTITY));
+        // No main camera to take the matrix from: the drawing view's own (w = 0).
+        assert_eq!(reflection_lookup(Some(5.0), 0.0, None, true), (Vec4::new(5.0, 1.0, 0.0, 0.0), Mat4::IDENTITY));
+    }
+
+    #[test]
+    fn cameras_on_any_slots_water_layer_draw_water() {
+        use crate::place_layers::Slot;
+        assert!(!draws_water(None), "the default layer is the world's alone");
+        assert!(!draws_water(Some(&RenderLayers::from_layers(&[0, crate::decals::DECAL_LAYER]))));
+        assert!(!draws_water(Some(&RenderLayers::layer(crate::sky::ARMS_LAYER))));
+        for slot in Slot::ALL {
+            let (place, water, decal) = slot.layers();
+            assert!(draws_water(Some(&RenderLayers::from_layers(&[place, water, decal]))), "{slot:?}");
+        }
+    }
+
+    #[test]
+    fn a_water_drawing_camera_switches_the_lookup_to_the_main_views_matrix() {
+        let (mut app, main, _data) = scheduled_reflection();
+        tick(&mut app, 0.25);
+        let drawn = probe_sample(&app, 25);
+        deliver(&mut app, drawn);
+        tick(&mut app, 0.25);
+        assert_reflection(&mut app, true);
+        let lookup = |app: &App| {
+            let materials = app.world().resource::<Assets<WaterMaterial>>();
+            let (_, m) = materials.iter().next().unwrap();
+            (m.params.reflection_plane, m.params.reflection_clip_from_world)
+        };
+        // A scope lens camera under the main camera, drawing water.
+        let lens = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Camera { order: -4, ..default() },
+                Projection::Perspective(PerspectiveProjection { fov: 0.1, aspect_ratio: 1.0, near: 5.0, ..default() }),
+                RenderLayers::from_layers(&[0, WATER_LAYER]),
+                Transform::IDENTITY,
+                ChildOf(main),
+            ))
+            .id();
+        let drawn = probe_sample(&app, 25);
+        deliver(&mut app, drawn);
+        tick(&mut app, 0.25);
+        let (plane, m) = lookup(&app);
+        assert_eq!(plane.w, 1.0);
+        let world = app.world_mut();
+        let (gt, proj) = world.query::<(&GlobalTransform, &Projection)>().get(world, main).unwrap();
+        let expected = proj.get_clip_from_view() * gt.to_matrix().inverse();
+        assert!(m.abs_diff_eq(expected, 1e-6), "{m:?} against {expected:?}");
+        // The lens put away: back to each view's own matrix, the materials as before.
+        app.world_mut().get_mut::<Camera>(lens).unwrap().is_active = false;
+        let drawn = probe_sample(&app, 25);
+        deliver(&mut app, drawn);
+        tick(&mut app, 0.25);
+        assert_eq!(lookup(&app), (Vec4::new(100.0, 1.0, 1.0, 0.0), Mat4::IDENTITY));
+    }
+
     #[test]
     fn scheduled_reflection_requires_current_feedback_and_honors_cpu_shutdown() {
         let (mut app, main, _data) = scheduled_reflection();
@@ -1468,6 +1696,114 @@ mod tests {
         assert_reflection(&mut app, true);
     }
 
+    /// A flat placed pool `half` units each way round game point `at` (its surface at
+    /// `at.z`), as its transform and bounds (Bevy space, as the model's shapes are drawn).
+    fn pool(at: Vec3, half: f32) -> (bevy::math::Affine3A, Aabb) {
+        (bevy::math::Affine3A::from_translation(game_point(at)), Aabb::from_min_max(Vec3::new(-half, 0.0, -half), Vec3::new(half, 0.0, half)))
+    }
+
+    /// #5125: without cell water a drawn, reflecting, flat pool below the camera and
+    /// near it gives the plane: its surface, the top of its bounds.
+    #[test]
+    fn a_reflecting_pool_gives_the_plane() {
+        let cam = game_point(Vec3::new(0.0, 0.0, 7450.0));
+        let (m, aabb) = pool(Vec3::new(600.0, 0.0, 7336.0), 512.0);
+        let one = |shown| placed_reflection_height(std::iter::once((m, &aabb, 0x0015_3C6D, shown)), cam);
+        assert_eq!(one(true), Some(7336.0));
+        // Not drawn, or a PWAT without Reflects: no mirror.
+        assert_eq!(one(false), None);
+        assert_eq!(placed_reflection_height(std::iter::empty(), cam), None);
+    }
+
+    /// A pool at or above the camera, or one with height (a waterfall, a tilted model):
+    /// no plane.
+    #[test]
+    fn a_pool_above_the_camera_or_not_flat_gives_no_plane() {
+        let (m, aabb) = pool(Vec3::new(0.0, 0.0, 7336.0), 512.0);
+        let at = |z| placed_reflection_height(std::iter::once((m, &aabb, 1, true)), game_point(Vec3::new(0.0, 0.0, z)));
+        assert_eq!(at(7400.0), Some(7336.0));
+        assert_eq!(at(7336.0), None);
+        assert_eq!(at(7000.0), None, "under the pool's surface");
+        let tall = Aabb::from_min_max(Vec3::new(-50.0, -300.0, -50.0), Vec3::new(50.0, 0.0, 50.0));
+        assert_eq!(placed_reflection_height(std::iter::once((m, &tall, 1, true)), game_point(Vec3::new(0.0, 0.0, 7400.0))), None);
+        // A flat square tilted on its side is not flat either.
+        let tilted = bevy::math::Affine3A::from_rotation_translation(Quat::from_rotation_x(0.5), game_point(Vec3::new(0.0, 0.0, 7336.0)));
+        assert_eq!(placed_reflection_height(std::iter::once((tilted, &aabb, 1, true)), game_point(Vec3::new(0.0, 0.0, 7600.0))), None);
+    }
+
+    /// Reach is measured from the pool's edge, level: a big pool's far centre does not
+    /// keep a camera next to it out, and a pool more than [`POOL_REACH`] off gives none.
+    #[test]
+    fn a_pool_counts_within_reach_of_its_edge() {
+        let (m, aabb) = pool(Vec3::new(0.0, 0.0, 100.0), 1024.0);
+        let from = |x: f32, y: f32| placed_reflection_height(std::iter::once((m, &aabb, 1, true)), game_point(Vec3::new(x, y, 300.0)));
+        assert_eq!(from(0.0, 0.0), Some(100.0), "over the pool");
+        assert_eq!(from(1024.0 + POOL_REACH - 1.0, 0.0), Some(100.0));
+        assert_eq!(from(0.0, -(1024.0 + POOL_REACH - 1.0)), Some(100.0));
+        assert_eq!(from(1024.0 + POOL_REACH + 1.0, 0.0), None);
+        // Diagonally off a corner: the distance to the corner counts.
+        let d = POOL_REACH / 2f32.sqrt();
+        assert_eq!(from(1024.0 + d - 2.0, 1024.0 + d - 2.0), Some(100.0));
+        assert_eq!(from(1024.0 + d + 2.0, 1024.0 + d + 2.0), None);
+        // A rotated pool: its footprint is its transformed corners'.
+        let turned = bevy::math::Affine3A::from_rotation_translation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4), game_point(Vec3::new(0.0, 0.0, 100.0)));
+        let corner = 1024.0 * 2f32.sqrt();
+        let near = placed_reflection_height(std::iter::once((turned, &aabb, 1, true)), game_point(Vec3::new(corner + POOL_REACH - 1.0, 0.0, 300.0)));
+        assert_eq!(near, Some(100.0));
+    }
+
+    /// Of several, the nearest below the camera, then the nearer to stand by, then the
+    /// lower FormID, whatever order they come in; hidden ones are passed over.
+    #[test]
+    fn of_several_pools_the_nearest_below_is_chosen() {
+        let cam = game_point(Vec3::new(0.0, 0.0, 500.0));
+        let (low, aabb) = pool(Vec3::new(0.0, 0.0, 100.0), 256.0);
+        let (high, _) = pool(Vec3::new(2000.0, 0.0, 300.0), 256.0);
+        let (high_far, _) = pool(Vec3::new(3000.0, 0.0, 300.0), 256.0);
+        let pick = |list: &[(bevy::math::Affine3A, u32, bool)]| placed_reflection_height(list.iter().map(|&(m, r, s)| (m, &aabb, r, s)), cam);
+        assert_eq!(pick(&[(low, 1, true), (high, 2, true)]), Some(300.0));
+        assert_eq!(pick(&[(high, 2, true), (low, 1, true)]), Some(300.0));
+        assert_eq!(pick(&[(low, 1, true), (high, 2, false)]), Some(100.0));
+        // Same height: the nearer, in either order (both give 300; the FormID decides a
+        // full tie and the height is the same either way).
+        assert_eq!(pick(&[(high_far, 1, true), (high, 2, true)]), Some(300.0));
+        assert_eq!(pick(&[(high, 2, true), (high_far, 1, true)]), Some(300.0));
+    }
+
+    /// Through `update_reflection`: far from any cell water a reflecting pool on screen
+    /// turns the mirror camera on in the pool's plane, and the same pool not reflecting
+    /// (or with cell water near, which keeps the precedence) leaves it as before.
+    #[test]
+    fn a_pool_without_cell_water_turns_the_mirror_on() {
+        let (mut app, camera, _data) = scheduled_reflection();
+        // Cell (10, 0): the fixture's cell water lies at cells -1..=1, more than SEARCH off.
+        let eye = game_point(Vec3::new(10.0 * 4096.0 + 1024.0, 1024.0, 200.0));
+        app.world_mut().entity_mut(camera).insert(Transform::from_translation(eye).with_rotation(Quat::from_rotation_x(-80f32.to_radians())));
+        let id = app.world().resource::<Assets<WaterMaterial>>().ids().next().unwrap();
+        let mut materials = app.world_mut().resource_mut::<Assets<WaterMaterial>>();
+        let strong = materials.get_strong_handle(id).unwrap();
+        materials.get_mut(id).unwrap().params.surface.x = 0.5;
+        let at = game_point(Vec3::new(10.0 * 4096.0 + 1024.0, 1024.0, 100.0));
+        let (m, aabb) = (bevy::math::Affine3A::from_translation(at), Aabb::from_min_max(Vec3::new(-512.0, 0.0, -512.0), Vec3::new(512.0, 0.0, 512.0)));
+        let pool_e = app
+            .world_mut()
+            .spawn((Transform::from_matrix(Mat4::from(m)), GlobalTransform::from(m), aabb, RefVisual(0x0015_3C6D), InheritedVisibility::VISIBLE, MeshMaterial3d(strong)))
+            .id();
+        tick(&mut app, 0.25);
+        let _ = probe_sample(&app, 0);
+        tick(&mut app, READBACK_WAIT);
+        assert_reflection(&mut app, true);
+        // The same pool not reflecting: the camera goes off, no plane is offered.
+        app.world_mut().resource_mut::<Assets<WaterMaterial>>().get_mut(id).unwrap().params.surface.x = 0.0;
+        tick(&mut app, 0.25);
+        assert!(app.world().resource::<WaterProbe>().target.is_none());
+        tick(&mut app, KEEP_UNSEEN + 0.25);
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<&Camera, With<ReflectionCamera>>();
+        assert!(!q.single(world).unwrap().is_active);
+        world.entity_mut(pool_e).despawn();
+    }
+
     #[test]
     fn android_manual_water_mirror_is_not_suppressed_by_omitted_seen_buffer() {
         let mut px = WaterPixels::default();
@@ -1514,7 +1850,7 @@ mod tests {
                  probe: ResMut<WaterProbe>,
                  pixels: ResMut<WaterPixels>,
                  gate: ResMut<ReflectionGate>,
-                 submerged: Option<Res<crate::underwater::CameraSubmerged>>| {
+                 submerged_viewers: SubmergedViewers| {
                     update_reflection_with_readback(
                         world,
                         streamer,
@@ -1531,7 +1867,7 @@ mod tests {
                         probe,
                         pixels,
                         gate,
-                        submerged,
+                        submerged_viewers,
                         false,
                     );
                 },
@@ -1574,5 +1910,54 @@ mod tests {
     fn game_points_map_to_bevy_and_back() {
         let g = Vec3::new(10.0, 20.0, 30.0);
         assert_eq!(bevy_to_game(game_point(g)), g);
+    }
+
+    #[test]
+    fn prepass_view_key_propagates_invert_culling_for_mirrored_camera() {
+        use bevy::core_pipeline::prepass::DepthPrepass;
+        use bevy::pbr::{
+            check_prepass_views_need_specialization, MeshPipelineKey, ViewKeyPrepassCache,
+        };
+        use bevy::render::camera::DirtySpecializations;
+        use bevy::render::render_resource::TextureFormat;
+        use bevy::render::view::{ColorGrading, ExtractedView, RetainedViewEntity};
+
+        let mut app = App::new();
+        app.init_resource::<ViewKeyPrepassCache>();
+        app.init_resource::<DirtySpecializations>();
+        app.add_systems(Update, check_prepass_views_need_specialization);
+
+        let spawn_view = |world: &mut World, id: u32, invert_culling: bool| {
+            let main_entity = world.spawn_empty().id();
+            let retained = RetainedViewEntity::new(main_entity.into(), None, id);
+            world.spawn((
+                ExtractedView {
+                    retained_view_entity: retained,
+                    clip_from_view: Mat4::IDENTITY,
+                    world_from_view: GlobalTransform::IDENTITY,
+                    clip_from_world: None,
+                    target_format: TextureFormat::Rgba16Float,
+                    viewport: UVec4::new(0, 0, 1280, 720),
+                    color_grading: ColorGrading::default(),
+                    invert_culling,
+                },
+                Msaa::Off,
+                DepthPrepass,
+            ));
+            retained
+        };
+
+        let normal = spawn_view(app.world_mut(), 0, false);
+        let mirrored = spawn_view(app.world_mut(), 1, true);
+        app.update();
+
+        let cache = app.world().resource::<ViewKeyPrepassCache>();
+        let normal_key = cache[&normal];
+        assert!(normal_key.contains(MeshPipelineKey::DEPTH_PREPASS));
+        assert!(!normal_key.contains(MeshPipelineKey::INVERT_CULLING));
+
+        let mirrored_key = cache[&mirrored];
+        assert!(mirrored_key.contains(MeshPipelineKey::DEPTH_PREPASS));
+        assert!(mirrored_key.contains(MeshPipelineKey::INVERT_CULLING));
     }
 }

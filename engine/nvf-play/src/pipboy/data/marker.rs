@@ -28,7 +28,7 @@ use fnv_sim::FormId;
 
 /// The player's custom map marker: the worldspace (outdoors) or interior cell it is in,
 /// and the point in that space's game units (the game's own copy holds the same,
-/// `fnv_game::nvse_jg8`).
+/// `fnv_extender::nvse_jg8`).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CustomMarker {
     pub space: u32,
@@ -192,10 +192,12 @@ pub struct Piece {
 }
 
 /// What a dotted line leads to (for the log).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LineTo {
     Marker,
     Quest,
+    /// The other side of a door, on the way to a quest target on another map (#9772).
+    Jump,
 }
 
 impl LineTo {
@@ -203,6 +205,7 @@ impl LineTo {
         match self {
             LineTo::Marker => "custom marker",
             LineTo::Quest => "quest target",
+            LineTo::Jump => "the other side of a door",
         }
     }
 }

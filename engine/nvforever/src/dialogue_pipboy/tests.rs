@@ -383,7 +383,7 @@ fn dialogue_pipboy_honors_and_hot_swaps_set_biped_model_path_alt() {
     // Apply SetBipedModelPathAlt on worn Pip-Boy A -> resolves to dialogue_pip_b.nif.
     {
         let game = &mut script.rt.as_mut().unwrap().game;
-        fnv_game::nvse::call(
+        fnv_extender::nvse::call(
             game,
             &Default::default(),
             "setbipedmodelpathalt",
@@ -416,7 +416,7 @@ fn dialogue_pipboy_honors_and_hot_swaps_set_biped_model_path_alt() {
     {
         let mut script = app.world_mut().resource_mut::<nvf_play::script::ScriptState>();
         let game = &mut script.rt.as_mut().unwrap().game;
-        fnv_game::nvse::call(
+        fnv_extender::nvse::call(
             game,
             &Default::default(),
             "setbipedmodelpathalt",

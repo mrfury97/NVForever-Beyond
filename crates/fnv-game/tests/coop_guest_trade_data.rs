@@ -9,7 +9,7 @@
 //! `Data` folder. Without it the test prints why it was skipped and passes.
 
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::game::{Game, GameConfig};
+use fnv_game::game::GameConfig;
 use fnv_game::GameData;
 use fnv_script::FunctionTable;
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
@@ -41,7 +41,7 @@ fn a_guest_is_offered_cliff_briscoes_store() {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, FunctionTable::load(&fp).unwrap(), &j, &refs);
     let world = World::new(&forms, &refs, SimConfig::default());
-    let mut g = Game::new(&data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, world, GameConfig::default());
     g.new_game();
     g.coop_guest = true;
     g.world_logic_off = true;

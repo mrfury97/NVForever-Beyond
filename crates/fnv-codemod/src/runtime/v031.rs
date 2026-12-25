@@ -32,6 +32,7 @@ mod wit_v031 {
     wasmtime::component::bindgen!({
         path: "../../schemas/codemod/wit-v031",
         world: "code-mod-host-v031",
+        imports: { "nvforever:api/actor-query": async | trappable },
         exports: { default: async },
         with: {
             "nvforever:api/types@0.1.0": crate::runtime::nvforever::api::types,
@@ -82,14 +83,16 @@ mod wit_v031 {
             "nvforever:api/world-sim@0.3.0": crate::runtime::v03::world_sim,
             "nvforever:api/events-v03@0.3.0": crate::runtime::v03::events_v03,
             "nvforever:api/pad-input@0.3.0": crate::runtime::v03::pad_input,
+            "nvforever:api/player-facing@0.3.0": crate::runtime::v03::player_facing,
+            "nvforever:api/visual-share@0.3.0": crate::runtime::v03::visual_share,
         },
     });
 }
 
 pub(crate) use wit_v031::{CodeModHostV031, CodeModHostV031Pre};
-pub(crate) use wit_v031::nvforever::api0_3_1::{
-    anim_ik_ext, assets, audio_3d_ext, audio_live, events_v031, input_camera_ext,
-    spatial_query_ext, world_builder_ext, world_sim_ext,
+pub use wit_v031::nvforever::api0_3_1::{
+    actor_query, anim_ik_ext, assets, audio_3d_ext, audio_live, events_v031, input_camera_ext,
+    render_ext, spatial_query_ext, world_builder_ext, world_sim_ext,
 };
 
 fn invalid_arg(message: impl Into<String>) -> types::Error {
@@ -332,6 +335,264 @@ impl Data {
                 self.id
             );
         }
+    }
+}
+
+use crate::phase3c::Phase3cCommand;
+use super::v02::hud_overlay;
+
+impl Data {
+    fn draw_stroke(&mut self, stroke: render_ext::Stroke, end: Option<[f32; 2]>, radius: Option<f32>)
+        -> Result<v02::modifier_types::OwnedHandle, types::Error> {
+        use crate::phase2b1::{self, Phase2b1Command};
+        self.v031_stage("render-ext", "ui.overlay", true)?;
+        let color = v02::from_wit_rgba(stroke.color);
+        let spec = phase2b1::validate_hud_rect_spec(&phase2b1::HudRectSpec {
+            x: stroke.x, y: stroke.y, w: 1.0, h: 1.0, fill: color,
+            border_width: stroke.width, border_color: color,
+            z_order: stroke.z_order, ttl_secs: stroke.ttl_secs,
+        }).map_err(invalid_arg)?;
+        if stroke.width <= 0.0 { return Err(invalid_arg("expected positive width")); }
+        let mut spec = spec;
+        if let Some([x, y]) = end {
+            phase2a::validate_range(x, 0.0, 1.0, "x2").map_err(invalid_arg)?;
+            phase2a::validate_range(y, 0.0, 1.0, "y2").map_err(invalid_arg)?;
+            spec.w = x;
+            spec.h = y;
+        }
+        if let Some(r) = radius {
+            phase2a::validate_range(r, 0.5, 4096.0, "radius").map_err(invalid_arg)?;
+        }
+        let (token, handle) = self.mint_bounded_handle(HandleKind::HudElement, 6, phase2b1::MAX_HUD_ELEMENTS_PER_MOD, "hud-overlay")?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b1_command(&owner, Phase2b1Command::DrawStroke {
+            owner: owner.clone(), token, spec, radius,
+        });
+        Ok(handle)
+    }
+}
+
+impl render_ext::Host for Data {
+    fn menu_code(&mut self, name: String) -> Option<u16> {
+        self.v031_stage("render-ext", "events", false).ok()?;
+        fnv_ui::value::menu_class_number(&name).or_else(|| name.parse().ok())
+    }
+
+    fn capture_pipboy_input(&mut self, captured: bool) -> Result<(), types::Error> {
+        self.v031_stage("render-ext", "render.rtt", true)?;
+        self.permit("events")?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase3c_command(&owner, Phase3cCommand::CapturePipboy(captured));
+        Ok(())
+    }
+
+    fn set_camera_post_shader(&mut self, camera: v03::render_fx::OwnedHandle, shader: v03::render_fx::OwnedHandle) -> Result<(), types::Error> {
+        use v03::render_fx::RenderFxHandleKind as Kind;
+        self.v031_stage("render-ext", "render.shader", true)?;
+        self.permit("render.rtt")?;
+        if camera.kind != Kind::RenderCamera || shader.kind != Kind::PostShader {
+            return Err(invalid_arg("expected camera and post shader"));
+        }
+        let camera = HandleToken::new(camera.token).ok_or_else(|| invalid_arg("invalid camera"))?;
+        let shader = HandleToken::new(shader.token).ok_or_else(|| invalid_arg("invalid shader"))?;
+        let owner = self.scope.owner.clone();
+        let mut state = self.scope.state();
+        for (token, kind) in [(camera, HandleKind::RenderCamera), (shader, HandleKind::PostShader)] {
+            state.handles().get(&owner, token, kind).map_err(|e| scope_error(ScopeError::Handle(e)))?;
+        }
+        state.record_phase3c_command(&owner, Phase3cCommand::CameraShader { camera, shader });
+        Ok(())
+    }
+
+    fn set_input_consumed(&mut self, name: String, consumed: bool) -> Result<(), types::Error> {
+        self.v031_stage("render-ext", "input.bind", true)?;
+        phase2b::validate_action_name(&name).map_err(invalid_arg)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b_command(&owner, Phase2bCommand::ConsumeAction { owner: owner.clone(), name, consumed });
+        Ok(())
+    }
+
+    fn set_viewmodel_offset_layer(
+        &mut self,
+        key: String,
+        spec: render_ext::ViewmodelOffset,
+    ) -> Result<(), types::Error> {
+        use crate::modifiers::{BlendMode, LayerName};
+        use crate::phase3c::{ViewmodelOffset, VIEWMODEL_TARGET};
+        self.v031_stage("render-ext", "input.bind", true)?;
+        let layer = LayerName::new(key).map_err(|e| invalid_arg(e.to_string()))?;
+        let vec = |v: types::Vec3| [v.x, v.y, v.z];
+        let spec = ViewmodelOffset {
+            offset: vec(spec.offset),
+            rotation_deg: spec.rotation_deg.map(vec).unwrap_or_default(),
+            blend: spec.blend.unwrap_or(1.0),
+        }.validate().map_err(invalid_arg)?;
+        self.upsert_layer_sentinel(VIEWMODEL_TARGET, &phase2a::LayerMeta {
+            name: layer.clone(), priority: 0, weight: spec.blend, mode: BlendMode::Add,
+        })?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase3c_command(
+            &owner, Phase3cCommand::ViewmodelOffset { layer, spec: Some(spec) },
+        );
+        Ok(())
+    }
+
+    fn clear_viewmodel_offset_layer(&mut self, key: String) -> Result<bool, types::Error> {
+        self.v031_stage("render-ext", "input.bind", true)?;
+        let layer = crate::modifiers::LayerName::new(key).map_err(|e| invalid_arg(e.to_string()))?;
+        let owner = self.scope.owner.clone();
+        let mut state = self.scope.state();
+        let removed = state.clear_layer_target(&owner, crate::phase3c::VIEWMODEL_TARGET, &layer);
+        if removed {
+            state.record_phase3c_command(
+                &owner, Phase3cCommand::ViewmodelOffset { layer, spec: None },
+            );
+        }
+        Ok(removed)
+    }
+
+    fn add_camera_trauma(&mut self, intensity: f32, duration: f32) -> Result<(), types::Error> {
+        self.v031_stage("render-ext", "input.bind", true)?;
+        phase2a::validate_range(intensity, 0.0, 1.0, "intensity").map_err(invalid_arg)?;
+        phase2a::validate_range(duration, 0.01, 10.0, "duration").map_err(invalid_arg)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b_command(&owner, Phase2bCommand::CameraTrauma { owner: owner.clone(), intensity, duration });
+        Ok(())
+    }
+
+    fn set_time_scale_layer(&mut self, key: String, scale: f32, duration: f32) -> Result<(), types::Error> {
+        self.v031_stage("render-ext", "physics.write", true)?;
+        phase2a::validate_range(scale, 0.05, 2.0, "scale").map_err(invalid_arg)?;
+        phase2a::validate_range(duration, 0.0, 10.0, "blend").map_err(invalid_arg)?;
+        let meta = phase2a::LayerMeta {
+            name: crate::modifiers::LayerName::new(&key).map_err(|_| invalid_arg("invalid layer name"))?,
+            priority: 0, weight: 1.0, mode: crate::modifiers::BlendMode::Multiply,
+        };
+        self.upsert_layer_sentinel(phase2b::TARGET_TIME_SCALE_LAYER, &meta)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b_command(&owner, Phase2bCommand::BlendTimeScale { owner: owner.clone(), key, scale, duration });
+        Ok(())
+    }
+
+    fn attach_prop_to_bone(&mut self, r: u32, bone_name: String, mesh_asset: String, local: types::Transform, first_person: bool) -> Result<v02::modifier_types::OwnedHandle, types::Error> {
+        self.v031_stage("render-ext", "anim.play", true)?;
+        if first_person && r != fnv_sim::FormId::PLAYER_REF.0 { return Err(invalid_arg("first person requires player")); }
+        let local_transform = v02::from_wit_transform(local);
+        phase2b::validate_attach_prop(r, &bone_name, &mesh_asset, local_transform).map_err(invalid_arg)?;
+        let (token, handle) = self.mint_handle(HandleKind::AttachedProp)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase2b_command(&owner, Phase2bCommand::AttachPropToBone {
+            owner: owner.clone(), token, target: r, bone_name, mesh_asset, local_transform, first_person,
+        });
+        Ok(handle)
+    }
+
+    fn set_vanilla_hud_hidden(&mut self, element: render_ext::HudElement, hidden: bool) -> Result<(), types::Error> {
+        use render_ext::HudElement as H;
+        self.v031_stage("render-ext", "ui.overlay", true)?;
+        let element = match element {
+            H::Crosshair => "crosshair", H::Compass => "compass", H::Hp => "hp",
+            H::Ap => "ap", H::Ammo => "ammo", H::Sneak => "sneak",
+        };
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase3c_command(&owner, Phase3cCommand::HudHidden { element, hidden });
+        Ok(())
+    }
+
+    fn draw_image(&mut self, spec: hud_overlay::HudIconSpec) -> Result<v02::modifier_types::OwnedHandle, types::Error> {
+        self.v031_stage("render-ext", "ui.overlay", true)?;
+        hud_overlay::Host::draw_icon(self, spec)
+    }
+
+    fn draw_line(&mut self, spec: render_ext::Stroke, x2: f32, y2: f32) -> Result<v02::modifier_types::OwnedHandle, types::Error> {
+        self.draw_stroke(spec, Some([x2, y2]), None)
+    }
+
+    fn draw_circle(&mut self, spec: render_ext::Stroke, radius: f32) -> Result<v02::modifier_types::OwnedHandle, types::Error> {
+        self.draw_stroke(spec, None, Some(radius))
+    }
+
+    fn player_view(&mut self) -> Result<Option<render_ext::ViewSnapshot>, types::Error> {
+        self.v031_stage("render-ext", "game.read", false)?;
+        let vec = |[x, y, z]: [f32; 3]| types::Vec3 { x, y, z };
+        Ok(self.scope.state().player_view().map(|v| render_ext::ViewSnapshot {
+            eye: vec(v.camera.pos),
+            forward: vec(v.camera.forward),
+            right: vec(v.camera.right),
+            up: vec(v.camera.up),
+            fov_deg: v.fov_deg,
+            is_aiming: v.is_aiming,
+            aim_blend: v.aim_blend,
+            weapon_drawn: v.weapon_drawn,
+            weapon_form: v.weapon_form,
+            weapon_editor_id: v.weapon_editor_id,
+            crosshair_ref: v.crosshair_ref,
+            crosshair_dist: v.crosshair_dist,
+            crosshair_point: v.crosshair_point.map(vec),
+            has_scope: v.has_scope,
+            scope_fov_deg: v.scope_fov_deg,
+            sighting_node: v.sighting_node.map(|n| render_ext::NodePose {
+                pos: vec(n.pos),
+                forward: vec(n.forward),
+                right: vec(n.right),
+                up: vec(n.up),
+            }),
+        }))
+    }
+
+    fn bind_render_camera_to_pipboy(&mut self, camera: v03::render_fx::OwnedHandle) -> Result<(), types::Error> {
+        self.v031_stage("render-ext", "render.rtt", true)?;
+        if camera.kind != v03::render_fx::RenderFxHandleKind::RenderCamera {
+            return Err(invalid_arg("expected a render camera"));
+        }
+        let token = HandleToken::new(camera.token).ok_or_else(|| invalid_arg("invalid camera token"))?;
+        let owner = self.scope.owner.clone();
+        let mut state = self.scope.state();
+        state.handles().get(&owner, token, HandleKind::RenderCamera)
+            .map_err(|e| scope_error(ScopeError::Handle(e)))?;
+        state.record_phase3c_command(&owner, crate::phase3c::Phase3cCommand::PipboyCamera(Some(token)));
+        Ok(())
+    }
+
+    fn unbind_pipboy_camera(&mut self) -> Result<(), types::Error> {
+        self.v031_stage("render-ext", "render.rtt", true)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase3c_command(&owner, crate::phase3c::Phase3cCommand::PipboyCamera(None));
+        Ok(())
+    }
+
+    fn set_suppress_vanilla_scope(&mut self, suppress: bool) -> Result<(), types::Error> {
+        self.v031_stage("render-ext", "render.rtt", true)?;
+        let owner = self.scope.owner.clone();
+        self.scope.state().record_phase3c_command(&owner, crate::phase3c::Phase3cCommand::SuppressVanillaScope(suppress));
+        Ok(())
+    }
+
+    fn update_decal(&mut self, handle: v02::modifier_types::OwnedHandle, patch: render_ext::DecalPatch) -> Result<(), types::Error> {
+        self.v031_stage("render-ext", "vfx.draw", true)?;
+        if handle.kind != v02::modifier_types::HandleKind::Decal {
+            return Err(invalid_arg("expected a decal"));
+        }
+        let token = HandleToken::new(handle.token).ok_or_else(|| invalid_arg("invalid decal token"))?;
+        let render_ext::DecalPatch { alpha, scale, position, rotation } = patch;
+        let position = position.map(|p| [p.x, p.y, p.z]);
+        if let Some(pos) = position {
+            phase2a::validate_vec3(pos, "position").map_err(invalid_arg)?;
+        }
+        if alpha.is_none() && scale.is_none() && position.is_none() && rotation.is_none()
+            || rotation.is_some_and(|r| !r.is_finite())
+            || alpha.is_some_and(|a| !(0.0..=1.0).contains(&a))
+            || scale.is_some_and(|s| !(0.0..=100.0).contains(&s))
+        {
+            return Err(invalid_arg("expected alpha in [0,1] or scale in [0,100]"));
+        }
+        let owner = self.scope.owner.clone();
+        let mut state = self.scope.state();
+        state.drain_finished_phase2a_handles();
+        state.handles().get(&owner, token, HandleKind::Decal)
+            .map_err(|e| scope_error(ScopeError::Handle(e)))?;
+        state.record_command(&owner, Phase2aCommand::UpdateDecal { owner: owner.clone(), token, alpha, scale, position, rotation });
+        Ok(())
     }
 }
 

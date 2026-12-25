@@ -142,7 +142,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(CELL));
     g.player_entered(Some(FormId(CELL)));
     let src = MemSource::default().with("menus\\main\\hud_main_menu.xml", HUD_XML);
@@ -250,7 +250,7 @@ fn ccc_cold_load_reinjects_hud_prefab_and_resolves_avatar_textures() {
 
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.player_entered(Some(FormId(CELL)));
     let src = MemSource::default()
         .with("menus\\main\\hud_main_menu.xml", BASE_HUD_XML)

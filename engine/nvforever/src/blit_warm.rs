@@ -86,7 +86,22 @@ mod tests {
     fn every_format_written_and_blended() {
         let k = keys();
         assert_eq!(k.len(), FORMATS.len() * 2);
-        let reflection = BlitPipelineKey { hdr: false, hdr_gamma22: false, target_format: TextureFormat::Rgba16Float, blend_state: None, samples: 1, source_space: None };
-        assert!(k.contains(&reflection), "the water reflection camera's key");
+        for &format in &FORMATS {
+            for blend in [None, Some(BlendState::ALPHA_BLENDING)] {
+                for gamma in [false, true] {
+                    let key = bevy::core_pipeline::upscaling::nvf_upscaling_key(format, blend, None, false, gamma);
+                    assert!(k.contains(&key), "missing {format:?} blit with blend {blend:?}, gamma {gamma}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hdr_window_still_selects_its_transfer_function() {
+        for gamma in [false, true] {
+            let key = bevy::core_pipeline::upscaling::nvf_upscaling_key(TextureFormat::Rgba16Float, None, None, true, gamma);
+            assert!(key.hdr);
+            assert_eq!(key.hdr_gamma22, gamma);
+        }
     }
 }

@@ -15,6 +15,7 @@
 //! | [`kind::SAVE`] | a known save kind; at most one a minute per guest ([`SAVE_RATE`]). The host's game never makes a manual save of it: at most it brings its own autosave forward, once per [`SAVE_FORWARD_EVERY`] ([`SaveForward`]). |
 //! | [`kind::JOINT_CHOICE`] | a character ID that is not 0, and one character per guest while it is connected; at most one a second ([`JOINT_RATE`]). |
 //! | [`kind::STAGE_RESULT`] | it answers a stage offer the host sent that guest that is still open ([`HostChecks::offered`]); at most ten a second ([`STAGE_RATE`]). |
+//! | [`Progress::Spawn`] | host only (a guest never sends a place: the host saves the place it sees of the guest's own connection, by that connection's character). |
 //! | every other kind of the range | only the host sends it: dropped, counted as a bad message. |
 //!
 //! Every item must parse to its end with no bytes left over. A guest takes this module's
@@ -69,7 +70,7 @@ pub const STAGE_RATE: Rate = Rate { burst: 10.0, per_sec: 10.0 };
 pub const SAVE_FORWARD_EVERY: Duration = Duration::from_secs(120);
 
 /// Shared progression (docs/design/coop-shared-progress.md).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Progress {
     /// The host completed `quest` (FormID in the load order every game runs): each guest
     /// gets its `xp` (as `RewardXP` gives it) and `caps`.
@@ -110,6 +111,19 @@ pub enum Progress {
     /// `what`, for player `to` alone: the host's catch-up for a player that dropped and
     /// came back, what it would have got had it been there [design]. Never nested.
     For { to: u8, what: Box<Progress> },
+    /// The host's answer to a guest's [`Progress::JointChoice`] (only to that guest, inside a
+    /// [`Progress::For`]): where its character was in this host's world, kept in the host's
+    /// save (`fnv_game::coop_joint::SavedPlaces`). `found` false: nowhere known, the guest
+    /// goes beside the host as before. `interior`: `cell` is an interior cell, else a
+    /// worldspace. `feet` and `yaw` (radians) as [`crate::net::PlayerState`] has them.
+    Spawn { found: bool, interior: bool, cell: u32, feet: [f32; 3], yaw: f32 },
+}
+
+const FOR_TAG: u8 = 10;
+const SPAWN_TAG: u8 = 11;
+
+pub(crate) fn is_spawn(item: &[u8]) -> bool {
+    matches!(item, [kind::PROGRESS, SPAWN_TAG, ..] | [kind::PROGRESS, FOR_TAG, _, SPAWN_TAG, ..])
 }
 
 impl Progress {
@@ -220,6 +234,20 @@ pub fn encode_story(entries: &[StoryEntry]) -> Vec<u8> {
                     b.push(u8::from(*done));
                 }
                 b.extend_from_slice(&seen.to_le_bytes());
+            }
+            StoryEntry::Target { quest, slot, objective, target, ignores_locks, at } => {
+                b.push(4);
+                for v in [*quest, *slot, *objective as u32, *target] {
+                    b.extend_from_slice(&v.to_le_bytes());
+                }
+                b.push(u8::from(*ignores_locks));
+                b.push(u8::from(at.is_some()));
+                if let Some((cell, pos)) = at {
+                    b.extend_from_slice(&cell.to_le_bytes());
+                    for coord in pos {
+                        b.extend_from_slice(&coord.to_le_bytes());
+                    }
+                }
             }
             StoryEntry::Var { quest, index, value } => {
                 b.push(1);
@@ -333,8 +361,17 @@ fn put_progress(b: &mut Vec<u8>, what: &Progress) {
             b.push(u8::from(*critical));
             b.push(u8::from(*crippled));
         }
+        Progress::Spawn { found, interior, cell, feet, yaw } => {
+            b.push(SPAWN_TAG);
+            b.push(u8::from(*found));
+            b.push(u8::from(*interior));
+            b.extend_from_slice(&cell.to_le_bytes());
+            for v in feet.iter().chain(std::iter::once(yaw)) {
+                b.extend_from_slice(&v.to_bits().to_le_bytes());
+            }
+        }
         Progress::For { to, what } => {
-            b.push(10);
+            b.push(FOR_TAG);
             b.push(*to);
             // One level only: a For inside a For is sent as its own inside.
             match &**what {
@@ -384,7 +421,19 @@ fn get_progress(r: &mut Reader) -> Option<Progress> {
             Progress::KillCredit { to, target, target_base, npc, xp, karma, killer, infamy }
         }
         9 => Progress::HitCredit { to: r.u8()?, target: r.u32()?, weapon: r.u32()?, part: r.u32()?, dealt: r.u32()?, critical: flag(r)?, crippled: flag(r)? },
-        10 => {
+        SPAWN_TAG => {
+            let (found, interior, cell) = (flag(r)?, flag(r)?, r.u32()?);
+            let mut v = [0f32; 4];
+            for x in &mut v {
+                *x = f32::from_bits(r.u32()?);
+            }
+            // A number that is not one, or a "found" place of no cell, is no place.
+            if v.iter().any(|x| !x.is_finite()) || (found && cell == 0) {
+                return None;
+            }
+            Progress::Spawn { found, interior, cell, feet: [v[0], v[1], v[2]], yaw: v[3] }
+        }
+        FOR_TAG => {
             let to = r.u8()?;
             match get_progress(r)? {
                 Progress::For { .. } => return None,
@@ -434,6 +483,23 @@ fn get_story(r: &mut Reader) -> Option<Vec<StoryEntry>> {
                 StoryEntry::Swap { reference, shape, texture }
             }
             3 => StoryEntry::Dead { base: r.u32()?, count: r.u32()? },
+            4 => {
+                let (quest, slot, objective, target, ignores_locks) = (r.u32()?, r.u32()?, i32_of(r)?, r.u32()?, flag(r)?);
+                if slot >= crate::story::TARGET_SLOTS {
+                    return None;
+                }
+                let at = if flag(r)? {
+                    let cell = r.u32()?;
+                    let pos = [f32::from_bits(r.u32()?), f32::from_bits(r.u32()?), f32::from_bits(r.u32()?)];
+                    if !pos.iter().all(|v| v.is_finite()) {
+                        return None;
+                    }
+                    Some((cell, pos))
+                } else {
+                    None
+                };
+                StoryEntry::Target { quest, slot, objective, target, ignores_locks, at }
+            }
             _ => return None,
         });
     }
@@ -720,7 +786,32 @@ mod tests {
             Progress::KillCredit { to: 1, target: 0x0010_4C1D, target_base: 0x0010_4C1E, npc: true, xp: 10, karma: -5, killer: true, infamy: vec![(0x0010_4C2A, 30)] },
             Progress::HitCredit { to: 2, target: 0x0010_4C1D, weapon: 0x000E_3778, part: u32::MAX, dealt: 12, critical: true, crippled: false },
             Progress::For { to: 2, what: Box::new(Progress::Reward { quest: 0x0011_76B8, xp: 300, caps: 50 }) },
+            Progress::For { to: 1, what: Box::new(Progress::Spawn { found: true, interior: true, cell: 0x0010_4C2B, feet: [1.5, -2.0, 300.0], yaw: 1.25 }) },
+            Progress::Spawn { found: false, interior: false, cell: 0, feet: [0.0; 3], yaw: 0.0 },
         ]
+    }
+
+    #[test]
+    fn a_spawn_with_a_number_that_is_not_one_or_no_cell_is_not_read_and_a_guest_cannot_send_it() {
+        let ok = Progress::Spawn { found: true, interior: false, cell: 0x0013_B308, feet: [10.0, 20.0, 30.0], yaw: 0.5 };
+        assert_eq!(decode(&ok.encode()), Some(Item::Progress(ok.clone())));
+        for bad in [
+            Progress::Spawn { found: true, interior: false, cell: 0x0013_B308, feet: [f32::NAN, 0.0, 0.0], yaw: 0.0 },
+            Progress::Spawn { found: true, interior: false, cell: 0x0013_B308, feet: [0.0, f32::INFINITY, 0.0], yaw: 0.0 },
+            Progress::Spawn { found: true, interior: false, cell: 0x0013_B308, feet: [0.0; 3], yaw: f32::NAN },
+            Progress::Spawn { found: true, interior: true, cell: 0, feet: [0.0; 3], yaw: 0.0 },
+        ] {
+            assert_eq!(decode(&bad.encode()), None, "{bad:?}");
+        }
+        // Only the host sends one: the host's checks drop it from a guest.
+        assert!(ok.host_only());
+        let checks = HostChecks::default();
+        assert!(matches!(checks.judge(1, kind::PROGRESS, &ok.encode(), Instant::now()), Verdict::Drop(Reason::HostOnly)));
+        // One byte short, or one over, is not read.
+        let mut long = ok.encode();
+        long.push(0);
+        assert_eq!(decode(&long), None);
+        assert_eq!(decode(&ok.encode()[..ok.encode().len() - 1]), None);
     }
 
     #[test]
@@ -757,6 +848,17 @@ mod tests {
             StoryEntry::Dead { base: 0x0011_8374, count: 2 },
         ];
         assert_eq!(decode(&encode_story(&page)), Some(Item::Story(page)));
+    }
+
+    #[test]
+    fn story_target_positions_and_clears_round_trip() {
+        let target = |slot, at| StoryEntry::Target { quest: 1, slot, objective: -2, target: 3, ignores_locks: true, at };
+        let page = vec![target(0, Some((4, [1.0, -2.0, 3.0]))), target(1, None)];
+        let bytes = encode_story(&page);
+        assert_eq!(bytes.len(), 3 + page.iter().map(StoryEntry::wire_len).sum::<usize>());
+        assert_eq!(decode(&bytes), Some(Item::Story(page)));
+        assert_eq!(decode(&encode_story(&[target(0, Some((4, [f32::NAN, 0.0, 0.0])))])), None);
+        assert_eq!(decode(&encode_story(&[target(story::TARGET_SLOTS, None)])), None);
     }
 
     #[test]

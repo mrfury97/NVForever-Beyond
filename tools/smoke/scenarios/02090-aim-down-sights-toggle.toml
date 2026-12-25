@@ -1,6 +1,6 @@
 [[scenario]]
 name = "aim-down-sights-toggle"
-source = "#5952: the settings page's Gameplay › Camera row Aim down sights set to Toggle; with a gun drawn a click of the right mouse button aims and the next stops (engine/nvf-play/src/control.rs aim_step)"
+source = "#5952: the settings page's Controls › Combat row Aim down sights set to Toggle; with a gun drawn a click of the right mouse button aims and the next stops (engine/nvf-play/src/control.rs aim_step)"
 areas = ["settings", "combat"]
 paths = ["engine/nvf-play/src/control.rs", "crates/nvf-settings-layout/src/lib.rs"]
 note = "The gun is the one the Spotting scenarios equip. First run with the game 2026-12-11: PASS."

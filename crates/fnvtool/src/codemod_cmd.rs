@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
 
+mod game_files;
 mod package;
 mod watch;
 
@@ -55,7 +56,18 @@ impl ScaffoldRuntime {
 #[derive(Subcommand)]
 pub enum Cmd {
     /// Validate a code-mod manifest, component imports, and lifecycle exports.
-    Check { folder: PathBuf },
+    Check {
+        folder: PathBuf,
+        /// Also refuse any file in the folder that is one of the game's own.
+        #[arg(long)]
+        game_files: bool,
+        /// The game to compare with (default: NVFOREVER_DATA, then NVForever.ini).
+        #[arg(long, requires = "game_files")]
+        data: Option<PathBuf>,
+        /// NVForever home directory whose NVForever.ini gives the game (default: NVFOREVER_HOME, else the platform data dir).
+        #[arg(long, requires = "game_files")]
+        home: Option<PathBuf>,
+    },
     /// Validate a multi-mod dependency graph (semver requirements, topological order, cycles).
     CheckGraph {
         /// Directories containing code-mod packages (or a single root folder with mod subdirectories).
@@ -92,11 +104,16 @@ pub enum Cmd {
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
-    /// Create a reproducible mod-manager ZIP.
+    /// Create a reproducible mod-manager ZIP. Refuses to pack the game's own files.
     Package {
         folder: PathBuf,
         #[arg(long)]
         out: Option<PathBuf>,
+        /// The game to compare with (default: NVFOREVER_DATA, then NVForever.ini).
+        #[arg(long)]
+        data: Option<PathBuf>,
+        #[command(flatten)]
+        home: HomeArg,
     },
     /// Rebuild and check the guest when the project changes.
     Watch {
@@ -122,7 +139,19 @@ pub enum Cmd {
 
 pub fn run(cmd: Cmd) -> Result<Value> {
     match cmd {
-        Cmd::Check { folder } => check(&folder),
+        Cmd::Check {
+            folder,
+            game_files,
+            data,
+            home,
+        } => {
+            let mut result = check(&folder)?;
+            if game_files {
+                let game = find_game(data.as_deref(), &HomeArg { home })?;
+                result["game_files"] = game_files::folder_files(&folder, game.as_ref())?;
+            }
+            Ok(result)
+        }
         Cmd::CheckGraph { folders } => check_graph(&folders),
         Cmd::List {
             home,
@@ -140,12 +169,28 @@ pub fn run(cmd: Cmd) -> Result<Value> {
         Cmd::Doctor { install } => doctor(install),
         Cmd::New { id, runtime, api } => scaffold(&id, runtime, api.as_deref()),
         Cmd::Build { folder } => build(&folder),
-        Cmd::Package { folder, out } => package::package(&folder, out.as_deref()),
+        Cmd::Package {
+            folder,
+            out,
+            data,
+            home,
+        } => {
+            let game = find_game(data.as_deref(), &home)?;
+            package::package(&folder, out.as_deref(), game.as_ref())
+        }
         Cmd::Watch { folder, once } => watch::watch(&folder, once),
         Cmd::MotionReplay { folder, capture, budget_ms, home } => {
             motion_replay(&folder, &capture, Duration::from_millis(budget_ms), &home)
         }
     }
+}
+
+fn find_game(data: Option<&Path>, home: &HomeArg) -> Result<Option<game_files::Game>> {
+    game_files::find(
+        data,
+        std::env::var_os("NVFOREVER_DATA").as_deref(),
+        home_from(home).ok().as_ref(),
+    )
 }
 
 /// `codemod motion-replay`: load the mod with no game and a host that gives

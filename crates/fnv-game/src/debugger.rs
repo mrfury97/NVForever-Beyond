@@ -13,6 +13,10 @@ use crate::game::Game;
 use fnv_sim::FormId;
 use serde::Serialize;
 
+/// Lines [`Game::why_nothing_to_say`] names at most; the rest are counted [design: one
+/// log line that stays readable].
+pub(crate) const WHY_SHOWN: usize = 8;
+
 /// One line of a topic as the debugger sees it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LineExplained {
@@ -47,8 +51,8 @@ impl<'a> Game<'a> {
     /// Every line of `topic` for `speaker` talking to `listener`, as greetings, SayTo
     /// and Say choose them ([`Game::select_line`]): unlike the game, every line is
     /// judged, not just those up to the one taken. A topic the player picks from the
-    /// list also passes over follow-up lines while another can be said
-    /// (`select_choice_line`); that rule is not shown here.
+    /// list also passes over its own lines that carry on a chain inside it while another
+    /// can be said (`select_choice_line`); that rule is not shown here.
     pub fn explain_topic(&mut self, speaker: FormId, listener: Option<FormId>, topic: FormId) -> TopicExplained {
         let data = self.data;
         let dv = self.dialogue_view();
@@ -172,6 +176,51 @@ impl<'a> Game<'a> {
             pool => format!("Said now: one of {} at random", pool.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(", ")),
         });
         out
+    }
+
+    /// Why `speaker` has nothing of `topic` to say to `listener`, as one log line: each line
+    /// written for it ([`Game::line_fits`]) with what held it back (the failing conditions
+    /// alone, or the rule), at most [`WHY_SHOWN`] of them, and how many there were. A line
+    /// of a quest that is not running is left out unless it names this speaker by a
+    /// condition on who says it: a topic like GREETING holds hundreds of lines of quests
+    /// that are not running whose speaker conditions are elsewhere. For the log of a
+    /// co-op Party-mode refusal (`crate::coop_party`, #8918).
+    pub fn why_nothing_to_say(&mut self, speaker: FormId, listener: Option<FormId>, topic: FormId) -> String {
+        let data = self.data;
+        let dv = self.dialogue_view();
+        let e = self.explain_topic(speaker, listener, topic);
+        let who = |c: &crate::cond::Condition| crate::dialogue::VOICE_GATE_FUNCTIONS.contains(&c.function) && matches!(c.run_on, crate::cond::RunOn::Subject);
+        let named = |f: FormId| match data.edid_of.get(&f) {
+            Some(n) => format!("{f} ({n})"),
+            None => f.to_string(),
+        };
+        let mut shown = Vec::new();
+        let mut held = 0usize;
+        for l in e.lines.iter().filter(|l| l.fits && l.verdict.is_err()) {
+            let def = dv.info(&l.info);
+            let names_speaker = || {
+                let quest = l.quest.and_then(|q| data.quests.get(&q)).map(|q| q.conditions.as_slice()).unwrap_or_default();
+                def.is_some_and(|d| d.speaker.is_some() || d.conditions.iter().any(who)) || quest.iter().any(who)
+            };
+            if matches!(l.verdict, Err(Blocked::QuestNotRunning(_))) && !names_speaker() {
+                continue;
+            }
+            held += 1;
+            if shown.len() >= WHY_SHOWN {
+                continue;
+            }
+            let failing = |conds: &[crate::cond::Condition], r: &[CondResult]| conds.iter().zip(r).filter(|(_, r)| !r.passed).map(|(c, r)| self.condition_text(c, r)).collect::<Vec<_>>().join(", ");
+            let why = match &l.verdict {
+                Err(Blocked::Conditions(r)) => failing(def.map(|d| d.conditions.as_slice()).unwrap_or_default(), r),
+                Err(Blocked::QuestConditions(q, r)) => format!("quest {}: {}", named(*q), failing(data.quests.get(q).map(|d| d.conditions.as_slice()).unwrap_or_default(), r)),
+                Err(b) => blocked_text(b, &named),
+                Ok(_) => continue,
+            };
+            shown.push(format!("{}: {why}", l.info));
+        }
+        let more = held.saturating_sub(shown.len());
+        let more = if more > 0 { format!("; {more} more") } else { String::new() };
+        format!("{held} line(s) of {} written for {} held back: {}{more}", named(topic), named(speaker), if shown.is_empty() { "none".into() } else { shown.join("; ") })
     }
 
     fn push_conditions(&self, out: &mut Vec<String>, conds: &[crate::cond::Condition], results: &[CondResult]) {

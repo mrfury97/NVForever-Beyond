@@ -35,6 +35,7 @@ are unstable until a named release freezes them.
 2. For development, run NVForever with `--codemod <absolute-folder>`. For
    installation, copy the folder to `<NVForever-home>/codemods/<id>/` or run
    `fnvtool codemod package <folder>` and install the ZIP with Mod Organizer 2.
+   `package` refuses the game's own files (see [the Rust SDK guide](rust-sdk.md)).
 3. Enable the mod and approve the permissions. For the unchanged example,
    load a game and look for `codemod[hello-script]: Hello from Lua`. Run
    `HelloScript_Add 2 3` in the console to get `5`. Its call count follows
@@ -76,7 +77,9 @@ Under APIs 0.3 and 0.3.1, Luau exposes `coop_net`, `world_builder`, `render_fx`,
 callbacks `on_event_v03(kind, data)` and `on_interop_call(caller, fn_name, payload)`.
 Launch with `--codemod-dev` for live hot-reload. Press `F8` when it is unbound in
 Controls to open DevTools and use the sandboxed
-Luau REPL; see the [API 0.3 authoring guide](api-0.3.md).
+Luau REPL. After installing, updating or switching a mod outside the game, press
+**Refresh code mods** there (or your refresh key); see the
+[API 0.3 authoring guide](api-0.3.md).
 
 ## Host bindings and permissions
 
@@ -113,6 +116,13 @@ Wasm link-time import completeness).
   permitted data and return an adjusted value. Mutations and random
   draws are forbidden during hooks.
 - Request `ui` for `ui.show_message(text)`.
+- [design] Request `ai.control` for `ai_patrols.set_aggression`. Pass the
+  `ref_id` returned by `content.spawn_world_ref` (requires `content.define`).
+  The layer follows the alias to the live actor and ends when its owner retires.
+  Check the returned result and error. A successful `pcall` alone does not
+  establish that the host accepted a command. For `actors.set_av` use a live
+  actor reference after spawning. Aggression changes do not cancel forced
+  combat or erase grudges.
 - Request `game.read` for read operations on `globals`, `quests`,
   `actors`, and `inventory`, and for `forms.resolve(plugin, local_id)`
   and `forms.by_editor_id(name)`. Request `game.write` for operations
@@ -128,3 +138,10 @@ random stream. There are no Lua filesystem, network, system clock, or
 external package APIs. An infinite loop consumes the same Wasmtime fuel
 budget as other gameplay code. Use the run log to diagnose syntax errors,
 permission failures, and fuel exhaustion.
+
+### Luau reference access
+
+[design] The WIT `refs` interface is available to Wasm components. Luau has
+no `refs.position` or `refs.place_at` binding. For Luau spawning, see
+`content.spawn_world_ref`. API 0.4 tables such as `nvf.events_v04` and
+`nvf.world_builder_v04` are fields of `nvf`.

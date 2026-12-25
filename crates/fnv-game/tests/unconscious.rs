@@ -88,7 +88,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.new_game();
     g.player_entered(Some(FormId(CELL)));
     g
@@ -274,7 +274,7 @@ fn a_teammate_without_the_flag_is_knocked_out_outside_hardcore_and_dies_in_it() 
     // Made killable by JIP's ToggleTeammateKillable, it dies outside Hardcore too.
     let mut g = game(&f);
     ask(&mut g, BOXER_REF, SET_PLAYER_TEAMMATE, &[num(1.0)]);
-    fnv_game::nvse::call(&mut g, &Default::default(), "toggleteammatekillable", Some(BOXER_REF), &[fnv_script::vm::XVal::Num(1.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &Default::default(), "toggleteammatekillable", Some(BOXER_REF), &[fnv_script::vm::XVal::Num(1.0)]).unwrap().unwrap();
     ask(&mut g, BOXER_REF, KILL_ACTOR, &[]);
     assert!(g.is_dead(BOXER_REF));
 }

@@ -83,6 +83,14 @@ source mesh. Positions follow the active `Playing::sequence_time`, with no secon
 frequency or phase conversion. Thus two references may play independently, and a
 held or restored CLAMP endpoint retains its final geometry alongside alpha/UV.
 A sequence not driving the morph leaves the previous geometry in place.
+[design, #5231; morph.rs::play_sequence_morphs] A rig shape hidden in the hierarchy
+(`InheritedVisibility`, this frame's) is not written, and a shape whose morph weights
+equal those of its last write is not touched at all (the weights are compared before
+positions are computed; an `AssetEvent::Modified` would extract and upload the mesh
+again). Its private copy is written by nothing else, so it still holds the pose of that
+write: a shape shown again is written only if its weights moved while hidden. Scheduled
+like the free morphs below (`PostUpdate`, after visibility propagation, before the asset
+events). Despawned shapes (their cell unloaded) drop their private copy with them.
 
 [design; morph.rs::play_vertex_morphs] Free morphs still rewrite their shared readable
 meshes on the game's `Time::elapsed_secs` clock when weights change; skinned free

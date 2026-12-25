@@ -166,3 +166,30 @@ with "full screen only" too); on AMD, FreeSync is reported to support borderless
   full-screen window with a native Wayland handle on Linux. Keep the player's
   present mode and frame cap throughout. Check by loading a save with each Display
   sync choice and watching the monitor's refresh counter without touching the row.
+
+## 6. A lower full-screen resolution on AMD's Windows driver (#8608)
+
+- [observed: seven runs' logs from five installs, 0.10.0 and 0.10.1, quoted in #8608]
+  Windows 10 and 11, AMD GPUs integrated and discrete, drivers 25.30.44 to 26.12.1, Vulkan. The
+  player picks a size below the display's in the pause menu and the window goes to exclusive full screen at it (from
+  borderless, or from another exclusive size). In six runs `window: exclusive full screen, …` is
+  the last line the game's main loop wrote (five have the stall watch's line for no frame drawn
+  after it, the sixth ends there); in one Vulkan returns `VK_ERROR_UNKNOWN` 0.4 s later and the
+  device is lost.
+- [observed: the order of those lines] The display's switch itself had returned: the line
+  `window: surface 1280x720 physical` comes from a frame of the main loop after the window took
+  its new size, and `window: exclusive full screen` from the frame after that
+  (`window_mode::log_mode`). So the main thread was not held inside winit's mode change.
+- [hypothesis] What is left is the swapchain in the new mode (its reconfigure, an acquire or a
+  present) in the driver, as in §5. The stall dumps, which would show the call, have not been
+  read for this.
+- [observed: #8608] One of these installs had started in exclusive full screen at 1280x720 from
+  its INI without trouble.
+- [design] On an AMD adapter through Vulkan on Windows (not under Wine or Proton) full screen
+  never switches the display's mode: it stays borderless at the display's size, and the scene
+  is drawn to cost the chosen size, the path macOS and Wayland already take
+  (`window_mode::FullScreenPlatform::AmdOnWindows`, `upscaler/scale.rs`). The same at the start,
+  so a kept resolution means one thing, and since a load's new run enters full screen from
+  borderless too. Sizes above the display's own are not listed there.
+- Not checked on AMD hardware. `NVF_PLAY_TEST_AMD_FULL_SCREEN=1` takes this path on any adapter,
+  `=0` the old one on an AMD one.

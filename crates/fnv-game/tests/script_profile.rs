@@ -48,7 +48,7 @@ fn query(g: &mut Game, body: &str) -> Result<fnv_script::vm::XVal, String> {
 fn a_profiled_run_counts_its_statements_its_functions_and_its_budget_error() {
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: false, max_steps: 1000, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: false, max_steps: 1000, ..GameConfig::default() });
     let p: Shared = Arc::new(Mutex::new(ScriptProfile::new(None, Duration::from_secs(3600))));
     g.set_script_profile(Some(p.clone()));
     assert!(g.script_profile_on());

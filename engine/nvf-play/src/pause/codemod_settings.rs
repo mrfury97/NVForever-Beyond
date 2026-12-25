@@ -20,6 +20,12 @@ enum Modal {
         permissions: String,
         confirm: bool,
     },
+    NetworkApproval {
+        id: String,
+        hosts: String,
+        signature: String,
+        confirm: bool,
+    },
     Edit {
         id: String,
         key: String,
@@ -42,6 +48,7 @@ pub(super) struct Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Package { enabled: bool },
+    NetworkApproval { approved: bool },
     Bool,
     Text,
     Int,
@@ -85,6 +92,18 @@ pub(super) fn rows(launch: &Launch) -> Vec<Row> {
             available: launch.can_toggle(id),
         });
         if enabled {
+            if let Some(hosts) = launch.network_hosts_display(id) {
+                let approved = launch.network_approved(id);
+                rows.push(Row {
+                    id: id.into(),
+                    key: None,
+                    label: "Network access".into(),
+                    detail: format!("Off by default. Allowed hosts: {hosts}"),
+                    value: tr(if approved { "On" } else { "Off" }).into(),
+                    kind: Kind::NetworkApproval { approved },
+                    available: launch.can_toggle(id),
+                });
+            }
             for (key, setting) in launch
                 .schema(id)
                 .into_iter()
@@ -102,10 +121,15 @@ pub(super) fn rows(launch: &Launch) -> Vec<Row> {
                     detail.push_str(" · ");
                     detail.push_str(description);
                 }
+                if setting.restart_required {
+                    detail.push_str(" · ");
+                    detail.push_str(tr("Restart required"));
+                }
+                let label = setting.label.clone().unwrap_or_else(|| key.clone());
                 rows.push(Row {
                     id: id.into(),
                     key: Some(key.clone()),
-                    label: key.clone(),
+                    label,
                     detail,
                     value: launch.configurable_value(id, key, setting),
                     kind,
@@ -155,6 +179,20 @@ impl Panel {
                 });
             }
             Kind::Package { enabled: true } => queue_enable(commands, id, None),
+            Kind::NetworkApproval { approved: false } => {
+                if let (Some(hosts), Some(signature)) = (
+                    launch.network_hosts_display(&id),
+                    launch.network_approval_signature(&id),
+                ) {
+                    self.modal = Some(Modal::NetworkApproval {
+                        id,
+                        hosts,
+                        signature,
+                        confirm: false,
+                    });
+                }
+            }
+            Kind::NetworkApproval { approved: true } => queue_network_approval(commands, id, None),
             Kind::Bool => {
                 queue_config(
                     commands,
@@ -185,7 +223,7 @@ impl Panel {
             return;
         };
         let confirm = match &mut modal {
-            Modal::Permission { confirm, .. } => confirm,
+            Modal::Permission { confirm, .. } | Modal::NetworkApproval { confirm, .. } => confirm,
             Modal::Edit { value, confirm, .. } => {
                 for key in typed {
                     match key {
@@ -220,6 +258,10 @@ impl Panel {
                     id, permissions, ..
                 },
             ) => queue_enable(commands, id, Some(permissions)),
+            (
+                Some(true),
+                Modal::NetworkApproval { id, signature, .. },
+            ) => queue_network_approval(commands, id, Some(signature)),
             (Some(true), Modal::Edit { id, key, value, .. }) => {
                 queue_config(commands, id, key, value)
             }
@@ -242,9 +284,18 @@ fn queue_enable(commands: &mut Commands, id: String, approved: Option<String>) {
     });
 }
 
-fn queue_config(commands: &mut Commands, id: String, key: String, value: String) {
+pub(super) fn queue_config(commands: &mut Commands, id: String, key: String, value: String) {
     commands.queue(move |world: &mut World| {
         let result = codemods::change_config(world, &id, &key, &value);
+        report(world, result, "Code mod setting saved.");
+    });
+}
+
+fn queue_network_approval(commands: &mut Commands, id: String, signature: Option<String>) {
+    commands.queue(move |world: &mut World| {
+        let result = world
+            .resource_mut::<Launch>()
+            .set_network_approved(&id, signature.as_deref());
         report(world, result, "Code mod setting saved.");
     });
 }
@@ -315,6 +366,17 @@ fn draw_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, modal: &M
                 permissions.clone()
             },
             tr("Enable code mod"),
+            *confirm,
+        ),
+        Modal::NetworkApproval {
+            id,
+            hosts,
+            confirm,
+            ..
+        } => (
+            fnv_util::words::trf("Allow permissions for {mod}?", &[("mod", id)]),
+            format!("Network hosts: {hosts}"),
+            tr("Save"),
             *confirm,
         ),
         Modal::Edit {
@@ -649,5 +711,91 @@ mod tests {
             _ => None,
         }).collect();
         assert_eq!(rows, [RowId::Setting(0), RowId::Package(0)]);
+    }
+
+    #[test]
+    fn network_approval_defaults_off_and_invalidates_when_allow_hosts_change() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = fnv_install::EngineHome::new(temp.path());
+        let folder = home.root.join("codemods").join("net-bridge-mod");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("mod.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        let manifest_path = folder.join("codemod.toml");
+        let write_manifest = |hosts: &str| {
+            std::fs::write(
+                &manifest_path,
+                format!(
+                    r#"id = "net-bridge-mod"
+name = "Net Bridge"
+version = "1.0.0"
+api = "0.4"
+component = "mod.wasm"
+authors = ["Tester"]
+license = "MIT"
+description = "Tests Pillar 5 opt-in"
+permissions = ["net.localhost", "net.http"]
+function-prefix = "nb"
+
+[network]
+allow_hosts = [{hosts}]
+"#
+                ),
+            )
+            .unwrap();
+        };
+        write_manifest(r#""127.0.0.1:8080""#);
+
+        let mut launch = discover(&home);
+        let bridge = crate::codemod_p4c_bridge::Phase4cBridge::new();
+        launch.set_phase4c_bridge(bridge.clone());
+        // Enable the mod itself: network access MUST STILL be strictly OFF!
+        let perms = codemods::permissions(launch.packages().next().unwrap().1);
+        launch.set_enabled("net-bridge-mod", Some(&perms)).unwrap();
+        assert!(!launch.network_approved("net-bridge-mod"));
+        assert!(!bridge.is_mod_approved("net-bridge-mod"));
+
+        let ui_rows = rows(&launch);
+        assert_eq!(ui_rows.len(), 2);
+        assert_eq!(ui_rows[1].label, "Network access");
+        assert_eq!(ui_rows[1].value, "Off");
+        assert!(ui_rows[1].detail.contains("127.0.0.1:8080"));
+
+        // Opt in via the settings UI modal -> approved & synced live to Phase4cBridge.
+        let mut world = World::new();
+        world.insert_resource(launch);
+        world.init_resource::<PauseView>();
+        let click = |world: &mut World, button| {
+            world
+                .run_system_once(
+                    move |mut view: ResMut<PauseView>,
+                          launch: Res<Launch>,
+                          mut commands: Commands| {
+                        let keys = ButtonInput::default();
+                        let pressed = Pressed {
+                            keys: &keys,
+                            extra: Vec::new(),
+                        };
+                        match button {
+                            PauseButton::Row(RowId::Package(i)) => {
+                                view.code_mods.activate_row(&launch, i, &mut commands)
+                            }
+                            _ => view
+                                .code_mods
+                                .modal_input(&pressed, Some(button), &[], &mut commands),
+                        }
+                    },
+                )
+                .unwrap();
+        };
+        click(&mut world, PauseButton::Row(RowId::Package(1)));
+        click(&mut world, PauseButton::CodeModsAnswer(true));
+        assert!(world.resource::<Launch>().network_approved("net-bridge-mod"));
+        assert!(bridge.is_mod_approved("net-bridge-mod"));
+        assert!(discover(&home).network_approved("net-bridge-mod"));
+
+        // Mod update changes allow_hosts -> prior approval MUST automatically invalidate!
+        write_manifest(r#""127.0.0.1:8080", "api.example.com:443""#);
+        let reloaded = discover(&home);
+        assert!(!reloaded.network_approved("net-bridge-mod"));
     }
 }

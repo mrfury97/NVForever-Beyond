@@ -1,0 +1,24 @@
+[[scenario]]
+name = "coop-angela-williams-controls"
+source = "issue #6807, a co-op host's log (0.10.0): V22AngelaWilliamsTalkTriggerREF (SCPT 0x0017B776, OnTrigger player) took the controls again 18 ms after Angela Williams's greeting (INFO 0x000F1B05) had given them back, her conversation still open, because the world runs on behind a co-op player's conversation; nothing gave them back after it. A trigger's per-frame block for the player now waits while that player talks, as in single player, where the game stands still (Game::trigger_waits_for_talk) [design]"
+note = "softlock-angela-williams with another player in play: a lobby on UDP port 27993 with a test guest. VMS06 is started and set to 10 once the guest is in, so Angela takes up her package and greets the host, who stands in the trigger box for the whole run"
+areas = ["coop", "quests", "scripts", "dialogue", "ai"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/coop_party.rs", "engine/nvf-play/src/script_trigger.rs", "engine/nvf-play/src/coop_talk.rs"]
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27993", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_GUEST = "TalkGuest", NVF_COOP_PUBLIC = "1", NVF_COOP_TITLE = "Talk lobby", NVF_COOP_PASSWORD = "smoke", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SOFTLOCK_SECS = "10", NVF_PLAY_TEST_SCRIPT = "24:start:VMS06,24.2:stage:VMS06:10" }
+args = ["--play", "--cell", "CampMCTermInt02", "--pos=4800,-60,18240", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 85
+order = [[
+  { re = 'co-op test guest: TalkGuest welcomed as player 2', label = "the guest is in play" },
+  "VMS06 stage 10 set",
+  { text = "player controls: movement, Pip-Boy, fighting disabled by scripts", label = "the trigger holds the player while her package runs" },
+  { text = "conversation with AngelaWilliamsREF started (topic GREETING)", label = "her Dialogue package starts the conversation" },
+  { text = "player controls: all enabled", label = "her greeting's end script gives the controls back" },
+  { text = "conversation with AngelaWilliamsREF ended", label = "the conversation ends" },
+]]
+expect = [
+  { text = "player controls: movement, Pip-Boy, fighting disabled by scripts", count = 1, label = "the trigger does not take the controls again, behind the conversation or after it" },
+]
+forbid = [
+  { re = 'softlock: controls_held', label = "the player is not left held" },
+  { text = "panicked", label = "no panic" },
+]

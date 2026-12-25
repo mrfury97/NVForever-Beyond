@@ -1,4 +1,4 @@
-//! The player's camera for JohnnyGuitar's camera functions (`fnv_game::nvse_jg_nif`):
+//! The player's camera for JohnnyGuitar's camera functions (`fnv_extender::nvse_jg_nif`):
 //! after the camera is placed (`control::place_camera`), the scripts' overrides of the
 //! third-person camera (SetCameraTranslate, SetCameraRotate) are put on it, and the
 //! camera's place, angles and field of view are told to the game for

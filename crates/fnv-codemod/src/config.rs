@@ -17,12 +17,33 @@ pub enum ConfigValue {
     Text(String),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConfigWidget {
+    Toggle,
+    Slider {
+        step: f64,
+        decimals: u8,
+        suffix: Option<String>,
+    },
+    Choice(Vec<String>),
+    Keybind,
+    Text,
+}
+
 #[derive(Clone, Debug)]
 pub struct ConfigKey {
     pub default: ConfigValue,
     pub min: Option<ConfigValue>,
     pub max: Option<ConfigValue>,
     pub description: Option<String>,
+    /// Optional human-friendly label shown in Native MCM (defaults to the key name).
+    pub label: Option<String>,
+    /// Optional section/category heading inside the mod's Native MCM page.
+    pub category: Option<String>,
+    /// Optional widget hint for Native MCM (inferred from `type` + `min`/`max` when omitted).
+    pub widget: Option<ConfigWidget>,
+    /// Whether changing this setting requires reloading or restarting.
+    pub restart_required: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -113,20 +134,70 @@ impl ConfigSchema {
                     .map(|value| typed(value).with_context(|| format!("{key}: invalid {name}")))
                     .transpose()
             };
-            let description = row
-                .get("description")
-                .map(|v| {
-                    v.as_str()
-                        .filter(|s| s.len() <= MAX_CONFIG_TEXT_BYTES)
-                        .map(str::to_owned)
-                        .with_context(|| format!("{key}: invalid description"))
-                })
-                .transpose()?;
+            let opt_str = |name: &str, max_bytes: usize| -> Result<Option<String>> {
+                row.get(name)
+                    .map(|v| {
+                        v.as_str()
+                            .filter(|s| s.len() <= max_bytes)
+                            .map(str::to_owned)
+                            .with_context(|| format!("{key}: invalid {name}"))
+                    })
+                    .transpose()
+            };
+            let description = opt_str("description", MAX_CONFIG_TEXT_BYTES)?;
+            let label = opt_str("label", 128)?;
+            let category = opt_str("category", 128)?;
+            let restart_required = row
+                .get("restart_required")
+                .map(|v| v.as_bool().with_context(|| format!("{key}: invalid restart_required")))
+                .transpose()?
+                .unwrap_or(false);
+            let widget = match row.get("widget").and_then(toml::Value::as_str) {
+                None => None,
+                Some("toggle") => Some(ConfigWidget::Toggle),
+                Some("keybind") => Some(ConfigWidget::Keybind),
+                Some("text") => Some(ConfigWidget::Text),
+                Some("slider") => {
+                    let step = row
+                        .get("step")
+                        .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
+                        .filter(|s| s.is_finite() && *s > 0.0)
+                        .unwrap_or(if kind == "int" { 1.0 } else { 0.1 });
+                    let decimals = row
+                        .get("decimals")
+                        .and_then(toml::Value::as_integer)
+                        .map(|d| d.clamp(0, 4) as u8)
+                        .unwrap_or(if kind == "int" { 0 } else { 2 });
+                    let suffix = opt_str("suffix", 32)?;
+                    Some(ConfigWidget::Slider { step, decimals, suffix })
+                }
+                Some("choice") => {
+                    let choices = row
+                        .get("choices")
+                        .and_then(toml::Value::as_array)
+                        .with_context(|| format!("{key}: choice widget requires choices array"))?
+                        .iter()
+                        .map(|v| {
+                            v.as_str()
+                                .filter(|s| s.len() <= 128)
+                                .map(str::to_owned)
+                                .with_context(|| format!("{key}: invalid choice entry"))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    ensure!(!choices.is_empty(), "{key}: choices array cannot be empty");
+                    Some(ConfigWidget::Choice(choices))
+                }
+                Some(other) => anyhow::bail!("{key}: unknown widget {other:?}"),
+            };
             let setting = ConfigKey {
                 default: field("default")?.with_context(|| format!("{key}: missing default"))?,
                 min: field("min")?,
                 max: field("max")?,
                 description,
+                label,
+                category,
+                widget,
+                restart_required,
             };
             ensure!(
                 setting.contains(&setting.default),
@@ -232,5 +303,62 @@ mod tests {
         assert_eq!(overrides(&home).len(), MAX_INI_BYTES);
         fs::write(&file, vec![b'x'; MAX_INI_BYTES + 1]).unwrap();
         assert!(overrides(&home).is_empty());
+    }
+
+    #[test]
+    fn parses_optional_native_mcm_metadata_without_breaking_legacy_configs() {
+        let legacy = r#"
+[cap_threshold]
+type = "int"
+default = 4
+min = 1
+max = 10
+"#;
+        let schema = ConfigSchema::parse(legacy).unwrap();
+        let k = &schema.keys["cap_threshold"];
+        assert!(k.label.is_none());
+        assert!(k.category.is_none());
+        assert!(k.widget.is_none());
+        assert!(!k.restart_required);
+
+        let rich = r#"
+[fov]
+type = "float"
+default = 85.0
+min = 60.0
+max = 120.0
+label = "First-Person FOV"
+category = "Camera"
+widget = "slider"
+step = 2.5
+decimals = 1
+suffix = " deg"
+restart_required = true
+
+[mode]
+type = "text"
+default = "Auto"
+label = "HUD Mode"
+widget = "choice"
+choices = ["Off", "Auto", "Always"]
+"#;
+        let schema = ConfigSchema::parse(rich).unwrap();
+        let fov = &schema.keys["fov"];
+        assert_eq!(fov.label.as_deref(), Some("First-Person FOV"));
+        assert_eq!(fov.category.as_deref(), Some("Camera"));
+        assert!(fov.restart_required);
+        assert_eq!(
+            fov.widget,
+            Some(ConfigWidget::Slider {
+                step: 2.5,
+                decimals: 1,
+                suffix: Some(" deg".into()),
+            })
+        );
+        let mode = &schema.keys["mode"];
+        assert_eq!(
+            mode.widget,
+            Some(ConfigWidget::Choice(vec!["Off".into(), "Auto".into(), "Always".into()]))
+        );
     }
 }

@@ -501,6 +501,35 @@ meshes were baked by a tool that composed the root]. Reproduce with
 blocks and chunks) keeps the root transform [hypothesis: their roots are identity in
 practice].
 
+**Tilted waterfall effects in Zion (#8970).** `HDWaterJet01`
+(`meshes\effects\nv\hdwaterjet01.nif`, Fallout - Meshes.bsa) is one rigid model: the
+falling jet strips (`WaterJet:0`, `WaterJet01:0`), and at the jet's foot a flat splash disc
+(`Cylinder02:0`: unlit, `textures\vehicles\b29\b29Water01.dds` scrolled along V, blended,
+material alpha 0.5, vertex alpha 0 at the inner and outer rims, normals straight up, local
+z −4064 to −4002) and four flat spray squares (`Plane01`–`Plane04`, `WaterSpray.dds`,
+local z −3984 to −3872) [observed: decoded with `fnvtool nif decode`]. Honest Hearts
+places it four times in Zion Canyon at scale 0.11, the worldspace's water at 5000
+[observed: `fnvtool world refs` / `world list`]. The FormIDs below are given with mod index
+01, as a load order of FalloutNV.esm then HonestHearts.esm numbers them. The first byte is
+the file's slot in the load order in use (02 with Dead Money loaded before it, for
+instance); the last six digits stay the same:
+
+| Reference | Cell | Rotation (x, y, z) | Disc z | Squares z |
+|---|---|---|---|---|
+| 0x0100CE52 | (1, 8) | (0, 0, 4.998) | 4997 | 5008 |
+| 0x0100CE53 | (1, 8) | (−0.232, −0.665, 5.078) | 4777–5135 | 4782–5135 |
+| 0x0100CE4B | (2, 8) | (0, 0, 3.142) | 4993 | 5004 |
+| 0x0100CE49 | (2, 8) | (0.698, 0, 3.142) | 4773–5131 | 4778–5131 |
+
+(heights by the convention above; every other ordering of the angles leaves the tilted
+discs as steep or steeper.) The two level ones lay disc and squares on the pool's surface;
+the two tilted ones (their jets tilted to follow the rock) stand disc and squares up to
+135 units out of the water at an angle, through the rubble pile at the foot of the falls.
+NVForever draws those parts as a flat, light-grey slanted sheet cutting the rocks: the
+"grey faceted rocks past the waterfall" of #8970 [observed: `--hide waterjet` removes
+them; LOD on or off changes nothing]. Whether the original draws the same parts there is
+not known (observer check `8970-zion-waterjet-splash-tilt`).
+
 ## 5. Field layouts used by the world commands
 
 All little-endian; text is Windows-1252, NUL-terminated (esm.md). FormIDs inside a record
@@ -1306,6 +1335,22 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   original's `dm_lamp_front` 61.4). Frames of the Strip at night must be taken
   after its light show (script 0x00127E9E: the three street light groups switch on 0,
   about 30 and 60 s after arriving, so a frame at 12 s has two groups dark).
+  Across a door into another worldspace (2026-12-14, #6178): the game's clock stands
+  still behind the loading screen (and the Seamless doors' black), so the adaptation,
+  which runs on that clock, kept the old worldspace's exposure until the screen came
+  down and only then chased the new view; leaving Freeside by its east gate the Mojave
+  was drawn washed out (mean level 248, 85 % of pixels clipped) for at least 10 s
+  [observed: smoke runs pt-gate-east and pt-gate-east-off, 2026-12-06]. As built
+  [hypothesis: the original's adapted lum does not carry across its loading screen,
+  observer check 6178-adaptation-across-a-loading-screen]: after a worldspace change
+  the view adapts at once (as Eye Adapt Speed 0, "the adapted lum always equals the
+  actual lum" [documented: GECK wiki ImageSpace, HDR tab]) for 0.5 s of play after the
+  screen comes down, then at the destination image space's Eye Adapt Speed
+  (`eye_adapt.rs` `Resettle`, logged `eye adaptation: worldspace …: adapts at once …`
+  and `eye adaptation: settled in worldspace …`). Doors into and out of interiors are
+  left as they were: there an image space modifier (NVCaveEnteringISFX) slows the
+  adaptation on purpose. Whether the carried exposure was the whole of the 10 s is not
+  measured: the fix has not been run with game data yet.
 - **Emissive mult** (2026-10-23). "Emissive Mult: (non-imagespace) Multiplier applied to
   the emittance of an object" [documented: GECK wiki ImageSpace, HDR tab]. Values
   [observed]: NVDefaultExterior 1.5 (the Mojave's adapters leave it), interiors 1.0-1.3;
@@ -1645,7 +1690,15 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   measured Trans Delta values, each within 0.0001 game hours; hypothesis: a straight line
   between them, untested at 87, 122, 176 and 178]. `transition_seconds` is the same at
   timescale 30. SetWeatherTransitionTimeOverride gives real seconds and is turned into game
-  hours at timescale 30, as before.
+  hours at timescale 30, as before. That is the length of the game's fade, the one scripts and
+  Code Mods see, whatever the graphics settings. While NVForever's volumetric clouds are drawn
+  the picture's fade takes 90 real seconds more (the 90 s turned into game hours at the
+  timescale in force; skipped time moves it at the record's rate), a script's override
+  excepted; the drawn rain begins at the precipitation's begin-fade-in share of that longer
+  fade, while IsRaining keeps the game fade's end [design, decided from stills 13 Dec 2026,
+  #5492; a graphics setting does not change what scripts see, the maintainer's decision of
+  15 Dec 2026; docs/design/graphics-enhanced.md §3.23, "The length of a weather fade with the
+  volume drawn"].
 - **Sun Glare** (byte 4): every New Vegas weather 54; others 0, 127, 176, 255
   [observed]. The glare's strength was fitted on New Vegas skies, so it is scaled by
   Sun Glare ÷ 54 [hypothesis], blended across a weather fade.
@@ -1704,6 +1757,33 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   - Not checked: the fog clip distance's interplay, Honest Hearts' and the other add-ons'
     worldspaces (Honest Hearts' archive is a lab holdout), the underwater fog (still
     linear, water.md).
+- **Interior fog power** (#5330, 2026-12-14; contested rule `interior-fog-power`). The
+  frames above that fitted the power curve are exteriors; the two interiors (the saloon,
+  Doc Mitchell's bedroom) were scored only on whether they got worse, and no interior with
+  a stored power other than 1 was compared with the original. Calvert Mansion
+  (`DLC04Mansion01`, Point Lookout through Tale of Two Wastelands) stores fog near 0, far
+  3,000, power 0.5, colour (71, 60, 35), clip 0, no lighting template (LTMP 0; LNAM's
+  inherit bits are those of about 58,000 cells without one, and are not read without a
+  template) [observed: #5330, the load order's record]. Through the power curve a wall 300
+  units away took 0.1^0.5 = 32 % of the fog colour and one 1,000 units away 58 %; in
+  NVForever the stairs and walls a few metres off became one brown tone, which a tester
+  says the original does not do [observed: NVForever, #5330's screenshots; the original by
+  the tester's account, not captured]. The cell's values are read as stored (no inherited
+  field, no image space in play), so the difference is the curve: a power under 1 makes
+  the curve's share near the camera rise fastest (its slope at near is unbounded), and
+  over a 3,000-unit room that fogs most of what is in view.
+  As built since #5330 [hypothesis]: indoors the fog's share at a distance d is the
+  straight line
+  `share = clamp((d − near) / (far − near), 0, 1)` (near clamped to 0, far at least
+  near + 1; `fog.rs::interior_power` gives the shader power 1 whatever the cell stores),
+  blended in linear light as before; Calvert Mansion's wall at 300 units takes 10 %, at
+  1,500 units 50 %. Interiors that store power 1 (189 of 388 in `FalloutNV.esm`) draw
+  exactly as before; those storing a power above 1 (up to 2.0) now fog near things more
+  than they did. The stored power is still what GetInteriorLightingTraitNumeric trait 14
+  and the lighting-template traits read and set, and what the log prints; the interior
+  reflection probe's fog (`reflection_sky.rs`) takes the same straight line. Outdoors the
+  power curve stays. What would settle it: observer check `5330-interior-fog-power` (the
+  shares at 300 and 1,500 units in Calvert Mansion and in an interior of power 1).
 
 ### Lamps above the water on the bed seen through it (#4829, 2026-12-13)
 
@@ -1831,6 +1911,18 @@ Code: `engine/nvforever/src/sky.rs` `dawn_glow_share`, `SkyState::twilight_colou
   take the same colours, they follow. Ours after, the same views: 05:50 45° up (39, 33, 35),
   over the eastern hills (69, 56, 50), what is left the scattering integral's own light
   with the sun 3° down; 06:02, 06:32 and 20:02 as before.
+- **Since #8403** [design]: after sunrise begin the glow comes in with the sun's height (a
+  smoothstep over an elevation sine of 0.06, 06:00 to about 06:16 in the Mojave), not over
+  three minutes of the clock, which put the whole glow in while its gate was already open
+  and measured as a step in the dawn sky starting at 06:00; the hold before sunrise begin is
+  unchanged in effect (it now runs from the sun path's lowest point, 01:00 in the Mojave,
+  where the gate is 0). The peak is weaker than before (0.647 of the full glow against 1.0,
+  41 % less over the dawn), the price of no step. In the evening the glow's gate now ends at
+  an elevation sine of −0.15 (about 20:29) instead of −0.11 (20:21); in the morning it keeps
+  −0.11, so the gate of the air's lean before sunrise is as it was before #8403 (the colour
+  the air leans toward takes the horizon colour's night floor blend over 05:44-05:54 and,
+  from 06:00, the dawn hold's glow). docs/design/graphics-enhanced.md ("The glow's timing at
+  dawn and dusk") has the measurements and the developer aid that puts the old terms back.
 
 ### Sunlight Dimmer (Old World Blues comparison F1, 2026-10-23)
 
@@ -2120,6 +2212,13 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   u32 4, u32 32, u32 128, i16 −64, i16 −64, i16 63, i16 63, u32 4 [observed], read as
   smallest and largest level, grid size in cells, south-west and north-east cells, and
   object LOD level [hypothesis: matches the files present].
+  The object blocks need not stand on that grid: Tale of Two Wastelands ships blocks for
+  `WashMonTop` at x 11, 15, 19, 23, 27, 31 and y −25 … 3, while the settings file
+  (Fallout 3's) names (4, −25) [observed: the archives' file names and the settings file,
+  #9322]. Ours: when no level-4 block file stands on the settings file's grid, the blocks
+  are looked for on the grid most of the files are on; the terrain keeps the settings
+  file's grid. What the original does with such a set is not known [hypothesis: it draws
+  them; observer check 9322-blocks-off-the-lod-grid].
 - **Coarser levels** [observed: level4.x12.y8, level8.x8.y8, level16.x0.y0,
   level32.x0.y0 and level32.x−32.y−32 decoded]: every level is laid out like level 4 —
   the root translated to the chunk's south-west corner (level32.x−32.y−32 → −131,072,
@@ -2353,6 +2452,48 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   and emittance source are enough to identify beam candidates. See the [beam census
   design](../design/room-beams.md) for this engine's selection rules.
 
+  Doc Mitchell's house (GSDocMitchellHouse 0x00103DF9) [observed, 2026-12-19, `fnvtool esm
+  decode` of FalloutNV.esm]: the eight window pieces (NVCraftsmanRmCorInWindow…, e.g.
+  0x00103E18) and the eleven ray cards (IndFXLightRays…, e.g. 0x001062B1) name
+  NVInteriorRegion 0x00169BD1, whose RDWT lists one weather, NVWastelandInterior
+  0x00169BD4. Four OfficeLightAmbNeutral lights placed by the east and west windows
+  (0x00124197, 0x0012419A, 0x001241A0, 0x001241A2)
+  name NewVegasRegion 0x00104160, whose RDWT lists NVWastelandClearNight 0x00176574
+  (chance 100, global VNight 0x00176537) and NVWastelandClear 0x000FFC88 (chance 100, no
+  global). Sunlight (NAM0 colour type 4: sunrise, day, sunset, night, high noon, midnight):
+  NVWastelandInterior (255, 157, 111), (255, 227, 170), (255, 173, 83), (0, 0, 1),
+  (255, 227, 170), (0, 0, 1); NVWastelandClearNight the same but night (152, 171, 192) and
+  midnight (0, 0, 0); NVWastelandClear as that but night (166, 191, 210). So by the rule
+  above the panes and rays are warm by day and
+  black at night, and the lamps by the windows are warm by day and a pale blue at about
+  0.6 of their own colour at night: NVForever's log gives the two sources (255, 227, 170)
+  at 12:00, and (0, 0, 1) and (152, 171, 192) at 23:30 [observed, 2026-12-19, smoke
+  scenarios `doc-windows-day-staged`, `doc-windows-night-staged`; display values, 0-255].
+  Whether the original lights those lamps at night is not checked (observer check
+  8580-window-lamps-at-night).
+
+  **A place loaded ahead.** A source's colour does not depend on which places are loaded:
+  it is the region's weather's sunlight at the game hour, from the first frame an interior
+  is drawn, and loading an exterior ahead behind a door (seamless doors) or leaving and
+  coming back changes it only through the hour and the weather [design, #8580; observed,
+  2026-12-19: one `emittance: source 0x00169bd1 follows …` line in a run of the house
+  through the staging of the Mojave, at night and by day]. What is measured of the place
+  the camera is in counts that place alone: the "daylight" a room's image-based light is
+  lifted by under Physical lighting (`EmittanceState::weather_daylight_luma`, the brightest
+  weather-driven colour on the place's lights; physical_ibl.rs `from_sky_with_daylight`)
+  leaves out the lights of the place loaded ahead [design, #8580]. Before 2026-12-19 it
+  took every loaded light: with the Mojave loaded ahead behind Doc Mitchell's front door
+  at 23:30, Goodsprings' lamps (InvertedDaylightRegion 0x000B362F and
+  InvertedDaylightWarmRegionNV 0x00171CDF: white and (255, 207, 117) at night, black by
+  day) raised the house's measure from 0.40 to 1.00, full daylight at night, and the room
+  and its window glass, which reflects that light, were drawn 5-10 % brighter [observed,
+  2026-12-19: log lines and the test aid's band levels, top band (20.2, 17.4, 11.3)
+  without and (21.2, 18.3, 12.6) with the Mojave loaded ahead, `--graphics-only
+  physical-pbr,volumetric-light,ssgi,light-shafts`; player report R-T8ZWKM2E, #8580]. The
+  house's own 0.40 at night is its lamps' NewVegasRegion colour, which the measure takes
+  as daylight [observed; whether a night sunlight should lift a room is a design question
+  left open].
+
   XEMI on light references [observed, `light_survey --xemi`]: 2,508 of 10,087 interior
   lights carry one (1,497 name a LIGH, 1,011 a REGN such as NVInteriorRegion or
   NewVegasRegion); outdoors 304 of 1,070 (246 REGN, mostly InvertedDaylightRegion). In
@@ -2389,8 +2530,14 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   lighting is unchanged: ambient (46, 36, 27) from their template StatesmanHotelTemplate
   (LNAM bit 0), the 13th floor's fog (74, 57, 43) 512..6,000 power 1 and clip 8,000, the
   suite's fog (32, 47, 81) 64..6,500 (template) power 0.8 and clip 2,048 [observed: `esm
-  decode`]. Still drawn: the renderer's interior water plane at XCLW (above the ceiling
-  in these cells). Against the original [observed: capture `tops_suite_door`,
+  decode`]. The renderer's interior water plane at XCLW is no longer drawn either
+  (#8305, 2026-12-20) [hypothesis: the original's drawing not checked; it swims only in
+  placed water]: Point Lookout's Bog Entrance (`DLC04BogEntrance`, XCLW 6,414, its placed
+  swamp water `DLC04SeaCaveWater` at the same height) showed the plane as a dark sheet
+  over the cave path where the floor dips below it. Of 1,017 interiors with an XCLW in
+  the TTW load order, 32 hold it within the height of their references and 27 of those
+  have placed water; the other five are `OVWestSewers03`/`03c`, `NVDLC03SLBloatFlyCave`
+  and TTW's two train stations [observed: `world refs --interiors`]. Against the original [observed: capture `tops_suite_door`,
   2026-11-06 21:55, save nvfairport, hour 21, from (1990, 1216, 8040) heading 90; frame
   private]: the original lights the suite evenly to its far wall (bar, pillars, the
   wall's bands of light, posters, sofa and rug); ours from the same spot showed the rug

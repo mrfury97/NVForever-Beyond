@@ -99,7 +99,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -175,7 +175,7 @@ SetIdleMarkerTraitNumeric TestMarker 2 f");
     assert_eq!(forms(&mut g, "GetIdleMarkerAnimations TestMarker"), vec![IDLE2, IDLE3, IDLE1]);
     assert_eq!(n(&mut g, "GetIdleMarkerTraitNumeric TestMarker 3"), 3.0, "the count follows");
     // The engine's idles read the changed collection.
-    let c = fnv_game::nvse_jg4::idle_marker(&g, FormId(IDLM)).unwrap();
+    let c = fnv_extender::nvse_jg4::idle_marker(&g, FormId(IDLM)).unwrap();
     assert_eq!((c.idles.len(), c.timer, c.do_once, c.run_in_sequence), (3, 12.5, true, false));
 }
 
@@ -203,7 +203,7 @@ fn region_weather_lists() {
     // [hypothesis/design].
     assert_eq!(forms(&mut g, "GetRegionWeathers TestRegion"), vec![WTHR3, WTHR1, WTHR2]);
     assert_eq!(n(&mut g, "GetNthRegionWeatherChance TestRegion 1"), 70.0);
-    assert_eq!(fnv_game::nvse_jg4::region_weathers(&g, FormId(REGN)).unwrap().list[0].chance, 150);
+    assert_eq!(fnv_extender::nvse_jg4::region_weathers(&g, FormId(REGN)).unwrap().list[0].chance, 150);
     q(&mut g, "RemoveRegionWeather TestRegion TestWeather1");
     assert_eq!(forms(&mut g, "GetRegionWeathers TestRegion"), vec![WTHR3, WTHR2]);
     q(&mut g, "SetRegionWeatherOverride TestRegion 0");

@@ -1,6 +1,8 @@
 //! Authored public file queries in owned temporary directories, no installed data.
 //! A dedicated target because Roots is process-wide; each case is also serialized.
 mod common;
+#[path = "common/model_has_block.rs"]
+mod model_queries;
 
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
@@ -83,7 +85,7 @@ fn with_game(f: impl FnOnce(&mut Game<'_>)) {
     let forms = FormStore::build(&order, &schema);
     let refs = RefTable::build(&order, &schema);
     let data = GameData::build(&order, &schema, FunctionTable::load(&functions).unwrap(), &catalogue, &refs);
-    let mut game = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut game = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     f(&mut game);
 }
 
@@ -99,8 +101,8 @@ fn with_two_games(f: impl FnOnce(&mut Game<'_>, &mut Game<'_>)) {
     let forms = FormStore::build(&order, &schema);
     let refs = RefTable::build(&order, &schema);
     let data = GameData::build(&order, &schema, FunctionTable::load(&functions).unwrap(), &catalogue, &refs);
-    let mut a = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
-    let mut b = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut a = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut b = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     f(&mut a, &mut b);
 }
 
@@ -182,7 +184,7 @@ fn ordinary_filters_layers_root_and_marker_neighbors_remain_visible() {
 
 #[test]
 fn model_queries_keep_file_fallback_until_a_reference_tree_is_published() {
-    use common::model_has_block::{with_game as with_model_game, has, tree, FIRST};
+    use crate::model_queries::{with_game as with_model_game, has, tree, FIRST};
     let files = Files::new();
     let reads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = reads.clone();

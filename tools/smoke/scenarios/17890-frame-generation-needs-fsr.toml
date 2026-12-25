@@ -7,9 +7,9 @@ env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TE
 args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--fsr", "off", "--frame-generation", "--no-voice", "--no-lodgen"]
 run_seconds = 20
 expect = [
-  { text = "frame generation: on but not running (Needs FSR 3.1)", label = "held off while FSR is off" },
+  { text = "frame generation: on but not running (Needs FSR 3.1 or DLSS)", label = "held off while FSR is off" },
   "FSR 3.1.4: Quality, 853x480 -> 1280x720, frame generation on",
   { text = "frame generation active: 1280x720", label = "generating after FSR is chosen and the pause menu closes" },
 ]
-order = [["frame generation: on but not running (Needs FSR 3.1)", "frame generation active: 1280x720"]]
+order = [["frame generation: on but not running (Needs FSR 3.1 or DLSS)", "frame generation active: 1280x720"]]
 forbid = [{ text = "Validation Error", label = "a Vulkan validation error" }, { text = "Caught rendering error", label = "a rendering error" }]

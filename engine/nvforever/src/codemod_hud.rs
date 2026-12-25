@@ -43,6 +43,7 @@ struct RadialRefs {
 }
 
 enum HudElementKind {
+    Stroke { spec: HudRectSpec, radius: Option<f32> },
     Rect,
     Bar(BarRefs),
     Text,
@@ -58,11 +59,47 @@ struct LiveHudElement {
 
 #[derive(Resource, Default)]
 pub struct CodemodHudState {
+    stroke_viewport: Vec2,
     root: Option<Entity>,
     elements: BTreeMap<(OwnerScope, HandleToken), LiveHudElement>,
     icon_cache: BTreeMap<(String, String), (Handle<Image>, usize)>,
     icon_cache_bytes: usize,
     pub elements_spawned: u32,
+}
+
+impl CodemodHudState {
+    pub fn element_entity(
+        &self,
+        mod_id: &str,
+        owner_gen: u64,
+        token: HandleToken,
+    ) -> Option<Entity> {
+        self.elements
+            .iter()
+            .find(|((owner, tok), _)| {
+                owner.mod_id.as_ref() == mod_id
+                    && owner.generation.0 == owner_gen
+                    && *tok == token
+            })
+            .map(|(_, e)| e.entity)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_test_element(
+        &mut self,
+        owner: OwnerScope,
+        token: HandleToken,
+        entity: Entity,
+    ) {
+        self.elements.insert(
+            (owner, token),
+            LiveHudElement {
+                entity,
+                kind: HudElementKind::Rect,
+                remaining_ttl: None,
+            },
+        );
+    }
 }
 
 fn rgba_to_color(c: Rgba) -> Color {
@@ -151,6 +188,27 @@ fn apply_rect_node(node: &mut Node, spec: &HudRectSpec) {
     } else {
         BorderRadius::ZERO
     };
+}
+
+fn stroke_geometry(spec: &HudRectSpec, radius: Option<f32>, viewport: Vec2) -> (Node, UiTransform) {
+    let start = viewport * Vec2::new(spec.x, spec.y);
+    let end = viewport * Vec2::new(spec.w, spec.h);
+    let (centre, size, angle) = if let Some(r) = radius {
+        (start, Vec2::splat(2.0 * r), 0.0)
+    } else {
+        ((start + end) * 0.5, Vec2::new(start.distance(end), spec.border_width), (end - start).to_angle())
+    };
+    let node = Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(centre.x - 0.5 * size.x),
+        top: Val::Px(centre.y - 0.5 * size.y),
+        width: Val::Px(size.x),
+        height: Val::Px(size.y),
+        border: UiRect::all(Val::Px(if radius.is_some() { spec.border_width } else { 0.0 })),
+        border_radius: if radius.is_some() { BorderRadius::all(Val::Percent(50.0)) } else { BorderRadius::ZERO },
+        ..default()
+    };
+    (node, UiTransform { rotation: Rot2::radians(angle), ..UiTransform::IDENTITY })
 }
 
 fn spawn_rect(commands: &mut Commands, root: Entity, spec: &HudRectSpec) -> Entity {
@@ -488,10 +546,34 @@ pub fn drive_codemod_hud(
         return;
     };
 
+    let viewport = window_q.single().map_or(Vec2::new(1280.0, 720.0), |w| Vec2::new(w.width(), w.height()));
+    if viewport != state.stroke_viewport {
+        state.stroke_viewport = viewport;
+        for element in state.elements.values() {
+            if let HudElementKind::Stroke { spec, radius } = &element.kind {
+                commands.entity(element.entity).try_insert(stroke_geometry(spec, *radius, viewport));
+            }
+        }
+    }
     let actions = bridge.drain_hud();
     for action in actions {
         match action {
             Phase2b1Action::Command(cmd) => match cmd {
+                Phase2b1Command::DrawStroke { owner, token, spec, radius } => {
+                    let root = ensure_root(&mut commands, &mut state, shown);
+                    let (node, transform) = stroke_geometry(&spec, radius, viewport);
+                    let color = rgba_to_color(spec.fill);
+                    let entity = commands.spawn((
+                        node, transform,
+                        BorderColor::all(color),
+                        BackgroundColor(if radius.is_some() { Color::NONE } else { color }),
+                        ZIndex(spec.z_order), Pickable::IGNORE, ChildOf(root),
+                    )).id();
+                    state.elements.insert((owner, token), LiveHudElement {
+                        entity, remaining_ttl: spec.ttl_secs, kind: HudElementKind::Stroke { spec, radius },
+                    });
+                    state.elements_spawned += 1;
+                }
                 Phase2b1Command::DrawRect { owner, token, spec } => {
                     let root = ensure_root(&mut commands, &mut state, shown);
                     let entity = spawn_rect(&mut commands, root, &spec);
@@ -850,6 +932,28 @@ mod tests {
             .add_systems(Update, (publish_camera_projection, drive_codemod_hud));
         app.world_mut().resource_mut::<HudView>().shown = true;
         app
+    }
+
+    #[test]
+    fn circle_and_line_each_use_one_retained_element() {
+        let mut app = setup_hud_app();
+        let bridge = app.world().resource::<Phase2b1Bridge>();
+        for (id, radius) in [(1, None), (2, Some(12.0))] {
+            bridge.apply_action(Phase2b1Action::Command(Phase2b1Command::DrawStroke {
+                owner: test_owner("app"),
+                token: HandleToken::new(id).unwrap(),
+                spec: HudRectSpec {
+                    x: 0.1, y: 0.2, w: 0.4, h: 0.5, fill: Rgba::WHITE,
+                    border_color: Rgba::WHITE, border_width: 2.0, z_order: 0, ttl_secs: None,
+                },
+                radius,
+            }));
+        }
+        app.update();
+        let state = app.world().resource::<CodemodHudState>();
+        assert_eq!(state.elements.len(), 2);
+        let circle = &state.elements[&(test_owner("app"), HandleToken::new(2).unwrap())];
+        assert_eq!(app.world().get::<Node>(circle.entity).unwrap().width, Val::Px(24.0));
     }
 
     #[test]

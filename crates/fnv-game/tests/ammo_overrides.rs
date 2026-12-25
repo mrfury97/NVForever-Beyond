@@ -4,12 +4,13 @@
 //! `Game::apply_ammo_effects_value`, `ApplyAmmoEffects`, `GetCalculatedWeaponDegradation`,
 //! and `Game::projectile_for_launch`).
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig, RunCtx};
-use fnv_game::nvse_jip7::{AMMO_FLAG_IGNORES_NORMAL_WEAPON_RESISTANCE, AMMO_FLAG_NON_PLAYABLE};
+use fnv_extender::nvse_jip7::{AMMO_FLAG_IGNORES_NORMAL_WEAPON_RESISTANCE, AMMO_FLAG_NON_PLAYABLE};
 use fnv_game::GameData;
 use fnv_script::vm::XVal;
 use fnv_script::FunctionTable;
@@ -119,7 +120,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {
@@ -344,8 +345,8 @@ fn set_ammo_projectile_explicit_null_is_noop_and_omitted_arg_clears() {
     );
 
     // Direct host calls with explicit XVal::Ref(0) or XVal::Num(0.0) are also no-ops.
-    fnv_game::nvse::call(&mut g, &RunCtx::default(), "setammoprojectile", None, &[XVal::Ref(AMMO_A), XVal::Ref(0)]).unwrap().unwrap();
-    fnv_game::nvse::call(&mut g, &RunCtx::default(), "setammoprojectile", None, &[XVal::Ref(AMMO_A), XVal::Num(0.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &RunCtx::default(), "setammoprojectile", None, &[XVal::Ref(AMMO_A), XVal::Ref(0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(&mut g, &RunCtx::default(), "setammoprojectile", None, &[XVal::Ref(AMMO_A), XVal::Num(0.0)]).unwrap().unwrap();
     assert_eq!(g.ammo_traits(FormId(AMMO_A)).unwrap().projectile, Some(FormId(PROJ_A)));
 
     // Omitting the optional 2nd argument clears the ammo projectile to 0 and falls back to weapon projectile.

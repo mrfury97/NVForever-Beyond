@@ -336,7 +336,7 @@ in closed form, ¼(−cos(2h − γ) + cos γ + 2h sin γ) for each horizon h.
 An engineering choice for the enhanced look, like the rest of this page, and the switch's
 default placement since stage b. Code: `ssao.rs` (the producer, the extraction, the debug
 switch), `ssao_lighting.rs` / `ssao_lighting.wesl` (the uniform, the upsample, the lamps'
-factor), `ssao_lighting/hook.rs` (the text hook in `pbr_functions`), the vendored mesh view
+factor), the `NVF_AMBIENT_OCCLUSION` hooks written in the vendored `pbr_functions.wesl` (#6219), the vendored mesh view
 bindings (engine/vendor/README.md, "NVForever ambient occlusion").
 
 **Why.** On the picture the factor darkens everything a crease receives, the sun included:
@@ -370,8 +370,9 @@ Switching the row rebuilds the world's material pipelines, which the pause menu'
 covers [observed 2026-11-18, the main session's run: off and on again in play, `pipelines
 waited 0.62 s, capped false`, no white or black frame in 14 screenshots].
 
-**The hook** (`ssao_lighting/hook.rs`, applied after lights.rs's display-value patch and the
-sun visibility's hook): every statement it adds is under `@if(NVF_AMBIENT_OCCLUSION)` and the
+**The hook** (`NVF_AMBIENT_OCCLUSION` in the vendored `pbr_functions.wesl`, inside the
+display-value sum's `NVF_LIGHTS_DISPLAY` blocks and after the sun visibility's hook; text
+patches until #6219): every statement it adds is under `@if(NVF_AMBIENT_OCCLUSION)` and the
 lines it replaces are kept word for word under the def's negation, so without the def the text
 compiled is the one before (unit tests). Bevy's own ambient call and `diffuse_occlusion` are
 left alone: the NIF and terrain shaders subtract exactly that ambient highlight with the
@@ -547,7 +548,7 @@ and a unit test holds that copy equal to lights/display_shader.rs `DISPLAY_HELPE
 that is already linear takes the plain fit on the factor as it is
 (`nvf_ao_multibounce_linear`, the 2026-11-18 function unchanged). That light is Physical
 lighting's lamps, sky light (`nvf_ibl_diff_ao`) and fallback ambient (`nvf_ambient_lin`,
-#4287), and the RTGI volume's bounce (`rtgi_volume/hook.rs`, the values it took before)
+#4287), and the RTGI volume's bounce (its `NVF_RTGI_VOLUME` hooks in the vendored pbr_functions.wesl, the values it took before)
 [design]. The 2026-11-18 numbers above were measured with the plain fit on the display
 value. With the decode, the fit lifts a deep crease on a light surface less than before.
 At albedo 0.8 a factor of 0.3 gives 0.48 against 0.62, and 0.5 gives 0.73 against 0.81.
@@ -645,16 +646,16 @@ test: "basically not noticeable even at 4k native".
 - *Environment-map occlusion.* In display-value lighting the hook scales the environment
   map's light (`ENV_LIGHT_HOOKED`) by the highlights' factor `nvf_ao_spec`, both its
   `.specular` and its `.diffuse`. The display sum's patch sets the surface's diffuse colour to 0
-  there (lights/display_shader.rs `DISPLAY_EDITS`), so `.diffuse` holds only the multi-scatter part of the
+  there (`NVF_LIGHTS_DISPLAY` in the vendored pbr_functions.wesl), so `.diffuse` holds only the multi-scatter part of the
   reflection. An authored reflection then dims in a crease as a lamp's highlight does
   [design]. The hook leaves alone `diffuse_occlusion`, `specular_occlusion` (the NIF and
-  terrain shaders subtract Bevy's ambient highlight with them), the reflection gate's anchors
-  (`lights/reflection_gate.rs`) and every view outside the world (`nvf_display` false).
+  terrain shaders subtract Bevy's ambient highlight with them), the reflection gate's blocks
+  (`ENVIRONMENT_MAP && NVF_PBR_REFLECT` under `NVF_LIGHTS_DISPLAY`) and every view outside the world (`nvf_display` false).
   Physical lighting is not touched by this step: it already has its own occlusion of the
   sky's reflection (`nvf_ibl_spec_ao`, #4287).
 - *Subsurface lamps.* The subsurface hook is installed only under Physical lighting
   (`nvf_assets::authored::sss_enabled`), so this acts there, in world views (`nvf_display`
-  marks a world view in both sums). Its clustered lamps (`sss/hook.rs`: skin, foliage, hair and
+  marks a world view in both sums). Its clustered lamps (`NVF_LIGHTS_SSS` in the vendored pbr_functions.wesl: skin, foliage, hair and
   outfit) take the lamps' factor as the
   display-value hook's lamps do (`POINT_LINE_HOOKED`). A lamp whose shadow is looked up here
   moves from `nvf_ao_lamps` toward the shadowed share `nvf_ao_shadowed` by what is left of the
@@ -884,6 +885,32 @@ with it, 7.1 without [observed 2026-11-02, RTX 4070, 1920x1080, `enhanced`]. The
 its own set of the sun's cascades (Bevy's renderer needs them for every view the sun lights);
 emptying their caster lists was tried and saved 0.12 ms of shadow-pass GPU time and nothing of
 the frame, so the reflected world keeps its shadows.
+
+**Placed pools (#5125).** With no cell water within two cells, a placed reflecting pool (a PWAT
+that sets "Reflects") gives the plane: drawn, its material reflecting, flat (bounds no taller
+than 1 unit, the top being its surface), below the camera, and the camera within one cell of
+its edge (`reflection.rs` `placed_reflection_height`, `POOL_REACH`). Of several, the nearest
+below the camera. Cell water keeps precedence, so lakes behave as before. The camera then runs
+only while the pool is on screen and the GPU counts its pixels, as for cell water. 17 of the
+base game's and DLC's 23 exterior references to reflecting PWATs have no visible cell water
+within two cells [observed: read-only scan of the masters, #5125], e.g. the Monticello Park
+pools (`00153C6D`).
+
+A first try in #5095 showed a flat beige sheet with dark specks and a jagged edge in the
+Monticello Park pool. The code was checked for faults that would give that picture, and none
+was found [checked in code, 2026-12-14; no game data]:
+- Lengyel's oblique near plane, worked through numerically for eye heights of 5 to 150 units
+  above the plane and pitches of -20° to +10°: with Bevy's infinite reverse-z projection it
+  clips nothing beyond its far plane that lies in the view.
+- Water is depth-tested like everything else (no depth bias).
+- The reflection camera's frustum is built from its matrix's `back()` column, which the
+  mirror keeps.
+
+[hypothesis] So the sheet is what the oblique plane keeps: scenery just above the waterline,
+such as a sandy bank rising more steeply than the view looks down, mirrored in front of the
+slope behind. A bank like that is the true reflection of a pool sunk in a bowl, not a fault.
+To be checked with game data at the Monticello Park pool (smoke `reflection-placed-pool` and
+its screenshot), together with the camera's cost there, which has not been measured yet.
 
 ### 3.8.2 Enhanced water effects (`water-effects`)
 
@@ -1511,8 +1538,11 @@ removed the effect or striped the road's lip. Rocks stay subtle with it; that wa
   of texels stretches down the face. `S = smoothstep(cos 80°, cos 60°, u)`, with `u` the
   absolute cosine between the mesh face's geometric normal and up: whole up to 60 degrees
   from horizontal, 0 from 80 degrees. The geometric normal is the cross product of the
-  world position's screen derivatives, taken at the top of the fragment before any
-  discard, not the interpolated vertex normal, which smoothing tilts towards up on a lip;
+  position's screen derivatives (of the camera-relative position on world axes, the
+  same change per pixel without the absolute f32 position's steps far from the origin:
+  nif_material.wesl `camera_p`, #8261's siblings; of the absolute position in a shader with
+  the ray-traced lighting compiled in, #8437), taken at the top of the fragment before
+  any discard, not the interpolated vertex normal, which smoothing tilts towards up on a lip;
   where the derivatives are parallel (a face seen edge-on) the vertex normal stands in.
   `S` multiplies every contact shape's weight, and the weight view shows it
   (`nif_surface_blend.rs::face_up`, `steepness_fade`; `nif_surface_bindings.wesl`
@@ -1791,6 +1821,28 @@ change), with each ready line, every 600 skipped frames and at the stop; at most
 `verify shape-trigger` lines per signal name the model, shape index and reasons of a shape
 that fired it.
 
+**The known-crash rule (#8607)** [design, a stopgap until the pass that hangs is found:
+`mesh_blend_rule.rs`; the cards and versions: nvf_settings_layout `known_crash::mesh_blend`]:
+the row turns nothing on where the adapter is an RDNA3 or RDNA4 card by its PCI device ID, the
+build is Windows' (not under Wine or Proton) and the driver's text names AMD's LLPC compiler
+and a version from 26.10.44 to 26.12.1. It is asked once, before the row can start the blend.
+The row is greyed with the ray-traced rows' words (#8069, rtgi-entry.md "The device"), and
+the same key, `rt-ignore-known-crash=1`, admits the adapter; the test aid does too.
+- [observed: #8607, player logs and a Radeon 780M, 17 and 22 Dec 2026] The device was lost
+  0.4 to 22 s after the blend was ready, on an RX 9070 XT (26.10.44, 26.11.2), an RX 7900 GRE
+  (26.11.2), an RX 7600 (26.12.1) and the 780M (26.11.2; this row alone on: a time-out every
+  frame). An RX 6600, an RX 5600 XT and NVIDIA cards ran with it.
+- [hypothesis] The other cards of the two generations and the versions in between fail alike,
+  and the 26.10.44 run's compiler was LLPC (the issue does not say).
+- Not covered: later drivers (none seen yet), RDNA 3.5, and Linux, where one loss on an
+  RX 6800 XT under RADV is only weakly linked to the blend.
+- [observed: #9542] Two RX 9070 XT runs that stayed on FSR kept the blend on for 3.5 and 5 h
+  with no loss, so 4x multisampling may be a condition [hypothesis]. The rule does not ask it.
+- A device lost while the blend is on, on a card of the two generations and any driver, has
+  `Blend meshes into ground was on, on a card with a known crash (issue #8607)` in its crash
+  report's message, so it is grouped apart from other losses (player-reports.md §3.2). It
+  says that the blend was on, not that it was the cause.
+
 **Off** [design: `mesh_terrain_blend.rs::BlendGate`, `close_gate`;
 `terrain_surface.rs::SurfaceBakePlugin`; vendored bevy_pbr `MaterialGate` and bevy_render
 `ErasedRenderAssetPlugin::gated`, engine/vendor/README.md]: both material types, the
@@ -1803,7 +1855,7 @@ fallback buffer exists for them, the bake view is not extracted, the draw functi
 Bevy's own, round 10b's mip pipeline does not exist, and the receipt and span systems do not run (they need a bake view in the
 render world). Nothing is captured, baked, allocated or logged. What still runs that main
 does not have, every frame: `follow_setting` (the aid and the row compared with what is
-drawn); the run conditions themselves, an atomic load for each gated system or group, a
+drawn); the resource check that keeps the known-crash rule's question to one frame; the run conditions themselves, an atomic load for each gated system or group, a
 resource check for each material type's opening and closing and for putting the draw
 functions back, and an empty-query check for the receipt and span systems (the span
 systems' once per view); and bevy_asset's tracking systems of the two asset types, whose
@@ -2201,8 +2253,12 @@ turns it on. Code: `heat_haze.rs`, `heat_haze.wesl`.
     HVDustStorm's 0, 0, 0 gives 0, so the storm is off by its own data); the weather's own
     fog share at 25,000 units by the curve the fog shader draws (((d - near) / (far -
     near))^power, the span held to at least 1, a power not above 0 read as 1; `--fog` in its
-    place, linear): full up to 0.6, none from 0.88; the wind (WTHR DATA wind speed / 255):
-    full up to 0.25, none from 0.45 (most weathers store 50, the dust storm 127).
+    place, linear), of the fog the sky draws for that weather (the session's
+    `SetWeatherTraitNumeric` fog values and a code mod's fog included; `SkyState::weather_fogs`
+    lays a code mod's fog over each weather in turn) and multiplied by that fog's drawn
+    strength (a code mod's `fog_density`) [design, #8598]: full up to 0.6, none from 0.88; the
+    wind (WTHR DATA wind speed / 255): full up to 0.25, none from 0.45 (most weathers store 50,
+    the dust storm 127).
   - The records' day fog share at 25,000 units [observed: FalloutNV.esm, fnvtool esm decode,
     2026-11-17; the curve: our arithmetic]: NVWastelandClear 0.29 (0.35 with its night
     power), NVHooverDamWeather 0.44, NVWastelandGS 0.46, NVWastelandBorders 0.52,
@@ -2422,7 +2478,7 @@ size (Performance), and never narrower than that on Quality; Quality's cubes are
 logged). The soft size goes to the renderer in `HoldLightShadowMaps::soft_size` and no
 longer through the light's `radius`, which the lighting reads too (a lamp's highlight grew,
 dimmed and popped). The ambient occlusion's lamp factor (§3.1) now follows a lamp's shadow
-fade (`ssao_lighting/hook.rs`): a lamp fading its shadow in or out had neither shadow nor
+fade (the `NVF_AMBIENT_OCCLUSION` hooks): a lamp fading its shadow in or out had neither shadow nor
 occlusion for the fade's length. Open from the occlusion's audit, for the player: with ALCS
 on, the casting lamps' light takes no occlusion (it is their shadow's job), so indoors the
 occlusion is left on the ambient term alone; its radius is capped at 80 render pixels, about
@@ -3556,12 +3612,16 @@ behaviour; the code is `engine/nvforever/src/full_detail.rs`.
   on the same route; with the ring at 9 x 9 they must match the ring-off run's.
 - **Drawn**: STAT, SCOL and MSTT references (a moveable static with its idle sequence
   playing, nothing else of its rig, its pose never published to physics), SpeedTrees
-  (their generated geometry, else their billboard), and every other reference with a
+  (their generated geometry, else their billboard), DOOR references (#9487: a full
+  building without its door shows an empty doorway; never left out by the size cut of the
+  outermost cells, `may_cut`), and every other reference with a
   model flagged visible when distant (REFR record flag 0x8000 [documented: GECK wiki
   "Reference", GetReferenceFlag]), as plain static scenery: the model's shapes as stored,
   no rig, light source, emitter, stored pose or collision. A moveable static's idle stands
   still while its ring cell draws nothing (spawning, standing by fully under a loaded
-  cell). Trees: the ring draws exactly the trees the distant billboards draw, by one shared
+  cell). A door is drawn as its model is stored, shut for nearly every door
+  ([doors.md](../spec-notes/doors.md) §1): one standing open is drawn shut until its cell
+  loads. Trees: the ring draws exactly the trees the distant billboards draw, by one shared
   rule (treelod.rs `distant_tree_ref`: a TREE with a SpeedTree, no imposter, no primitive,
   enabled at the start, at its authored place), and the billboards crossfade with ring
   cells' trees as with loaded cells' (treelod.rs reads `DrawnCells`). Sharing the rule
@@ -3594,7 +3654,7 @@ behaviour; the code is `engine/nvforever/src/full_detail.rs`.
   shape) leaves the old copy in place.
 - **Left out** [design]: imposters (drawn by region), primitives, markers, deleted
   references, actors, light sources, sounds, placed and cell water (distant water keeps
-  covering ring cells), grass, and non-flagged activators, doors, containers, furniture,
+  covering ring cells), grass, and non-flagged activators, containers, furniture,
   terminals and items.
 - **Kept segments**: a cell keeps its LOD segment while a flagged reference in it is not
   drawn here: an actor, placed water (types the ring never draws, kept for good and never
@@ -4323,8 +4383,8 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
   [observed, 2026-11-27, vanilla data, the smoke `volumetric-clouds` at Goodsprings] WastelandNV: 16,386
   cells read in 1.4 s, heights -3,104 to 20,672, median 5,720 (reference 6,144), 99th percentile 13,872:
   the plane at 26,144 is about 5,500 units over the highest land. 20,000 units is still about 290 m at 70
-  units a metre, low for real clouds and soon reached in flight (how high, and the sizes with it, is the
-  open part of #4727); the cloud shadows on the ground and the clouds must agree,
+  units a metre, low for real clouds and soon reached in flight (#4727; under Physical lighting the
+  Cloud height row raises the archetype clouds' base, below, "Cloud height"); the cloud shadows on the ground and the clouds must agree,
   and `NVF_PLAY_DEBUG_CLOUD_SHADOW=<height>,...` moves both together. Above it cloud may occupy 24,000 units
   (`NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_HEIGHT=<16000..80000>`). The sizes that scale with the domain (the
   probe spacing, the placement's cells) are stated at 40,000 in the code (`REFERENCE_HEIGHT`).
@@ -4813,6 +4873,50 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     done: a temporal filter, the cost of the light volume's reads, the moon, local lights, FSR's reactive
     mask and the jitter offset, a whole-frame time against a frame without the light. Smoke:
     `volumetric-light`, `-taa`, `-fsr`, `-night`, `-off`, `-row`, `-clouds`.
+  - *One fog curve on the CPU* (#6469, "One medium for the air", Display side, slice D1; type-checked
+    only, nothing run or pictured). One curve type and one weather-fog decode, with no change to any
+    result, bit for bit [design].
+    - What is one now [documented: fog.rs, medium_air.rs, heat_haze.rs, medium_air_grid.rs, aerial.rs,
+      haze.rs, night_sky.rs, shafts.rs]: the type `fog::FogCurve` (near, far, power, strength), which
+      medium_air.rs's `AirFog` names; its two steps, `fog::span_t` (the normalised distance, `GAME_FOG`'s
+      `fog_t`) and `fog::power_step` (t^power above 0, else 0), from which `fog::share`, medium_air.rs
+      `fog_share` and heat_haze.rs `fog_share` are built (night_sky.rs `haze_share` and haze.rs `weight`
+      call `fog::share`); the camera fog's decode, `FogCurve::from_distance_fog`, which medium_air_grid.rs
+      `camera_air_fog` calls; and the weather's fog (`--fog` in place of `SkyState::fog`, with
+      `SkyState::fog_power`), `fog::weather_curve`, `None` without fog, read by aerial.rs, haze.rs,
+      night_sky.rs and shafts.rs: four of the six identical copies of that decode.
+    - Every reader keeps its own guards, unified in a later slice [design]: fog.rs `share` reads a
+      power not above 0 as 1; medium_air.rs `fog_share` leaves the power as it is, gives its literal 0
+      before the strength (+0 for a negative strength, where `share` x strength would give -0) and 0 for
+      a result that is not finite; heat_haze.rs reads a power that is not finite or not above 0 as 1 and
+      a normalised distance that is not a number (inf / inf among others) as thick fog, 1; night_sky.rs
+      holds near at 0 or above and far at near + 1 or above first [documented: those files].
+      fog_parity_tests.rs compares each with a copy of its body as it was (main 16a0b0159b) by `to_bits`,
+      over a grid with NaN and ±inf in every input, powers at and below 0 and a strength axis, and the
+      weather decode on skies with no fog (with powers of 1 and other than 1), a plain weather, fades
+      (between two fogs, into and out of no fog), `--fog`, a script's SetWeatherTraitNumeric fog and a
+      code mod's fog. `the_grid_pins_every_guard` checks that each guard of the old bodies, changed,
+      gives other bits somewhere on that grid, so a parity test cannot pass over a changed guard.
+    - Both curves stay as they are [design]: the weather's (`weather_curve`: haze, aerial perspective,
+      shafts, night sky) and the camera fog's, to which sky.rs `apply_cell_fog_scaled` applies a visual
+      preset's `fog_density`: other than 1, the near (held at 0 or above) and the far times
+      1 / `fog_density`, the far kept at least 1 beyond the near; at or below 1e-4, or not a number, the
+      fog cleared by an alpha of 0 with the weather's near and far kept. The light in the air reads the
+      camera fog's [documented: sky.rs, medium_air_grid.rs].
+    - Left as they are [documented: the files named]: sky.rs's own two copies of the weather decode (the
+      fog uniform's and the fog log line's), which move in slice D2 so that this one leaves sky.rs alone;
+      heat_haze.rs `traits` and sky.rs `physical_sky_clearness`, which read the weather record's fog
+      (`Weather::fog_at`) and so miss a script's fog and a code mod's, a fix of its own (#8598);
+      distant_lights.rs, which reads `SkyState::fog` without `--fog`, and codemod_weather.rs, which reads it
+      as its base; medium_air_local.rs's near-fog weight, a curve of its own (the power held at 0.25 or
+      above, read at 2,000 units); nvf-assets reflection_room.rs's copy of `fog::share` (that crate cannot
+      depend on nvforever; reflection_sky's test holds the two within 1e-6); water.rs's opacity ramp,
+      which is the water's, not the fog's; every shader's curve (slice D3); and night_sky.rs's cache key,
+      which leaves out the script and code-mod fog (while time stands still, a change to either leaves
+      the night sky's haze as it was).
+      The source test `no_live_code_decodes_the_weather_fog_or_spans_the_curve_elsewhere`
+      (fog_parity_tests.rs) fails when, in code that is not a test, the weather decode appears outside
+      fog.rs and sky.rs, or the curve's span outside fog.rs and the readers named here.
 - **What follows the weather** (from `SkyState` and the cover every frame, through weather
   fades: no weather names, no per-weather result kept): the amount (so the threshold, the types and the
   share of sky move smoothly through a fade), the drift (the layers' ONAM speeds along the wind, as the
@@ -4840,10 +4944,12 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     others like any row's.
   - Each frame those run conditions (a few resource reads); the loading screen's two cloud fields kept
     false (`hold_loading_screen`; the render world's link is not read); `underwater_fog` notes whether the
-    camera is under water; `sky::fade_cadence` finds the row off. A weather fade then
+    camera is under water; `sky::fade_cadence` finds the row off. The drawn weather fade then
     moves with the sky's half-minute steps alone, as without the row; with every clock reading only while
     the volume is drawn, and a switch between two steps moves nothing: the next step gives the fade the
-    time it has not had (`SkyState::follow_game_clock`).
+    time it has not had (`SkyState::follow_game_clock`). The game's fade, the one scripts read, takes the
+    half-minute steps alone with the row on or off; main gave it the smooth cadence too while the volume
+    was drawn, so its GetCurrentWeatherPercent moved between the steps only then (#5492, below).
   - Render layers with nothing on them: the volume's on the main camera, the flat clouds' on the mirror's,
     the lens's and the extra cameras'.
   - The sky material's uniform is a vector longer (the fair sun's disc, zero) and sky.wesl tests it.
@@ -5022,8 +5128,8 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     [design: tuned by eye, lab t4, w1]), and the result maps to extinction exponentially (`2^(-stops (1 -
     s))`), so a ramp that is even in space is even in optical depth and the outer part of a cloud is
     see-through. The share of that ramp over which a tuft reaches the core's extinction runs from 0.85
-    on small detached pieces to 0.72 at the base and 0.24 at the crown of thick bodies (`edgebot`,
-    `edgetop`); `ARCH_EDGE`, 0.45, is the ramp when those two are off [design: tuned by eye, lab f1 and
+    on small detached pieces to 0.62 at the base and 0.24 at the crown of thick bodies (`edgebot`,
+    `edgetop`; the base 0.72 until 14 Dec 2026, see the depth from below below); `ARCH_EDGE`, 0.45, is the ramp when those two are off [design: tuned by eye, lab f1 and
     f2]. The fair core's mean free path is `1 / 0.00190`, about 530 units. The tops lean downwind by up to 4,200 units
     over the layer and a slow curl field moves the map's lookup sideways with height (bulges and
     overhangs). The overcast and storm deck uses the same volumes with a wider edge where the cover is
@@ -5038,14 +5144,29 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
   - *The light* [design, starting values; the octave form documented: Bauer 2019, slides 28-30, as cited
     in cloud_archetype_march.wesl]: two octaves of direct light, the first by the full optical depth toward
     the light with Draine's phase for 10 um droplets (Jendersie and d'Eon's fit, as the code cites it),
-    the second by 0.24 of the depth with a Henyey-Greenstein lobe of g 0.22 and weight 0.45 [design:
-    tuned by eye, lab w1, w2], a lobe peak capped at 12, a back-scatter floor of 0.55 on dense cloud, and a
+    the second by 0.30 of the depth with a Henyey-Greenstein lobe of g 0.22 and weight 0.385 [design:
+    tuned by eye, lab w1, w2; 0.24 and 0.45 until 14 Dec 2026], a lobe peak capped at 12, a back-scatter floor of 0.55 on dense cloud, and a
     third isotropic octave of weight 0.06 at 0.08 of the depth that keeps thick bellies from going black.
     The depth toward the light is two short local taps (480 and 1,400 units along the light, the second
     without the detail lookup) plus the blurred shadow field read past them [documented: Bauer 2019,
     slides 33-36, as cited]. The sky's light is three lobes the uniform carries: the zenith under what the
     shadow field leaves open above, the horizon's ring under the crowns, a little of the ground's bounce
-    (a fixed warm albedo 0.36, 0.27, 0.19). The sky's share grows from about 24 degrees of sun elevation
+    (a fixed warm albedo 0.36, 0.27, 0.19; on the fair cells its gain `ground` 1.4, 2.0 until 14 Dec
+    2026), the fair cells' three lobes times `exp(-0.18 tau)` of the depth toward the sun (`ambk`,
+    0 until 14 Dec 2026). *Depth from below at half strength* [design: chosen from stills and in
+    game, 14 Dec 2026, cloud_archetypes.rs `CloudLab::shipped`]: `att` 0.30, `w1` 0.385, `ambk`
+    0.18, `ground` 1.4, `edgebot` 0.62 give less sunlight through a cloud's body, a base shaded from
+    the sky and ground light and a tighter base; the clouds' shapes are unchanged. `att` and `w1`
+    also light the overcast and storm deck and the cloud image-based light, `ambk` and `ground` the
+    storm deck's share lit by the cells' model (0.65 of it), `edgebot` the fair and broken cells
+    only. Known limit: the cloud image-based light (cloud_ibl.wesl, the light the clouds give the
+    scene) reads `att` and `w1` but neither `ambk` nor `ground`: its cells' sky light has no
+    `exp(-0.18 tau)` and its ground bounce a fixed 0.60 where the march takes `ground` (1.4) times
+    0.5..1 [code]. The missing shade from below should make the light from cloud bases somewhat
+    brighter than the clouds drawn, the smaller bounce (at most a twentieth of the bounce colour)
+    a little darker [hypothesis: read from the shaders, not measured]; left as it is, since
+    matching it would change the scene's lighting, which nobody has looked at under these values
+    [design]. The sky's share grows from about 24 degrees of sun elevation
     down [design: tuned by eye, lab g2, g4]; the light left under the thickest cloud is 0.22 with a high
     sun, 0.50 low, 0.42 at night, 0.20 in the deck [design: tuned by eye, lab c1, k3, d2, n1]. The light's
     colours come from the sky model (`physical_cloud_light`, the sun's transmittance taken at cloud height
@@ -5110,11 +5231,24 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     there falls off as `exp(-d / 34,000)` (`LIGHTNING_STRIKE_RADIUS`), with a small bounce on the deck; the
     cirrus and the sky IBL take it too.
   - *Weather changes, Wait and Fast Travel* [design] (`CloudAtmosphereState`, shared with the ground
-    shadows): the weights, the amount and the lift follow the weather's targets at a time constant of 9 s,
-    at most 0.045 a second for the weights and amount and 220 units a second for the lift, so a change
-    of region rolls in over about 20 s and turns back without a jump. They snap at once at the start, on
-    leaving an interior, with the frozen-drift aid, on a jump of the game clock, and on a weather change
-    without a fade (a forced weather). A jump of at least 0.05 game hours (3 game minutes) in one frame is
+    shadows): the weights, the amount, the lift and the high layer's presence take the weather fade's
+    blend as their targets, every frame: the amount's target is the live weathers' own covers blended by
+    the fade's weights (`atmosphere_target_amount`, as the refined march's amount and the high layer
+    take them), not the composed mean, which is recomposed only at each 1/64 of weight (about every 1.9 s
+    of a 120 s fade) and showed as pulses at the 1 s follow [design, #5492]. While a fade runs, and for 3 s after it (`FADE_FOLLOW_TAIL_SECS`), they
+    follow it at a time constant of 1 s (`FADE_FOLLOW_TAU_SECS`): the fade sets the pace (with the volume
+    drawn, 91 to 120 s, below) and the ease is only a low-pass, so the clouds stay about a second behind
+    the sky and never run ahead of it. In a 105 s fade from a fair weather to a rainy one they trail by
+    0.008 in the amount (with the incoming cover's first 1.5 s held), 0.03 in the weights, 255 units in
+    the lift and 0.003 in the high layer, and the amount rises by the fade's own step every frame; at the
+    9 s of before they trailed by 0.05, 0.23, 1,950 units and 0.026, and the light dimmed before the
+    clouds had gathered (test `the_cloud_terms_follow_a_fade_as_long_as_a_stretched_one`) [design, #5492]. Other
+    changes of the targets (a cover composed late, a lab key) ease at 9 s. Both are held to at most 0.045
+    a second for the weights and amount and 220 units a second for the lift, so a step never shows and a
+    script's override fade under about a minute is trailed. They snap at once at the start, on
+    leaving an interior, with the frozen-drift aid, on a jump of the game clock, on a weather change
+    without a fade (a forced weather, also one that cuts a fade short) and on a change the sky made at
+    once (`SkyState::instant_changes`: ForceWeather, also to the weather fading in); a snap ends the fade's follow (test `an_instant_change_in_a_fade_snaps_the_clouds`). A jump of at least 0.05 game hours (3 game minutes) in one frame is
     a Wait, Sleep or Fast Travel: the cloud clock moves on by 120 s for each game hour skipped
     (`GAME_HOUR_TO_CLOUD_SECS`, one game hour at the default time scale of 30), so the clouds have moved
     when the player looks up again. The game clock it watches (`SkyState::clock_hours`, #7797) is the
@@ -5139,10 +5273,269 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     phase (sky.rs `moon_phase`) still reads `days_passed` with the hour, left as it was by #7924
     [hypothesis: read from the code, not seen in a run]. The maps drift with the weather's own drift plus a fixed 180 and 110
     units a second (`FIXED_DRIFT_*`); the same drift feeds the ground shadows.
+  - *The length of a weather fade with the volume drawn* [design, #5492: decided from stills of a
+    fair-to-rain fade, 13 Dec 2026, stills every 4 s: 6 s in the fair clouds were dissolving into haze,
+    20 s in the whole sky was a grey rain deck, a cross-dissolve of the whole sky]. Where the archetype
+    clouds draw (the row on and the archetype march able to draw whatever the cover: its volumes baked
+    and the physical aerial LUT in force, `cloud_archetypes::CloudArchetypeReady`, read by
+    `sky::fade_cadence`, run wherever the sky runs, `--play` and the `--explore` time-lapse alike), a
+    faded weather change takes 90 real seconds more than the
+    weather's record asks (`VOLUME_FADE_EXTRA_SECS`): the record's length at the TimeScale in force, as
+    before, plus 90 s on screen, so 91.2 s at Trans Delta 0 and 120 s at 255 at TimeScale 30, and at
+    TimeScale 5 (some mods) 270 s at 255, not twelve minutes (the 90 s are real seconds, decided
+    13 Dec 2026). The longer fade is the picture's alone [design, #5492: a graphics setting does not
+    change what scripts see, the maintainer's decision of 15 Dec 2026]: the sky keeps two fades, the
+    game's (`SkyState::prev`, `SkyState::fade`), which keeps the record's length and the clock's
+    half-minute steps whatever the rows and which scripts and Code Mods read, and the drawn one
+    (`SkyState::look`, `sky::Look`), which takes the same changes at the same moments by the same rules
+    (`sky::fade_change`, each on its own fraction) and alone is stretched (what follows which, below).
+    The drawn fade still moves by game time: its length is the record's game hours plus the 90 s
+    turned into game hours at the game's TimeScale, read every frame (`sky::fade_length_hours`,
+    `SkyState::time_scale_now`), so a TimeScale change in a fade keeps the fraction and the rest goes at
+    the new length (tests `the_stretched_fade_takes_90_real_seconds_more`,
+    `a_timescale_change_in_a_stretched_fade_keeps_its_fraction`). The time-lapse (`--time-scale`) turns
+    the 90 s into game hours at the game's TimeScale too (30 by default, 0.75 game hours), not at its own
+    fast clock: there the 90 real seconds would be many game hours, a fade spanning days of a recording.
+    Time skipped is not watched: a step of 3 game minutes or more (a wait, a sleep, a fast travel,
+    `FADE_SKIP_HOURS`; above TimeScale 30 as many game hours as 6 real seconds, `fade_skip_hours`, so a
+    1.5 s hitch at TimeScale 120 is watched; test `a_hitch_at_a_fast_timescale_is_watched`) moves a fade
+    at the record's own rate, as before, so a 30-minute trip still ends a
+    quarter-hour fade and a whole-day wait ends any fade, as before. A jump of the clock of 12 to 23
+    hours on the same day keeps main's rule unchanged (#5483): a climate's weather is shown at once,
+    while a held script's fade (and a pinned weather's) is neither advanced nor ended by it and goes on
+    from where it stood (sky_weather_percent_tests
+    `same_day_12h_jump_preserves_main_jump_behaviour_without_advancing_held_fade`, test
+    `waits_and_trips_end_a_fade_they_outlast`).
+    The whole fade is lengthened, not the clouds alone: the sky colours, fog, light, wind, flat layers,
+    the precipitation's and lightning's fade bytes and the clouds go together, so the light does not dim
+    before the clouds have gathered. With the volume not drawn (the row off, as in every preset, indoors,
+    nothing to trace), and under the refined march (Physical lighting off; since #7711's start rule
+    was undone a missing material pack no longer holds it off), a fade keeps the original's length bit for bit [design,
+    2026-12-13: played under the refined march the stretched fade collapsed the frame rate. Read from
+    the code, the fade itself drops and rebuilds nothing there (its uniform moves about 1e-4 a frame,
+    the light volume's jump rule is 5 %; test `a_fade_neither_drops_nor_restarts_the_light_volume`); the
+    refined march's cost peaks with a broken sky in the fade's middle, where rays cross many clouds and
+    stop late, and the stretch held the sky there four times longer; at the frame rate that left, the
+    light volume's sweeps (8 frames near, 32 far, counted in frames) outlasted 3 degrees of the sun's
+    path (24 s at TimeScale 30, so under about 1.7 fps), its sets were dropped as "the light jumped" and
+    the legacy light (eight taps a sample) took over, costlier still. Since then (volumetric_clouds_lightvol.rs
+    `LV_DRIFT_DROP_DEG`) a front is kept through the sun's gradual drift up to 12 degrees until its
+    replacement is whole, and dropped beyond 3 only when the light steps in a frame (a clock jump, the
+    moon): at 60 fps no front ages past about 0.2 degrees (80 frames of the sun's 0.002 a frame), so a
+    steady sky reads as before (test
+    `slow_frames_keep_the_light_volume_through_the_suns_drift`). The decision had named the
+    archetype clouds; the refined march keeps the 30 s fade it had] (test
+    `a_fade_without_the_volume_advances_as_before_bit_for_bit`), so the original's behaviour stays the
+    default. A script's `SetWeatherTransitionTimeOverride` is taken as it asked, volume or not (a mod
+    chose that time). Whether a drawn fade is stretched is decided once, when it starts
+    (`SkyState::fade_to`, `Look::stretched`), and kept to its end, the fade's shaped cloud path with it; a
+    fade turned round keeps it. It was taken every frame from the march drawn, which is chosen by the cloud amount
+    (`CloudMarch::decide`, off at 0.002), and the stretch's curve moves that amount: in a fade from or to
+    a weather of almost no cover the shaped amount stayed under 0.002 for the first or last few per
+    cent, the refined march drew, the stretch and the curve turned off (four times the rate, a linear
+    target ten times higher), the amount climbed past 0.002, the archetype march came back, and so on:
+    the marches and the rate took turns (test `the_stretch_is_decided_when_a_fade_starts`). Only the
+    row switched off ends a stretch in a fade: the drawn fade then eases to the game's over a second
+    (`Look::catch_up`, `LOOK_CATCH_UP_SECS`, `SkyState::catch_up_look`), not moved by the clock
+    meanwhile, with no snap and not counted as a change at once, and from there is the game's to the bit
+    [design, #5492: the pull request author's decisions, 15 Dec 2026, after the maintainer's decision on #8079] (test
+    `the_row_off_eases_the_drawn_fade_to_the_games_in_a_second`). A drawn fade already over (ended by
+    itself or at once) is left as it is, never eased back; a weather change or a skip of the clock within
+    that second ends the ease with the drawn fade taking the game's first, and the row back on ends it
+    where it stands (tests `the_row_off_eases_nothing_once_the_drawn_fade_is_over`,
+    `a_change_a_skip_or_the_row_on_ends_the_ease`); the volume shown or dropped, the player
+    going indoors, the cover gone change nothing; a sky made again in a fade (a door, a climate
+    change) carries both fades, the stretch, the TimeScale and the count of instant changes. A save
+    holds the game's state alone; a load starts the drawn fade settled with the game's. A sky made again that
+    does not carry the fade (the weather system's, not a script's) takes no stretch and counts the
+    fade's end as a change at once, so the clouds snap with it; so do the clock set at once ending a
+    fade to the climate's pick, and the pilot's restore of its start sky (test
+    `a_fade_ended_at_once_is_counted_and_leaves_no_stretch`). What snapped before still
+    snaps: ForceWeather, also in a fade, a load, a new worldspace's first weather. ForceWeather to the
+    weather already fading in leaves the game's fade running, as main; a lengthened drawn fade ends at
+    once, counted so the clouds snap (a drawn fade not lengthened goes on with the game's) [design, #5492: the pull request author's decisions, 15 Dec 2026, after the maintainer's decision on #8079].
+    Each stretched drawn fade's length is logged (a fade never stretched logs nothing, as before)
+    at its first step, with the overrides of the same frame synced before the clock is read and before a
+    script's weather is taken (main.rs `add_play_sky_chain`: a SetWeatherTransitionTimeOverride of the
+    same script pass as a SetWeather or ForceWeather keeps main's rules for that fade, test
+    `a_scripts_override_and_weather_in_one_pass_keep_mains_rules_in_the_play_chain`; the clock's steps of
+    both fades still take the transition time synced before that frame, as main's order gave it
+    (`SkyState::follow_game_clock_with`, main.rs `sky_follows_game`), so a script pass that sets or clears
+    one times the fades from the next frame, as on main; test
+    `a_transition_time_times_the_clock_from_the_next_frame_as_main`),
+    and again whenever it changes: `weather: the drawn fade takes 1.0000 game hours, 120.0 s at TimeScale
+    30 (the weather's own 0.2500, lengthened by 90 real seconds while the archetype clouds are drawn)`,
+    `weather: the drawn fade under way, 25 % done, now takes ...`; its end: `weather: the stretched drawn
+    fade to ... is over, ... released`.
+    - *The rain through a stretched fade* [design, #5492]: one moment for the drawn rain, the incoming
+      weather's precipitation "begin fade in" share of the drawn fade, where `weather_fx` starts its
+      precipitation: from it the rain on the water begins (ripples.rs, `SkyState::rain_on_water`), and
+      the incoming weather's lightning and thunder never before it (`weather_fx::lightning_on`). Once
+      begun it stays begun to the drawn fade's end (latched, cleared when a fade starts or turns,
+      `Look::precipitation_begun`, `SkyState::note_look_precipitation`), so the drawn rain never goes on,
+      off, on in a fade. With the fade not stretched all stays as before: ripples from the fade's start,
+      the lightning at its own share. The weather fading out keeps its own shares (its rain and lightning
+      to their end-fade-out bytes), and under the stretch its drawn rain's end is one moment too: the
+      rain and the ripples stop together at its precipitation "end fade out" share
+      (`SkyState::look_outgoing_rain_falls`; test `the_rain_ends_at_one_moment_under_the_stretch`); not
+      stretched, the ripples stop from the fade's start, as before. IsRaining and IsSnowing's "settled"
+      are the game's, main's rule: true when the game's fade, the record's length, is over (main.rs
+      `report_script_weather`), so under the stretch a script may say rain up to 90 s before the rain is
+      drawn; a script's lightning (TriggerLightningFX) waits for that IsRaining [design, #5492: the pull request author's decisions, 15 Dec 2026, after the maintainer's decision on #8079].
+    - *The clouds' path through a stretched fade* [design, #5492: from stills of the 120 s
+      fair-to-rain fade, 13 Dec 2026, a frame every 8 s: by 16-32 s a pale milky haze over the whole
+      sky, mostly overcast by about 50 s, fully grey by 60 s, and the second minute changed almost
+      nothing, though the fade's own fraction read 0.20 at 24 s and 0.49 at 60 s]. Why the linear
+      path front-loads the picture: the overcast and storm deck is a thin medium over the whole sky
+      whose density is its share of the archetype weights times the deck's own
+      (cloud_archetype_march.wesl `arch_sample_density`), and the deck is optically thick, so its
+      opacity `1 - e^(-tau share)` is nearly whole by a share of 0.1 to 0.2; the weights blend by
+      smoothstep(fade) and a rainy weather's weights are 70 % storm or more at any amount (LAB
+      `rainstorm`), so the deck's share is 0.09 a fifth into the fade and 0.3 at 40 %: that is the milky
+      veil, the term that dominates. Behind it the fair and broken layers' map is cut at
+      `1 - min(amount k_loss, 0.5 + 0.5 amount)` (`shape_params`, `k_loss` 1.18 to 1.62 as the weights
+      turn broken), so their area grows 1.2 to 1.6 times faster than the amount (0.33 to 0.50 of the map
+      in the first fifth) with the vapour fringe and the thin ramp (the window, 0.3 of the map's range)
+      growing everywhere, until the cut's cap at an amount of about 0.45. So the cloud terms now take
+      a shaped path while the volume is drawn (`cloud_fade_shares`, CPU side, no shader change): the
+      cloudier weather (the larger deck share at an amount of 0.5, from the two classifications, so
+      the choice never changes in a fade) takes `c^1.5` of the amount and the exponential ease
+      `(e^(6c) - 1) / (e^6 - 1)` of the weights (deck, storm, lift, underlight, deck fog with them) at
+      its share `c` of the fade: `c` = fade when it fades in (gathering), 1 - fade when it fades out
+      (clearing: the same curve mirrored, so the deck opens early and the clouds thin after). A fade
+      turned round gives the same shares (continuous); two weathers alike in deck share stay linear.
+      The amount's target and the high layer take the shaped amount share
+      (`shaped_contributors`); while on the shaped path the eases may move 0.15 a second (the lift 900
+      units), as the ease's end asks up to 0.056 a second over 91 s. The sky colours, fog and light keep
+      the fade's own fraction. From a model of the rules (perceived cover `1 - (1 - amount (1 -
+      deck)) e^(-tau deck)`, tau 8 to 30, not measured), the share of the visible change done at 16,
+      32, 48, 64 and 96 s of the 120 s fade goes from 0.33-0.71, 0.73-0.99, 0.94-1.0, 1.0, 1.0
+      (linear) to 0.06-0.10, 0.16-0.28, 0.31-0.57, 0.53-0.86, 1.0 when gathering, and when clearing
+      from 0, 0, 0, 0-0.03, 0.07-0.45 (the deck held opaque to the end) to 0, 0-0.06, 0.05-0.35,
+      0.28-0.59, 0.82-0.90. Against the light's linear change: gathering, the clouds trail it by at
+      most 0.04-0.11 of the fade and lead it by 0.21-0.35 at the end (the deck closes before the light
+      has finished dimming; linear led by 0.54-0.74); clearing, they trail it by 0.21-0.35 (linear
+      0.54-0.74), more than a quarter for a thick deck: the light brightens ahead of the deck opening.
+      Shaping the light too (one curve for everything that follows the fade while the volume is
+      drawn) would close that, but some sixty readers take the fade's fraction for colours, fog, light,
+      wind and effects, so it is proposed, not built: the light's fraction through the clearing's
+      deck curve when clearing [design, not built]. LAB
+      `fadecurve` (`NVF_CLOUD_LAB`, developer builds): 0 the linear path as before, 1 the shaped path
+      (the default, also in builds without the aids), values between a blend. Not shaped: the refined
+      march (its amount and tint shares keep the live weights), the fallbacks used before the
+      atmosphere has run, and a fade of a script's transition time (SetWeatherTransitionTimeOverride,
+      not lengthened: on a 10 s fade the shaped clouds trailed the sky; `SkyState::look_lengthened`). The march's cut is faded: below an amount of 0.02 the
+      picture no longer thins (`shape_params` floors the amount there and the uniform's threshold is
+      clamped at 0.98), and at 0.002 the archetype march stops in one frame (`MIN_DRAWN_AMOUNT`); the
+      clouds' density (the uniform's `ground_bounce.w`, which the march, cloud_ibl.wesl and the shadow
+      field all scale by), the cirrus veil's strength (`sky_horizon.w`), the high layer's amount
+      (`lab19.y`; the refined march that takes over draws neither) and the published ground shadow's
+      strength are now times `drawn_share`, a
+      smoothstep from 0 at 0.002 to 1 at 0.02 (`HANDOVER_AMOUNT`), so the cut is invisible [design,
+      #5492; this changes the picture only at amounts under 0.02: a weather whose own cover is that
+      thin draws fainter clouds than before] (test `the_archetype_clouds_fade_out_before_the_march_stops`).
+      Tests `the_fade_curve_is_monotone_and_ends_at_0_and_1`,
+      `the_fade_curve_needs_the_volume`, `reversing_a_shaped_fade_is_continuous`,
+      `a_shaped_fade_ends_at_the_target`.
+    - *What follows the drawn fade, what follows the game's* [design, #5492: the pull request author's decisions, 15 Dec 2026, after the maintainer's decision on #8079]:
+      - The drawn fade (`SkyState::look`): the sky dome's colours, fog and image-space grade
+        (`SkyState::color`, `color_at`, `fog`, `fog_power`, `cinematic`, `sun_scale`, `light`'s glare,
+        `physical_sky_clearness`), the flat cloud layers (`update_clouds`, `CloudLayer::texture`), the
+        volumetric and archetype clouds, the cloud shadows and their cover, the cloud bias, the distant
+        lights' overcast, the desert haze, the heat haze, the ground dust and mist, the night
+        sky, the physical aerial mist, the precipitation drawn and its sound, the lightning drawn and its
+        thunder (`weather_fx`), the ripples (`rain_on_water`), the wind of the trees, the grass and every
+        drawn thing (`tree::wind_vector`), the dust (`wind_dust::wind_byte`, `wind_velocity`), the weather
+        preview tool.
+      - The game's fade (`SkyState::prev`, `SkyState::fade`): GetCurrentWeatherPercent, IsPleasant,
+        IsCloudy, IsRaining, IsSnowing, GetIsCurrentWeather, GetOutgoingWeather (main.rs
+        `report_script_weather`), GetCurrentSkyColor and the stealth light (`SkyState::color_bytes`,
+        `all_color_bytes`, detection.rs), a script's lightning gated on IsRaining (weather_fx.rs), the
+        tumbleweeds' wind (`tree::game_wind_vector`, tumble.rs), the Code Mods' weather snapshot
+        (transition, outgoing weather, fog, wind: `SkyState::game_fog`, `wind_dust::game_wind_velocity`),
+        their visual API's wind (codemod_visual.rs), the weather quantum of codemod_anim.rs, the
+        base the Code Mods' weather layers fold onto (`VanillaWeatherBase`: `SkyState::game_color`,
+        `game_fog`, the game's wind), so what a layer folds is what the snapshot gives back, the
+        weather-driven lights' colours and their materials (emittance.rs `Source::Weather`: the stealth
+        light, GetActorLightAmount and GetLightAmountAtPoint read those lights, detection.rs), and the
+        grass fires' wind (grass_fire_fx.rs, which steers the spread and so what burns and who is hurt)
+        [design, #5492: the pull request author's decisions, 15 Dec 2026, after the maintainer's decision on #8079].
+      - With the rows off from the start the two fades are the same to the bit, and the game's is
+        main's. After the row is switched off in a fade, the drawn fade differs from the game's until
+        both end in two cases: a drawn fade ended by ForceWeather (to the weather fading in) while the
+        game's still runs, left settled; and fades from different outgoing weathers (a third weather
+        taken in a stretched fade), not eased. A SetWeather within the second of the ease instead makes
+        the drawn fade take the game's at once (a jump), the same from there on. While the row is off, a
+        drawn fade under way and behind the game's from the same weather (also after the row was
+        on for a moment and off again) eases to it (test `the_row_off_on_off_still_eases_the_drawn_fade`);
+        one ahead, the smooth cadence's lead between two half-minute steps, is not eased back: the next
+        step gives it only the time it has not had (test
+        `the_fade_is_smooth_no_more_in_the_frame_the_row_goes_off`).
+        With the rows on the game's is the one with them off, frame for frame; against main that differs in one way:
+        main moved the game's fade between the half-minute steps while the volume was drawn (the smooth
+        cadence), here only the drawn one moves so (tests `the_look_stretches_the_game_does_not`,
+        `a_graphics_setting_changes_nothing_scripts_or_code_mods_see`,
+        `a_transition_time_times_the_clock_from_the_next_frame_as_main`,
+        `a_weather_lights_colour_follows_the_games_fade`).
+    - *Known limits of the two fades* [design, #5492: the pull request author's decisions, 15 Dec 2026, after the maintainer's decision on #8079]:
+      - Scripts may read a finished fade, IsRaining or IsSnowing up to 90 s before the picture shows it.
+      - The tumbleweeds', the grass fires' and the Code Mods' wind follow the game's fade, the foliage,
+        grass and dust the drawn one: in a stretched fade they disagree for up to 90 s.
+      - The stealth light and GetCurrentSkyColor are the game's: detection's light can run up to 90 s
+        ahead of the light drawn. So are the weather-driven lights (emittance.rs): such a light can
+        change up to 90 s ahead of the drawn sky.
+      - A third weather in a stretched fade: each fade applies the rule (back to the outgoing weather
+        turns it round, under one half keeps the outgoing weather, else fades from the shown one) to its
+        own fraction, so the two may fade from different weathers, and the picture may jump as on main.
+      - The row switched off while the two fade from different weathers (the case above): no single
+        drawn fade leads to the game's without a jump, so the drawn fade is not eased; it goes on by
+        itself at the record's rate, and the two meet when both are over (test
+        `the_row_off_with_different_outgoing_weathers_leaves_the_drawn_fade_on_its_own`) [design,
+        #5492: the pull request author's decision, 15 Dec 2026].
+      - The Code Mods' fold base is the game's fade: a layer that patches a colour, the fog or the wind
+        with a weight under 1 or a blend over the base blends with the game's fade, which in a stretched
+        fade runs ahead of the drawn one; the fields no layer patches follow the drawn fade [design,
+        #5492: the pull request author's decision, 15 Dec 2026].
+    - *Exposed by the longer fade and not changed*: the incoming weather's Default and Wind sounds start
+      (and the outgoing's stop) at the fade's start; precipitation and lightning switch on whole at their
+      share and off at the fade-out byte. The ground dust and mist of the light in the air
+      (medium_air_local.rs) now follow a stretched fade's fraction and its blended wind, where they read
+      only the incoming weather (still so in a fade not stretched). A cover still uniform: the amount is one number, so every cloud grows at once; an
+      uneven arrival (the fade's fraction offset by a large low-frequency field moving with the wind, so
+      the change sweeps across the sky) would take the two weathers' amounts and the fade into the
+      archetype uniform (its free `pad13`), the threshold worked per place in the three shaders that read
+      it, and the same field in the CPU ground map (`compose_shadow_map_lab`) so the shadows match: left
+      for a later round. The first cover of the incoming weather is held as the outgoing one's while its
+      share is under 5 % (`SETTLING_WEIGHT`) and, in a lengthened fade, for at most 5 s
+      (`SETTLING_TIME_LENGTHENED`; `SETTLING_TIME`'s 1 s otherwise, as before, would be a fifth of the
+      share's time in a 105 s fade), so the volume does not go flat while that composition lands.
+    - Smoke: `weather-fade-volumetric-clouds-stretched` (the drawn fade's logged length; a reading of
+      GetCurrentWeatherPercent 90 s after the SetWeather (at 130 s), 1.00, the record's fade over; the
+      drawn fade's end logged later;
+      the row is not switched in play, which would need the pause menu and its stopped clock).
   - *Ground shadows* [design, #6078] (cloud_shadows.rs `override_archetype_cloud_shadows`): while the
     archetype march draws, the published cloud shadow is a 512x512 R8 map composed from the archetype
     maps' level 0 R and G (kept on the CPU, 2 MiB) with the same cut, lift and drift, so the shadows sit
     under the clouds; it is composed again only when a weight or the mean cover moves by 1/64 or more.
+    The first map is composed at once, and so is the map after the clouds snap (ForceWeather, an
+    interior exit, a wait or a fast travel, a load: `CloudAtmosphereState::snapped`; a job in flight
+    for the old terms is dropped; test `the_ground_schedule_composes_at_once_after_a_snap`), so the
+    shadows snap with the clouds, and so is the first after the archetype march returns (an interior
+    exit, the row on again, the amount past the cut: the map's key and its job are forgotten when the
+    march stops, test `leaving_the_archetype_march_forgets_the_ground_map`; kept, the stale map was
+    published while a job ran); every later one on the compute pool, one at a time and at most
+    every 0.25 s (`ground_compose_due`, `GROUND_RECOMPOSE_SECS`), the old map shown until it lands
+    [design, #5492: played, the frame rate collapsed through a 120 s fade; read from the code, the
+    512x512 composition with the shipped lab's terms (raise, forms, fragments, thinning, the deck's
+    relief per texel) ran on the main thread at each 1/64 step, about 180 times over the fade, and is
+    estimated at a tenth to a quarter of a second each, not measured]. The map's steps are the 1/64
+    ones as before, at most 0.25 s plus a composition's time behind the clouds (test
+    `the_ground_schedule_composes_off_the_main_thread_and_at_most_four_times_a_second`).
+    Near the camera the fair and broken clouds' shadows are carved with the march's own 3D shape
+    noise on a finer map (1024 a side, a 140,000-unit region around the camera, the envelope beyond
+    it, the same mapping for every reader), and the archetype ground map ships at strength 0.8 where
+    the flat layers keep 0.6 [design: chosen by the contributor on 15 Dec 2026 from stills at 0.6, 0.8
+    and 1.0]: [cloud-ground-carve.md](cloud-ground-carve.md).
     Every consumer follows the march that draws, one decision (`CloudMarch`):
 
     | Drawn by | Light volume | Surfaces (sun_visibility, `Auto`) | Light in the air (medium_air_grid) | Shadow field, sky IBL, water mirror |
@@ -5161,13 +5554,175 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     under Physical lighting when it has a front; under the archetype march it has none, so the air
     then takes no cloud shadow either, rather than the lean model's. medium_air_local.rs binds the
     same published image as the grid (`AirState::cloud_view`), so it follows the same choice.
+  - *The look that ships* [design: tuned by eye from stills, 13 Dec 2026, with `NVF_CLOUD_LAB`; cloud_archetypes.rs `EdgeLab::SHIPPED`, test
+    `shipped_defaults_are_the_approved_look`]: whenever Physical lighting and Volumetric clouds are on, a
+    normal build (no `dev-aids` feature, no variable) draws the archetype clouds with the values below.
+    There is no settings row for it. With Volumetric clouds off the march and its keys do not run; the
+    maps' bake still runs when Cloud shadows is on (the ground shadows' archetype map takes the per-cloud
+    terms only while the archetype march draws). Every key also has an
+    off value (`EdgeLab::OFF`) at which its code is skipped or its term is the one it replaced, so the
+    clouds draw as they did before the keys existed; the tests hold each switch to that
+    (`edge_lab_at_off_values_changes_nothing`, `per_cloud_terms_are_shared`). The fair and broken skies:
+
+    | Key | Shipped | What it does [design] |
+    |---|---|---|
+    | `feather`, `vapour`, `toe` | 0.5, 0.3, 0.28 | the edge ramp's outer part relaxes toward the thin pieces' soft ramp (0.85), thin vapour reaches 0.3 of the ramp past the noise's cut, the thinnest density eases in over 0.28 of the ramp (off: 0, 0, 0.10) |
+    | `carvevar` | -0.45 | the shape noise's carve swings with the map's regime channel: stretches of big merged heaps and of small broken ones |
+    | `shapewarp` | 6000 | the slow bulge field moves the shape lookup by up to 6,000 world units |
+    | `shapemix`, `shapescale` | 0.6, 0.45 | a second, coarser lookup of the shape volume (0.45 of the frequency) mixed in where the regime is high: one more read of the shape volume per density sample |
+    | `varsoft`, `vardens`, `varcarve`, `varwarp`, `varmix` | 0.6, 1, 1, 0.8, 0.8 | each cloud's own values (value noise on a 13-cell lattice across the maps' 280,000-unit repeat, about 21,500 units a cell, integer hashes, no texture) move its edge softness, thin its density (a cloud's density is never under 0.6 of the shipped density, or the global density where that is lower), and set its carve swing, bulge move and coarse-lookup share |
+    | `dayvar`, `daylayout` | 1, 1 | the game day deals the per-cloud values afresh (turning to the next day's between 21:00 and midnight) and moves the look keys' centres by a slow swing of the day within set limits [design: tuned by eye from stills, 13 Dec 2026]; the maps' lookup moves on about 78,000 units a day, continuously, so each day has its own layout |
+    | `thinfade`, `thinstart` | 0.6, 0.5 | thin columns let the sky through: a column keeps 0.4 of its extinction at a cloud's outline, all of it from half a coverage window above the threshold; the shadow field, the cloud IBL and the ground shadows take it |
+    | `varsize`, `tufts`, `varflat`, `fragments` | 0.7, 0.35, 0.6, 0.5 | each cloud's footprint grows or shrinks by up to 0.35 of the window; about a third of the sky's clouds, by a slow 70,000-unit field, shrink to small tufts while the rest merge (the cover about kept); clouds are flattened toward wide, low forms; small detached pieces stand in a ring outside the outlines (one more map read there) |
+    | `varheight` | 1 | the clouds' base is raised by a smooth 70,000-unit field, up to 0.14 of the slab, less under a deck; no cloud is cut (at most 551 units of base change across 5,000 units of ground) |
+    | `fringe` | 1 | the full edge fill: in the outer edge band of fair and broken clouds (below 0.28 of the ramp, full at the cut) the detail's thin wisp sheets are replaced by a read 1.5 levels coarser, wisp and billow half and half about their own means, and the curl displacement is damped to 0.45 there, so the curled wisps ("hooked tufts") and small round beads at cloud edges seen from below give way to torn, uneven, translucent edges; the far-off mean is kept. One more detail read in the band's inner part only; in its outer part (at or under the cut where the billow share is 0: thin, wispy pieces) the fine read is weighed by 0 and skipped, so the coarse read replaces it (cloud_archetype_march.wesl `arch_density_cells`; the counts under Cost below). Chosen from stills and in game, 14 Dec 2026 |
+    | `softshade` | 0 | kept as a lab key; shipped 0: no visible difference in from-below sweeps [observed: stills of 13 Dec 2026, softshade 0 against 0.45]. At 1 the medium-scale sun-ward light tap (1,400 units) reads the clouds at a footprint as wide as its distance instead of a point, so the light inside a cloud turns from lit to shaded over about that distance (cloud_archetype_march.wesl `arch_light_tap_dist`; by the fair and broken share, so a full overcast or storm deck keeps the point tap) |
+    | `overhaze` | 0 | kept as a lab key, not shipped: overhead clouds take the weather's distance fog of only the stretch of their ray in `deckfog`'s low layer (below), faded in from a ray's rise of 0.22 (sine, about 12.7 degrees) to full from 0.55 (about 33.4 degrees), so high fair clouds keep their contrast; rays at or under 0.22 are as without it. It takes the larger of its relief and `deckfog`'s, never both: a deck whose own relief (`deckfog` times the deck's share of the sky) is at least the overhaze's is unchanged, a partial deck's sky above 0.22 takes the overhaze's where that is the larger (medium_trace.wesl `medium_apply_aerial`) |
+    | `highbreak` | 1 | makes the high layer's cell patches airy, which seen from below were overlapping round discs of one size on a continuous pale haze. At a patch's margin the erosion takes 0.6 of the coarser cells (tufts of mixed sizes that join) over a wider window (0.06..0.94, so a tuft thins out instead of ending at a rim) and the squaring drops toward 0.15. In its interior the fine term moves 0.8 of the way to the overlap of the two fine cell layers (`min`: smaller irregular flakes where both are high, a disc of one layer alone fades), the fill threshold's lower edge rises by 0.08 (sky between the flakes) and the haze under them keeps 0.45 of its density. All of it scales with how well the cells are resolved, so cells too far to resolve (the horizon) are as without it; no extra read (cloud_archetype_march.wesl `arch_high_cell_density_soft`) |
+    | `high`, `highscale`, `highwisp` | 1, 1, 0.5 | a thin high layer well above the slab, drawn by the march's own pass: cirrocumulus cells, cirrus fibres or both (the cells round dapples kept at constant 1.10 and 1.05 stretch along the wind under a 600 by 150-unit warp at every form so mixed days never divide large drifted coordinates by a spatially varying stretch [design]; the fibres under a purely along-strand 1,500-unit shear and 1,200-unit per-strand stagger applied after fanning with zero across-strand warp, their three scales 3.75, 5.5 and 4.25 times as long along the wind as across — half the original 7.5, 11 and 8.5, after 5.0, 7.3 and 5.7 still read slightly stretched — and their single-octave 12-cell Worley fine scales un-squared and gated by incommensurate broad scales so no regular comb shows [design]; a day between the two blending them; a day's own form is spread evenly over 0..1, so about one shown day in seven has a form of 0.85 or more, and patches reach the fibre end on other days too by the sky's variation), its amount from the weather's upper cloud layer and cloud amount times the day's cover, its form from the day; capped at 0.35 opacity, no ground shadow; the shipped cirrus veil fades out as it comes in. It drifts on its own (`high_drift`) through a 57,600-second cycle of the cloud clock about the middle of a 2^23-unit span; it reads its noise along turned axes, so no length is whole in all its periods and a jump of the drift would move the pattern. So around each wrap of the cycle the march reads the layer a second time, half a cycle on, and cross-fades to it over 300 seconds of the cloud clock either side, the second phase alone at the wrap (#8209; read twice in 600 of each 57,600 seconds) |
+
+    The lattice's cells are a constant (13). Known limits: the skies for a given save and
+    day differ from those before the update (the per-cloud values, the day's deal and the layout all
+    change), and the same date may look different from one release to the next if a key moves
+    [design]; the day keys read the calendar's own day count of the date plus the hour
+    (sky.rs `SkyState::cloud_day_clock`), so a date has one sky whatever hour a session began and in
+    every save [design]; the cloud image-based light (cloud_ibl.wesl) has neither the high layer nor the
+    cirrus veil's fade under it, so the sky light under a high-layer day is a little off [design]. Cost,
+    read from the shaders, not measured [hypothesis: affordable on the reference machines, not
+    profiled]: the high layer, once per sky pixel that meets it: 1 read of the curl map on clear sky; in
+    a patch of pure cells 3 of the curl map and 2 of the detail volume, of pure fibres 5 and 2, mixed
+    6 and 4; with `highwisp` strictly between 0 and 1 (as shipped) one more curl read for the upwind
+    patch in the pure patches too; on the evening turn one more per patch read (2 in a mixed patch);
+    per
+    density sample of the fair and broken clouds, up to 24 integer hashes for the per-cloud and per-day
+    values (4 each for the edge, body, shapemix and form sets, the tufts' field and the raise; twice
+    that between 21:00 and midnight), one more shape-volume read where `shapemix` has a share and one
+    more map read in the fragments' ring; each lit sample takes two more density samples (its light
+    taps). Detail-volume reads per detailed density sample (the primary sample and the near light
+    tap, where the detail is read at all), with `fringe` at 1 as shipped [code]: the cloud body
+    (`raw1` at or over 0.28) 1, as without the key; the band's inner part (`raw1` under 0.28 and
+    over 0, or at or under 0 with a billow share) 2, the fine read and the coarse one; the band's
+    outer part (`raw1` at or under 0 and no billow share, `f_bil` 0) 1, the coarse read alone (2
+    until the fine read, weighed by 0 there, was skipped). With `fringe` between 0 and 1 the whole
+    band takes 2; at 0 every sample takes 1. Under the overcast and storm deck each deck density sample reads the curl map once more
+    for its domain warp (below), the light taps too, so a lit step takes 3 more curl reads, 6 in the
+    scud's band (its own warp); the light taps must see the same deck as the one drawn, so they
+    keep the warp. Empty air ahead of the form's hashes returns early where no shift can reach a cloud. The CPU ground shadow
+    map (512x512, composed on the main thread) is composed again only when its key moves: the raise's
+    shift along the light in half texels at the most raise, the per-cloud thinning in 1/64, the
+    evening turn in sixteenths, so a raised cloud's shadow lags the sun by under half a texel (about
+    270 world units; the raised clouds are read between the map's texels, so a recompose moves their
+    shadows by that half texel, not by a whole 547-unit texel) and the map is composed about every 4 s with the sun 20 degrees up and every 26 s
+    at 60 (timescale 30; test `ground_key_follows_the_sun_slowly`) [design]. Composing it off the main
+    thread is a follow-up if a profile shows the compose [design].
+    The rain and overcast deck (the overcast and storm archetypes' share of the sky):
+
+    | Key | Shipped | What it does [design] |
+    |---|---|---|
+    | `relief` | 1 | the deck's underside rolls by a smooth field a few kilometres across that moves with the deck: thick parts come down by up to 2,600 units, reach 40 % higher and hold more cover, thin parts the reverse; the shadow field, the cloud IBL and the ground shadows take it |
+    | `deckshade` | 1 | the deck's light follows the column above the point against four columns 18,000 units around (0.4..1.6 of it): dark rolls and lighter thin places, the mean light about as before; the cloud IBL takes it |
+    | `storm` | 1 | the storm weight brings the slab down by up to 2,500 units (the ground shadows' plane with it), darkens the storm deck's light by up to 30 % and its floor by up to 40 % more, and hangs torn low pieces (scud) in its lowest 2,700 units under thick deck (one more read of the shape volume there, and one of the curl map: the scud's lookup is moved by a slow field 91,500 units across, so its tufts do not repeat every 14,250 units, the shape volume's repeat at the scud's scale) |
+    | `rainstorm` | 1 | with the weather's rainy bit the storm archetype takes at least 0.7 of the weights at any cloud amount and all of them from 0.6 (`archetype_weights_rain`) |
+    | `lidcap` | 1 | above cloud amount 0.85 the deck's thinnest few percent keep 0.6 of their cover: brighter patches, not blue gaps |
+    | `deckfog` | 1 | the clouds take the weather's distance fog of only the stretch of their ray in a low layer a twentieth of the fog's range deep, so the deck keeps its contrast overhead and still fades into the fog toward the horizon (medium_trace.wesl `medium_apply_aerial`); weighted by the deck's share of the sky, so a fair sky takes its fog as before, and faded in over the lowest 0.02 of the ray's rise (about 1.1 degrees) so the horizon line seen from high ground shows no step; land, the cloud IBL and the reflections keep their fog |
+    | `underlight` | 1 (the rule's gain) | the deck's underside gets the diffuse light that comes through it: the sky's colour times what a thick layer lets through by the column above (held to 0.3..1.6 against a column of 20), plus a tenth of the horizon's colour; the deck's share takes the larger of it and its own light |
+
+    The deck's share of the clouds' extinction is its weight (overcast plus storm) eased to 0
+    over weights 0.005..0.02, the weight itself from 0.02 up (`arch_deck_gain` in the march, the
+    shadow field and the cloud IBL, `deck_gain` for the ground shadow map; #5492) [design]: under
+    0.005 the deck is not traced, and its share was the weight itself down to that cut, so the
+    last 0.005 of an optically thick deck, a pale veil over the whole sky, went in one frame late
+    in a fade from rain to clear. Each of its two layers is read while its share of the deck's
+    weight is over 0.005 (`ARCH_DECK_LAYER_CUT`; the ground map's layers by the same rule,
+    `ground_deck_weights`): the weights are eased and never reach 0, so a layer a weather change
+    leaves behind (the storm's after storm to overcast) would otherwise be read on every deck sample
+    for good; it stops just after a 30 s change ends, the weights following a fade closely (some
+    35 s after it with the 9 s ease alone; test `the_deck_fades_out_at_its_cut`),
+    and the deck's normalised cover moves by less than 0.005 when it goes [design].
+    The deck's billows and base undulation (the shape volume read at 0.82 of its frequency, a
+    39,960-unit repeat) and its detail carving (19,980) are read through a slow domain warp, the curl
+    map over 230,000 units moving both lookups, so the deck's lower edge near the horizon shows no
+    evenly spaced lumps [design]; the noise and its cuts are unchanged. The warp is set to reach 6,000
+    units (the scud's 0.35 of the volume, about 5,000 units), but it reads the curl map at level 4,
+    where its two finer octaves are averaged out: the real displacement is about half of that at
+    most and about a fifth to a quarter typically, some 1,200 to 1,500 units for the deck and 1,000
+    to 1,250 for the scud [hypothesis: from the bake, `bake_curl_map`: three curl octaves of equal
+    strength over 64, 32 and 16 texels, the 16-texel box of level 4 keeping about 0.9, 0.6 and 0 of
+    them; not measured]. The cloud image-based light keeps its own top fade on the cells instead of
+    the march's top closing for enlarged clouds.
+    The underside light's strength is one rule by the sky's storm weight (the fourth archetype weight,
+    which `archetype_weights_rain` derives from the weather record's cloud amount and rainy bit, eased
+    over a weather change as the weights are), never by a weather's name: `underlight` times
+    0.4 + 0.6 w_storm, so 0.4 under a plain overcast and 1.0 under a full storm or rain deck
+    (`under_light_rule`, test `underlight_rule_runs_from_overcast_to_storm`) [design: tuned by eye from stills, 13 Dec
+    2026]. Known limit: the cloud image-based light (cloud_ibl.wesl) does not get
+    the underside light, so the light the deck gives the scene does not brighten with it [design]. Not
+    shipped and removed from the code: rain shafts under the deck, a pale band low on the sky under a
+    high-cover deck and a glow of the deck around a lightning strike (the scene's lightning flash and the
+    clouds' broad flash light are as before).
+  - *Cloud height* [design: chosen by the contributor, 14 Dec 2026; #4727 part B] (cloud_height.rs;
+    the Graphics row `cloud-height`, right after Volumetric clouds): the archetype slab's base stands
+    `factor` times as high over the ground reference as the cloud shadows' plane does (20,000 units),
+    the raise `(factor - 1) x 20,000` added to the weather's lift (`archetype_plane`). Default is 1 (the
+    values of before the row bit for bit: test `the_default_cloud_height_keeps_the_plane_of_before_bit_for_bit`),
+    High 1.5, Higher 2.5, Highest 4 [design: chosen by the contributor from stills at a plain
+    (Goodsprings) and on a peak, 14 Dec 2026, not from real cloud-base heights]. Only this march moves: the refined march (Volumetric
+    clouds without Physical lighting) keeps the shadows' plane, and the row is greyed while the
+    archetype clouds are not drawn (Volumetric clouds Off, or Physical lighting not in force this run;
+    a run that has it keeps the row free even with its row turned off since; a material pack is not
+    asked for, as Physical lighting runs without one since #8060; settings.rs `cloud_height_status`,
+    nvf-settings-layout `NEEDS`). What moves with the base:
+    the fair lift and the storm drop (offsets over it), the slab (its thickness unchanged), the cirrus
+    veil and the high layer (their offsets above the slab, which the march measures from the base it is
+    given), the bend (its radius from the whole height, so the base still meets the reference's
+    horizontal at 420,000 units), the lightning strikes (base plus 0.28 to 0.72 of the slab), the
+    archetype ground map's plane (cloud_shadows.rs `archetype_shadow_plane`; the carved ground map's
+    columns are traced from it through the raised slab, docs/design/cloud-ground-carve.md) and through it the sun
+    visibility and the light in the air, the cloud image-based light (at its next periodic refresh,
+    within 12 frames, physical_ibl.rs) and the water's mirrored clouds (both read the same uniform). The maps' spans do not scale [design]: the clouds keep their real
+    size, so higher clouds read smaller and more of them are in view. The height in force is a resource
+    (`CloudHeight`): a change while the archetype clouds draw is eased over 1.5 real seconds by a
+    smoothstep from the height in force (starting on the frame after the change, one frame counting for
+    at most 0.25 s, so a hitch does not finish it at once; a factor that is not a number is ignored); at
+    the first frame and while they do not draw it applies at once. No cost at Default; at the other steps none beyond the moved plane. Log, once per height asked
+    for: `cloud height: High (x1.50): the archetype clouds' base 30000 units over the ground reference
+    (eased)` (smoke `cloud-height-steps`). Developer aid `NVF_PLAY_DEBUG_CLOUD_HEIGHT=<factor>` (1.0 to
+    6.0, through `dev_aids::var`, so not in release builds; unset: the row's) takes the place of the
+    row's factor, any factor in that range. Known limits [hypothesis, not looked at]: the aerial table reaches
+    360,000 units (physical_aerial.rs `AERIAL_MAX_DISTANCE`) and a farther hit reads its last slice
+    (medium_trace.wesl clamps the distance); the bend keeps the base's horizon where it was, but at a
+    given elevation a higher base is hit farther away, so more of the raised deck reads that slice. The
+    march's light shafts under the deck cap their offset toward the sun at 260,000 units, which a raised
+    base reaches at a higher sun (from the reference: at Highest with a sun below about 18 degrees,
+    at Default never, as the sun's sine is held at 0.10 or more there). The
+    flat layers' own deck (medium_air_grid.rs `flat_deck`) keeps the shadows' plane, as it kept it
+    under the weather's lift. Neither table is changed for the row. Further known limits [hypothesis,
+    read from the code, not looked at; the code is not changed for them]: the clouds' sun light at dusk
+    is worked out at a fixed altitude (cloud_archetypes.rs `cloud_altitude_sun_transmittance`: 0 by day,
+    rising to 2.8 km as the sun sets, whatever the row), so raised clouds at dusk get the transmittance
+    of the lower height. Distance ramps written in units do not scale with the height: the mirror rays'
+    haze (medium_trace.wesl, `smoothstep(100000.0, 440000.0, hit_distance)`), the cirrus veil's fade and
+    the high layer's (cloud_archetype_march.wesl, from 190,000 and 160,000 units to the 420,000 units
+    past which neither is drawn), the march's longer steps with distance (`far_stretch` past 120,000
+    units, `skip_len` from 300,000 to 420,000) and the cirrus veil in the cloud image-based light
+    (cloud_ibl.wesl, the same 190,000 to 420,000 fade and cut); so at Highest the water's reflected
+    clouds haze sooner, the deck overhead is marched with longer steps, and the high layers fade out at
+    higher elevations.
   - *Developer aid*: `NVF_CLOUD_LAB="key=value,..."` sets the look's values without a rebuild (`dens`,
-    `light`, `shadow`, `phase`, the lobes and gains; cloud_archetypes.rs `CloudLab`). It is read only through
-    `dev_aids::var`, so like the aids above it exists in tests, debug builds and a build with the
-    `dev-aids` feature; a release build never reads it and draws with the values given here.
-  - Log: `cloud archetypes: cloud amount <a>, weights fair .. broken .. overcast .. storm .., threshold t ..
-    (map share above it ..), window ..` when the clouds first draw and whenever the amount moves by more
-    than 0.05; `volumetric clouds: drawn by ...` when the march that draws changes (above). GPU spans
+    `light`, `shadow`, `phase`, the lobes and gains, and every key of the tables above;
+    cloud_archetypes.rs `CloudLab`, `EdgeLab`). Unset keys keep the shipped values. It is read only
+    through `dev_aids::var`, so like the aids above it exists in tests, debug builds and a build with the
+    `dev-aids` feature; a release build never reads it and draws with the values given here (test
+    `shipped_build_ignores_the_cloud_lab_variable`). `NVF_PLAY_DEBUG_CLOUD_DAY=<n>` (the same gate) puts
+    the day keys on day `n`, counting on from there, for stills.
+  - Log: `cloud archetypes: cloud amount <a> (fade <f>, curve <k>), weights fair .. broken .. overcast ..
+    storm .., threshold t .. (map share above it ..), window ..` (the weather fade's own fraction, 1 with
+    none under way, and the shaped path's curve in force, `fade_curve_for`, #5492) when the clouds first draw and whenever the amount moves by more
+    than 0.05 (and, at debug level, while a stretched fade runs, whenever the amount or a weight moves
+    by more than 0.02 and at every 5 % of the fade, with the target, its source, the march and the
+    stretch; the target's turns to or from the composed mean are at debug level too [design, #5492: at
+    info they were 30 to 50 long lines a stretched fade, and went on after it]); `volumetric clouds:
+    drawn by ...` when the march that draws changes (above). GPU spans
     `nvf_cloud_shadow_field`, `nvf_cloud_ibl` and the medium's `nvf_medium_trace` (under the archetype
     march no `nvf_cloud_light_near` or `nvf_cloud_light_far`).
 - **Not done**: clouds in front of the world; the clouds' own texture colours (only their alpha reaches
@@ -5310,12 +5865,11 @@ engine/vendor/bevy_pbr/src/light_probe/environment_map.wesl, `compute_radiances`
 view cube of each kind]. In such a run they share it [design]: physical_ibl.rs makes the
 sky's image-based light as in any other physical run and puts the sky's diffuse cube on every
 world camera, and on the world camera (the one that carries the reflection cube) the
-reflection cube's specular cube takes the specular slot (physical_ibl.rs
-`select_specular_map`, nvf_assets reflection_cube.rs `attach_one`). The sky's own specular
+reflection cube's specular cube takes the specular slot (environment_light.rs, §3.29). The sky's own specular
 cube is then not bound on that view, and the view's light keeps the cube's unit intensity
 (`light_unit()`) under every visual preset: Bevy's `EnvironmentMapLight` has one intensity
 for both cubes, so a preset's `sky` and `ambient` reach neither cube on that view
-(physical_ibl.rs `view_ibl_intensity`; docs/design/tonemapping-presets.md). A view without a
+(environment_light.rs `view_ibl_intensity`; docs/design/tonemapping-presets.md). A view without a
 paired cube (every view without a pack) takes a preset's `sky × ambient` scale only where it
 dims: above 1 it is held at 1, the paired view's unit, so no view is lit brighter by the sky
 without a pack than with one (`UNPAIRED_IBL_SCALE_MAX`). The hold is on every view without
@@ -5324,14 +5878,14 @@ has no `_orm` set, and always on the water mirror and the scope's lens (Reflecti
 LensCamera), which carry no cube [design]. This scale is the one place pack presence
 changes the diffuse fill on every surface (before the hold, up to 4 times the paired unit
 without a pack; since, only a dimming preset's darker fill, which a paired view does not
-take); the pairing below (`PHYSICAL_PAIR_EDITS`)
+take); the pairing below (`NVF_LIGHTS_PAIRING`)
 changes, in a run whose world camera pairs a cube, the specular of every surface that is
 not authored, on every view (the sky's diffuse cube read along the reflection instead of the
 sky's specular cube) [design, from the
 code; #7711's blow-out appears only under a visual preset, so the scale is the likely
 amplifier, hypothesis]. The reflection pairing goes in after the physical light
-loop and its hooks (lights/reflection_gate.rs `PHYSICAL_PAIR_EDITS`), and only then is the
-cube paired; if its anchor is missing no cube is paired and the sky's light reaches every
+loop and its hooks (`NVF_LIGHTS_PAIRING` in the vendored pbr_functions.wesl), and only then is the
+cube paired; if the def cannot be set no cube is paired and the sky's light reaches every
 surface as without a pack. With the pairing:
 - every surface (terrain, trees, grass, every NIF shape, authored or not) takes the sky's
   directional diffuse light from the sky's diffuse cube, never flat ambient;
@@ -5363,7 +5917,7 @@ ones needs a second specular cube on the view (a second binding beside Bevy's, o
 specular in the authored materials' own bind group); that is a follow-up.
 The ray-traced bounce light (#3009) acts with the pairing and without it, in the place of the
 sky's diffuse cube's light and of the flat ambient, the reflections left as they are (its
-hook edits only those lines, rtgi_volume/hook.rs `PHYSICAL_HOOK_EDITS`; rtgi-volume.md "Under
+hook edits only those lines, the physical `NVF_RTGI_VOLUME` hooks in the vendored pbr_functions.wesl; rtgi-volume.md "Under
 Physical lighting").
 
 The reflection cube (reflection_sky.rs) is built in display values, as in the display-value
@@ -5459,7 +6013,7 @@ The display-value lighting sum (world.md §8) is replaced by linear lighting:
   shared with sky.wesl as one texture), and the aerial perspective a 32 × 16 × 32 froxel
   table filled each frame (physical_aerial.rs, view bindings 53-55) [documented: Hillaire
   2020 for the method; sizes and constants in the table below, [design] unless marked].
-  Within about 6 degrees of sunset and sunrise a twilight glow is added to it (a horizon
+  Within a few degrees of sunset and sunrise a twilight glow is added to it (a horizon
   band, brighter on the sun's side, and a broad arch above), whose colours are the weather's
   own at its sunset (or sunrise) key times the sky's display scale, the Horizon colour in
   the band and the Fog colour in the arch (`SkyState::twilight_colours`; NVWastelandClear's
@@ -5472,10 +6026,148 @@ The display-value lighting sum (world.md §8) is replaced by linear lighting:
   clouds' daylight, the horizon colour of the fog and the image-based light all add the
   same glow; the physical aerial perspective leans the air toward that horizon colour at
   twilight (`physical_aerial_lut.wesl` `TWILIGHT_AIR_SHARE`).
+  *The glow's timing at dawn and dusk (#5857, #8403).* Morning and evening here are the two
+  halves of the climate's sun path (sky.rs `sun_climbing`): the morning from the path's lowest
+  point in the night to its highest at midday (01:00 to 13:00 in the Mojave), the evening the
+  rest. At both ends the climate's sun is 81 degrees from the horizon for every climate, so
+  the glow's gate is 0 there and nothing switches visibly for the climate's own sun [design,
+  #8403; until #8403 the split was at 00:00 and 12:00, inside the gate for a climate whose
+  sunrise is near noon]. Known limit: a code mod that sets the sun's direction moves the
+  gate's sun but not the halves, so a sun it pins between heights −0.15 and −0.11 sees the
+  gate step at the turning points (13:00 and 01:00 in the Mojave), where it was 0 before
+  #8403 (before #8403 such a sun's glow stepped at 00:00 and 12:00 already, through the hold).
+
+  In the morning, before the climate's sunrise begins, the glow is held at 0 (sky.rs
+  `dawn_glow_share`, #5857: at 05:53 the gate alone drew a bright sunrise band along the whole
+  horizon while the climate still said night; the evening is not held, so the dusk sky keeps
+  its light after sunset end). After sunrise begins the hold rises with the sun's height on
+  the climate's own path (a code mod that sets the sun's direction does not move it), a
+  smoothstep over a sun elevation sine of `DAWN_GLOW_RISE_Y` (0.06, about 3.4 degrees: 06:00
+  to 06:16 in the Mojave) from the sun's height at sunrise begin, which is 0 for every climate
+  (fnv_world `sun_direction`: the path's angle is 0 there) [design, #8403]. The hold is 1 at
+  the top of the path, so it never steps where the evening begins. Until #8403 the hold rose
+  on the clock over 06:00-06:03, while the gate was already fully open, so the whole glow came
+  in a sixth at a time, its slope switching on at 06:00 and off at 06:03.
+  **The trade-off:** the sunrise glow is weaker, the price of no step [design, #8403]. With the
+  gate's own fall, gate times hold now peaks at 0.647 of the full glow near 06:12:45, where
+  before #8403 the full glow showed from 06:03 to about 06:06, and its time integral over
+  05:30-07:00 falls from 0.257 to 0.152 gate-hours, 41 % less (the curves' arithmetic in the
+  Mojave's climate, sampled every 1/1200 h; the largest changes from samples half a game
+  minute apart). Smaller rises keep more of it at the cost of a steeper rise: 0.05 gives a
+  peak of 0.749 and 0.172 gate-hours (0.051 of the glow per half game minute at most), 0.04
+  0.851 and 0.193 (0.067), 0.03 0.938 and 0.215 (0.092), against 0.040 per half minute at 0.06
+  and 0.167 before #8403 (the test `sky_steps_table_8403` prints these from the code, at the
+  same steps). The developer aid below sets another rise for a run. For timing, the
+  original's red overtakes its blue only between 06:10 and 06:30 [observed in the original,
+  #8279, observer job o45x3_dawn_horizon_5857].
+
+  In the evening the gate's lower edge is a sun elevation sine of −0.15 (about −8.6 degrees,
+  `TWILIGHT_GATE[0]`; −0.11 until #8403), so the glow ends near 20:29 instead of 20:21, a
+  quarter of it is left at 20:20, and its steepest change is about 0.028 of it per half game
+  minute instead of 0.039 [design, #8403; the original still has western light at 20:20 and
+  is near night by 20:30: observed in the original, #8279, observer job
+  o45x3_dawn_horizon_5857]. In the morning the edge stays −0.11 as before #8403
+  (`TWILIGHT_GATE_LOW_DAWN`), because the aerial perspective's lean toward the horizon colour
+  has no dawn hold: with −0.15 it began about 8 minutes earlier before sunrise and stronger
+  (0.21 against 0.001 at 05:39, 0.53 against 0.25 at 05:45), and dimmed far land more,
+  against the early cool dawn the issue asks to keep. So the morning's gate of the air's lean
+  is the same as before #8403, bit for bit [design, #8403]. The dawn air as a whole is not:
+  the colour it leans toward and the far air floor's light are the horizon colour
+  (`physical_horizon_color`), which takes the night floor's blend over 05:44-05:54 (at 05:50
+  the floor is 0.40 of its full where it was all of it before #8403, with the lean's gate at
+  0.62 there) and, from 06:00, the dawn hold's smaller glow. The half of the day's edge
+  reaches the dome, the aerial perspective, the image-based light (which also rebuilds when
+  the edge changes), the clouds' sky light and the log alike (sky.rs
+  `SkyState::twilight_gate_low`, carried in the glow's colours `TwilightColours::gate_low`, and
+  to the shaders in `SkyLight` `twilight_upper.w` and the aerial uniform's `preset.z`). The
+  aerial table runs only under Physical lighting (physical_aerial.rs adds its systems only
+  then; the test aid `NVF_TONEMAP=tony`, which keeps the Tony McMapface curve without
+  Physical lighting, does not start it), so these changes reach no other look.
+
+  Three more terms were smoothed with it. The archetype clouds' light, which turns from the
+  sun's side to the moon's at a sun height of −0.085 with nothing shown there
+  (`cloud_archetypes.rs` `cloud_turn_fade`), brings the moonlight in over 0.06 of height
+  instead of 0.03 (to −0.145: 20:16.5-20:28.1 instead of to 20:22.3, about 6 % of it per half
+  game minute instead of 13 % at 20:19; at dawn the moonlight leaves over 05:31.9-05:43.5)
+  [design, #8403]. The march's graze (`sunset_graze`, read from the light direction's height:
+  0.38 on the sun's side, 0.54 on the moon's at the turn), which eases the optical depth
+  toward the light and also sets the march's `night_soft` and `sunup_amb`, is faded with the
+  turn (the uniform's `wind.w`, `cloud_graze_fade`), so it is 0 at the turn from both sides
+  and those terms move with it near the turn [design, #8403]. The horizon colour's night floor
+  (`physical_horizon_color` keeps at least the weather's Fog colour at night), which switched
+  in one sky step at a sun height of −0.05 (05:50 and 20:10), comes in over −0.03 to −0.08
+  (`HORIZON_NIGHT_FLOOR_Y`, about 05:44-05:54 and 20:06-20:16) with continuous value and slope
+  [design, #8403].
+
+  Known limit: the clouds' light direction still flips by 180 degrees at the turn
+  (`cloud_light_dir`). The direct light is 0 there, but the clouds' sky light is shaded by
+  terms that follow the direction: chiefly the optical depth toward the light, from the local
+  taps along it and the shadow field marched along it, which dims the march's horizon ring of
+  sky light (and cloud_ibl.wesl's ring and overcast occlusion take the same field); their
+  bearing turns by 180 degrees at once. In clear weather with volumetric clouds the sky light
+  steps in one sample there (below). A swing of the direction round the horizon while the
+  clouds' light was 0 was tried and set aside: at the game's half-minute cadence it turned the
+  direction 46 degrees a step, it needed the clouds' sun to end about three game minutes
+  earlier in cloudy weather, and in clear weather it replaced the step by a hump over three
+  samples (largest change 4.4); under overcast and broken cloud the flip and the swing
+  measured the same in every sample [observed, a developer build of this change (16 December
+  2026)]. A later fix belongs in the shader, in what the sky light takes from the direction.
+
+  Why, and what changed [observed: time-lapses on developer builds of this change (16 December
+  2026), exposure locked, half a game minute per sample, mean display luma of the upper sky rows
+  on 0..255, the issue's cameras (dawn heading 97 pitch 9, dusk heading 278 pitch 10); "before"
+  is the developer aid's `old`, the behaviour until #8403]. The first measurement, on a
+  developer build from before #8403 with open cloud and air work (clouds raised to 2.5 times
+  their height), found the dawn step starting at exactly 06:00 (10.2 at the 06:00:30 sample, 7.3
+  without clouds) and the dusk fall stopping dead at 20:21, the gate's old end. Dawn without
+  clouds: before, the largest change per sample was 7.3 at 06:01 (52 at 05:58, 66 at 06:01, 91
+  at 06:04, 94 at 06:07); after, 52, 60, 70, 81, 90, 95 at 05:58, 06:01, 06:04, 06:07, 06:10,
+  06:13 (with a rise of 0.04: 52, 60, 74, 88, 95). Dawn with volumetric clouds: before, about 10
+  at 06:01; after, no step there (41, 52, 64, 78, 88, 93 from 05:58 to 06:13). Dusk without
+  clouds: before, 79, 66, 50, 32, 19, 18 at 20:10, 20:13, 20:16, 20:19, 20:22, 20:25 (largest
+  3.3), dark by 20:22; after, 85, 77, 69, 58, 46, 32, 19 at 20:10 to 20:28 (largest 2.6). Dusk
+  under overcast (NVHooverBattleWeather) with volumetric clouds: before, the sky falls to 5 at
+  20:19 and creeps back to 8; after, 20, 15, 11, 8 at 20:19, 20:22, 20:25, 20:28. Broken cloud
+  (NVBlackMountainWeather) looking east: before, 17 at 20:19, then back up to 27; after, 41, 35,
+  31, 28. Clear weather with volumetric clouds: the step at the clouds' turn (20:17, the known
+  limit above) is 4.5 before and 5.7 after, larger because the evening's glow lasts longer.
+  Still owed: a run at the normal clock speed (the issue's last "done when" item). Two apparent
+  steps at 06:18-06:23 in runs longer than about two minutes of real time were the view turning
+  (the compass in the frames moves from S to SW-W late in those runs with no input); shorter
+  runs over the same clock times show none, so they are not about the sky. Among the candidates
+  examined for them, the clearness' blueness switch at a sun height of 0.08 (sky.rs
+  `physical_sky_clearness`, 06:21.7 and 19:38.3) was measured not to step in clear Mojave
+  weather, and is left as it is. With the runs started at 05:15 instead of 05:30, the bump near
+  the start of every run moved with the start (to 05:20) in every arm, so it follows the start
+  of the run [observed]; that it is the run settling is a hypothesis.
+
+  Developer aid (not in release builds, §3.23): `NVF_PLAY_DEBUG_SKY_STEPS=old` puts every
+  #8403 term back as it was before #8403, every CPU term bit for bit (the hold on the clock
+  and the morning from 00:00 to 12:00, the gate's edge −0.11 all day, the clouds' moonlight
+  over 0.03 and the full graze, the night floor's switch), for a before and after on one
+  executable; `NVF_PLAY_DEBUG_SKY_STEPS=rise=<y>` keeps the #8403 terms with the dawn rise set
+  to `<y>` (0.005 to 0.3, e.g. `rise=0.04`), for comparison stills without a rebuild; anything
+  else warns and keeps the defaults.
+
+  Left as they are, with the reason: the multi-scatter table's slope kinks (its 32 columns
+  over the sun's cosine are read linearly, so its share of the sky bends every 3.7 degrees of
+  sun: 05:53.8 and 20:18.7 among them; whether that shows is for the CPU table the test
+  `sky_steps_table_8403` prints, before widening the table or interpolating it on a log
+  scale); the image-based light's rebuild threshold (it rebuilds on a colour, clearness or sun
+  turn past a threshold and holds between, so far land's sky light steps every half to two
+  game minutes near the horizon [hypothesis]; rebuilding more often is a cost question to
+  measure first); the sun path's rate kink at 06:00 and 20:00 (the path is fitted to the
+  original by day and its night half is unobserved); and the Earth's shadow band's seam at the
+  terminator (minor, and moving the band changes the dusk shading).
 - *Fog*: the game's fog (fog.rs), with the Desert haze and Aerial perspective rows over it
   as in the display-value look, and with Volumetric light its air [design: agreed with the
-  volumetric work, 2026-11-26]; outdoors its colour is the physical dome's horizon
-  (sky.rs `physical_horizon_color`), so far land fades into the sky behind it.
+  volumetric work, 2026-11-26]; outdoors its colour is the weather's Fog colour blended
+  toward the physical dome's horizon (4 degrees up, across the sun, with the twilight glow)
+  by the clearness weight (`smoothstep(0.10, 0.85, clearness)`), and held at least at the
+  weather's Fog colour once the sun is about 3 degrees down (sky.rs `physical_horizon_color`)
+  [observed in code]. It is the dome's horizon only at the full weight (a clear sky); in
+  hazy, overcast and rainy weathers it keeps part of the weather's own fog colour, so far
+  land fades toward a colour between the two, not exactly into the sky behind it.
   The physical aerial perspective (`physical_aerial.rs`, `physical_aerial_lut.wesl`) keeps
   the clear air near the camera thin (`near_clarity`, the first ~34,000 units) and, from
   30,000 to 80,000 units on, hides far land at least `AIR_FLOOR_SHARE` (0.6) of what the
@@ -5489,6 +6181,84 @@ The display-value lighting sum (world.md §8) is replaced by linear lighting:
   At twilight the light that floor and the air's lean toward the horizon colour add is
   dimmed (`TWILIGHT_AIR_DIM`, 0.9 at the twilight gate's peak, none by day), so far ranges
   stay dark silhouettes against the bright dusk horizon [design].
+  *Low air along a rising ray* (#6469, [design]): the floor's low-air weight used to be
+  taken at the end of the sightline alone (`low_air` by the end's rise above the eye), so a
+  ray whose end climbed out of the low air lost its whole floor, however much low air it
+  had crossed first [documented: the shader's arithmetic before this change]; in pictures,
+  a low cloud above a far ridge kept its contrast against the sky while the ridge below it
+  was hazed [observed: in a trial build, see below]. Now, for a ray that rises, the table
+  gathers the floor slice by slice: across
+  each of its 32 distance slices only the increase of the weather's level (the fog curve
+  times its alpha, `AIR_FLOOR_SHARE` and the 30,000 to 80,000 unit ramp) is weighted by the
+  low air at that slice's middle and added to what the ray gathered before; the sum is held
+  at the level and times the clear-air weight as before (`physical_aerial_lut.wesl`
+  `gather_low_air`). What the ray crossed low down is kept as it climbs, so it never
+  hides less than the old floor by the end's height, and never more than the level. The
+  rise falloff (8,000 to 20,000 units), the distance ramp and the clear-air weight are
+  unchanged; the floor stays a lower bound on the air's obscuration, and horizon light is
+  added only for the extra extinction needed to reach it, as before. Level and falling rays
+  take the old line unchanged (their every slice is in the low air already). The layer's
+  depth is the existing one (the rise constants used as they are) [design: chosen by
+  picture over the layer 1.75 and 3 times as deep; in the trial the deeper layers took
+  almost nothing more from the small low bank and took contrast mostly out of the larger,
+  higher cloud bank]. Its scope is the one outdoor
+  Physical table, in every worldspace, read alike by the land (`physical_aerial.wesl`) and
+  the clouds (`medium_trace.wesl` `medium_apply_aerial`, whose coverage weighting is
+  unchanged); only the Mojave was looked at. The light the floor adds is the land's haze
+  colour (`weather_fog`, above), so higher clouds that used to get no floor now fade toward
+  the land's colour; that was looked at only at noon, not at dusk or by night. In a trial
+  build on one noon view, the display-luma spread (90th minus 10th percentile, 0-255) in
+  fixed rectangles went from 27.6 to 20.8 on a small cloud bank above the ridge and from
+  95.3 to 87.9 on the large bank, with the distant ridge and the foreground unchanged
+  [observed: a trial build of the same arithmetic on another tree, with the cloud height at
+  2.5 times the default and developer lab settings for the cloud light; not a measurement
+  of this code]. The shipped cloud height is the default (1 times), where lower clouds sit
+  on flatter rays that the old floor already covered in part, so the effect there is
+  likely smaller [hypothesis]: the approved look has not been seen at the shipped cloud
+  height. Known limits: the water's mirror has
+  its own distance fade and does not read this table, so reflected clouds keep the old
+  contrast; wind-blown dust, when it comes, must not count this baseline haze twice
+  [hypothesis]. Developer-aid builds turn it off with `NVF_PLAY_DEBUG_LOW_AIR=0` (the old
+  floor, bit for bit, for before/after stills on one executable; logged once; `1` is the
+  default, and any other value is warned about once and leaves it on); a build without the
+  aids always has it on.
+- *The air's description* (#6469 slice 1a, [design]): every input of the aerial table and
+  the terms the archetype clouds add to the air on their own are filled once a frame in one
+  place, physical_aerial/medium.rs `PhysicalAir::from_sky`, called from
+  `update_physical_aerial` (registered only under Physical lighting), and handed to the
+  shaders at the end of the aerial uniform (`air_haze`, `air_mie`, `air_beam`, `air_sun`,
+  `air_floor`; 304 bytes). It holds the weather's fog law (near, far, power, strength), the clearness
+  and its weight, km per unit, the look-faded mist, the land's haze colour (above), the
+  preset's sky terms, the twilight gate's lower edge (#8403, carried in the uniform's
+  `preset.z`), the table's Mie terms (scattering by the clearness between
+  `MIE_HAZY` and `MIE_CLEAR`, extinction 1.11 times it, the Cornette-Shanks g
+  `mix(0.68 + 0.10 c, 0.35, overcast)`, the direct sun's share `1 - 0.7 clamp(overcast +
+  0.5 rain, 0, 1)`, all computed on the CPU since this slice), the clouds' own air
+  (`CloudAir`) and whether the far air floor gathers the low air along a rising ray
+  (`low_air_along_ray`, uniform `air_floor.x` 1; above, under the far air floor), the one
+  term that changes the table's picture: on unless a developer aid sets
+  `NVF_PLAY_DEBUG_LOW_AIR=0`, which writes 0 there and leaves every other field bitwise as
+  it was. Apart from it every value is the one its reader took before; the land's haze
+  colour and the clouds' differ, as they did, and a later slice makes them one. Its log line, `air medium: haze land (…) clouds (…), Mie …`, is
+  written when it is first filled, then on a real change (the overcast, the rain and g by
+  more than 0.05, the other terms by more than 10 % above a floor), at most every 2 s of
+  wall time, and once more when the air has settled (its line unchanged for 2 s and
+  different from the last one written), so the log ends on the values shown.
+  The clouds' own air (cloud_archetype_march.wesl, read through `ArchAir`, which
+  medium_trace.wesl builds from the uniform):
+  - *Far haze* (LAB `farhaze`, `lab8.w`, at most 0.85): an archetype cloud hit farther than
+    160,000 units fades toward the clouds' haze colour (cloud_archetypes.rs
+    `archetype_sky_horizon`: the physical dome across the sun, leaning toward the dome
+    toward the sun at a low sun, plus the moonlit sky at night; graded by the preset), fully
+    at 460,000 (a smoothstep), weighted by its opacity. The mirror's far clouds blend into
+    the same colour (medium_trace.wesl `medium_apply_aerial`, from 100,000 to 440,000 units,
+    at most 0.45).
+  - *Sunbeams below the deck*: with enough cover and the sun up and in front, eight taps of
+    the cloud shadow field along the view ray between 8,000 units and the clouds (at most
+    190,000) give the share of lit air; the air's optical depth is the taps' density
+    (`exp(-height above the eye / 28,000)`) times the stretch times 1.15·10⁻⁶ per unit,
+    held at 0.14, its phase a Henyey-Greenstein lobe of g 0.72 held at 9, and its light the
+    clouds' sun colour times 1.15; the clouds behind are dimmed by that depth.
 - *Exposure and tone*: the world view keeps Bevy's Tony McMapface curve in place of the
   display-value clip (lights.rs `physical_tony`), the curve the volumetric clouds and the
   air are matched to [design: agreed with the volumetric work, 2026-11-26; a choice of
@@ -5590,7 +6360,7 @@ The display-value lighting sum (world.md §8) is replaced by linear lighting:
   shadow's march included [design]. Since #5170 the macro horizon's steps from 8 pixels out
   read §3.1's depth pyramid, by `gtao_visibility`'s rule, and the wide stage skips its
   target's load as the other passes do (§3.1.2, "Frame order"). The lighting reads them inside the physical light
-  loop (ssao_lighting/hook.rs `PHYSICAL_HOOK_EDITS`, ssao_lighting.wesl
+  loop (`NVF_LIGHTS_PHYSICAL` and `NVF_AMBIENT_OCCLUSION` in the vendored pbr_functions.wesl, ssao_lighting.wesl
   `nvf_physical_occlusion`):
   - a 3 × 3 depth-aware tent upsample of the texture, with a near and a soft depth
     tolerance, the soft one taken over foliage and with distance;
@@ -5610,7 +6380,7 @@ The display-value lighting sum (world.md §8) is replaced by linear lighting:
 - *Bent normals* (#6076; with Ambient occlusion on): the sky's image-based diffuse light is
   looked up along the occlusion's bent normal (§3.1.1, "Bent normal output") instead of
   the shading normal, so walls, overhangs, porches and boulders take the light of the open
-  part of the sky and ground (ssao_lighting/hook.rs `PHYSICAL_ENV_LIGHT_HOOKED`,
+  part of the sky and ground (the physical environment light's `NVF_AMBIENT_OCCLUSION` hook,
   ssao_lighting.wesl `nvf_physical_bent_normal`; world views only, never first-person
   shapes) [design]. The reflection vector R is left as it was, but the specular is not
   wholly: the hook hands the bent normal to Bevy's whole environment lookup, whose specular
@@ -5692,10 +6462,19 @@ The display-value lighting sum (world.md §8) is replaced by linear lighting:
 | `LIMB_SHADOW_BELOW_KM`, `LIMB_SHADOW_ABOVE_KM` | 18, 4 km | [design, #6073] the Earth's shadow on the sun's transmittance softened, not a physical penumbra |
 | `SKY_MARCH_STEPS` | 32 | [design, #6073] |
 | `MOJAVE_GROUND_ALBEDO` | (0.32, 0.24, 0.16) | [design, #6073] the ground bounce of the multi-scattering table and the night ground of the image-based light |
-| `TWILIGHT_GATE`, `TWILIGHT_HORIZON_GAIN`, `TWILIGHT_ARCH_GAIN` (atmo_luts.rs, sky.wesl) | sun elevation sines −0.11, −0.01, 0.015, 0.11; 2.4; 0.5 | [design, #6073] look choices |
+| `TWILIGHT_GATE`, `TWILIGHT_HORIZON_GAIN`, `TWILIGHT_ARCH_GAIN` (atmo_luts.rs, sky.wesl) | sun elevation sines −0.15, −0.01, 0.015, 0.11; 2.4; 0.5 | [design, #6073] look choices; the evening's lower edge [design, #8403] (−0.11 before) |
+| `TWILIGHT_GATE_LOW_DAWN` (atmo_luts.rs) | −0.11 | [design, #8403] the morning's lower edge, as before #8403, so the gate of the air's lean before sunrise is unchanged (its colour still takes the night floor's blend and the dawn hold's glow) |
+| `DAWN_GLOW_RISE_Y` (sky.rs) | a sun elevation sine of 0.06 from sunrise begin | [design, #8403] in place of 0.05 game hours on the clock (`DAWN_GLOW_RAMP_HOURS`, kept for the developer aid); a weaker sunrise glow than before for no step (peak 0.647, 41 % less over the dawn) |
+| `CLOUD_TURN_Y`, `CLOUD_TURN_SUN_RANGE`, `CLOUD_TURN_MOON_RANGE` (cloud_archetypes.rs) | −0.085; 0.03; 0.06 | [design]; the moon's range [design, #8403] (0.03 before) |
+| `HORIZON_NIGHT_FLOOR_Y` (sky.rs) | −0.03 to −0.08 | [design, #8403] in place of a switch at −0.05 |
 | aerial perspective LUT (physical_aerial.rs `AERIAL_LUT_X/Y/Z`, `AERIAL_MAX_DISTANCE`, `AERIAL_KM_PER_UNIT`) | 32 × 16 × 32, filled each frame by one compute pass; to 360,000 units; 1/6,000 km a unit | [design, #6073] cost and look |
 | `AIR_FLOOR_SHARE`, `AIR_FLOOR_START`, `AIR_FLOOR_FULL`, `AIR_FLOOR_RISE_START`, `AIR_FLOOR_RISE_END` (physical_aerial_lut.wesl) | 0.6; 30,000, 80,000; 8,000, 20,000 units | [design, #6073] |
 | `TWILIGHT_AIR_SHARE`, `TWILIGHT_AIR_DIM` (physical_aerial_lut.wesl) | 0.8, 0.9 | [design, #6073] |
+| the air's description (physical_aerial/medium.rs `PhysicalAir`): the fog law, clearness and weight, km per unit, mist, land haze colour, preset terms, the twilight gate's lower edge | as `update_physical_aerial` wrote them before (sky.rs, the camera's `DistanceFog`, `effective_km_per_unit`, `mist_params`) | [design, #6469 slice 1a] moved, not changed: a table test packs the old body's uniform bit for bit |
+| the table's Mie terms (`PhysicalAir`: `mie_scattering_km`, `mie_extinction_km`, `g`, `direct_sun`; uniform `air_mie`) | `mix(MIE_HAZY, MIE_CLEAR, clearness)`; × 1.11 (`MIE_EXTINCTION_PER_SCATTERING`); `mix(0.68 + 0.10 clearness, 0.35, overcast)`; `1 − 0.70 · clamp(overcast + 0.5 rain, 0, 1)` | [design, #6073] the LUT shader's arithmetic, on the CPU since #6469 |
+| the clouds' haze colour (`CloudAir::haze_rgb`; uniform `air_haze.rgb`) | cloud_archetypes.rs `archetype_sky_horizon`, the value the cloud uniform's `sky_horizon` carries | [design, #6469] |
+| `BEAM_SIGMA_PER_UNIT`, `BEAM_SCALE_HEIGHT`, `BEAM_TAU_CAP`, `BEAM_PHASE_CAP` (medium.rs; uniform `air_beam`), `BEAM_G` (`air_haze.w`) | 1.15·10⁻⁶ per unit, 28,000 units, 0.14, 9; 0.72 | [design] the sunbeams below the deck, the march's former literals |
+| the beams' light (`CloudAir::beam_sun`; uniform `air_sun`) | none (`w` 0): the clouds' sun colour, times 1.15 in the march | [design] |
 | `OUTDOOR_IBL_SCALE`, `INDOOR_IBL_SCALE` (physical_ibl.rs) | 0.62, 0.45 | [design] |
 | `NIGHT_FILL_SHARE`, `SKY_FILL_PRESENCE` (physical_ibl.rs) | 0.75; 0.05 to 0.35 of the night fill's luminance | [design] the night fill as before; the hand-over a look choice, to be fitted by picture |
 | cube map sizes (physical_ibl.rs) | 16 (diffuse), 32 with 5 mips (specular), 16-step sky table | [design] cost |
@@ -5758,7 +6537,7 @@ is solved (ssgi.rs:119-130; rtgi_volume.rs:111-113), without that hook. Under Ph
 lighting the clip is never installed (lights.rs:267-270; `display_clip()` reads that,
 lights.rs:82-84), so a gate `physical_pbr() && !display_clip()` below reads as Physical
 lighting alone. Left out, not checked: Quality, the distance rows, Smooth terrain, the decal
-limit, occlusion culling, and the World and Animation rows.
+limit and occlusion culling.
 
 | Row key | Under Display lighting | Under Physical lighting | Source |
 |---|---|---|---|
@@ -5768,9 +6547,9 @@ limit, occlusion culling, and the World and Animation rows.
 | `shadow-distance` | the cascades' reach, a share of the farthest shadow distance (0%: no sun shadows) | same | sky.rs:2520-2522, :2617-2653; no `physical_pbr()` in them |
 | `fine-shadows` | cascades reach 1.5 times as far (§3.2) | same | graphics.rs:1294-1298, :659 |
 | `cloud-shadows` | the clouds shade the sun through the sun visibility hook: the weather's layer map, or (Auto) the volumetric clouds' light volume where the refined march swept it | different while the archetype march draws the clouds (see `volumetric-clouds`): the layer slot holds a map made from the archetype cloud maps with the same drift, and Auto takes it in place of the light volume, which is not swept; otherwise same: the hook goes into the physical loop too | cloud_shadows.rs:822-834; cloud_archetypes.rs:1126-1128, :1154-1160, :1177-1189, :1259-1261; sun_visibility.rs:421-440, :1148-1155; medium.rs:2295-2299; volumetric_clouds_lightvol.rs:1431-1434; lights.rs:340-346 |
-| `terrain-shadows` | the land shades the sun by the same hook, `min(cascade, land)`, so alone beyond the cascades; a map of LAND heights; past it a far map of 128x128 cells at 1,024 units raised by the Level-4 object LOD blocks within their drawn reach (far-shadows.md); the near map raised by the placed statics' full models (far-shadows.md §9) | different: a finer map (half the texel size, over the same 32x32 cells) whose cells are raised by the Level-4 object LOD blocks, except cells within the last cascade's reach while the sun casts maps (#6482); the far map at 512 units; the same placed statics; the max-height mipmap walk is the same under both | sun_heightfield.rs `grid_layout`, `near_spec`, `far_spec`, `Work::new`, `drive`; terrain_shadows.wesl `march`; sun_visibility.wesl `nvf_terrain_visibility`; lights.rs:340-346 |
-| `light-shadows` | a lamp's weighted shadow `1 - weight x (1 - shadow)`, the weight above 1 (`SHADOW_STRENGTH`), can go under 0; the display sum takes it as it is (its total held at 0 or more), the highlight `max(shadow, 0)` | different: the lamp's light and highlight take `max(shadow, 0)` as one line (#6215), so a fully shaded place loses that lamp's light only, never other light; the weight, set by eye on the display sum, still steepens the half-shadow | lights/display_shader.rs:415-430, :440-450 against :503-528; vendor bevy_pbr shadows.wesl:59-71, :86-99; ssao_lighting/hook.rs:211-227; light_shadows.rs:1886 |
-| `ambient-occlusion` | occlusion on the display sum's ambient, its lamps (those with a shadow here a share), the lamps' highlights and the environment reflections (specular factor) (§3.1); `Rg16Float` texture | different: `Rgba16Float` texture adding sky visibility (.b, a macro horizon whose occlusion counts a quarter indoors) and a contact shadow (.a) for the key directional light, sun or moon: outdoors only, while that light casts shadow maps with an illuminance above 0, faded in just above the horizon; a second, wide denoise stage; GTAO bent normals, second outputs of the occlusion and denoise passes, steer the sky's image-based light where the surface is occluded. Its own hook in the physical loop: each lamp's whole light (diffuse and highlight together) by the linear multi-bounce fit, a share of it where the lamp's shadow is looked up (switched outright, not blended through the shadow's fade as under Display); the sky's light (fit) and reflection (specular occlusion) by the occlusion times `mix(0.28, 1, sky visibility)`; the contact shadow on the key light picked by a GPU flag bit, not index 0 (#6217) | ssao.rs:558, :709-731, :773-775, :786-791, :1102-1108, :1495-1501, :1502-1549, :2080-2154; ssao.wesl:827; lights.rs:351-359; ssao_lighting/hook.rs:181-195 (lamps :75-85, :91-101) against :211-227, :236-353; ssao_lighting.rs:227-242 |
+| `terrain-shadows` | the land shades the sun by the same hook, `min(cascade, land)`, so alone beyond the cascades; a map of LAND heights; past it a far map of 128x128 cells at 1,024 units raised by the Level-4 object LOD blocks within their drawn reach (far-shadows.md); the near map raised by the placed statics' full models (far-shadows.md §9) | different: a finer map (half the texel size, over the same 32x32 cells) whose cells are raised by the Level-4 object LOD blocks, except cells within the last cascade's reach while the sun casts maps (#6482); the far map at 512 units; the same placed statics; the max-height mipmap walk is the same under both | sun_heightfield.rs `grid_layout`, `near_spec`, `far_spec`, `Work::new`, `drive`; terrain_shadows.wesl `march`; sun_visibility.wesl `nvf_terrain_visibility` (its reads in sun_visibility_lookup.wesl `nvf_terrain_map_near`, `nvf_terrain_map_far`); lights.rs:340-346 |
+| `light-shadows` | a lamp's weighted shadow `1 - weight x (1 - shadow)`, the weight above 1 (`SHADOW_STRENGTH`), can go under 0; the display sum takes it as it is (its total held at 0 or more), the highlight `max(shadow, 0)` | different: the lamp's light and highlight take `max(shadow, 0)` as one line (#6215), so a fully shaded place loses that lamp's light only, never other light; the weight, set by eye on the display sum, still steepens the half-shadow | lights/display_shader.rs:415-430, :440-450 against :503-528; vendor bevy_pbr shadows.wesl:59-71, :86-99; vendor bevy_pbr pbr_functions.wesl `NVF_AMBIENT_OCCLUSION` lamp hooks; light_shadows.rs:1886 |
+| `ambient-occlusion` | occlusion on the display sum's ambient, its lamps (those with a shadow here a share), the lamps' highlights and the environment reflections (specular factor) (§3.1); `Rg16Float` texture | different: `Rgba16Float` texture adding sky visibility (.b, a macro horizon whose occlusion counts a quarter indoors) and a contact shadow (.a) for the key directional light, sun or moon: outdoors only, while that light casts shadow maps with an illuminance above 0, faded in just above the horizon; a second, wide denoise stage; GTAO bent normals, second outputs of the occlusion and denoise passes, steer the sky's image-based light where the surface is occluded. Its own hook in the physical loop: each lamp's whole light (diffuse and highlight together) by the linear multi-bounce fit, a share of it where the lamp's shadow is looked up (switched outright, not blended through the shadow's fade as under Display); the sky's light (fit) and reflection (specular occlusion) by the occlusion times `mix(0.28, 1, sky visibility)`; the contact shadow on the key light picked by a GPU flag bit, not index 0 (#6217) | ssao.rs:558, :709-731, :773-775, :786-791, :1102-1108, :1495-1501, :1502-1549, :2080-2154; ssao.wesl:827; lights.rs:351-359; vendor bevy_pbr pbr_functions.wesl `NVF_AMBIENT_OCCLUSION` hooks under `NVF_LIGHTS_DISPLAY` against those under `NVF_LIGHTS_PHYSICAL`; ssao_lighting.rs:227-242 |
 | `volumetric-clouds` | clouds lit by the weather's colours in display values, composed for the view's curve (§3.23) | different: once the archetype bake (begun the first time this row or Cloud shadows is on), the cover and the aerial table are ready, the archetype march draws them (the weathers' archetype cloud maps, the aerial table applied at the hit distance), otherwise the refined march; under both, lit in linear light by the physical sky and a physical sun colour (the refined march the surfaces' physical sun colour, the archetype march its own blend of the weather's Sunlight toward a cloud-altitude transmittance, built the same way but not the same value; the air's haze from the physical dome too, but only while the aerial table is not bound (the trace binds it only together with the archetype maps): with it bound the haze is switched off and the table is applied at the hit distance under either march), composed with no Tony inverse and with bicubic far upsampling, cast in smaller tiles and, at High, into a finer buffer; under the archetype march the ground's cloud shadows come from the archetype map. The water's mirrored clouds are composed the same way and, once the aerial and archetype bind groups are ready, traced by the archetype march too, the far ones blended toward the horizon colour in place of the aerial table | volumetric_clouds.rs:2038-2042, :2630, :2646-2649, :2744, :2851-2857, :2873-2896; volumetric_clouds.wesl:38-42; volumetric_clouds_air.rs:86-89; cloud_archetypes.rs:1154-1160, :1259-1261, :1416-1422, :1932-1964; medium.rs:300-306, :374-382, :2564-2568; medium_trace.wesl:155-174, :198-211, :242-255; volumetric_clouds_lightvol.rs:1431-1434; cloud_shadows.rs:822-834; medium/reflection.rs:148-171; reflection/clouds.rs:105, :125 |
 | `light-shafts` | sun shafts after the tonemapper (§3.7); they yield on a view where Volumetric light composed the sun's light in the air | same | shafts.rs:96-106, :147-189; medium_air_compose.rs:512-516 |
 | `heat-haze` | distortion after the tonemapper (§3.15) | same | heat_haze.rs:343-355; no `physical_pbr()` in heat_haze.rs |
@@ -5788,15 +6567,15 @@ limit, occlusion culling, and the World and Animation rows.
 | `eye-adaptation` | brightens dark pictures only; needs Light glow | different: a two-way curve (brightens dark pictures, darkens bright ones, a dead band between), the meter leaves the brightest 2 % out, indoors the image space's Target LUM held to at most the base one; runs with Light glow off. The game's page greys the row only with both Light glow and Physical lighting off, the launcher by the glow alone | eye_adapt.rs:185-197, :202-234, :242-255, :277-279; graphics.rs:1213-1217; settings.rs:1943, :2025-2027; nvf-settings-layout lib.rs:1165 |
 | `neon-glow` | the bright pass on the HDR view where Bright Scale is high, added before the tonemapper; needs Light glow | same | graphics.rs:1218-1222; post.rs:302-308, :332, :407 |
 | `water-reflections` | screen-space reflections on water where the mirror camera does not show the plane (§3.8) | same; under Physical the view is always HDR, so a hit is always mixed in before the fog, never by the swap after an in-shader tonemap that a Display view without HDR takes | reflection.rs:724-728; water.wesl:639-647, :701-706; graphics.rs:1208-1210 |
-| `water-mirror` | the reflection camera draws the world for the water (§3.8.1) | different: in every Physical run that camera takes the physical loop and the sky's image-based light (as the world and lens cameras do), at the visual preset's sky and ambient scale. It never carries the reflection cube, which only the world camera gets (#6124). In a run with the pairing (see `authored-reflections`) the pairing edit is in its shader too: authored materials read the sky's specular cube and every other surface the sky's diffuse cube along its reflection; without the pairing, diffuse and specular as they are. Its mirrored volumetric clouds: see `volumetric-clouds` | physical_ibl.rs:68-70, :1395-1404, :1446-1477, :1353-1367; reflection_sky.rs:1267-1272, :1399-1414; lights.rs:316-317, :329-337, :397-409; lights/reflection_gate.rs:102-129 |
+| `water-mirror` | the reflection camera draws the world for the water (§3.8.1) | different: in every Physical run that camera takes the physical loop and the sky's image-based light (as the world and lens cameras do), at the visual preset's sky and ambient scale. It never carries the reflection cube, which only the world camera gets (#6124). In a run with the pairing (see `authored-reflections`) the pairing edit is in its shader too: authored materials read the sky's specular cube and every other surface the sky's diffuse cube along its reflection; without the pairing, diffuse and specular as they are. Its mirrored volumetric clouds: see `volumetric-clouds` | physical_ibl.rs:68-70, :1395-1404, :1446-1477, :1353-1367; reflection_sky.rs:1267-1272, :1399-1414; lights.rs:316-317, :329-337, :397-409; vendor bevy_pbr pbr_functions.wesl `NVF_LIGHTS_PAIRING` |
 | `water-effects` | caustics, flow and rings (§3.8.2) | same | water.rs:306-309, :314-323, :1067-1084; underwater.rs:169, :217-218; underwater_caustics.rs:181-183 |
 | `distant-lod` | distant LOD land and object blocks with their own values; the generated Level-4 land chunks take the loaded land's roughness and reflectance | different: the game's LOD land chunks and object blocks with no specular map, authored mark or metallic get at least the loaded land's roughness and at most its reflectance (#6158); the generated chunks as under Display | lod.rs:1198-1216, :1294-1299, :1352-1359, :1568-1569; nvf-assets nif_surface_blend.rs:145-146 |
 | `full-detail` | full models of static scenery past the loaded cells (§3.20) | same (no `physical_pbr()` in full_detail.rs); its models get the material values every NIF gets under Physical lighting (roughness floors, faint reflectance) | nvf-assets nif_spawn.rs:847-888, :963-983, :1694, :1705-1717 |
 | `distant-objects` | models of scenery the LOD leaves out (§3.21) | same (no `physical_pbr()` in distant_objects.rs); its models go through the same model spawn as `full-detail`'s, so they get the material values every NIF gets under Physical lighting (see `full-detail`) | distant_objects.rs:1847; full_detail.rs:930; nvf-assets nif_spawn.rs:963-983, :1705-1717 |
-| `grass` | grass lit with its own weights on the ambient and sun parts of the display sum (`GrassConfig::light`, the `--grass-light` option, not a record value); it casts no shadow | different: weights (1, 1) and canopy shading: tuft normals that lean with the wind, each plant's tint varied a little, the root darker. It casts for the sun and moon only, into the first cascade only (not for lamps, the flashlight or the arms' shade light). Without Subsurface scattering, backlit translucency and rim sheen come from each directional light not more than a little below the horizon (skipped where `L.y <= -0.05`), each shaded by its cascade shadow, Bevy's contact shadow and, for the outdoor sun, the sun visibility, as in the loop; but the occlusion pass's contact shadow goes on directional light index 0 of a world view (`i == 0u`), where the loop puts it on the key light marked by its flag bit (#6217). With it on, the loop's foliage transmission from every light (lamps too) replaces them, and direct diffuse is ×0.78 (#6127) | grass.rs:115-125, :218, :379, :449, :458-466, :631, :650-654; main.rs:2571; grass.wesl:173-176, :185-191, :221-228, :235-236, :244-293; ssao_lighting/hook.rs:262-265; sky.rs:2446-2448; light_shadow_casters.rs:197, :223; player_body.rs:455; sss/hook.rs:26-34, :152-159, :229-247; nvf-assets nif_material.rs:563-569 |
+| `grass` | grass lit with its own weights on the ambient and sun parts of the display sum (`GrassConfig::light`, the `--grass-light` option, not a record value); it casts no shadow | different: weights (1, 1) and canopy shading: tuft normals that lean with the wind, each plant's tint varied a little, the root darker. It casts for the sun and moon only, into the first cascade only (not for lamps, the flashlight or the arms' shade light). Without Subsurface scattering, backlit translucency and rim sheen come from each directional light not more than a little below the horizon (skipped where `L.y <= -0.05`), each shaded by its cascade shadow, Bevy's contact shadow and, for the outdoor sun, the sun visibility, as in the loop; but the occlusion pass's contact shadow goes on directional light index 0 of a world view (`i == 0u`), where the loop puts it on the key light marked by its flag bit (#6217). With it on, the loop's foliage transmission from every light (lamps too) replaces them, and direct diffuse is ×0.78 (#6127) | grass.rs:115-125, :218, :379, :449, :458-466, :631, :650-654; main.rs:2571; grass.wesl:173-176, :185-191, :221-228, :235-236, :244-293; vendor bevy_pbr pbr_functions.wesl contact shadow hook (`NVF_AMBIENT_OCCLUSION`); sky.rs:2446-2448; light_shadow_casters.rs:197, :223; player_body.rs:455; vendor bevy_pbr pbr_functions.wesl `NVF_LIGHTS_SSS` hooks; nvf-assets nif_material.rs:563-569 |
 | `anisotropic` | 16x in place of 8x on the game's textures; Bevy's default sampler 16x in place of none, set at the start | same | graphics.rs:803; settings.rs:1759; main.rs:2427-2434 |
 | `authored-materials` | pack maps shade surfaces; metallic factor 1 only while the run's reflections switch is on (else 0), held at 0 in any view without a cube | different: metallic factor 1 with Reflections off too (`NVF_PBR_METAL`), with the same hold in a view without a cube and the metal gain in one that has it, which here includes the sky's image-based light | nvf-assets authored.rs:830-832; nif_material.rs:459-461, :1165; nif_material.wesl:134-136, :1369-1374, :1437 |
-| `authored-reflections` | the run's switch is on with the row and Authored materials (opt-in def, metallic 1); the world camera's cube is made only where the mount has an authored set with an `_orm`; it reaches authored materials only | different: on only where the mount has an authored set with an `_orm`. The pairing edit then goes into every view's loop, and once the cube is ready (gate installed) the world view keeps the sky's diffuse image-based light with the cube's specular paired onto it (#6124): authored materials read the cube, every other surface reflects the sky's diffuse cube along its reflection. That view, its sky diffuse included, stays at `light_unit()` under any visual preset. The cube is made from the directional light (sun, moon or interior light) encoded back to display values, with Physical's gain on it divided out (#5133), and outdoors its sky and sun lobe through Tony McMapface's inverse, so the view's curve gives the dome back. The row's Scene (#6035) adds no capture here and reflects as Sky and room does (scene_cube.rs `run_mode`) | reflection_sky.rs:219-222, :1021-1023, :1029-1045, :1172-1186, :1191-1192, :1218-1228; main.rs:2373-2379; nvf-assets authored.rs:1246-1252; physical_ibl.rs:1328-1343, :1353-1359, :1446-1477; nvf-assets reflection_cube.rs:454-469; lights.rs:316-317, :397-409; lights/reflection_gate.rs:34-74, :102-129 |
+| `authored-reflections` | the run's switch is on with the row and Authored materials (opt-in def, metallic 1); the world camera's cube is made only where the mount has an authored set with an `_orm`; it reaches authored materials only | different: on only where the mount has an authored set with an `_orm`. The pairing edit then goes into every view's loop, and once the cube is ready (gate installed) the world view keeps the sky's diffuse image-based light with the cube's specular paired onto it (#6124): authored materials read the cube, every other surface reflects the sky's diffuse cube along its reflection. That view, its sky diffuse included, stays at `light_unit()` under any visual preset. The cube is made from the directional light (sun, moon or interior light) encoded back to display values, with Physical's gain on it divided out (#5133), and outdoors its sky and sun lobe through Tony McMapface's inverse, so the view's curve gives the dome back. With the row's Scene (#6035) the scene capture is installed here too since #6467 slice 3a: the bound capture takes the synthetic cube's specular place beside the sky's diffuse light, and the capture camera holds the sky's pair (§3.29; scene_cube.rs `run_mode`) | reflection_sky.rs:219-222, :1021-1023, :1029-1045, :1172-1186, :1191-1192, :1218-1228; main.rs:2373-2379; nvf-assets authored.rs:1246-1252; physical_ibl.rs:1328-1343, :1353-1359, :1446-1477; nvf-assets reflection_cube.rs:454-469; lights.rs:316-317, :397-409; vendor bevy_pbr pbr_functions.wesl `NVF_LIGHTS_DISPLAY` gate and `NVF_LIGHTS_PAIRING` |
 | `screen-space-reflections` | (#6151, §3.28) where the world camera has a cube, authored materials' cube reflection replaced by what the depth march hits on the screen, by the surface buffer's weight; the view kept HDR | same pass and weight: the cube it replaces is the reflection cube paired onto the view (the world camera's `EnvironmentMapLight` specular, which is what the pass reads), and where the mount has no authored set with an `_orm` there is no cube and the pass does not run | surface_buffer/reflect.rs (`running`, `extract_cube`); surface_reflections.wesl; main.rs (`ssr_cube`); graphics.rs (`apply`, the HDR rule) |
 | `terrain-height-blend` | height-based layer blending (§3.12) | same | no `physical_pbr()` or `NVF_PHYSICAL_PBR` in its code (terrain.rs:634-642; terrain_weights.wesl); the landscape's own def: terrain.rs:679-683 |
 | `terrain-anti-tiling` | layer anti-tiling (§3.13) | same | no `physical_pbr()` or `NVF_PHYSICAL_PBR` in its code (terrain.rs:676-678; nvf-assets terrain_sampling.rs, terrain_sampling.wesl, terrain_pbr.wesl) |
@@ -5956,8 +6735,8 @@ Community Shaders code was read or used (the clean-room rule of #1503).
 - **The flashlight on first-person shapes** (#5133): the skin's, foliage's, hair's and
   cloth's terms for a point or spot light take the flashlight's first-person diffuse share
   of §3.25 (0.15, `nvf_first_person_diffuse`), the skin's oil lobe and the sheen included,
-  so the player's arms take the share the display-value look gives them (sss/hook.rs
-  `FIRST_PERSON_SCALE`) [design].
+  so the player's arms take the share the display-value look gives them (the `NVF_LIGHTS_SSS` hooks'
+  first-person scale) [design].
 
 - **Outfits and armour** (under Physical lighting, without an authored set): each shape
   is sorted by its diffuse texture's path into leather, cloth or metal (`nif_spawn.rs`
@@ -6110,6 +6889,9 @@ reflection pass on authored materials (slice S3, "The reader" below), behind the
 reflections (experimental); a developer view reads it too. The plan and its milestone 0 (method
 (a), extra targets on the opaque pass) are on #6151. Slice S1 is the plumbing; slice S2 the
 reflection pass's targets, their encoding and their writers; slice S3 the reader and its row.
+#6151's milestone 2 (#8634) widens the buffer to the whole world for the screen-space bounce
+light (§3.27): its slice a gives every opaque material a writer and target 1's alpha the bounce
+light's kind, with no change to the picture and none to when the buffer is on (below).
 
 **The plumbing** (`surface_buffer.rs`; vendored `bevy_core_pipeline` and `bevy_pbr`,
 engine/vendor/README.md):
@@ -6160,7 +6942,7 @@ encodes and decodes). Every value 0 means "no data".
 | Target | Format | Channels |
 |---|---|---|
 | `nvf_surface_0` | `Rgb10a2Unorm` | r, g: the world-space normal, octahedral (10 + 10 bits); b: the perceptual roughness (10 bits); a: the mark (2 bits) |
-| `nvf_surface_1` | `Rgba8Unorm` | r, g, b: the square root of the cube weight W, per channel; a: 0, kept |
+| `nvf_surface_1` | `Rgba8Unorm` | r, g, b: the square root of the cube weight W, per channel; a: the bounce light's kind (2 bits, #8634) |
 
 - **The normal** is the one the forward shading lit with (`pbr_input.N`, normal map, mesh
   terrain blend and macro variation included), in world space: the space the shading's
@@ -6169,7 +6951,8 @@ encodes and decodes). Every value 0 means "no data".
   (Cigolle et al. 2014, JCGT 3(2)), each axis from [-1, 1] to [0, 1].
 - **The roughness** is the perceptual roughness the shading used, after every change the NIF
   fragment makes (outfit, desert specular anti-aliasing, mesh terrain blend, macro variation).
-- **The mark**, 2 bits (k / 3): 0 no data (the normal and roughness mean nothing); 1 the view's
+- **The mark**, 2 bits (k / 3): 0 no cube (the normal and roughness hold where target 1's kind
+  is above 0); 1 the view's
   reflection cube alone; 2 Bevy's light-probe array with room probes in the view (nvforever
   `reflection_sky/room_probes.rs`): the view's cube, or a room probe whose box holds
   the fragment, blended over it; 3 kept for a later writer (Physical lighting's pairing gives
@@ -6199,17 +6982,63 @@ encodes and decodes). Every value 0 means "no data".
   removed, darkening occluded corners below the picture without the cube (a dark strip along a
   workbench's back rail, under the temporal anti-aliasing, gone with the row off). Stored as its
   square root: a dielectric's F0 of 0.04 gets about 51 steps of 8 bits instead of 10.
-- **Writers**: only the NIF main pass of an opaque or alpha-tested shape writes data, and only
-  where the reflection gate lets it read the view's cube (the run's reflections on, the view with
-  a cube of its own, the fragment's weight above 0: an authored material, the rule of §3.25).
-  Skin, eyes and hair (whose sky reflection is the subsurface hook's own, or whose
-  F0 the hair hook changes) and clearcoat or anisotropic layers are left out. The landscape
-  base (`terrain.wesl`) writes zero: it has no authored roughness in this version (a constant,
-  nvf-assets `LAND_PERCEPTUAL_ROUGHNESS` 0.95, varied to 0.82-0.99 by the macro variation; no
-  pack gives the landscape an ORM), and it reads no cube. Grass, trees and Bevy's own material
-  write zero. A shader that returns `FragmentOutput` and writes nothing writes zero (a WGSL
-  `var` is zero-initialised; nvf-shader-tests `surface_buffer` checks what Naga writes on SPIR-V,
-  HLSL and MSL).
+- **The kind** (#8634 slice a; target 1's alpha, 2 bits, k / 3, exact in 8 bits) [design]: the
+  bounce light's own validity value, independent of the mark. 0 no data; 1 foliage (grass, leaf
+  cards and tree billboards: thin, lit through and moving with the wind, which a reader may
+  treat apart); 2 kept for a later writer; 3 solid (every other opaque or alpha-tested lit
+  surface, skin, eyes and hair included). Shrubs and other plants drawn as NIF objects are
+  solid in this slice; kind 2 is spare, and a later slice may move them. Encoded by `nvf_surface_1(w, kind)` and read by
+  `nvf_surface_bounce` (nvf-assets surface_buffer.wesl; CPU mirror and its test: nvforever
+  surface_buffer.rs `Kind`, `the_bounce_kind_matches_the_shader`). Nothing reads it yet: the
+  bounce light's reader is #8634's slice b.
+- **Writers** (S2 and #8634 slice a) [design]: two, in this order in one
+  fragment.
+  - **The general writer** (slice a): every opaque or alpha-tested material drawn in the main
+    opaque pass writes, in its lit branch right after its lighting call, the normal it was lit
+    with (`pbr_input.N`) and the perceptual roughness it was lit with, mark 0, W 0 and its kind:
+    the NIF main pass (objects, actors, solid decals, the distant LOD and the mesh terrain blend;
+    solid),
+    the landscape (`terrain.wesl`, after the layers fold, the Physical macro variation and its
+    specular anti-aliasing; solid), grass (`grass.wesl`: the ground's normal, or under Physical
+    lighting the tuft's, `grass_canopy_normal` under `GRASS_TUFT_NORMALS`, grass.rs; foliage), leaf cards and tree billboards (`tree.wesl`, whose fragment
+    serves those alone; foliage), the code mods' glTF material (`codemod_pbr.wesl`; solid) and
+    Bevy's own material (vendored bevy_pbr `pbr.wesl`, one edit, engine/vendor/README.md: tree
+    trunks, whose `BarkWind` sets no fragment shader of its own, and the code mods' stock
+    content; solid). Each is one small block under the def, marked `[design, #8634] NVForever
+    surface buffer, the general writer`, so that one switch could go round all of them should
+    their cost with the reflections on (where nothing reads what they add) call for one
+    [design]. The landscape has no authored roughness in this version (a constant, nvf-assets
+    `LAND_PERCEPTUAL_ROUGHNESS` 0.95, varied to 0.82-0.99 by the macro variation; no pack gives
+    it an ORM); it is written as it was lit.
+  - **The reflection writer** (S2): the NIF main pass alone, where the reflection gate lets it
+    read the view's cube (the run's reflections on, the view with a cube of its own, the
+    fragment's weight above 0: an authored material, the rule of §3.25). Skin, eyes and hair
+    (whose sky reflection is the subsurface hook's own, or whose F0 the hair hook changes) and
+    clearcoat or anisotropic layers are left out of it (they keep the general writer's data,
+    mark 0). It comes after the general writer and overwrites the normal, roughness, mark and
+    W, and passes the kind through. So with the reflections on, what their pass reads is as
+    before slice a, bit for bit: they read target 0 only where the mark is set and target 1's
+    colour channels only there (surface_reflections.wesl, the trace, the sample mask and the
+    filter; target 1's alpha nowhere), the mark is set by this writer alone, and which fragment
+    a sample keeps is the depth test's, which slice a does not touch; the fog step at the
+    writer's end acts only where the mark is set. That the general writer comes first and the
+    reflection writer passes the kind: nvf-shader-tests `surface_buffer`.
+- **No data** (kind 0, every channel 0) stays where nothing lit and opaque was drawn
+  [design]: the sky (its dome draws in the opaque pass and writes zero; behind it the targets
+  keep their clear value); unlit shapes (signs, glow cards, the unlit
+  branch of the NIF, code mods' and Bevy's materials: a picture, not a lit surface a reader
+  could take light from); the first-person shapes (below); every blended, additive,
+  multiplied or transmissive draw (water, refraction, glass, blended decals, clouds, the sky's
+  blended layers, distant
+  lights), whose pipelines never carry the key bit; the depth prepass and shadow passes, which
+  never have the def; the landscape's surface bake (its own camera). A shader that returns
+  `FragmentOutput` and writes nothing writes zero (a WGSL `var` is zero-initialised;
+  nvf-shader-tests `surface_buffer` checks what Naga writes on SPIR-V, HLSL and MSL).
+- **When it is on is unchanged by slice a** [design, #8634's comment of 17 December 2026]: the
+  reflections running or a developer aid, as above. Switching it on for the bounce light moves
+  to slice b, the first that reads the data: milestone 0 measured the targets at 25 to 31 % of
+  the main opaque pass on a Radeon 780M at 4x multisampling (#6151), which no player should pay
+  before something uses them.
 - **First-person shapes** (the arms and weapon) return their own struct, which has the buffer's
   members under the def and writes them 0: "no data" under the arms and weapon, which so mask the
   world's values there and keep a reflection pass from reflecting "through" the gun. (S1 kept
@@ -6229,24 +7058,38 @@ encodes and decodes). Every value 0 means "no data".
 - **Off is main**: with the row off (every preset), or no cube to reflect, and no aid, one start
   line, `surface buffer: off: no reader`, and nothing else: no system, component, key bit, def,
   target or texture; every world material composes to the text it had before the buffer
-  (nvf-shader-tests `no_def_composes_as_main`, the NIF writer's lines taken out too). On, one line
+  (nvf-shader-tests `no_def_composes_as_main`, the NIF writers' lines and every material's general
+  writer taken out too). On, one line
   says on and which case (`on (single-sample; targets Rgb10a2Unorm, Rgba8Unorm; ...` or
   `on (MSAA 4x with resolve; ...`, with the memory and its readers) or off and why (`off: its
   formats cannot take 8x multisampling on this adapter`, `off: the view is not HDR`, `off: the
   view is not perspective`), again when that or the sample count changes.
 - **The developer view** (`surface_buffer/view.rs`), `NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW`, which
-  puts the buffer on too: `normal`, `roughness`, `mark` or `weight` draws that channel over the
-  whole screen after the post-processing (a pixel without data dark purple), `stats` draws
-  nothing. Either way a compute pass after the resolve counts, every frame, the pixels the main
-  pass drew, those with data and those of them with a roughness under 0.3, 0.45, 0.6 and 0.75,
-  and those the screen-space reflections trace at the current reach, and every 3 s one line says
-  it: `surface buffer stats: 12.3% of 921600 pixels with data; roughness under 0.3: 4.0%, under
-  0.45: 7.9%, under 0.6: 9.0%, under 0.75: 11.5%; traced at reach 0.60: 9.0%` (`; the
-  screen-space reflections do not run` in place of the last where they do not). That count is
-  what the reader's tuning starts from.
+  puts the buffer on too: `normal`, `roughness`, `mark`, `weight` or `bounce` draws that channel
+  over the whole screen after the post-processing, `stats` draws nothing. `normal` and
+  `roughness` are drawn wherever a kind or a mark is set, `mark` and `weight` where a mark is set,
+  `bounce` (#8634) where a kind is set (white solid, green foliage, orange the kind kept for
+  later); any other pixel is dark purple [design]. Either way a
+  compute pass after the resolve counts, every frame, the pixels the main pass drew, those with
+  data (a mark set) and those of them with a roughness under 0.3, 0.45, 0.6 and 0.75, those the
+  screen-space reflections trace at the current reach, and (#8634, the count binds target 1 too)
+  those with bounce data and the foliage among them; every 3 s one line says it:
+  `surface buffer stats: 12.3% of 921600 pixels with data; roughness under 0.3: 4.0%, under
+  0.45: 7.9%, under 0.6: 9.0%, under 0.75: 11.5%; traced at reach 0.60: 9.0%; with bounce data:
+  70.0% (foliage 9.0%)` (`; the screen-space reflections do not run` in place of the reach's part
+  where they do not). That count is what the reader's tuning starts from, and the bounce share
+  is the coverage slice b's reader will start from (values made up here).
 - **Cost**: the targets sit inside the `main_opaque_pass_3d` span; the resolve has its span
   `nvf_surface_resolve`. Not measured yet. Smoke: `surface-buffer-off`,
-  `surface-buffer-on-single-sample`, `surface-buffer-on-msaa`, `surface-buffer-view-msaa`.
+  `surface-buffer-on-single-sample`, `surface-buffer-on-msaa`, `surface-buffer-view-msaa`,
+  `surface-buffer-view-bounce` (#8634: the bounce data's share at Goodsprings at noon, at or above
+  a floor of 55 %; [observed: 2026-12-17, RTX 5070 Ti, 1280x720 at 4x] 85.0 %, foliage 7.5 %).
+  The general writers' cost with the reflections on (where nothing reads what they add)
+  [observed: 2026-12-17, RTX 5070 Ti, 1920x1080, Goodsprings, main against the branch, three
+  alternated runs each, medians of 33 samples]: `main_opaque_pass_3d` 1.12 ms against 1.11 ms at
+  4x multisampling and 0.92 ms against 0.87 ms with none, the whole frame's GPU time 2.44 against
+  2.45 ms and 2.06 against 1.93 ms: no difference outside the runs' own spread. Not measured on
+  an integrated GPU yet.
 
 **The reader: screen-space reflections** (slice S3; `surface_buffer/reflect.rs`,
 `surface_reflections.wesl`, `surface_reflections_downsample.wesl`,
@@ -6608,6 +7451,128 @@ encodes and decodes). Every value 0 means "no data".
   a pixel off; on a sloped surface the mask's plane test can then leave out samples of the traced
   triangle at an edge pixel, which loses their share of the change but adds none where it is
   not theirs).
+
+### 3.29 One environment light (#6467)
+
+[design] Bevy's `EnvironmentMapLight`, the (diffuse, specular) pair of cubes a view or light
+probe reads, has one owner since #6467's slice 1: `engine/nvforever/src/environment_light.rs`.
+Before it five places wrote it (physical_ibl.rs on the world, water and lens cameras; nvf_assets
+reflection_cube.rs `attach_lights` on every entity with a reflection cube; reflection_sky.rs,
+which removed a light inherited from an older cube; scene_cube.rs's binds and fall-backs), and
+which of two writers won a frame could depend on the render thread. Now the producers publish
+what they have (physical_ibl.rs the sky's cubes and the visual preset's scale, `SkyLight`;
+scene_cube.rs the bound capture, `CapturedLight`; each synthetic cube its `ReflectionCube`
+component) and one system at the end of PostUpdate, `write_lights`, gives each view the first
+available pair of its row. A source test (`environment_light/tests.rs`) fails when any other
+file of nvforever or nvf_assets constructs, takes mutably or removes the component. Slice 1
+changes no picture: the table is what the writers did between them. Slice 3a (below) adds the
+scene capture under Physical lighting: two Physical rows, marked in the table.
+
+| Lighting | View | Reflections on [1] | Pairs, in order of preference |
+|---|---|---|---|
+| display values | world camera | no | none |
+| display values | world camera | yes, no scene cube | synthetic (black diffuse, the cube's specular) |
+| display values | world camera | yes, scene cube installed | scene capture (black diffuse, the shown cube), synthetic |
+| display values | scope lens, water mirror, capture camera | any | none |
+| display values | room probe | yes / no | synthetic / none |
+| Physical | world camera | yes, no scene cube | sky's diffuse + synthetic specular, the sky's pair, synthetic [2] |
+| Physical | world camera | yes, scene cube installed | sky's diffuse + scene capture, sky's diffuse + synthetic specular, the sky's pair, synthetic [2] (slice 3a) |
+| Physical | world camera | no | the sky's pair |
+| Physical | scope lens, water mirror | any | the sky's pair |
+| Physical | capture camera | any | the sky's pair (slice 3a; it exists only where the scene cube is installed) |
+| Physical | room probe | any | none (none exists, reflection_sky.rs `produce`) |
+| both | any other entity with a cube (the reflection field's camera A) | any | synthetic |
+
+[1] Reflections on authored materials not Off, Authored materials on and an authored set with
+an `_orm` in the mount (reflection_sky.rs `run_switch`). Under the display-value lighting the
+mount is not asked at the start (main.rs): the synthetic cube every display row needs exists only
+where the mount has such a set (reflection_sky.rs `decide`), so the result is the same. [2] Only before the sky's first rebuild,
+which the first frame makes. Minigame, menu, minimap and extra cameras are not in the table and
+never get a light.
+
+- **When a pair is available**: the sky's pair once physical_ibl.rs has made its cubes (on a 3D
+  camera); the sky's diffuse with the synthetic specular once the reflection gate is installed
+  and some fill of the view's cube is on the GPU (#6954: a refill or a fade keeps it); the
+  synthetic pair once the gate is installed and the cube's last fill is on the GPU, or while the
+  view keeps the cube it showed before (a latch, dropped when the view's cube is another): a view
+  keeps its cube through a refill, and a fall-back from the capture shows the synthetic cube
+  whether or not its refill is written; the capture while scene_cube.rs has it bound on the view
+  and the view has a cube; under Physical lighting the sky's diffuse with the capture needs the
+  sky's cubes and the reflection gate as well (without the gate's pairing edit every fragment
+  would add the view's specular, so every surface would mirror the scene).
+- **Intensity**: `light_unit()` on every pair holding a cube's specular; the sky's pair the
+  visual preset's scale, held at 1 above it (§3.25), except on the capture camera, which keeps
+  `light_unit()` under every preset (slice 3a, a design choice: below). Written only past a thousandth, or whenever
+  it differs where the target is `light_unit()`; only the fields that differ are assigned, so a
+  frame that keeps the light does not mark it changed (the capture's re-bind at every refresh no
+  longer does either).
+- **Timing**: everything is decided in PostUpdate, after the producers, where the writers of
+  Update and PostUpdate also landed before extraction, so the frame a change shows is main's.
+  Three cases were already decided by the render thread or by system order and can now come
+  a frame apart from before: the GPU upload landing between Update and PostUpdate (the pairing is
+  now always seen in PostUpdate); any view spawned in Update under Physical lighting, now lit on
+  the frame it is spawned (a scope's lens, a respawned world camera); and a replaced camera or
+  cube (noticed in the same frame; tests only). The line `physical PBR: the sky's image-based
+  light is attached to a world camera` now comes from the first frame's PostUpdate.
+- **Where it differs from before, in states the game does not reach**: a light from an unrelated
+  source on a view the table knows is replaced (before, it stayed); a cube on the water mirror or
+  a scope's lens under Physical lighting is not paired; and if the scene cube's blend pipeline
+  fails on the frame the world camera's cube vanishes, the camera has no light, where before the
+  captured light stayed.
+- **Log**: the lines of before keep their words: `reflection cube: attached to ... (generation
+  n, intensity v)` when a view without a light gets the synthetic pair, `...; paired with physical
+  diffuse IBL)` when the synthetic specular takes the sky's (now logged at every such pairing of
+  a view that already had a light: it was logged only when the PostUpdate writer happened to see
+  the upload first), `physical PBR:
+  the sky's image-based light is attached to a world camera` once, the gate's error once. New:
+  `environment light: <view> <entity>: diffuse <d>, specular <s>, intensity <v> (was ...)` at each
+  change of a view's pair (info on the world camera, debug on the others) and `environment light
+  summary: ...` at exit.
+
+**Slice 3a: the scene capture under Physical lighting** [design]. The row's Scene installs the
+capture in either lighting (scene_cube.rs `run_mode` and `off_reason` take no lighting; the start
+line `scene cube: off (Physical lighting ...)` is gone). Two Physical rows change (the table
+above): with reflections on and the scene cube installed the world camera prefers the sky's
+diffuse with the bound capture, so a capture replaces only the synthetic specular and the sky's
+diffuse light stays; and the capture camera holds the sky's pair, so the scene it draws takes the
+sky's light as the main view does and authored metals in it reflect the sky's specular cube. No
+row of the capture camera holds the synthetic cube or a capture, and it carries no cube, so it
+never sees itself. With the display-value lighting nothing changes.
+
+- **The capture camera's intensity** is `light_unit()` under every visual preset, the unit of the
+  world camera whose cube is paired, so the captured scene's ambient is what the main view's
+  surfaces get; the water mirror's rule (the preset's scale, at most 1) would make a reflection of
+  a wall darker than the wall under a dimming preset. A design choice, not something the code
+  holds to the world camera's value: after a fall-back whose synthetic fill is not yet on the GPU
+  the world camera can hold the sky's pair at the preset's scale while faces still draw at the
+  unit.
+- **Units**: a bound capture needs no correction in either lighting (docs/spec-notes/
+  pbr-materials.md "Units": the arithmetic, and the known differences of the capture from the
+  main view under Physical lighting). The synthetic cube under Physical lighting holds display
+  values with the directional light's gain divided out (reflection_sky.rs `directional`), so the
+  two are in different units there.
+- **Switches stay instant** [design]: a fade runs only between two captures (one unit set). The
+  switches between the synthetic cube and a capture (a room's first capture, the room-change and
+  blend-failure fall-backs, the synthetic cube gone) are instant, as with the display-value
+  lighting; under Physical lighting each also changes the unit set, so it can show as a step in
+  the reflection's brightness [hypothesis on its size: not measured yet].
+- **The capture waits for its light**: under Physical lighting scene_cube.rs `drive` draws no face
+  until the capture camera holds its light, and logs `scene cube: still waiting for the capture
+  camera's environment light ...` once after 600 frames. A defensive guard: physical_ibl.rs
+  publishes the sky's cubes in the first frame's Update, before the light is written in
+  PostUpdate, so in the game the capture camera is lit in the frame it is made; only the table
+  would let a capture start on the black synthetic pair first (the wait for the synthetic cube
+  compares the specular alone).
+- **Sun shadows** stay out of the capture under Physical lighting too (§8.9 item 2).
+- **Log**: the paired line `...; paired with physical diffuse IBL)` is not logged on a fall-back
+  from a capture (environment_light.rs `tells_pairing`), so it keeps its meaning and count in
+  runs without the capture; the world camera's `environment light: world camera ...: diffuse sky,
+  specular captured, ...` comes at each bind and fall-back; the summary's `scene capture` count is
+  1 in a Physical run with the capture and 0 with the display-value lighting.
+- **Without a pack**, Physical lighting with Scene now installs the capture and waits, as the
+  display-value lighting does without a pack: the blend shader is loaded (its pipeline is queued
+  only at a first fade, scene_cube.rs `blend_cubes`), no camera is made, `scene cube: still waiting after 30 s ...` is logged, and the env-light aid's
+  line ends `scene capture: not available ...` in place of `none in this run`. No picture changes.
 
 ## 4. Tried and dropped
 

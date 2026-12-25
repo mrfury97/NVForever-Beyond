@@ -152,7 +152,7 @@ fn actual_model_and_camera_publish_bidirectional_glass_without_housing_hits_or_s
 fn real_dialogue_model_rebind_and_close_preserve_the_existing_terminal_owner() {
     let (mut app,_files) = fixture(640,1.);
     let request = app.world().resource::<Request>().clone();
-    app.insert_resource(nvf_play::terminal::TerminalImage {image:request.image.clone(),camera:request.camera});
+    app.insert_resource(nvf_play::terminal::TerminalImage {image:request.image.clone(),camera:request.camera,scale:1.0});
     app.world_mut().resource_mut::<nvf_play::terminal::TerminalScreen>().0=Some(nvf_play::terminal::Session {
         reference:fnv_sim::FormId(1),base:fnv_sim::FormId(2),
         page:nvf_play::terminal::Page::LockedOut(["Fixture".into(),"Still open".into()]),

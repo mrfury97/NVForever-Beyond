@@ -174,11 +174,12 @@ pub fn parse(src: &str) -> Doc {
     while stack.len() > 1 {
         let mut el = stack.pop().unwrap();
         p.warnings.push(format!("line {}: <{}> not closed at the end of the file", el.line, el.name));
-        let hoisted = if !is_container(&el.name) && !el.is("include") {
+        let mut hoisted = if !is_container(&el.name) && !el.is("include") {
             take_trailing_non_operators(&mut el)
         } else {
             Vec::new()
         };
+        hoisted.extend(take_traits_out_of_tile_operator(&stack, &mut el, &mut p.warnings));
         let parent = stack.last_mut().unwrap();
         parent.children.push(Node::Element(el));
         parent.children.extend(hoisted);
@@ -255,6 +256,33 @@ fn take_trailing_non_operators(el: &mut Element) -> Vec<Node> {
     el.children.split_off(cut).into_iter().filter(|n| matches!(n, Node::Element(_))).collect()
 }
 
+/// Detaches the non-operator elements (traits, tiles, includes, templates) written inside
+/// an operator element that stands directly in a tile (or at the top of a prefab, which is
+/// a tile's content) rather than inside a trait, so they are kept on that tile, with a
+/// warning each [hypothesis: an operator only means something inside a trait, so an
+/// element such an operator holds is the author's sibling trait or tile, not a term; a
+/// player's Kill Feed (ESPless) `combatlog.xml` puts a `<_KF_Attacker>` inside a tile-level
+/// `<add>` in each of its ten feed rows, #9042; what the original does with it is not
+/// known (observer check 9042-trait-in-tile-level-operator); menu-xml.md §1.1]. The operator itself stays as it was.
+fn take_traits_out_of_tile_operator(stack: &[Element], el: &mut Element, warnings: &mut Vec<String>) -> Vec<Node> {
+    let parent_is_tile = stack.len() == 1 || stack.last().is_some_and(|p| is_container(&p.name));
+    if !parent_is_tile || !is_operator(&el.name) || !el.children.iter().any(|n| matches!(n, Node::Element(c) if !is_operator(&c.name))) {
+        return Vec::new();
+    }
+    let (kept, out): (Vec<Node>, Vec<Node>) =
+        std::mem::take(&mut el.children).into_iter().partition(|n| !matches!(n, Node::Element(c) if !is_operator(&c.name)));
+    el.children = kept;
+    for n in &out {
+        if let Node::Element(c) = n {
+            warnings.push(format!(
+                "line {}: <{}> inside <{}> (line {}), which stands in no trait; kept on the enclosing tile",
+                c.line, c.name, el.name, el.line
+            ));
+        }
+    }
+    out
+}
+
 /// Whether an open `<hotrect>` and closing `</rect>` (or `<rect>` and `</hotrect>`) form
 /// a mismatched rect-family container pair [observed: Fallout: New Vegas 1.4.0.525 +
 /// xNVSE 6.4.9 + UI Organizer 230 / vanilla XML parser, 2026-11-24, `GSDocMitchellHouse`
@@ -313,11 +341,12 @@ fn close(stack: &mut Vec<Element>, name: &str, line: u32, warnings: &mut Vec<Str
         if !el.name.eq_ignore_ascii_case(name) {
             warnings.push(format!("line {line}: <{}> (line {}) closed by </{name}>", el.name, el.line));
         }
-        let hoisted = if implicit && closing_enclosing_container && !is_container(&el.name) && !el.is("include") {
+        let mut hoisted = if implicit && closing_enclosing_container && !is_container(&el.name) && !el.is("include") {
             take_trailing_non_operators(&mut el)
         } else {
             Vec::new()
         };
+        hoisted.extend(take_traits_out_of_tile_operator(stack, &mut el, warnings));
         let parent = stack.last_mut().unwrap();
         parent.children.push(Node::Element(el));
         parent.children.extend(hoisted);
@@ -810,5 +839,32 @@ mod tests {
         let width_ops: Vec<_> = r.elements().nth(3).unwrap().elements().map(|e| e.name.as_str()).collect();
         assert_eq!(width_ops, ["copy", "add", "add"]);
         assert_eq!(d.warnings.len(), 5, "{:?}", d.warnings);
+    }
+
+    #[test]
+    fn a_trait_inside_a_tile_level_operator_is_kept_on_the_tile() {
+        // Synthetic, shaped like Kill Feed (ESPless)'s feed rows (#9042): an `<add>` written
+        // straight in the row tile holds the row's `<_KF_Attacker>` trait.
+        let src = r#"<rect name="KF_Row1">
+            <add>
+                <_KF_Attacker> </_KF_Attacker>
+                <copy>4</copy>
+            </add>
+            <x><copy>0</copy><add><_inner>2</_inner></add></x>
+        </rect>
+        <add><_KF_Top>1</_KF_Top></add>"#;
+        let d = parse(src);
+        let row = el(&d.nodes[0]);
+        assert_eq!(row.elements().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["add", "_KF_Attacker", "x"]);
+        let add = row.elements().next().unwrap();
+        assert_eq!(add.elements().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["copy"]);
+        // Inside a trait an operator's stray element stays where it is (expr warns of it).
+        let x = row.elements().nth(2).unwrap();
+        assert_eq!(x.elements().nth(1).unwrap().elements().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["_inner"]);
+        // A prefab's top level is a tile's content too.
+        let tops: Vec<_> = d.nodes.iter().filter_map(|n| match n { Node::Element(e) => Some(e.name.as_str()), _ => None }).collect();
+        assert_eq!(tops, ["rect", "add", "_KF_Top"]);
+        assert_eq!(d.warnings.len(), 2, "{:?}", d.warnings);
+        assert!(d.warnings[0].contains("line 3: <_KF_Attacker> inside <add> (line 2)"), "{:?}", d.warnings);
     }
 }

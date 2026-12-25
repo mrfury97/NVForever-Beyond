@@ -1,7 +1,8 @@
 //! The classic VATS style's selected body part lit on the target (docs/design/
 //! vats-classic.md §12).
 //!
-//! While targets are chosen, the part the next attack would be queued on is covered on
+//! While targets are chosen, the part the next attack would be queued on, with every part of
+//! the same limb condition (`VatsMode::lit_parts`, #9449), is covered on
 //! the target's own body in the interface's colour with level lines through it and a hard
 //! line round it [observed: the owner's screenshots of the original's VATS, 2026-11-10: a
 //! Jackal Gang Member's and a raider's head, flat colour, fine lines, a crisp outline].
@@ -168,10 +169,13 @@ struct View {
     size: (u32, u32),
 }
 
+/// What is lit: `VatsMode::lit_parts`.
+type Lit = (u32, Option<Vec<u8>>);
+
 #[derive(Resource, Default)]
 struct Glow {
-    /// The target and part lit now.
-    on: Option<(u32, Option<u8>)>,
+    /// The target and the parts lit now (no list: a target without parts, whole).
+    on: Option<Lit>,
     /// The black and the white a plain shape is drawn in.
     plain: Option<[Handle<StandardMaterial>; 2]>,
     /// The same for a shape drawn through its texture, by the texture and its cut.
@@ -424,7 +428,7 @@ fn glow(
     own_materials: Res<Assets<NifMaterial>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let want = vats.as_deref().and_then(|v| v.highlighted());
+    let want = vats.as_deref().and_then(|v| v.lit_parts());
     // The mask's shapes hang on the target's own: when the target's shapes are built again
     // (its gear changed, a limb went) they go with them, and the part is lit anew.
     let lost = st.on.is_some() && st.overlays.iter().any(|e| !glows.contains(*e));
@@ -435,7 +439,7 @@ fn glow(
         commands.entity(e).try_despawn();
     }
     let was = st.on.is_some();
-    st.on = want;
+    st.on.clone_from(&want);
     let Some((actor, part)) = want else {
         if was {
             info!("vats highlight: off");
@@ -479,7 +483,7 @@ fn glow(
         // first mesh is not always (a face and its hair are shaped by the face's morphs,
         // and a part made from the first mesh lay inside them: a head lit only round the
         // mouth, hair left dark) [observed: the owner's screenshots and the engine's].
-        let lit: Vec<bool> = shape.bones.iter().map(|b| part.is_none_or(|p| part_of(b) == Some(p))).collect();
+        let lit: Vec<bool> = shape.bones.iter().map(|b| part.as_ref().is_none_or(|p| part_of(b).is_some_and(|b| p.contains(&b)))).collect();
         if let (Some(d), true) = (drawn, !lit.is_empty() && lit.iter().all(|l| *l)) {
             st.overlays.extend(put(&mut commands, &mut meshes, &mut warned, d.0.clone(), white));
             triangles += mesh_indices(&shape.cpu).len() / 3;
@@ -495,7 +499,7 @@ fn glow(
         let base: Mesh = drawn.and_then(|d| meshes.get(&d.0)).filter(|m| m.try_indices().is_ok()).cloned().unwrap_or_else(|| (*shape.cpu).clone());
         let all = mesh_indices(&base);
         let vertices = base.count_vertices();
-        let (kept, share) = match (part, skin_weights(&base)) {
+        let (kept, share) = match (&part, skin_weights(&base)) {
             // A target without parts is lit whole.
             (None, _) => (all, vec![1.0; vertices]),
             (Some(_), Some((joints, weights))) => {
@@ -520,7 +524,7 @@ fn glow(
     }
     // The weapon in its hand (the module's notes): rigid shapes under the skeleton's
     // weapon node, drawn once more where they are.
-    let weapon_lit = part.is_none_or(|p| p == WEAPON_PART);
+    let weapon_lit = part.as_ref().is_none_or(|p| p.contains(&WEAPON_PART));
     // Copied with the shape's own skin: a weapon shape with a skin is drawn through one
     // (`nvf_assets::actor::skin_in_place`), and its copy without it was the stop of #7627.
     for (e, h, own_material, drawn, on_back, skin) in &held {
@@ -538,7 +542,7 @@ fn glow(
     }
     st.warned = warned;
     st.shown += 1;
-    info!("vats highlight: {actor:08X} part {}: {triangles} triangles on {covered} shapes", part.map_or_else(|| "whole".to_string(), |p| p.to_string()));
+    info!("vats highlight: {actor:08X} part {}: {triangles} triangles on {covered} shapes", part.map_or_else(|| "whole".to_string(), |p| p.iter().map(u8::to_string).collect::<Vec<_>>().join("_")));
 }
 
 /// Dead Eye's lines are no thinner than this share of the classic style's, nor than these
@@ -583,13 +587,13 @@ pub fn mask_uniform(size: (u32, u32), hud: [u8; 3], pulse: f32, thin: f32) -> Ma
 /// scaled down for smaller targets in Dead Eye ([`thinned`]).
 fn view_thin(
     style: nvf_play::vats_classic::VatsStyle,
-    on: Option<(u32, Option<u8>)>,
+    on: Option<&Lit>,
     phys: Option<&nvf_play::phys::PhysState>,
     who: Option<&nvf_play::player::Player>,
     projection: &Projection,
 ) -> f32 {
     match (style, on, phys, who, projection) {
-        (nvf_play::vats_classic::VatsStyle::DeadEye, Some((actor, _)), Some(phys), Some(who), Projection::Perspective(p)) => {
+        (nvf_play::vats_classic::VatsStyle::DeadEye, Some(&(actor, _)), Some(phys), Some(who), Projection::Perspective(p)) => {
             let seen = phys.world.actor_volume(actor).zip(phys.world.actor_aim_point(actor));
             seen.map_or(1.0, |(v, at)| {
                 let eye = who.eye();
@@ -624,7 +628,7 @@ fn view(
     // Follow the active stay's style (`VatsMode::style`) rather than the live settings
     // resource, matching `glow`.
     let style = vats.as_deref().map(VatsMode::style).unwrap_or_default();
-    let thin = view_thin(style, st.on, phys.as_deref(), who.as_deref(), projection);
+    let thin = view_thin(style, st.on.as_ref(), phys.as_deref(), who.as_deref(), projection);
     let size = (window.physical_width().max(1), window.physical_height().max(1));
     if st.view.is_none() {
         if !on {
@@ -913,9 +917,9 @@ mod tests {
         let projection = Projection::Perspective(PerspectiveProjection::default());
 
         // Helper thins for Dead Eye on a distant actor, and stays 1.0 for Classic.
-        let dead_eye_thin = view_thin(VatsStyle::DeadEye, Some((ACTOR, None)), Some(&phys), Some(&who), &projection);
+        let dead_eye_thin = view_thin(VatsStyle::DeadEye, Some(&(ACTOR, None)), Some(&phys), Some(&who), &projection);
         assert!(dead_eye_thin < 0.5, "distant Dead Eye target should thin lines: {dead_eye_thin}");
-        assert_eq!(view_thin(VatsStyle::Classic, Some((ACTOR, None)), Some(&phys), Some(&who), &projection), 1.0);
+        assert_eq!(view_thin(VatsStyle::Classic, Some(&(ACTOR, None)), Some(&phys), Some(&who), &projection), 1.0);
 
         // Even when the settings resource `VatsStyle` is changed to DeadEye mid-stay,
         // `view` reads `VatsMode::style()` (Classic here) and keeps full line thickness.

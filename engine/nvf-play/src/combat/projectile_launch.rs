@@ -1,4 +1,5 @@
 //! Resolve only the supported session launch fields, without mutating CombatForms.
+use fnv_extender::traits::*;
 use fnv_combat::{CombatForms, ShotChain, data::ProjectileStats};
 
 pub(super) struct Launch {

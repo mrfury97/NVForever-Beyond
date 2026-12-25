@@ -1,0 +1,16 @@
+[[scenario]]
+name = "cliff-trade-live"
+source = "issue #9764 (player report): trading with Cliff Briscoe in his shop: his line, then the barter menu, then his topics again, with no second menu"
+note = "The rules part is cliff-trade-line; this one runs the engine's menu over the conversation"
+areas = ["dialogue", "barter", "menus"]
+paths = ["crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/functions/misc.rs", "engine/nvf-play/src/menu.rs"]
+env = { NVF_PLAY_TEST_TALK = "10:CliffBriscoeREF=CliffBriscoeWhatDoYouSell|CliffBriscoeHaveGuns|CliffBriscoeOpenStore|leave", NVF_PLAY_TEST_BARTER = "*", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "0000000F:100" }
+args = ["--cell", "NovacGiftShop", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 60
+order = [[
+  { re = 'dialogue: choice \d+ made: .*\[CliffBriscoeOpenStore\]', label = "the player asks to trade" },
+  "menu: a script opens the barter menu with 0x0008CD28",
+  "menu: close",
+  { re = 'dialogue: conversation with .* ended \(', label = "the conversation goes on and ends by Goodbye" },
+]]
+expect = [{ text = "menu: a script opens the barter menu with 0x0008CD28", count = 1, label = "one barter menu" }]

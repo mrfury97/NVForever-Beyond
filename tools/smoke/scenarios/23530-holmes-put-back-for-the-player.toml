@@ -1,0 +1,17 @@
+[[scenario]]
+name = "holmes-put-back-for-the-player"
+source = "docs/spec-notes/packages.md §11 (#2405; players' reports of 0.9.1: 'cannot reach the place of SSHQMalcolmHolmesTalkToPlayerPackage … no door at all joins the two places', 18 installs): the player going indoors sends Malcolm Holmes to his holding cell, which no door leads to; the player outdoors again, he is put back where he stood and goes on to talk"
+note = "Passed on 2026-12-24 with this setup (New Vegas data). At 1 s the first star cap brings Holmes out, far from the player (as in holmes-comes-from-far); at 3 s the player is in the Prospector Saloon, so his Waits package holds and his next Low-level update (within 120 s) puts him in RandomEncounterNPCs; at 135 s the player is put outdoors by Goodsprings (not at Easy Pete: his midday package has him inside the saloon) and the update after puts him back"
+areas = ["ai", "process-levels"]
+paths = ["crates/fnv-ai/src/process.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "1:call:player:AddItem:NVStarBottleCap:1", NVF_PLAY_TEST_CONSOLE = "3:coc GSProspectorSaloonInterior;3.5:close;135:cow WastelandNV -18 0;135.5:close" }
+args = ["--play", "--pos=21000,-14450,7500", "--heading", "90", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "all,SSHQMalcolmHolmesREF"]
+run_seconds = 420
+order = [[
+  "SSHQMalcolmHolmesREF: put at the place of SSHQMalcolmHolmesWaitsPackage out of sight",
+  "SSHQMalcolmHolmesREF: put back out of sight at",
+  "SSHQMalcolmHolmesREF: runs up to 0x00000014 to talk",
+]]
+forbid = [
+  { re = 'SSHQMalcolmHolmesREF: cannot reach the place of', label = "no path failure for Holmes" },
+]

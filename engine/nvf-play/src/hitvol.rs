@@ -23,6 +23,10 @@
 //! cap would otherwise cover the lower head) [design]. The torso's lower end (the pelvis)
 //! stays: pulled in, it left the hips between the thighs uncovered [observed: the
 //! Goodsprings Settler, 2026-10-09].
+//! A segment [`PartSegment::fitted`] to a model on a creature's head bone (a protectron's
+//! dome, #9131) is a capsule as wide as the model, and a torso capsule reaching into it
+//! stops below it ([`below_model`]) [hypothesis: the original hits the dome as the head;
+//! docs/spec-notes/combat-rules.md §12].
 //!
 //! The same bounds and posed parts say where each living actor stands in the player's
 //! way (`crate::blocking`); hit volumes themselves do not stop anyone walking.
@@ -208,7 +212,13 @@ pub struct PartSegment {
     pub b: [f32; 3],
     /// The widest of the skeleton's own collision shapes on the part's bones (its
     /// ragdoll bodies), game units: the capsule is at least this thick ([`part_capsules`]).
+    /// For a `fitted` segment, the model's own half-width, which the capsule takes as is.
     pub radius: Option<f32>,
+    /// Fitted to a model hung on the part's bone rather than run along its bones: a
+    /// creature's head model, such as a protectron's dome (#9131; nvforever
+    /// `limbs::model_capsule`). Its capsule takes `radius` as is, and a torso capsule
+    /// that reaches into it is shortened ([`part_capsules`]).
+    pub fitted: bool,
 }
 
 /// The part number of the weapon an actor holds drawn: one segment along the weapon,
@@ -253,6 +263,29 @@ pub fn limb_radius(limb: Limb, size: f32) -> f32 {
     (share * size).max(2.0)
 }
 
+/// How thick a segment's part is in an actor of `size`: at least as thick as the skeleton's own
+/// shapes on its bones.
+fn part_radius(s: &PartSegment, size: f32) -> f32 {
+    // A segment fitted to a model hung on the bone is as wide as the model [hypothesis,
+    // #9131: the dome is what the original hits as the protectron's head].
+    match (s.fitted, s.radius) {
+        (true, Some(r)) => r.max(2.0),
+        _ => limb_radius(s.limb, size).max(s.radius.unwrap_or(0.0)),
+    }
+}
+
+/// How far the ray from `origin` along `dir` (unit length), up to `max_t`, passes outside an
+/// actor's posed body, game units; negative through it. `None` without segments. The actor's
+/// size is read from the segments themselves, so it is that of the body as it lies (#9604).
+pub fn ray_miss(segments: &[PartSegment], origin: Vec3, dir: Vec3, max_t: f32) -> Option<f32> {
+    let ends = || segments.iter().flat_map(|s| [Vec3::from(s.a), Vec3::from(s.b)]);
+    let size = (ends().reduce(Vec3::max)? - ends().reduce(Vec3::min)?).max_element();
+    segments
+        .iter()
+        .map(|s| crate::activate::pick::ray_segment_distance(origin, dir, max_t, Vec3::from(s.a), Vec3::from(s.b)) - part_radius(s, size))
+        .reduce(f32::min)
+}
+
 /// The capsules of an actor's posed parts, `size` being its largest side (see the module
 /// notes): consecutive segments of one part form its chain, whose two ends are pulled in
 /// by the radius (never past the next joint, or a lone segment's middle; not the torso's
@@ -264,12 +297,12 @@ pub fn part_capsules(segments: &[PartSegment], size: f32) -> Vec<PartCapsule> {
         // A chain: the segments of one part that follow on from each other (a part can
         // have side branches, `nvforever` limbs).
         let part = segments[i].part;
-        let j = (i + 1..segments.len()).find(|&n| segments[n].part != part || segments[n].a != segments[n - 1].b).unwrap_or(segments.len());
+        let j = (i + 1..segments.len()).find(|&n| segments[n].part != part || segments[n].fitted != segments[i].fitted || segments[n].a != segments[n - 1].b).unwrap_or(segments.len());
         // At least as thick as the skeleton's own shapes on the part's bones: a robot's
         // body is far wider than a human's share of its size (Mister Gutsy's body capsule
         // 21 units against 14.6, a protectron's 18 against 13; #1536), while a human's
         // shapes are all thinner than the shares, which stay.
-        let radius = limb_radius(segments[i].limb, size).max(segments[i].radius.unwrap_or(0.0));
+        let radius = part_radius(&segments[i], size);
         for (k, s) in segments[i..j].iter().enumerate() {
             let (mut a, mut b) = (Vec3::from(s.a), Vec3::from(s.b));
             let d = b - a;
@@ -290,7 +323,41 @@ pub fn part_capsules(segments: &[PartSegment], size: f32) -> Vec<PartCapsule> {
         }
         i = j;
     }
+    let fitted: Vec<PartCapsule> = segments.iter().zip(&out).filter(|(s, _)| s.fitted).map(|(_, c)| *c).collect();
+    for (s, c) in segments.iter().zip(out.iter_mut()) {
+        if s.limb == Limb::Torso && !s.fitted {
+            for f in &fitted {
+                below_model(c, f);
+            }
+        }
+    }
     out
+}
+
+/// Shorten torso capsule `t` at its far end (`b`) so that its cap stops where the model
+/// capsule `f` begins along the torso's line, when `f` lies past the torso's middle and
+/// within reach of its sides [design, #9131]: a protectron's body capsule is the width of
+/// its ragdoll body (18 units) and its top cap covered the dome, so shots at the dome
+/// struck the torso. Never past the torso's own start (`a`).
+fn below_model(t: &mut PartCapsule, f: &PartCapsule) {
+    let (a, b) = (Vec3::from(t.a), Vec3::from(t.b));
+    let len = (b - a).length();
+    if len < 1e-3 {
+        return;
+    }
+    let dir = (b - a) / len;
+    let (fa, fb) = (Vec3::from(f.a), Vec3::from(f.b));
+    let mid = (fa + fb) / 2.0;
+    let along = (mid - a).dot(dir);
+    let off = (mid - a - dir * along).length();
+    if along <= len / 2.0 || off >= t.radius + f.radius {
+        return;
+    }
+    let low = (fa - a).dot(dir).min((fb - a).dot(dir)) - f.radius;
+    let end = (low - t.radius).clamp(0.0, len);
+    if end < len {
+        t.b = (a + dir * end).to_array();
+    }
 }
 
 /// Where a guest's stand-in is hit on the host, by its reference: the guest's own newest
@@ -904,7 +971,7 @@ mod tests {
 
     #[test]
     fn part_chains_end_at_their_joints() {
-        let seg = |part, limb, a: [f32; 3], b: [f32; 3]| PartSegment { part, limb, a, b, radius: None };
+        let seg = |part, limb, a: [f32; 3], b: [f32; 3]| PartSegment { part, limb, a, b, radius: None, fitted: false };
         // A torso of two segments from z 70 to 110 (radius 12.8 at size 128), a head of one
         // from 112 to 128 (radius 8.32).
         let segs = [seg(1, Limb::Torso, [0.0, 0.0, 70.0], [0.0, 0.0, 90.0]), seg(1, Limb::Torso, [0.0, 0.0, 90.0], [0.0, 0.0, 110.0]), seg(0, Limb::Head, [0.0, 0.0, 112.0], [0.0, 0.0, 128.0])];
@@ -920,9 +987,22 @@ mod tests {
         assert_eq!((caps[2].a[2], caps[2].b[2]), (120.0, 120.0));
     }
 
+    /// #9604: how far the crosshair passes outside a lying body, not its bones.
+    #[test]
+    fn a_rays_miss_counts_from_the_bodys_surface() {
+        let seg = |radius| PartSegment { part: 0, limb: Limb::Torso, a: [100.0, 0.0, 0.0], b: [200.0, 0.0, 0.0], radius, fitted: false };
+        let miss = |segs: &[PartSegment], y: f32| ray_miss(segs, Vec3::new(150.0, y, 100.0), Vec3::NEG_Z, 180.0).unwrap();
+        // Size 100: a torso 10 thick.
+        assert!((miss(&[seg(None)], 60.0) - 50.0).abs() < 1e-3);
+        assert!((miss(&[seg(None)], 0.0) + 10.0).abs() < 1e-3, "through it");
+        // The ragdoll's own wider shape.
+        assert!((miss(&[seg(Some(35.0))], 60.0) - 25.0).abs() < 1e-3);
+        assert_eq!(ray_miss(&[], Vec3::ZERO, Vec3::X, 180.0), None);
+    }
+
     #[test]
     fn a_side_branch_is_a_chain_of_its_own() {
-        let seg = |a: [f32; 3], b: [f32; 3]| PartSegment { part: 0, limb: Limb::Torso, a, b, radius: None };
+        let seg = |a: [f32; 3], b: [f32; 3]| PartSegment { part: 0, limb: Limb::Torso, a, b, radius: None, fitted: false };
         // A body along the abdomen and a leg branching from its start.
         let segs = [seg([0.0, 0.0, 100.0], [0.0, -20.0, 100.0]), seg([0.0, -20.0, 100.0], [0.0, -40.0, 100.0]), seg([0.0, 0.0, 100.0], [0.0, 0.0, 70.0])];
         let caps = part_capsules(&segs, 100.0);
@@ -937,12 +1017,91 @@ mod tests {
     fn a_wider_ragdoll_shape_thickens_the_capsule_and_a_thinner_one_does_not() {
         // Mister Gutsy's body: its ragdoll capsule 21.2 against the share's 14.6 at size
         // 146; a human's arm shape (1.9) leaves the share.
-        let seg = |limb, radius| PartSegment { part: 0, limb, a: [0.0, 0.0, 60.0], b: [0.0, 0.0, 100.0], radius };
+        let seg = |limb, radius| PartSegment { part: 0, limb, a: [0.0, 0.0, 60.0], b: [0.0, 0.0, 100.0], radius, fitted: false };
         let wide = part_capsules(&[seg(Limb::Torso, Some(21.2))], 146.0);
         assert!((wide[0].radius - 21.2).abs() < 1e-4, "{wide:?}");
         let thin = part_capsules(&[seg(Limb::Arm, Some(1.9))], 128.0);
         assert!((thin[0].radius - limb_radius(Limb::Arm, 128.0)).abs() < 1e-4, "{thin:?}");
         assert_eq!(part_capsules(&[seg(Limb::Arm, None)], 128.0)[0].radius, thin[0].radius);
+    }
+
+    /// Where a ray along +y at (x, z) first meets `caps` (part, distance), game space.
+    fn first_hit(caps: &[PartCapsule], x: f32, z: f32) -> Option<u8> {
+        let mut best: Option<(f32, u8)> = None;
+        for c in caps {
+            // Sample the ray finely: the first point inside a capsule.
+            for k in 0..4000 {
+                let p = Vec3::new(x, -200.0 + k as f32 * 0.1, z);
+                let (a, b) = (Vec3::from(c.a), Vec3::from(c.b));
+                let d = b - a;
+                let t = if d.length_squared() > 0.0 { ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+                if p.distance(a + d * t) <= c.radius {
+                    if best.is_none_or(|(y, _)| p.y < y) {
+                        best = Some((p.y, c.part));
+                    }
+                    break;
+                }
+            }
+        }
+        best.map(|(_, part)| part)
+    }
+
+    /// A protectron-like body [design: proportions only; not the original's skeleton]: a
+    /// torso (part 0) from z 20 up to its end joint at 80, inside the dome, as wide as its
+    /// ragdoll body (18), a head chain (part 1) from 80 to 84 and a dome 13 across and
+    /// 14 high from z 72 to 86 fitted on it.
+    fn protectron(with_dome: bool) -> Vec<PartSegment> {
+        let mut segs = vec![
+            PartSegment { part: 0, limb: Limb::Torso, a: [0.0, 0.0, 20.0], b: [0.0, 0.0, 80.0], radius: Some(18.0), fitted: false },
+            PartSegment { part: 1, limb: Limb::Head, a: [0.0, 0.0, 80.0], b: [0.0, 0.0, 84.0], radius: None, fitted: false },
+        ];
+        if with_dome {
+            segs.push(PartSegment { part: 1, limb: Limb::Head, a: [0.0, 0.0, 72.0], b: [0.0, 0.0, 86.0], radius: Some(6.5), fitted: true });
+        }
+        segs
+    }
+
+    #[test]
+    fn a_dome_on_the_head_bone_is_the_head_and_the_torso_stops_below_it() {
+        // Without the dome (as before #9131): the torso's top cap reaches z 80 and covers
+        // the dome's lower half; a shot at the dome's middle hits the torso, and the head
+        // is a ball of 5.5 around z 82.
+        let before = part_capsules(&protectron(false), 85.0);
+        assert_eq!(first_hit(&before, 0.0, 76.0), Some(0), "{before:?}");
+        assert_eq!(first_hit(&before, 5.0, 74.0), Some(0), "{before:?}");
+        let caps = part_capsules(&protectron(true), 85.0);
+        assert_eq!(caps.len(), 3);
+        // The dome's capsule is the dome: radius 6.5, ends 72 and 86 with its caps.
+        let dome = caps[2];
+        assert_eq!((dome.part, dome.radius), (1, 6.5));
+        assert!((dome.a[2] - 78.5).abs() < 1e-3 && (dome.b[2] - 79.5).abs() < 1e-3, "{dome:?}");
+        // The torso's cap now stops at the dome's lowest point (72); its lower end stays.
+        let torso = caps[0];
+        assert_eq!(torso.a, [0.0, 0.0, 20.0]);
+        assert!((torso.b[2] + torso.radius - 72.0).abs() < 1e-3, "{torso:?}");
+        // Shots across the dome, low to high and off its middle, are head hits.
+        for (x, z) in [(0.0, 73.0), (0.0, 76.0), (0.0, 85.5), (4.0, 76.0), (-5.0, 78.0)] {
+            assert_eq!(first_hit(&caps, x, z), Some(1), "at ({x}, {z}): {caps:?}");
+        }
+        // The body below is still the torso.
+        assert_eq!(first_hit(&caps, 0.0, 40.0), Some(0));
+        assert_eq!(first_hit(&caps, 15.0, 40.0), Some(0));
+    }
+
+    #[test]
+    fn a_fitted_model_off_the_torsos_line_or_below_its_middle_leaves_it() {
+        let torso = PartSegment { part: 0, limb: Limb::Torso, a: [0.0, 0.0, 20.0], b: [0.0, 0.0, 70.0], radius: Some(18.0), fitted: false };
+        let model = |a: [f32; 3], b: [f32; 3]| PartSegment { part: 1, limb: Limb::Head, a, b, radius: Some(5.0), fitted: true };
+        // Beside the body (40 off its line, beyond 18 + 5) and low on it.
+        for m in [model([40.0, 0.0, 70.0], [40.0, 0.0, 80.0]), model([0.0, 0.0, 22.0], [0.0, 0.0, 30.0])] {
+            let caps = part_capsules(&[torso, m], 85.0);
+            assert_eq!(caps[0].b, [0.0, 0.0, 70.0 - 18.0], "{caps:?}");
+        }
+        // A human's head chain (no fitted model) is as before: the torso's cap ends at
+        // the neck joint.
+        let human = [PartSegment { part: 0, limb: Limb::Torso, a: [0.0, 0.0, 70.0], b: [0.0, 0.0, 110.0], radius: None, fitted: false }, PartSegment { part: 1, limb: Limb::Head, a: [0.0, 0.0, 112.0], b: [0.0, 0.0, 128.0], radius: None, fitted: false }];
+        let caps = part_capsules(&human, 128.0);
+        assert!((caps[0].b[2] + caps[0].radius - 110.0).abs() < 1e-3, "{caps:?}");
     }
 
     // The mark on meshes (#1388): which entities have it, and that the marked walk finds
@@ -1188,7 +1347,7 @@ mod tests {
                         if walking[i] {
                             let ch = phys.world.add_character(ids[i], fnv_phys::CharacterParams::default(), feet[i]);
                             let standing_height = ch.params.height;
-                            phys.npcs.insert(ids[i], NpcBody { ch, prev_feet: feet[i], velocity: [0.0; 2], jump: false, sink: 0.0, lift: Default::default(), standing_height, sneak_crouch: false, step_accum: 0.0, last_step_dt: 0.0 });
+                            phys.npcs.insert(ids[i], NpcBody { ch, prev_feet: feet[i], velocity: [0.0; 2], script_vel: Default::default(), jump: false, sink: 0.0, lift: Default::default(), standing_height, sneak_crouch: false, step_accum: 0.0, last_step_dt: 0.0 });
                         }
                     }
                 }

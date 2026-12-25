@@ -57,7 +57,7 @@
 
 use crate::game::Game;
 use fnv_sim::FormId;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Gains this many frames before a completion are its reward (about half a second).
 pub const BEFORE: u64 = 30;
@@ -327,6 +327,93 @@ impl RewardLedger {
     }
 }
 
+/// One quest's taken rewards: the host's stage when they were taken, and the `(xp, caps)` pairs.
+type TakenAt = (Option<i32>, BTreeSet<(u32, i32)>);
+
+/// Per-session guard on a co-op guest against taking the same host quest reward twice
+/// within one completion (for example, a live broadcast delivery followed by a `Returns`
+/// catch-up replay after a `LOADING_CAP` pause or transient disconnect).
+///
+/// Keyed per quest (`quest != SCRIPT_XP`) by `(host_stage, xp, caps)`, where `host_stage`
+/// is the host's stage for `quest` in [`Game::coop_host_story`]. Cleared for a quest when
+/// the host's stage for it changes or it restarts after ending, so a genuinely repeatable
+/// quest's later completion is still taken.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TakenRewards {
+    /// For each quest, the host's stage when its current completion's rewards were taken,
+    /// and the `(xp, caps)` pairs already taken at that stage.
+    by_quest: BTreeMap<FormId, TakenAt>,
+}
+
+impl TakenRewards {
+    /// Whether no rewards have been recorded in this session.
+    pub fn is_empty(&self) -> bool {
+        self.by_quest.is_empty()
+    }
+
+    /// Forgets all recorded rewards (leaving a lobby).
+    pub fn clear(&mut self) {
+        self.by_quest.clear();
+    }
+
+    /// Forgets `quest`'s recorded rewards (its host stage changed or it restarted).
+    pub fn clear_quest(&mut self, quest: FormId) {
+        self.by_quest.remove(&quest);
+    }
+
+    /// Updates `quest`'s guard when the host's story entry for `quest` changes: clears it
+    /// when the stage moves or a previously ended quest restarts, and binds an earlier
+    /// stage-less record when the first story entry arrives already ended.
+    pub fn note_host_quest_change(
+        &mut self,
+        quest: FormId,
+        old: Option<&crate::coop::HostQuestState>,
+        new: &crate::coop::HostQuestState,
+    ) {
+        match old {
+            Some(o) if o.stage != new.stage || (o.ended && !new.ended) => {
+                self.clear_quest(quest);
+            }
+            None if new.ended => {
+                if let Some((stage, _)) = self.by_quest.get_mut(&quest) {
+                    if stage.is_none() {
+                        *stage = Some(new.stage);
+                    }
+                }
+            }
+            None => {
+                self.clear_quest(quest);
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether `(quest, stage, xp, caps)` was already taken at `stage`.
+    /// Returns `false` for [`SCRIPT_XP`] (no quest stage to track).
+    pub fn has(&self, quest: FormId, stage: Option<i32>, xp: u32, caps: i32) -> bool {
+        if quest == SCRIPT_XP {
+            return false;
+        }
+        self.by_quest
+            .get(&quest)
+            .is_some_and(|(recorded_stage, taken)| *recorded_stage == stage && taken.contains(&(xp, caps)))
+    }
+
+    /// Records `(quest, stage, xp, caps)` as taken for `stage`. If `quest` had entries
+    /// from a different host stage, replaces them with `stage`. No-op for [`SCRIPT_XP`].
+    pub fn record(&mut self, quest: FormId, stage: Option<i32>, xp: u32, caps: i32) {
+        if quest == SCRIPT_XP {
+            return;
+        }
+        let entry = self.by_quest.entry(quest).or_insert_with(|| (stage, BTreeSet::new()));
+        if entry.0 != stage {
+            entry.0 = stage;
+            entry.1.clear();
+        }
+        entry.1.insert((xp, caps));
+    }
+}
+
 impl Game<'_> {
     /// Whether this guest leaves out the host's completion reward of `quest`: its own game
     /// completed it already and [`REPEAT_DONE_REWARDS`] is off. Script XP no completion
@@ -347,6 +434,36 @@ impl Game<'_> {
             }
         }
         Ok(gained)
+    }
+
+    /// A co-op guest takes the host's reward for `quest` at most once per completion
+    /// ([`TakenRewards`]): returns `Ok(None)` when the same `(quest, host_stage, xp,
+    /// caps)` was already taken this session (e.g. a duplicate `Shared::Reward` or a
+    /// catch-up replay alongside a live delivery), and `Ok(Some(gained))` when awarded.
+    ///
+    /// Script XP with no quest ([`SCRIPT_XP`]) has no quest stage and is always taken so
+    /// repeated identical-amount script awards (such as speech checks) are not blocked.
+    pub fn take_coop_quest_reward(&mut self, quest: FormId, xp: f64, caps: i32) -> Result<Option<f64>, String> {
+        let stage = self.coop_host_story.quests.get(&quest).map(|s| s.stage);
+        let xp_key = xp.clamp(0.0, f64::from(u32::MAX)).trunc() as u32;
+        let caps_key = caps.max(0);
+        if self.coop_rewards_taken.has(quest, stage, xp_key, caps_key) {
+            return Ok(None);
+        }
+        let gained = self.take_coop_reward(xp, caps)?;
+        self.coop_rewards_taken.record(quest, stage, xp_key, caps_key);
+        Ok(Some(gained))
+    }
+
+    /// Updates the guest's taken-reward guard when the host's story entry for `quest`
+    /// changes ([`TakenRewards::note_host_quest_change`]).
+    pub fn coop_note_host_quest_change(
+        &mut self,
+        quest: FormId,
+        old: Option<&crate::coop::HostQuestState>,
+        new: &crate::coop::HostQuestState,
+    ) {
+        self.coop_rewards_taken.note_host_quest_change(quest, old, new);
     }
 
     /// Whether this player's own game has done what gave the host `gift` already: its
@@ -698,5 +815,123 @@ mod tests {
             assert!(!gift_given(Some(ItemKind::Note), None, 0, true, every), "a note is filed once");
             assert!(gift_given(Some(ItemKind::Note), None, 0, false, every));
         }
+    }
+
+    fn empty_game() -> (crate::data::GameData, fnv_sim::FormStore, fnv_sim::RefTable) {
+        let plugins: &[fnv_esm::Plugin] = &[];
+        let lo = fnv_esm::LoadOrder::new(plugins).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+        let schema = fnv_esm::Schema::load_dir(root.join("fnv")).unwrap();
+        let path = root.join("script/functions.json");
+        let catalog: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let forms = fnv_sim::FormStore::build(&lo, &schema);
+        let refs = fnv_sim::RefTable::build(&lo, &schema);
+        let data = crate::data::GameData::build(&lo, &schema, fnv_script::FunctionTable::load(&path).unwrap(), &catalog, &refs);
+        (data, forms, refs)
+    }
+
+    fn guest_game<'a>(data: &'a crate::data::GameData, forms: &'a fnv_sim::FormStore, refs: &'a fnv_sim::RefTable) -> Game<'a> {
+        let mut g = Game::new(data, fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()), crate::game::GameConfig::default());
+        g.new_game();
+        g.coop_guest = true;
+        g
+    }
+
+    /// A duplicate reward for the same quest completion (e.g. live delivery + catch-up
+    /// replay) changes the guest's XP once; a different quest with the same XP still lands.
+    #[test]
+    fn duplicate_quest_reward_is_taken_once() {
+        let (data, forms, refs) = empty_game();
+        let mut g = guest_game(&data, &forms, &refs);
+        let xp0 = g.player.xp;
+        let done = crate::coop::HostQuestState { stage: 100, ended: true, ..Default::default() };
+        g.coop_host_story.quests.insert(Q1, done.clone());
+        g.coop_host_story.quests.insert(Q2, done);
+
+        assert_eq!(g.take_coop_quest_reward(Q1, 250.0, 0).unwrap(), Some(250.0));
+        assert_eq!(g.player.xp, xp0 + 250.0);
+        assert_eq!(g.take_coop_quest_reward(Q1, 250.0, 0).unwrap(), None, "duplicate delivery is ignored");
+        assert_eq!(g.player.xp, xp0 + 250.0, "guest XP unchanged on duplicate");
+
+        assert_eq!(g.take_coop_quest_reward(Q2, 250.0, 0).unwrap(), Some(250.0), "another quest is independent");
+        assert_eq!(g.player.xp, xp0 + 500.0);
+    }
+
+    /// A genuinely repeatable quest completed again later (reset back to stage 0 then
+    /// completed at stage 100 again, or advancing to a later stage, or in a new session)
+    /// is still taken once per completion.
+    #[test]
+    fn repeatable_quest_second_completion_is_taken_after_stage_change() {
+        let (data, forms, refs) = empty_game();
+        let mut g = guest_game(&data, &forms, &refs);
+        let xp0 = g.player.xp;
+        let done = crate::coop::HostQuestState { stage: 100, ended: true, ..Default::default() };
+        let reset = crate::coop::HostQuestState { stage: 0, running: true, ended: false, ..Default::default() };
+
+        // First completion at stage 100.
+        g.coop_host_story.quests.insert(Q1, done.clone());
+        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), Some(150.0));
+        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), None);
+        assert_eq!(g.player.xp, xp0 + 150.0);
+
+        // Host resets the repeatable quest, then completes it at stage 100 a second time.
+        g.coop_host_story.quests.insert(Q1, reset.clone());
+        g.coop_note_host_quest_change(Q1, Some(&done), &reset);
+        g.coop_host_story.quests.insert(Q1, done.clone());
+        g.coop_note_host_quest_change(Q1, Some(&reset), &done);
+        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), Some(150.0), "second completion is taken");
+        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), None, "duplicate of second completion is ignored");
+        assert_eq!(g.player.xp, xp0 + 300.0);
+
+        // Moving to a different host stage also allows the new stage's reward.
+        let stage200 = crate::coop::HostQuestState { stage: 200, ended: true, ..Default::default() };
+        g.coop_host_story.quests.insert(Q1, stage200);
+        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), Some(150.0));
+        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), None);
+        assert_eq!(g.player.xp, xp0 + 450.0);
+
+        // Leaving the lobby forgets the session's taken rewards.
+        g.coop_forget_host_quests();
+        assert!(g.coop_rewards_taken.is_empty());
+        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), Some(150.0));
+        assert_eq!(g.player.xp, xp0 + 600.0);
+    }
+
+    /// Loose script XP (`SCRIPT_XP`, e.g. speech checks) is not suppressed when the same
+    /// amount arrives again; a quest reward arriving before the first ended story entry is
+    /// still deduped once that story entry arrives; caps participate in the key.
+    #[test]
+    fn script_xp_and_pre_story_reward_and_caps_key() {
+        let (data, forms, refs) = empty_game();
+        let mut g = guest_game(&data, &forms, &refs);
+        let xp0 = g.player.xp;
+
+        // Two separate 25-XP script awards (no quest) both land.
+        assert_eq!(g.take_coop_quest_reward(SCRIPT_XP, 25.0, 0).unwrap(), Some(25.0));
+        assert_eq!(g.take_coop_quest_reward(SCRIPT_XP, 25.0, 0).unwrap(), Some(25.0));
+        assert_eq!(g.player.xp, xp0 + 50.0);
+
+        // Reward arrives before Q1 is in coop_host_story, then story arrives already ended.
+        assert_eq!(g.take_coop_quest_reward(Q1, 100.0, 0).unwrap(), Some(100.0));
+        let done = crate::coop::HostQuestState { stage: 100, ended: true, ..Default::default() };
+        g.coop_host_story.quests.insert(Q1, done.clone());
+        g.coop_note_host_quest_change(Q1, None, &done);
+        assert_eq!(g.take_coop_quest_reward(Q1, 100.0, 0).unwrap(), None, "bound to stage 100, duplicate still ignored");
+        assert_eq!(g.player.xp, xp0 + 150.0);
+
+        // TakenRewards keys include caps alongside quest, stage, and xp.
+        let mut taken = TakenRewards::default();
+        assert!(!taken.has(Q2, Some(50), 100, 50));
+        taken.record(Q2, Some(50), 100, 50);
+        assert!(taken.has(Q2, Some(50), 100, 50));
+        assert!(!taken.has(Q2, Some(50), 100, 75), "different caps is distinct");
+        assert!(!taken.has(Q2, Some(60), 100, 50), "different stage is distinct");
+        // A stage-0 repeatable quest resetting (ended true -> false at same stage 0) clears it.
+        let ended0 = crate::coop::HostQuestState { stage: 0, ended: true, ..Default::default() };
+        let reset0 = crate::coop::HostQuestState { stage: 0, running: true, ended: false, ..Default::default() };
+        taken.record(Q2, Some(0), 100, 50);
+        assert!(taken.has(Q2, Some(0), 100, 50));
+        taken.note_host_quest_change(Q2, Some(&ended0), &reset0);
+        assert!(!taken.has(Q2, Some(0), 100, 50));
     }
 }

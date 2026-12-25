@@ -1,0 +1,12 @@
+[[scenario]]
+name = "walk-goes-on-after-a-stop"
+source = "#9492 (player report R-CN7CECDY, TTW): Mabel Henderson's leg jumps back after a few steps. A walker that stood for a moment (a door opened, a path looked for anew) went from mid-stride to standing in one frame and began its walk again at its first step; now the walk comes back in from where it was (Locomotion::take_up)"
+note = "a Goodsprings settler at noon walks its package's way past the player as in onehand-drawn-walk; SetRestrained holds it for 0.05 s at 10, 14, 18 and 22 s, shorter than the walk takes to fade out"
+areas = ["ai", "idles"]
+paths = ["engine/nvforever/src/locomotion.rs", "crates/fnv-actor/src/locomotion.rs"]
+env = { NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:GoodspringsSettler01Ref:player:900:0:0,10:call:GoodspringsSettler01Ref:SetRestrained:1,10.05:call:GoodspringsSettler01Ref:SetRestrained:0,14:call:GoodspringsSettler01Ref:SetRestrained:1,14.05:call:GoodspringsSettler01Ref:SetRestrained:0,18:call:GoodspringsSettler01Ref:SetRestrained:1,18.05:call:GoodspringsSettler01Ref:SetRestrained:0,22:call:GoodspringsSettler01Ref:SetRestrained:1,22.05:call:GoodspringsSettler01Ref:SetRestrained:0" }
+args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "GoodspringsSettler01Ref"]
+run_seconds = 28
+expect = [
+  { re = 'actor walks taken up again: (?P<n>\d+) walks', range = [1, 100000], label = "a walk stopped for a moment goes on in its step" },
+]

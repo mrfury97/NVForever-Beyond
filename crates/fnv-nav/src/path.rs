@@ -6,39 +6,39 @@
 //! engine choices (docs/design/navmesh.md §3), not game rules.
 
 use crate::graph::{area2, DoorEdge, EdgeKind, NavGraph, Space, NONE};
+use crate::reach::Drops;
 use crate::record::tri_flags;
 use serde::Serialize;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
-/// Path searches ([`NavGraph::find_path`]) since [`probe::enable`], for attributing
-/// their cost (diagnostics only: never read by the searches; a reader takes differences
-/// between two reads). Nothing is counted until it is enabled.
+/// Path searches ([`NavGraph::find_path`]) since the start and their time, for attributing
+/// their cost (diagnostics and a player report's long frames, #3043: never read by the
+/// searches; a reader takes differences between two reads).
 pub mod probe {
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::time::Duration;
 
-    static ON: AtomicBool = AtomicBool::new(false);
     static SEARCHES: AtomicU64 = AtomicU64::new(0);
     static FOUND: AtomicU64 = AtomicU64::new(0);
+    static NS: AtomicU64 = AtomicU64::new(0);
 
-    pub(crate) fn searched(found: bool) {
-        if !ON.load(Relaxed) {
-            return;
-        }
+    pub(crate) fn searched(found: bool, took: Duration) {
+        NS.fetch_add(took.as_nanos() as u64, Relaxed);
         SEARCHES.fetch_add(1, Relaxed);
         if found {
             FOUND.fetch_add(1, Relaxed);
         }
     }
 
-    /// Count from now on (the engine's `NVF_PLAY_TEST_PROFILE_COUNTS`).
-    pub fn enable() {
-        ON.store(true, Relaxed);
-    }
-
     /// (searches, searches that found a path) so far.
     pub fn searches() -> (u64, u64) {
         (SEARCHES.load(Relaxed), FOUND.load(Relaxed))
+    }
+
+    /// The time in them so far, of all threads together.
+    pub fn time() -> Duration {
+        Duration::from_nanos(NS.load(Relaxed))
     }
 }
 
@@ -118,6 +118,10 @@ pub struct PathParams {
     /// as a shortcut"; hypothesis: a way without them is taken however long, and one through
     /// them is costed as any other].
     pub through_minimal_use: bool,
+    /// Cut and switched-off triangles, closed doors and every kind of triangle this actor
+    /// keeps off count as open: only for asking what the direct way is closed by
+    /// ([`NavGraph::direct_way`]), never for a walk.
+    pub through_closed: bool,
 }
 
 impl Default for PathParams {
@@ -146,6 +150,7 @@ impl Default for PathParams {
             through_disabled: false,
             fallback: None,
             through_minimal_use: false,
+            through_closed: false,
         }
     }
 }
@@ -254,6 +259,27 @@ const REVERSE_PRE_CAP: usize = 64;
 const REVERSE_CHECK_AFTER: usize = 10_000;
 /// The most triangles that second backwards search visits before it gives up and A* goes on.
 const REVERSE_CHECK_CAP: usize = 4_096;
+/// Routes planned again in one search after a leg not found, at most [design].
+const REPLANS: usize = 16;
+/// Of those, after the leg to the goal: each may cost a search of a whole area where the
+/// ground around the goal is too large to tell which doors lead to it ([`GOAL_SIDE_CAP`])
+/// [design, #9338].
+const GOAL_REPLANS: usize = 4;
+/// The ground around the goal looked through backwards for the doors that lead there,
+/// triangles [design: a large interior is a few thousand].
+const GOAL_SIDE_CAP: usize = 16_384;
+/// A load door by its triangle and place in that triangle's list (`NavGraph::doors`).
+type LoadDoor = (u32, usize);
+/// The legs one search has walked, by the door each starts from (`None`: the start) and
+/// the one it goes to ([`NONE`]: the goal): its triangles, or `None` when not found.
+type WalkedLegs = HashMap<(Option<LoadDoor>, LoadDoor), Option<Vec<(u32, Via)>>>;
+
+/// How many times the straight-line distance counts in the second search of a leg that ran
+/// into its budget (`NavGraph::search_leg`) [design, #9493]: enough that water an actor is
+/// not to swim in (fnv-ai's `NO_SWIM_WATER_COST`, 50 times land) is crossed after a look
+/// round of some 5 times its width, not after the whole land has been searched. The way
+/// found may be longer than the cheapest.
+const GREED: f32 = 10.0;
 
 /// How far a point may be above or below a triangle's surface and still be on it, for
 /// straight-line walks ([`NavGraph::walkable_line`]): less than the gap between levels
@@ -295,7 +321,7 @@ impl Ord for OrdF {
 /// Short weighted routes can finish before a reverse walk of a large connected area
 /// graph pays for itself. Once this many candidate doors have been checked, prune
 /// further expansions with directed reachability [design, #5400].
-const REVERSE_DOOR_CHECK_AFTER: usize = 1024;
+pub(crate) const REVERSE_DOOR_CHECK_AFTER: usize = 1024;
 
 /// A door in the door search (triangle, index), or `None` for the goal.
 type DoorKey = Option<(u32, usize)>;
@@ -342,7 +368,7 @@ struct Piece {
 
 impl NavGraph {
     /// Whether a path may step from triangle `t` over edge `e`.
-    fn passable(&self, t: u32, e: usize, p: &PathParams) -> Option<u32> {
+    pub(crate) fn passable(&self, t: u32, e: usize, p: &PathParams) -> Option<u32> {
         self.passable_for_path(t, e, p, &[])
     }
 
@@ -351,7 +377,7 @@ impl NavGraph {
     fn passable_for_path(&self, t: u32, e: usize, p: &PathParams, door_endpoints: &[u32]) -> Option<u32> {
         let tri = &self.tris[t as usize];
         let n = tri.next[e];
-        if n == NONE || !self.usable(n) {
+        if n == NONE || !(self.usable(n) || p.through_closed && !self.tris[n as usize].has(tri_flags::DELETED)) {
             return None;
         }
         match tri.kind[e] {
@@ -362,6 +388,9 @@ impl NavGraph {
             }) => {}
             EdgeKind::LedgeUp if p.ledges && self.ledge_rise(t, e) <= p.ledge_rise_max => {}
             _ => return None,
+        }
+        if p.through_closed {
+            return Some(n);
         }
         if p.large && self.tris[n as usize].has(tri_flags::NO_LARGE_CREATURES) {
             return None;
@@ -556,8 +585,9 @@ impl NavGraph {
 
     /// Eligible outgoing doors for areas that can reach `goal`. Traverse the directed
     /// area graph backwards so a branch that cannot lead to the goal never enters
-    /// the weighted door search.
-    fn doors_towards_area(&self, goal: u32, p: &PathParams, excluded: &[(u32, usize)]) -> HashMap<u32, Vec<(u32, usize)>> {
+    /// the weighted door search. With `drops`, an area whose drops lead to one of these
+    /// is one of them too [design, #8592].
+    fn doors_towards_area(&self, goal: u32, p: &PathParams, excluded: &[(u32, usize)], drops: Option<&Drops>) -> HashMap<u32, Vec<(u32, usize)>> {
         let mut outgoing: HashMap<_, Vec<_>> = HashMap::new();
         let mut reachable = HashSet::from([goal]);
         let mut pending = std::collections::VecDeque::from([goal]);
@@ -572,6 +602,11 @@ impl NavGraph {
                     pending.push_back(from);
                 }
             }
+            for from in drops.map(|d| d.leading_to(area)).unwrap_or_default() {
+                if reachable.insert(from) {
+                    pending.push_back(from);
+                }
+            }
         }
         outgoing
     }
@@ -582,51 +617,16 @@ impl NavGraph {
         self.route_between_with(start, s_at, goal, g_at, p, excluded, None)
     }
 
-    /// [design, #5547] The safe drops `p` allows, as one-way links between walkable
-    /// areas: for each area, the areas a drop from it lands in. Drops stay within a
-    /// space, so a route over these and the doors keeps every leg's A* to one space.
-    fn drop_links(&self, p: &PathParams) -> HashMap<u32, Vec<u32>> {
-        let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
-        for &(t, e) in &self.ledge_down_edges {
-            let Some(n) = self.passable(t, e as usize, p) else { continue };
-            let (a, b) = (self.area[t as usize], self.area[n as usize]);
-            if a == NONE || b == NONE || a == b {
-                continue;
-            }
-            let to = out.entry(a).or_default();
-            if !to.contains(&b) {
-                to.push(b);
-            }
-        }
-        out
-    }
-
-    /// `area` and every area reached from it by drops ([`NavGraph::drop_links`]).
-    fn drop_reach(area: u32, drops: Option<&HashMap<u32, Vec<u32>>>) -> Vec<u32> {
-        let mut out = vec![area];
-        let Some(drops) = drops else { return out };
-        let mut at = 0;
-        while at < out.len() {
-            for &b in drops.get(&out[at]).map_or(&[][..], Vec::as_slice) {
-                if !out.contains(&b) {
-                    out.push(b);
-                }
-            }
-            at += 1;
-        }
-        out
-    }
-
-    /// [`NavGraph::route_between`], with `drops` ([`NavGraph::drop_links`]) joining
+    /// [`NavGraph::route_between`], with `drops` ([`Drops`]) joining
     /// areas too: an area counts as every area its drops reach, so a route may walk
     /// off a drop within a leg. The legs searched for it stay within one space.
     #[allow(clippy::too_many_arguments)]
-    fn route_between_with(&self, start: u32, s_at: [f32; 3], goal: u32, g_at: [f32; 3], p: &PathParams, excluded: &[(u32, usize)], drops: Option<&HashMap<u32, Vec<u32>>>) -> Option<Vec<(u32, usize)>> {
+    pub(crate) fn route_between_with(&self, start: u32, s_at: [f32; 3], goal: u32, g_at: [f32; 3], p: &PathParams, excluded: &[(u32, usize)], drops: Option<&Drops>) -> Option<Vec<(u32, usize)>> {
         let (a_s, a_g) = (self.area[start as usize], self.area[goal as usize]);
         if a_s == NONE || a_g == NONE {
             return None;
         }
-        if Self::drop_reach(a_s, drops).contains(&a_g) {
+        if a_s == a_g || drops.is_some_and(|d| d.reach(a_s).contains(&a_g)) {
             return Some(Vec::new());
         }
         if !p.doors || !p.opens_doors || (drops.is_none() && !self.incoming_doors_by_area.contains_key(&a_g)) {
@@ -652,16 +652,20 @@ impl NavGraph {
                 return true;
             }
             *cheapest = g;
-            // The reverse door index knows no drops: with drops, every door is tried.
-            if drops.is_none() && outgoing.is_none() && door_checks >= REVERSE_DOOR_CHECK_AFTER {
-                let viable = self.doors_towards_area(a_g, p, excluded);
-                if !viable.contains_key(&a_s) {
+            let alone = [area];
+            let by_drops = drops.map(|d| d.reach(area));
+            let areas = by_drops.as_deref().unwrap_or(&alone);
+            if outgoing.is_none() && door_checks >= drops.map_or(REVERSE_DOOR_CHECK_AFTER, |d| d.prune_after) {
+                let viable = self.doors_towards_area(a_g, p, excluded, drops);
+                // The start's own areas are looked at first, so a goal found already had
+                // its way through them.
+                if !viable.contains_key(&a_s) && !drops.is_some_and(|d| d.reach(a_s).iter().any(|a| viable.contains_key(a))) {
                     return false;
                 }
                 outgoing = Some(viable);
             }
-            for area in Self::drop_reach(area, drops) {
-                let doors = outgoing.as_ref().unwrap_or(&self.area_doors).get(&area).map_or(&[][..], Vec::as_slice);
+            for area in areas {
+                let doors = outgoing.as_ref().unwrap_or(&self.area_doors).get(area).map_or(&[][..], Vec::as_slice);
                 door_checks += doors.len();
                 for &(f, i) in doors {
                     if outgoing.is_none() && (excluded.contains(&(f, i)) || !self.door_open(&self.doors[&f][i], p)) {
@@ -696,7 +700,7 @@ impl NavGraph {
             };
             let d = self.doors[&f][i];
             let a = self.area[d.to as usize];
-            if a == a_g || (drops.is_some() && Self::drop_reach(a, drops).contains(&a_g)) {
+            if a == a_g || drops.is_some_and(|d| d.reach(a).contains(&a_g)) {
                 let g = c + dist(d.arrival, g_at);
                 if best.get(&None).is_none_or(|b| g < b.0) {
                     best.insert(None, (g, k));
@@ -714,11 +718,11 @@ impl NavGraph {
     /// [`SNAP_RADIUS`]). Within one walkable area: A* over triangles. Across areas
     /// (other spaces, other islands): the door route first ([`NavGraph::door_route`]),
     /// then A* for each leg; a leg that cannot be walked takes its door out of the route
-    /// and the route is planned again. With ledges allowed, A* runs over everything at
-    /// once (ledges join areas the area labels keep apart).
+    /// and the route is planned again. With ledges allowed the same, the ledges the actor
+    /// may use joining areas ([`Drops`], #9493).
     /// [design, #2532] With only `safe_drop_max`, try the ordinary route first and
     /// search using harmless downward links only when it is unreachable: the door
-    /// route again, with those drops joining areas ([`NavGraph::drop_links`], #5547).
+    /// route again, with those drops joining areas ([`Drops`], #5547).
     pub fn find_path(&self, from: Place, to: Place, p: &PathParams) -> Result<Path, PathError> {
         // A span for profiling and a count for diagnostics ([`probe`]); the search is
         // the same.
@@ -728,11 +732,12 @@ impl NavGraph {
             Err(PathError::Unreachable { .. }) if self.minimal_use_fallback(p) => self.search_path(from, to, &PathParams { through_minimal_use: true, ..p.clone() }),
             found => found,
         };
-        probe::searched(found.is_ok());
+        let took = t0.elapsed();
+        probe::searched(found.is_ok(), took);
         // A slow search (one that ran to its limit, or searched a whole area for an
         // unreachable place) is said at debug level with its ends and outcome, so a caller
         // repeating one can be found (#3785).
-        let ms = t0.elapsed().as_secs_f64() * 1e3;
+        let ms = took.as_secs_f64() * 1e3;
         if ms >= SLOW_SEARCH_MS {
             let outcome = match &found {
                 Ok(path) => format!("found, {:.0} units, {} triangles searched", path.length, path.expanded),
@@ -806,15 +811,36 @@ impl NavGraph {
         // within a space, and each leg's A* stays in one space. One search over every
         // space (heuristic 0 outside the goal's) flooded whole worldspaces through load
         // doors for every unreachable goal of an actor without ALLOW_FALLS.
-        let drops = (!p.ledges && p.safe_drop_max.is_some()).then(|| self.drop_links(p));
-        let (chain, expanded) = if p.ledges {
-            self.search(start, s_at, goal, g_at, to.space, p, p.doors, &door_endpoints)?
-        } else {
-            let mut excluded: Vec<(u32, usize)> = Vec::new();
+        // [design, #9493] The same with every ledge allowed (the package's Allow Falls):
+        // that was still one search over every space, so a place behind load doors
+        // spent the whole budget in the worldspaces on the way.
+        let drops = (p.ledges || p.safe_drop_max.is_some()).then(|| Drops::new(self, p));
+        let (chain, expanded) = {
+            // Doors of one area join its parts only on the ground: a door that opens in
+            // place and is locked can stand between the one a route comes in by and the
+            // place it is to go on from, which the areas do not know. A leg not found
+            // leaves a door out and the route is planned again [design, #9338]:
+            // - the leg to the goal: the door it came in by, and every other one into the
+            //   goal's area from which the goal cannot be walked to either;
+            // - a leg to a door: that door, and with no route left so, the doors those legs
+            //   came in by instead.
+            // A leg searched once keeps its result.
+            let mut walked = WalkedLegs::new();
+            let mut excluded: Vec<LoadDoor> = Vec::new();
+            let mut entries: Vec<LoadDoor> = Vec::new();
+            // Doors into the goal's area that do not lead to the goal: left out for good.
+            let mut useless: Vec<LoadDoor> = Vec::new();
+            let (mut tries, mut last_tries, mut by_entry) = (0, 0, false);
             let mut expanded = 0usize;
             loop {
                 let Some(route) = self.route_between_with(start, s_at, goal, g_at, p, &excluded, drops.as_ref()) else {
-                    return Err(PathError::Unreachable { expanded });
+                    if by_entry || entries.is_empty() {
+                        return Err(PathError::Unreachable { expanded });
+                    }
+                    by_entry = true;
+                    excluded = std::mem::take(&mut entries);
+                    excluded.extend(&useless);
+                    continue;
                 };
                 let mut chain: Vec<(u32, Via)> = Vec::new();
                 let (mut t, mut at) = (start, s_at);
@@ -826,17 +852,30 @@ impl NavGraph {
                     } else {
                         (f, self.centre(f), self.space_of_tri(f).unwrap_or(to.space))
                     };
-                    match self.search(t, at, target, target_at, space, p, false, &door_endpoints) {
+                    let key = (entered_by, (f, i));
+                    let leg = match walked.get(&key) {
+                        Some(Some(c)) => Ok((c.clone(), 0)),
+                        Some(None) => Err(PathError::Unreachable { expanded: 0 }),
+                        None => self.search_leg(t, at, target, target_at, space, p, &door_endpoints),
+                    };
+                    match leg {
                         Ok((mut c, n)) => {
                             expanded += n;
+                            // Kept for a route planned again; the goal's leg ends the search.
+                            if f != NONE {
+                                walked.entry(key).or_insert_with(|| Some(c.clone()));
+                            }
                             // This leg starts by the door that ended the last one.
                             if let Some((lf, li)) = entered_by {
                                 c[0].1 = Via::Door(lf, li);
                             }
                             chain.extend(c);
                         }
+                        // A route tried in place of one that ends out of reach: that stands.
+                        Err(PathError::TooFar { expanded: n }) if last_tries > 0 || by_entry => return Err(PathError::Unreachable { expanded: expanded + n }),
                         Err(PathError::TooFar { expanded: n }) => return Err(PathError::TooFar { expanded: expanded + n }),
                         Err(e) => {
+                            walked.insert(key, None);
                             // A leg searched and not found counts too (#2405): the count
                             // said 0 for every way a closed door in one area shut off,
                             // as if the door search had found nothing.
@@ -853,12 +892,36 @@ impl NavGraph {
                         entered_by = Some((f, i));
                     }
                 }
-                match failed {
-                    None => break (chain, expanded),
-                    // The leg to the goal itself cannot be walked: no door helps.
-                    Some((NONE, _)) => return Err(PathError::Unreachable { expanded }),
-                    Some(d) if excluded.len() < 16 => excluded.push(d),
-                    Some(_) => return Err(PathError::Unreachable { expanded }),
+                let Some(d) = failed else { break (chain, expanded) };
+                tries += 1;
+                if tries > REPLANS {
+                    return Err(PathError::Unreachable { expanded });
+                }
+                match (d, entered_by) {
+                    // Within the start's own area: no door helps.
+                    ((NONE, _), None) => return Err(PathError::Unreachable { expanded }),
+                    ((NONE, _), Some(entry)) => {
+                        last_tries += 1;
+                        useless.push(entry);
+                        // All that leads to the goal on the ground, when it is not too
+                        // much: only a door that arrives there is worth a route. Looked
+                        // for once: the doors are the same after another failed leg.
+                        if last_tries == 1 {
+                            if let Some(side) = self.behind(None, goal, p, false, &door_endpoints, GOAL_SIDE_CAP) {
+                                let into = self.incoming_doors_by_area.get(&self.area[goal as usize]).map_or(&[][..], Vec::as_slice);
+                                useless.extend(into.iter().copied().filter(|&(f, i)| (f, i) != entry && !side.contains(&self.doors[&f][i].to)));
+                            }
+                        }
+                        if last_tries >= GOAL_REPLANS {
+                            return Err(PathError::Unreachable { expanded });
+                        }
+                        excluded.extend(&useless);
+                    }
+                    (_, Some(entry)) if by_entry => excluded.push(entry),
+                    (d, entry) => {
+                        entries.extend(entry.filter(|e| !entries.contains(e)));
+                        excluded.push(d);
+                    }
                 }
             }
         };
@@ -872,6 +935,33 @@ impl NavGraph {
         Ok(Path { legs, length, expanded, start_snap: dist(from.pos, s_at), goal_snap: dist(to.pos, g_at) })
     }
 
+    /// A* for one leg, within one space. A leg that runs into
+    /// [`PathParams::max_expanded`] is searched once more, straight for its end
+    /// ([`GREED`]) [design, #9493]: the areas say that a way is there, and the first
+    /// search ran out proving which way is cheapest, not looking for one. Ground that
+    /// costs many times as much (water, for an actor that is not to swim) has it search
+    /// all the land round the water first. A leg found within the budget is as before.
+    #[allow(clippy::too_many_arguments)]
+    fn search_leg(&self, start: u32, s_at: [f32; 3], goal: u32, g_at: [f32; 3], space: Space, p: &PathParams, door_endpoints: &[u32]) -> Result<(Vec<(u32, Via)>, usize), PathError> {
+        let spent = match self.search(start, s_at, goal, g_at, space, p, door_endpoints, 1.0) {
+            Err(PathError::TooFar { expanded }) => expanded,
+            found => return found,
+        };
+        match self.search(start, s_at, goal, g_at, space, p, door_endpoints, GREED) {
+            Ok((chain, n)) => Ok((chain, spent + n)),
+            Err(PathError::TooFar { expanded }) => Err(PathError::TooFar { expanded: spent + expanded }),
+            Err(PathError::Unreachable { expanded }) => Err(PathError::Unreachable { expanded: spent + expanded }),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// One leg within `space` with `p` as it stands, by triangles alone (no areas, no
+    /// second search): for [`NavGraph::direct_way`].
+    pub(crate) fn leg_in_space(&self, start: u32, s_at: [f32; 3], goal: u32, g_at: [f32; 3], space: Space, p: &PathParams) -> Option<Leg> {
+        let (chain, _) = self.search(start, s_at, goal, g_at, space, p, &[], 1.0).ok()?;
+        self.legs_of(&chain, s_at, g_at, space, space, p).pop()
+    }
+
     /// Whether `goal` provably cannot be reached from `start`: a backwards search from
     /// `goal` over the edges a forward walk could take (reciprocal triangle edges, one-way
     /// links through [`NavGraph::links_into`], and open doors through
@@ -880,6 +970,12 @@ impl NavGraph {
     /// before. A few thousand triangles here stand in for A*'s 400,000 when the goal sits on
     /// an island (#2870).
     pub(crate) fn cannot_reach_from_behind(&self, start: u32, goal: u32, p: &PathParams, doors: bool, door_endpoints: &[u32], cap: usize) -> bool {
+        self.behind(Some(start), goal, p, doors, door_endpoints, cap).is_some()
+    }
+
+    /// [`NavGraph::cannot_reach_from_behind`]'s search: every triangle `goal` can be reached
+    /// from, or `None` when `start` is among them or they are more than `cap`.
+    fn behind(&self, start: Option<u32>, goal: u32, p: &PathParams, doors: bool, door_endpoints: &[u32], cap: usize) -> Option<HashSet<u32>> {
         let mut seen: HashSet<u32> = HashSet::with_capacity(cap.min(4_096));
         let mut queue: Vec<u32> = Vec::with_capacity(cap.min(4_096));
         seen.insert(goal);
@@ -888,8 +984,8 @@ impl NavGraph {
         while at < queue.len() {
             let v = queue[at];
             at += 1;
-            if v == start {
-                return false;
+            if Some(v) == start {
+                return None;
             }
             // Already-seen triangles are skipped before any edge work: most neighbours of
             // a triangle are seen, and `back_step` is the expensive part.
@@ -922,10 +1018,10 @@ impl NavGraph {
                 }
             }
             if seen.len() >= cap {
-                return false;
+                return None;
             }
         }
-        true
+        Some(seen)
     }
 
     /// Whether the forward step `u` along edge `ue` onto `v` is one A* may take: passable,
@@ -945,11 +1041,11 @@ impl NavGraph {
     /// A* from triangle `start` (entered at `s_at`) to `goal` (`g_at`, in `goal_space`):
     /// the triangles and how each was entered, and how many were expanded.
     #[allow(clippy::too_many_arguments)]
-    fn search(&self, start: u32, s_at: [f32; 3], goal: u32, g_at: [f32; 3], goal_space: Space, p: &PathParams, doors: bool, door_endpoints: &[u32]) -> Result<(Vec<(u32, Via)>, usize), PathError> {
+    fn search(&self, start: u32, s_at: [f32; 3], goal: u32, g_at: [f32; 3], goal_space: Space, p: &PathParams, door_endpoints: &[u32], greed: f32) -> Result<(Vec<(u32, Via)>, usize), PathError> {
         let min_factor = p.preferred_cost.min(1.0).min(p.water_cost).max(0.01);
         let h = |t: u32, at: [f32; 3]| {
             if self.space_of_tri(t) == Some(goal_space) {
-                dist(at, g_at) * min_factor
+                dist(at, g_at) * min_factor * greed
             } else {
                 0.0
             }
@@ -978,13 +1074,13 @@ impl NavGraph {
             }
             if !pre_checked && expanded >= REVERSE_PRE_AFTER {
                 pre_checked = true;
-                if self.cannot_reach_from_behind(start, goal, p, doors, door_endpoints, REVERSE_PRE_CAP) {
+                if self.cannot_reach_from_behind(start, goal, p, false, door_endpoints, REVERSE_PRE_CAP) {
                     return Err(PathError::Unreachable { expanded });
                 }
             }
             if !reverse_checked && expanded >= REVERSE_CHECK_AFTER {
                 reverse_checked = true;
-                if self.cannot_reach_from_behind(start, goal, p, doors, door_endpoints, REVERSE_CHECK_CAP) {
+                if self.cannot_reach_from_behind(start, goal, p, false, door_endpoints, REVERSE_CHECK_CAP) {
                     return Err(PathError::Unreachable { expanded });
                 }
             }
@@ -1017,15 +1113,6 @@ impl NavGraph {
                 let at = lerp(sl, sr, 0.5);
                 let step = dist(node.at, at) * factor;
                 relax(n, Via::Edge(t, e as u8), at, step, &mut nodes);
-            }
-            if doors {
-                for (i, d) in self.doors.get(&t).map_or(&[][..], |v| v.as_slice()).iter().enumerate() {
-                    if !self.door_open(d, p) {
-                        continue;
-                    }
-                    let step = dist(node.at, self.centre(t)) * factor + p.door_cost;
-                    relax(d.to, Via::Door(t, i), d.arrival, step, &mut nodes);
-                }
             }
         }
         if !found {
@@ -1097,7 +1184,19 @@ impl NavGraph {
     /// add it to the leg, with the door stops on it.
     fn add_piece(&self, leg: &mut LegBuild, space: Space, piece: &Piece, end: [f32; 3], portals: &[([f32; 3], [f32; 3])], p: &PathParams) {
         let start_tri = if piece.start_tri != NONE { piece.start_tri } else { leg.corridor[piece.first] };
-        let points = self.shortcut(space, start_tri, funnel(piece.start, end, portals), p);
+        let corridor = &leg.corridor[piece.first..];
+        let mut bent = funnel(piece.start, end, portals);
+        // The funnel keeps to the corridor's triangles but not to where the search crossed
+        // them: near a shore it can lie longer in the water. Then the search's own way, by
+        // the middles of the portals, is straightened instead [design, #9838].
+        if corridor.iter().any(|&t| self.dearness(t, p) > 0.0) {
+            let middles: Vec<[f32; 3]> = std::iter::once(piece.start).chain(portals.iter().map(|&(l, r)| lerp(l, r, 0.5))).chain(std::iter::once(end)).collect();
+            let cost = |pts: &[[f32; 3]]| BentCost::new(self, pts, corridor, p).between(0, pts.len() - 1);
+            if cost(&bent) > cost(&middles) + COST_SLACK {
+                bent = middles;
+            }
+        }
+        let points = self.shortcut(space, start_tri, bent, corridor, p);
         let (points, stops) = self.door_stops(space, &leg.corridor[piece.first..], points, p);
         let base = leg.points.len();
         leg.stops.extend(stops.into_iter().map(|s| DoorStop { door: s.door, point: s.point + base }));
@@ -1314,11 +1413,14 @@ impl NavGraph {
     /// Drop corners of a funnelled leg wherever the straight line from a corner to a
     /// later one is walkable ([`NavGraph::walkable_line`], keeping 3/4 of the clearance):
     /// the corridor A* found need not be the best one, and this straightens what the
-    /// corridor bent. Looks at most 32 corners ahead.
-    fn shortcut(&self, space: Space, start_tri: u32, pts: Vec<[f32; 3]>, p: &PathParams) -> Vec<[f32; 3]> {
+    /// corridor bent. Looks at most 32 corners ahead. A line over dear ground
+    /// ([`NavGraph::dearness`]: water, places to avoid) is taken only when it costs no more
+    /// than the corners it drops, so the way round a pond stays round it [design, #9838].
+    fn shortcut(&self, space: Space, start_tri: u32, pts: Vec<[f32; 3]>, corridor: &[u32], p: &PathParams) -> Vec<[f32; 3]> {
         if pts.len() <= 2 {
             return pts;
         }
+        let mut bent = BentCost::new(self, &pts, corridor, p);
         let clear = p.radius * 0.75;
         let mut out = vec![pts[0]];
         let (mut i, mut ti) = (0usize, start_tri);
@@ -1328,7 +1430,19 @@ impl NavGraph {
                 if cuts_into_avoided(&pts[i..=j], p) {
                     continue;
                 }
-                if let Some(t) = self.walkable_line(space, ti, pts[i], pts[j], clear, p) {
+                let (a, b) = (pts[i], pts[j]);
+                let (len, mut extra, mut allowed) = (dist(a, b), 0.0f32, None);
+                // Asked only of lines that touch dear ground; given up as soon as it costs
+                // too much.
+                let line = self.trace_ground(space, ti, a, b, clear, p, |t, share| {
+                    let dear = self.dearness(t, p);
+                    if dear <= 0.0 {
+                        return true;
+                    }
+                    extra += dear * share * len;
+                    extra <= *allowed.get_or_insert_with(|| bent.between(i, j) - len + COST_SLACK)
+                });
+                if let Some(t) = line.filter(|&t| self.on_level(t, b)) {
                     next = (j, t);
                     break;
                 }
@@ -1340,6 +1454,21 @@ impl NavGraph {
         out
     }
 
+    /// What a unit across triangle `t` costs an actor with `p` above plain land: water, and
+    /// places to avoid. 0 for land, and for preferred ground, which is cheap: a line may
+    /// leave a road where the corridor bent along it.
+    fn dearness(&self, t: u32, p: &PathParams) -> f32 {
+        if (p.water_cost <= 1.0 || !self.tris[t as usize].has(tri_flags::WATER)) && p.avoid.is_empty() {
+            return 0.0;
+        }
+        (self.cost_factor(t, p) - 1.0).max(0.0)
+    }
+
+    /// Whether the surface of `t` at `b`'s spot is the one `b` is on.
+    fn on_level(&self, t: u32, b: [f32; 3]) -> bool {
+        (self.height_on(t, b[0], b[1]) - b[2]).abs() <= LEVEL_GAP
+    }
+
     /// Whether an actor can walk the straight line from `a` (on triangle `t`) to `b`: it
     /// crosses only edges a path may cross, and keeps `clear` units (seen from above)
     /// from the edges it may not cross, of the triangles it passes and their neighbours.
@@ -1349,14 +1478,22 @@ impl NavGraph {
         // The line walks one surface: where it reaches b's spot seen from above, b must
         // be on that surface. A b far above or below is on another level stacked over
         // this one (a catwalk over a floor): not walkable straight.
-        ((self.height_on(cur, b[0], b[1]) - b[2]).abs() <= LEVEL_GAP).then_some(cur)
+        self.on_level(cur, b).then_some(cur)
     }
 
     /// The surface walk of [`NavGraph::walkable_line`]: the triangle under `b`'s spot
     /// seen from above reached along the line from `a` on triangle `t`, whatever height
     /// `b` gives.
     pub(crate) fn trace_line(&self, space: Space, t: u32, a: [f32; 3], b: [f32; 3], clear: f32, p: &PathParams) -> Option<u32> {
+        self.trace_ground(space, t, a, b, clear, p, |_, _| true)
+    }
+
+    /// [`NavGraph::trace_line`], telling `over` each triangle crossed and the share of the
+    /// line on it; `over` ends the walk by answering false (then `None`).
+    #[allow(clippy::too_many_arguments)]
+    fn trace_ground(&self, space: Space, t: u32, a: [f32; 3], b: [f32; 3], clear: f32, p: &PathParams, mut over: impl FnMut(u32, f32) -> bool) -> Option<u32> {
         let (mut cur, mut prev) = (t, NONE);
+        let mut entered = 0.0f32;
         let mut checked = std::collections::HashSet::new();
         for _ in 0..4096 {
             // Clearance from the outline near this triangle.
@@ -1373,7 +1510,7 @@ impl NavGraph {
                 }
             }
             if self.contains_xy(cur, b[0], b[1]) {
-                return Some(cur);
+                return over(cur, 1.0 - entered).then_some(cur);
             }
             // Leave by the edge the line crosses furthest along (not back the way in).
             let c = self.corners(cur);
@@ -1390,6 +1527,10 @@ impl NavGraph {
             }
             let (s, e) = exit?;
             let n = self.passable(cur, e, p)?;
+            if !over(cur, (s - entered).max(0.0)) {
+                return None;
+            }
+            entered = entered.max(s);
             // Across a seam the linked triangle need not be the one facing the crossing:
             // continue on the triangle under the point just past it.
             // Its height is the surface's there, not the line's (which runs straight from
@@ -1402,6 +1543,72 @@ impl NavGraph {
         }
         None
     }
+}
+
+/// How much more than the corners it drops a straight line may cost, for rounding
+/// (`NavGraph::shortcut`), in units of land.
+const COST_SLACK: f32 = 1.0;
+
+/// What the polyline a leg's funnel gave costs between two of its corners, for
+/// `NavGraph::shortcut`: worked out only when a line touches dear ground, and each stretch
+/// once.
+struct BentCost<'a> {
+    nav: &'a NavGraph,
+    pts: &'a [[f32; 3]],
+    /// The triangles the polyline lies on.
+    corridor: &'a [u32],
+    p: &'a PathParams,
+    /// The corridor's dear triangles: corners and [`NavGraph::dearness`].
+    dear: Option<Vec<([[f32; 3]; 3], f32)>>,
+    /// The cost from the first corner to each, as far as asked for.
+    upto: Vec<f32>,
+}
+
+impl<'a> BentCost<'a> {
+    fn new(nav: &'a NavGraph, pts: &'a [[f32; 3]], corridor: &'a [u32], p: &'a PathParams) -> Self {
+        BentCost { nav, pts, corridor, p, dear: None, upto: vec![0.0] }
+    }
+
+    fn between(&mut self, i: usize, j: usize) -> f32 {
+        let dear = self.dear.get_or_insert_with(|| {
+            self.corridor.iter().map(|&t| (self.nav.corners(t), self.nav.dearness(t, self.p))).filter(|d| d.1 > 0.0).collect()
+        });
+        while self.upto.len() <= j {
+            let k = self.upto.len();
+            let (a, b) = (self.pts[k - 1], self.pts[k]);
+            let extra: f32 = dear.iter().map(|(t, more)| more * share_inside(a, b, t)).sum();
+            self.upto.push(self.upto[k - 1] + dist(a, b) * (1.0 + extra));
+        }
+        self.upto[j] - self.upto[i]
+    }
+}
+
+/// The share of segment a-b (0..1) that lies on triangle `t`, seen from above.
+fn share_inside(a: [f32; 3], b: [f32; 3], t: &[[f32; 3]; 3]) -> f32 {
+    // Off to one side: most triangles of a long corridor.
+    for k in 0..2 {
+        let (lo, hi) = (a[k].min(b[k]), a[k].max(b[k]));
+        if t.iter().all(|v| v[k] < lo) || t.iter().all(|v| v[k] > hi) {
+            return 0.0;
+        }
+    }
+    let side = |p: [f32; 3], q: [f32; 3], x: [f32; 3]| (q[0] - p[0]) * (x[1] - p[1]) - (q[1] - p[1]) * (x[0] - p[0]);
+    let turn = side(t[0], t[1], t[2]).signum();
+    let (mut from, mut to) = (0.0f32, 1.0f32);
+    for e in 0..3 {
+        let (p, q) = (t[e], t[(e + 1) % 3]);
+        // At or above 0 inside this edge.
+        let (sa, sb) = (side(p, q, a) * turn, side(p, q, b) * turn);
+        if sa < 0.0 && sb < 0.0 {
+            return 0.0;
+        }
+        if sa < 0.0 {
+            from = from.max(sa / (sa - sb));
+        } else if sb < 0.0 {
+            to = to.min(sa / (sa - sb));
+        }
+    }
+    (to - from).max(0.0)
 }
 
 /// Where along segment a-b (0..1) it crosses segment c-d, seen from above.
@@ -1567,7 +1774,7 @@ mod tests {
         graph.area_doors.get_mut(&unrelated).unwrap().push((u32::MAX, 0));
         assert_eq!(graph.route_between(0, centre, 1, centre, &params, &[]), route());
         assert_eq!(
-            graph.doors_towards_area(graph.area[1], &params, &[]),
+            graph.doors_towards_area(graph.area[1], &params, &[], None),
             HashMap::from([(graph.area[0], vec![(0, 0)])]),
         );
     }
@@ -1611,7 +1818,7 @@ mod tests {
         let mut graph = door_fixture(3, &[(0, 1, centre), (1, 2, centre)]);
         let mut params = PathParams::default();
         let reverse_reaches = |g: &NavGraph, p: &PathParams, excluded| {
-            g.doors_towards_area(g.area[2], p, excluded).contains_key(&g.area[0])
+            g.doors_towards_area(g.area[2], p, excluded, None).contains_key(&g.area[0])
         };
         graph.set_door_lock(1, Some(crate::graph::DoorLock { level: 25, key: Some(42) }));
         assert_eq!(graph.route_between(0, centre, 2, centre, &params, &[]), None);
@@ -1677,6 +1884,17 @@ mod tests {
         let soft = PathParams { fallback: Some(Box::new(PathParams::default())), ..strict };
         let walked = graph.find_path(from, to, &soft).unwrap().legs.iter().filter_map(|l| l.door.map(|d| d.door)).collect::<Vec<_>>();
         assert_eq!(walked, [1], "through the Minimal Use door, by the fallback's limits");
+    }
+
+    #[test]
+    fn a_segments_share_on_a_triangle() {
+        let t = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 100.0, 0.0]];
+        let back = [t[0], t[2], t[1]];
+        for (a, b, want) in [([-50.0, 25.0, 0.0], [150.0, 25.0, 0.0], 0.375), ([10.0, 10.0, 0.0], [20.0, 10.0, 0.0], 1.0), ([-10.0, -5.0, 0.0], [90.0, -5.0, 0.0], 0.0), ([60.0, 60.0, 0.0], [90.0, 90.0, 0.0], 0.0)] {
+            for t in [t, back] {
+                assert!((share_inside(a, b, &t) - want).abs() < 1e-5, "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]

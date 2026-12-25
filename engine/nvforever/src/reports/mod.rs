@@ -57,10 +57,16 @@ pub use warnings::layer as warnings_layer;
 pub const CONSENT_VERSION: u32 = 1;
 /// How often the running session's summary is rewritten.
 pub const WRITE_EVERY: Duration = Duration::from_secs(60);
-/// A run log larger than this is cut to its first and last lines before it is sent (§3.1).
-const LOG_CAP_BYTES: usize = 2 * 1024 * 1024;
+/// A run log whose gzip is over the server's cap ([`upload::LOG_GZ_CAP`]) is cut to its
+/// first and last lines before it is sent (§3.1, #8617).
 const LOG_HEAD_LINES: usize = 500;
 const LOG_TAIL_LINES: usize = 5000;
+/// A line of a cut log longer than this is cut too [design: room for any line the engine
+/// writes; one runaway line cannot fill the part].
+const LOG_LINE_MAX: usize = 4096;
+/// A run log longer than this many times the cap is cut without first gzipping it whole
+/// [design: no log is expected to compress that far; it bounds the work on a huge log].
+const LOG_WHOLE_TRY_RATIO: usize = 16;
 
 /// Reports are on for this run: who to send as and where.
 #[derive(Debug, Clone, Resource)]
@@ -236,19 +242,30 @@ fn forced_off(developer_data: bool) -> Option<&'static str> {
 }
 
 /// Settle this run's choice (module notes); logs it with `eprintln!` (before the log
-/// plugin). `developer_data`: `--data` / `NVFOREVER_DATA` was given.
-pub fn decide(developer_data: bool, handoff: bool) {
+/// plugin). `developer_data`: `--data` / `NVFOREVER_DATA` was given; `data`: the game's
+/// `Data` folder (the popup's language, [`popup_language`]).
+pub fn decide(developer_data: bool, handoff: bool, data: &Path) {
     let _ = DEVELOPER_DATA.set(developer_data);
-    let _ = ACTIVE.set(choose(developer_data, handoff));
+    let _ = ACTIVE.set(choose(developer_data, handoff, data));
 }
 
-fn choose(developer_data: bool, handoff: bool) -> Option<Active> {
+/// Whether a profiler build keeps reports off: always, except for a run that
+/// `NVF_REPORTS=1` points at a test server of its own (`NVF_REPORTS_ENDPOINT`) [design: #8602].
+fn profiler_holds_back(channel: nvf_build::Channel, test_on: bool, has_endpoint: bool) -> bool {
+    channel == nvf_build::Channel::Profiler && !(test_on && has_endpoint)
+}
+
+fn choose(developer_data: bool, handoff: bool, data: &Path) -> Option<Active> {
     if cfg!(target_os = "android") {
         return None;
     }
     let home = EngineHome::user()?;
     let test_on = std::env::var("NVF_REPORTS").is_ok_and(|v| v.trim() == "1");
     let endpoint_env = std::env::var("NVF_REPORTS_ENDPOINT").ok().filter(|v| !v.trim().is_empty());
+    if profiler_holds_back(nvf_build::channel(), test_on, endpoint_env.is_some()) {
+        eprintln!("reports: off (a profiler build; NVF_REPORTS=1 with NVF_REPORTS_ENDPOINT for a test server)");
+        return None;
+    }
     if !test_on {
         if let Some(why) = forced_off(developer_data) {
             eprintln!("reports: off ({why})");
@@ -270,7 +287,7 @@ fn choose(developer_data: bool, handoff: bool) -> Option<Active> {
         eprintln!("reports: off (not asked in a run a load was handed over to)");
         return None;
     } else if r.send.is_none() || r.consent_version.unwrap_or(0) < CONSENT_VERSION {
-        let yes = ask();
+        let yes = ask(popup_language(&home, data).as_deref());
         r = match store_choice(&home, yes) {
             Ok(r) => r,
             Err(e) => {
@@ -337,7 +354,7 @@ pub(crate) fn hand_destination(endpoint_env: Option<&str>, forced_off: Option<&s
         return Ok(trimmed(e));
     }
     if let Some(why) = forced_off {
-        return Err(format!("This run does not send reports ({why}; NVF_REPORTS_ENDPOINT for a test server)"));
+        return Err(fnv_util::words::trf("This run does not send reports ({why}; NVF_REPORTS_ENDPOINT for a test server)", &[("why", &why)]));
     }
     if let Some(e) = ini_endpoint.filter(|v| !v.trim().is_empty()) {
         return Ok(trimmed(e));
@@ -345,7 +362,7 @@ pub(crate) fn hand_destination(endpoint_env: Option<&str>, forced_off: Option<&s
     if official || production {
         return Ok(upload::DEFAULT_ENDPOINT.to_string());
     }
-    Err("This build does not send reports: only official releases send to the project's server".to_string())
+    Err(fnv_util::words::tr("This build does not send reports: only official releases send to the project's server").to_string())
 }
 
 /// Made by the release workflow (`.github/workflows/release.yml` sets it at build time).
@@ -358,29 +375,71 @@ fn production_allowed() -> bool {
 }
 
 const ASK_TITLE: &str = "Help fix NVForever?";
-/// The popup's words (player-reports.md §2.1; our own words).
-const ASK_TEXT: &str = "NVForever can send a report after each session: the build, your PC's hardware and settings, \
-    your mod list, how the game ran, the game's log and any problems it noticed. No personal details and no saves.\n\n\
-    The reports are kept private and used only to find and fix bugs. You can change this at any time in \
-    Settings > Gameplay > Bug Reports.\n\nWhat is sent: https://github.com/LootJunkieAzza/NVForever/blob/main/docs/design/player-reports.md";
+const ASK_URL: &str = "https://github.com/LootJunkieAzza/NVForever/blob/main/docs/design/player-reports.md";
 
-/// The popup; true: Send reports. Closing it or Esc is Not now.
+/// The popup's words (player-reports.md §2.1; our own words), in the chosen language (#9028).
+fn ask_text() -> String {
+    use fnv_util::words::{tr, trf};
+    format!(
+        "{}\n\n{}\n\n{}",
+        tr("NVForever can send a report after each session: the build, your PC's hardware and settings, your mod list, how the game ran, the game's log and any problems it noticed. No personal details and no saves."),
+        tr("The reports are kept private and used only to find and fix bugs. You can change this at any time in Settings > Gameplay > Bug Reports."),
+        trf("What is sent: {url}", &[("url", &ASK_URL)]),
+    )
+}
+
+/// The language the popup is shown in (#9028): it comes before the start applies any, so
+/// `language=` of NVForever.ini's `[Settings]` (the settings page's row), else the language
+/// Steam installed the game in (`fnv_util::words::for_steam_language`, as
+/// `setup::follow_text_language` would choose it). `None`: English.
+fn popup_language(home: &EngineHome, data: &Path) -> Option<String> {
+    let ini = std::fs::read_to_string(home.config_file()).unwrap_or_default();
+    ini_language(&ini).or_else(|| {
+        let name = fnv_install::steam::manifest_language(data.parent()?)?;
+        fnv_util::words::for_steam_language(&name)?.1.map(str::to_string)
+    })
+}
+
+/// `language=` in an INI's `[Settings]`, if set.
+fn ini_language(ini: &str) -> Option<String> {
+    let mut section = String::new();
+    for line in ini.lines().map(str::trim) {
+        if let Some(s) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = s.trim().to_string();
+        } else if let Some((k, v)) = line.split_once('=').filter(|_| !line.starts_with(';') && !line.starts_with('#')) {
+            if section.eq_ignore_ascii_case("Settings") && k.trim().eq_ignore_ascii_case("language") && !v.trim().is_empty() {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// The popup in `language` (an id; `None` or one not read: as chosen so far); true: Send
+/// reports. Closing it or Esc is Not now. The start's choice of language is left as it was.
 #[cfg(windows)]
-fn ask() -> bool {
+fn ask(language: Option<&str>) -> bool {
+    use fnv_util::words::{self, tr};
     use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
+    let before = words::language();
+    if let Some(id) = language {
+        words::set_language(id);
+    }
+    let send = tr("Send reports");
     let r = MessageDialog::new()
-        .set_title(ASK_TITLE)
+        .set_title(tr(ASK_TITLE))
         .set_level(MessageLevel::Info)
-        .set_description(ASK_TEXT)
-        .set_buttons(MessageButtons::OkCancelCustom("Send reports".into(), "Not now".into()))
+        .set_description(ask_text())
+        .set_buttons(MessageButtons::OkCancelCustom(send.into(), tr("Not now").into()))
         .show();
-    matches!(r, MessageDialogResult::Ok) || matches!(&r, MessageDialogResult::Custom(s) if s == "Send reports")
+    words::set_language(before);
+    matches!(r, MessageDialogResult::Ok) || matches!(&r, MessageDialogResult::Custom(s) if s == send)
 }
 
 /// No dialogs off Windows yet: not asked, so off (§1.1: any run where the popup could not be shown).
 #[cfg(not(windows))]
-fn ask() -> bool {
-    let _ = (ASK_TITLE, ASK_TEXT);
+fn ask(language: Option<&str>) -> bool {
+    let _ = (ASK_TITLE, ask_text(), language);
     false
 }
 
@@ -461,7 +520,7 @@ fn log_directives(ini: &str) -> String {
 /// The settings page's row (nvf-play's settings_layout names it).
 pub const SETTING_KEY: &str = "send-reports";
 
-/// Collects this session's summary while reports are on; adds the settings row always.
+/// Collects this session's summary while reports are on; adds the settings row outside profiler builds.
 pub struct ReportsPlugin {
     /// The plugins loaded, in order.
     pub plugins: Vec<String>,
@@ -520,30 +579,34 @@ struct Collector {
 
 impl Plugin for ReportsPlugin {
     fn build(&self, app: &mut App) {
-        nvf_play::settings::add_setting(
-            app,
-            nvf_play::settings::Setting {
-                key: SETTING_KEY,
-                group: "Reports",
-                label: "Send reports to help fix NVForever",
-                note: "After each session: build, hardware, settings, mod list, how it ran and the log; no personal details, no saves. From the next start",
-                switches: "",
-                get: |_| EngineHome::user().is_some_and(|h| Reports::load(&h).send == Some(true)),
-                set: |_, on| {
-                    if let Some(h) = EngineHome::user() {
-                        if Reports::load(&h).send != Some(on) {
-                            match store_choice(&h, on) {
-                                Ok(_) => info!("reports: turned {} in the settings (from the next start)", if on { "on" } else { "off" }),
-                                Err(e) => warn!("reports: the choice could not be stored: {e}"),
+        // A profiler build shares NVForever.ini with the stable one, so it must not offer
+        // (or write) the opt-in [design: #8602].
+        if nvf_build::channel() != nvf_build::Channel::Profiler {
+            nvf_play::settings::add_setting(
+                app,
+                nvf_play::settings::Setting {
+                    key: SETTING_KEY,
+                    group: "Reports",
+                    label: "Send reports to help fix NVForever",
+                    note: "After each session: build, hardware, settings, mod list, how it ran and the log; no personal details, no saves. From the next start",
+                    switches: "",
+                    get: |_| EngineHome::user().is_some_and(|h| Reports::load(&h).send == Some(true)),
+                    set: |_, on| {
+                        if let Some(h) = EngineHome::user() {
+                            if Reports::load(&h).send != Some(on) {
+                                match store_choice(&h, on) {
+                                    Ok(_) => info!("reports: turned {} in the settings (from the next start)", if on { "on" } else { "off" }),
+                                    Err(e) => warn!("reports: the choice could not be stored: {e}"),
+                                }
                             }
                         }
-                    }
+                    },
+                    slider: None,
                 },
-                slider: None,
-            },
-        );
-        // Read when the run starts: the choice holds from the next start, as the note says.
-        nvf_play::settings::set_applies_at_start(app, SETTING_KEY);
+            );
+            // Read when the run starts: the choice holds from the next start, as the note says.
+            nvf_play::settings::set_applies_at_start(app, SETTING_KEY);
+        }
         delete::add_row(app);
         hide_folders(&self.data, &self.mo2_folders);
         // A hand report needs no opt-in (§3.3): the form and the snapshot it sends are
@@ -582,6 +645,7 @@ impl Plugin for ReportsPlugin {
                 away_until: 0.0,
                 detectors: Default::default(),
             })
+            .add_plugins(crate::frame_parts::plugin)
             .add_systems(Startup, (read_gpu, read_window))
             .add_systems(Update, (track_away, collect, track_loads, list_model_sources, detect.after(nvf_play::control::enforce_locks)).chain())
             // After Bevy's window-closed exit (AppExit in Last): else a window closed by the
@@ -982,7 +1046,9 @@ fn track_away(
 ) {
     let changed = focus.read().count() + occluded.read().count() + life.read().count() > 0;
     let unfocused = windows.single().is_ok_and(|w| !w.focused);
-    if changed || unfocused {
+    // A test run's window need not have the focus: the aid's long frame counts all the same.
+    let aid = crate::stall_watch::test_stall().is_some();
+    if (changed || unfocused) && !aid {
         c.away_until = real.elapsed_secs_f64() + AWAY_SETTLE_SECS;
     }
 }
@@ -998,7 +1064,7 @@ fn list_model_sources(world: Option<Res<crate::world::WorldData>>) {
 /// The anomaly detectors that read the game's state each frame (anomaly.rs), and the ones
 /// the log lines found since the last frame, given where the player is.
 fn detect(
-    real: Res<Time<Real>>,
+    (real, frame): (Res<Time<Real>>, Res<crate::frame_parts::LastFrame>),
     loading: Option<Res<nvf_play::loading::Loading>>,
     intent: Option<Res<nvf_play::player::MoveIntent>>,
     (locks, seat): (Option<Res<nvf_play::control::ControlLocks>>, Option<Res<nvf_play::furniture::PlayerSeat>>),
@@ -1021,11 +1087,17 @@ fn detect(
     };
     c.detectors.drain_log(&mut c.summary, &c.here, t_s);
     // A hitch: a frame over the limit while the world runs (not behind a loading screen).
-    let ms = real.delta_secs() * 1000.0;
+    // Its length and its parts are of the same frame, from one `First` to the next
+    // (frame_parts.rs); `Time<Real>`'s can be the render thread's frame before.
+    let ms = frame.0.ms();
     let settled = real.elapsed_secs_f64() - c.load_ended > anomaly::HITCH_SETTLE_SECS && t_s > 20;
-    let away = c.away(real.elapsed_secs_f64(), real.delta_secs_f64());
+    let away = c.away(real.elapsed_secs_f64(), f64::from(ms) / 1000.0);
     if ms > anomaly::HITCH_MS && !loading_now && settled && !away && matches!(c.here.state, "playing" | "viewer") {
-        c.detectors.fire(&mut c.summary, &c.here, t_s, "hitch", serde_json::json!({ "ms": ms.round() }));
+        let parts = frame.0.detail();
+        let line = format!("reports: the long frame's parts: {parts}");
+        if c.detectors.fire(&mut c.summary, &c.here, t_s, "hitch", parts) {
+            info!("{line}");
+        }
     }
     // Movement keys held count only when the player could move: not while scripts lock
     // movement (the opening in Doc Mitchell's house: 3 of 49 installs' only player_stuck,
@@ -1130,6 +1202,7 @@ fn bring_up_to_date(c: &mut Collector, script: Option<&nvf_play::script::ScriptS
             *stubs.entry(name).or_default() += n;
         }
         c.summary.script_stubs = stubs.into_iter().collect();
+        c.summary.script_misses = Some(fnv_game::script_misses::ScriptMisses::of(g).to_json());
         read_quests(g, &mut c.summary);
     }
 }
@@ -1186,13 +1259,13 @@ pub fn finish_earlier(summary: &Path, logs: &Path) -> Option<upload::Pending> {
     let rec_part = dir.join(format!("{stem}.recorder.jsonl.gz"));
     if !rec_part.exists() {
         if let Some(text) = find("recorder-", ".jsonl").and_then(|r| std::fs::read_to_string(r).ok()) {
-            let _ = std::fs::write(&rec_part, upload::gzip(text.as_bytes()));
+            let _ = std::fs::write(&rec_part, upload::gzip_tail_within(&text, upload::RECORDER_GZ_CAP));
         }
     }
     let log_part = dir.join(format!("{stem}.log.gz"));
     if !log_part.exists() {
         if let Some(text) = find("nvforever-", ".log").and_then(|l| std::fs::read_to_string(l).ok()) {
-            let _ = std::fs::write(&log_part, upload::gzip(cut_log(&redact(&text)).as_bytes()));
+            let _ = std::fs::write(&log_part, log_part_gz(&redact(&text), upload::LOG_GZ_CAP));
         }
     }
     let names: Vec<String> = std::fs::read_dir(dir).map(|r| r.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()).unwrap_or_default();
@@ -1272,20 +1345,82 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// A run log within the cap (§3.1): whole when small, else its first and last lines.
-fn cut_log(text: &str) -> std::borrow::Cow<'_, str> {
-    // Logs compress about 10:1; the cap is on the compressed size.
-    if text.len() <= LOG_CAP_BYTES * 8 {
-        return std::borrow::Cow::Borrowed(text);
+/// A run log's part, gzipped within `cap` (§3.1, #8617): whole when its gzip fits, else its
+/// first [`LOG_HEAD_LINES`] and last [`LOG_TAIL_LINES`] lines, each at most [`LOG_LINE_MAX`]
+/// bytes, with fewer last lines (then fewer first ones) until the gzip fits. The cap is on the
+/// compressed size, so that is what is checked: how far a log compresses depends on it.
+fn log_part_gz(text: &str, cap: usize) -> Vec<u8> {
+    if text.len() <= cap.saturating_mul(LOG_WHOLE_TRY_RATIO) {
+        let whole = upload::gzip(text.as_bytes());
+        if whole.len() <= cap {
+            return whole;
+        }
     }
+    let (mut head, mut tail) = (LOG_HEAD_LINES, LOG_TAIL_LINES);
+    loop {
+        let gz = upload::gzip(cut_log(text, head, tail).as_bytes());
+        if gz.len() <= cap || (head == 0 && tail == 0) {
+            return gz;
+        }
+        if tail > 0 {
+            tail /= 2;
+        } else {
+            head /= 2;
+        }
+    }
+}
+
+/// `text`'s first `head` and last `tail` lines, each cut to [`LOG_LINE_MAX`] bytes, with a
+/// line saying how many were left out between them.
+fn cut_log(text: &str, head: usize, tail: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
-    let head = &lines[..LOG_HEAD_LINES.min(lines.len())];
-    let tail = &lines[lines.len().saturating_sub(LOG_TAIL_LINES).max(head.len())..];
-    std::borrow::Cow::Owned(format!("{}\n[nvforever: {} lines left out]\n{}\n", head.join("\n"), lines.len() - head.len() - tail.len(), tail.join("\n")))
+    let head = &lines[..head.min(lines.len())];
+    let tail = &lines[lines.len().saturating_sub(tail).max(head.len())..];
+    let short = |l: &&str| -> String {
+        if l.len() <= LOG_LINE_MAX {
+            return l.to_string();
+        }
+        let mut end = LOG_LINE_MAX;
+        while !l.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{} [nvforever: {} bytes left out]", &l[..end], l.len() - end)
+    };
+    let mut out = String::new();
+    for l in head {
+        out += &short(l);
+        out.push('\n');
+    }
+    out += &format!("[nvforever: {} lines left out]\n", lines.len() - head.len() - tail.len());
+    for l in tail {
+        out += &short(l);
+        out.push('\n');
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
+    /// A profiler build keeps reports off unless a test server is named [design: #8602].
+    #[test]
+    fn a_profiler_build_holds_reports_back() {
+        use nvf_build::Channel::{Nightly, Profiler, Stable};
+        assert!(super::profiler_holds_back(Profiler, false, false));
+        assert!(super::profiler_holds_back(Profiler, true, false), "NVF_REPORTS=1 alone is not enough");
+        assert!(super::profiler_holds_back(Profiler, false, true), "an endpoint alone is not enough");
+        assert!(!super::profiler_holds_back(Profiler, true, true));
+        assert!(!super::profiler_holds_back(Stable, false, false) && !super::profiler_holds_back(Nightly, false, false));
+    }
+
+    #[test]
+    fn the_popup_reads_the_settings_pages_language() {
+        assert_eq!(super::ini_language("[Game]\nlanguage=fr\n[Settings]\ngrass=0\nLanguage = de \n"), Some("de".to_string()));
+        assert_eq!(super::ini_language("[Settings]\n; language=ru\nlanguage=\n"), None);
+        assert_eq!(super::ini_language(""), None);
+        // In English the popup's words are as written.
+        assert!(super::ask_text().ends_with(&format!("What is sent: {}", super::ASK_URL)));
+    }
+
     #[test]
     fn a_plugins_crc_is_the_zlib_one() {
         let p = std::env::temp_dir().join(format!("nvf-crc-test-{}.esp", std::process::id()));
@@ -1391,12 +1526,64 @@ Path=x
         assert_eq!(gpu_vendor(0x1234), "other");
     }
 
+    fn gunzip(gz: &[u8]) -> String {
+        use std::io::Read;
+        let mut out = String::new();
+        flate2::read::GzDecoder::new(gz).read_to_string(&mut out).unwrap();
+        out
+    }
+
+    /// Made-up text that compresses poorly: hex of a simple generator's numbers.
+    fn noise(lines: usize, width: usize, seed: u64) -> String {
+        let mut x = seed;
+        let mut out = String::new();
+        for i in 0..lines {
+            out += &format!("line {i} ");
+            while !out.len().is_multiple_of(width) {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                out += &format!("{:x}", x & 0xf);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
     #[test]
     fn a_long_log_keeps_its_head_and_tail() {
         let text: String = (0..200_000).map(|i| format!("line {i} {}\n", "x".repeat(100))).collect();
-        let cut = cut_log(&text);
-        assert!(cut.starts_with("line 0 ") && cut.contains("line 199999 ") && cut.contains("lines left out"));
-        assert_eq!(cut_log("short\n"), "short\n");
+        let cut = cut_log(&text, LOG_HEAD_LINES, LOG_TAIL_LINES);
+        assert!(cut.starts_with("line 0 ") && cut.contains("line 199999 ") && cut.contains("194500 lines left out"));
+        // A small log goes whole.
+        assert_eq!(gunzip(&log_part_gz("short\n", crate::reports::upload::LOG_GZ_CAP)), "short\n");
+    }
+
+    #[test]
+    fn a_poorly_compressing_log_is_cut_under_the_compressed_cap() {
+        use crate::reports::upload::LOG_GZ_CAP;
+        // About 12 MiB of hex: under the old raw bound (16 MiB) and far over 2 MiB gzipped.
+        let text = noise(100_000, 128, 0x9e37_79b9_7f4a_7c15);
+        assert!(crate::reports::upload::gzip(text.as_bytes()).len() > LOG_GZ_CAP);
+        let gz = log_part_gz(&text, LOG_GZ_CAP);
+        assert!(gz.len() <= LOG_GZ_CAP, "{}", gz.len());
+        let cut = gunzip(&gz);
+        assert!(cut.starts_with("line 0 ") && cut.contains("lines left out") && cut.trim_end().lines().last().unwrap().starts_with("line 99999 "));
+    }
+
+    #[test]
+    fn long_lines_and_a_small_cap_still_fit() {
+        // Lines far longer than LOG_LINE_MAX, a cap even the cut head and tail are over.
+        let text = noise(300, 64 * 1024, 7);
+        let cap = 64 * 1024;
+        let gz = log_part_gz(&text, cap);
+        assert!(gz.len() <= cap, "{}", gz.len());
+        let cut = gunzip(&gz);
+        assert!(cut.contains("bytes left out") && cut.contains("lines left out"));
+        assert!(cut.lines().all(|l| l.len() <= LOG_LINE_MAX + 64), "a line over the line cap");
+        // A line cut inside a multi-byte character stays valid text.
+        let wide = "é".repeat(LOG_LINE_MAX);
+        assert!(cut_log(&wide, 1, 0).starts_with("éé"));
     }
 
     #[test]

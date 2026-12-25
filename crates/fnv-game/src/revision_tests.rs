@@ -55,6 +55,7 @@ fn skilled_starts(g: &mut Game, id: u32) {
         usage: 0.0,
         worn: None,
         inactive: false,
+        aid_state: Default::default(),
     });
     crate::functions::actor::add_modifier(g, P, BARTER, 5.0).unwrap();
     crate::revision::note_ability_mod(g, &ctx("OldWorldBlues.esm|SCPT 0x01012EBB", Some(InstKey::Effect { id })), P, BARTER, 5.0);

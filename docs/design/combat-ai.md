@@ -321,7 +321,7 @@ the actor a script set on the player, and the player is the one attacked there. 
 on the House route the Legate's camp Securitrons (VHDSecuritronFaction, PlayerFaction
 Ally; Helps Allies) are each set on one of General Oliver's guards when the player picks
 the fight, and Oliver on the player with `StartCombat player` [documented:
-issue #2794, cited records] (a fight his own guards stay out of when the player has not hit him); by this rule,
+issue #2794, cited records] (a fight his own guards stay out of until he detects the player or the player hits him); by this rule,
 once its guard is down, a Securitron goes on to Oliver and the fifth guard [design; observer
 check 217 asks the original]. Smoke:
 `house-camp-securitron-assist`.
@@ -330,19 +330,43 @@ Goodsprings' settlers share GoodspringsFaction and have Assistance 2 [observed:
 `fnvtool actor values`], so shooting one brings the others that see it; Violet's dogs
 share FiendsFactionNV with her (Assistance 2), so they now join her fights.
 
-**A fight a script gave** (#2520): an ally's fight is taken up only when the ally was
-attacked. A StartCombat on the player, who has not hit the actor and whom it would leave
-alone otherwise (no grudge, no hostility by its records), is the actor's own: no ally
-takes it up and it sends no alarm (`Game::unprovoked_scripted_fight`; log `provocation:
-…'s allies stay out of its fight against the player: a script started it …`)
-[hypothesis: Assistance answers an ally being attacked; observer-checks.md question 180].
-The case: the Silver Rush intro ends with `VFSVanGraffCustomerREF.startcombat player`
-(INFO 0012423E); the customer (Cowardly, Unaggressive, Helps Nobody) is meant to run out
-on his OnStartCombat flee package, and his script's OnHit player alone sets the Van
-Graffs against the player (SCPT 0012424C) [observed: `fnvtool esm decode`]. Before,
-Jean-Baptiste took up the fight and his own OnStartCombat failed Birds of a Feather
-(VMS29a stage 200) on every first visit. Once the player hits him, the fight counts as
-provoked (his Hurt alarm) and his allies help as before.
+**A fight a script gave** (#2520, #9901): a StartCombat on the player, who has not hit the
+actor and whom it would leave alone otherwise (no grudge, no hostility by its records), is
+taken up by its allies only once the actor has itself detected the player. Before that
+nobody joins and its alarm waits (`Game::unprovoked_scripted_fight`; log `provocation: …'s
+allies stay out of its fight against the player: a script started it …`). In the original,
+at the Silver Rush with the player standing still [observed: captures
+obs_silver_rush_intro_01_alone, p55k, p55l, p55o, p55p, p55q, p55r, 2026-12-24]:
+
+| StartCombat on the player given to | It notices the player | Its allies | VMS29a |
+|---|---|---|---|
+| the intro's customer, in the scene (6 runs, 2 with Boone, 1 with ED-E) | 0.8 to 1.3 s after his fight has ended: the package his script gives him ends it after about 0.1 s | nobody joins | 0 |
+| a thug (2 runs) | within 0.3 s | the first at 0.4 s, all within about 1 s | 200 |
+| the volunteer, made brave (2 runs) | after 7.5 to 7.7 s | nobody before; the first 0.1 to 0.3 s after | 200 |
+| the volunteer as he is, cowardly (1 run) | never in a fight of 5.7 s | nobody | not noted |
+
+That the actor's own detection is what decides is [hypothesis]. In ours:
+
+- **Detected** is a measurement after the order, not the band StartCombat writes itself so
+  that the fight starts (`Awarenesses::found_out`), and counts once the actor's
+  OnStartCombat blocks have run, since these may take it out of the fight [design].
+- **Running out**: an actor such an order alone set on the player, on a package its script
+  gave it (AddScriptPackage) with Continue During Combat, leaves the fight 0.1 s after it began, with
+  nobody drawn in, whether or not it detected the player by then; its package moves it on
+  (log `provocation: … leaves the fight a script gave it 0.1 s after it began`, then
+  `… detects the player … s after it left its fight`). A second later he notices the player,
+  so a fight that ended late would bring the Van Graffs in. The customer
+  (VFSVanGraffCustomerREF; the order is INFO 0x0012423E, the package 0x00124270, a Travel
+  package) [observed: the first row; the type and flag: FalloutNV.esm PACK PKDT, `fnvtool esm
+  decode`]. Any type counts but Ambush, Use Weapon and Guard, which fight themselves
+  [design]; an ordinary package with the flag does not: such actors fight on their way. Hit by the player, he stays in it and his allies help him; his script's
+  OnHit (SCPT 0x0012424C) sets the Van Graffs against the player besides.
+- **The player's companions** stand for the player here: the actor is after them by its
+  order alone, so its allies do not take a companion for its attacker, unless the companion
+  hit it [design].
+
+Before #2520 Jean-Baptiste took up the customer's fight and his own OnStartCombat failed
+Birds of a Feather (VMS29a stage 200) on every first visit.
 
 ### 10.3.1 An Evil faction's area (#1538, owner decision 2026-11-13)
 
@@ -394,7 +418,8 @@ among the tab's fields, AI Data Tab has none; Template Data, "Use Traits: Use th
 of the ActorBase"; #2138], else `DefaultCombatstyle` (0x3D) [hypothesis]. Used now (nvforever `npc_combat`):
 
 - **Weapon Restrictions** Melee Only: a gun held is not fired; the actor fights with
-  its fists. Ranged Only ("will always use ranged weapons as their primary weapon"
+  its fists, a creature with its own attack. A creature with a body gun and an attack of
+  its own does fire that gun from afar (§19, #9851). Ranged Only ("will always use ranged weapons as their primary weapon"
   [documented: GECK wiki Combat Style]): people take up a ranged weapon by it (§22); a
   creature takes up none of its melee body arms while one of its guns can be used, and
   so steps back from a target too near instead of striking (§19, #2351).
@@ -489,7 +514,7 @@ NPCs should not be able to move at full speed whilst aiming" (the player's half 
   teammate stay out of this rule, and so does a helper the player committed a crime against).
 - Smoke scenario `provoked-yield` [observed 2026-10-12]: in the general store the player
   shoots Chet (`provocation: GSChetRef 0x00104C79 (neutral) is attacked by the player
-  and fights back`, his Assault line "What was that for?"), he fights back with his .357,
+  and fights back`, his Assault line), he fights back with his .357,
   the weapon put away 4 s later: `accepts the yield (3.8 s into the fight) and stops
   fighting`, AcceptYield said; shot again and the weapon put away: `ignores the yield …:
   it forgave the player recently`.
@@ -665,7 +690,8 @@ a way that stops short.
 
 - **Cowards**: a Cowardly fighter (confidence 0, not raised in this fight) that is not
   frenzied flees at once, hurt or not, whatever the ratios (`Game::always_flees`; log
-  `npc combat: … flees from …: its confidence is Cowardly`) [documented: Confidence,
+  `npc combat: … flees from …: its confidence is Cowardly`; one the ratios would send off
+  too says so only once it is hurt) [documented: Confidence,
   "Cowardly … I will always flee from combat"; hypothesis: from the fight's start]. A
   package that continues during combat still has it first (alert.md §5.2); the flight
   takes over where the package lets go. Before (#2520), a foe that does no damage (an
@@ -790,7 +816,15 @@ hide, crouching down when they stop, to hide from their enemies".
 After each round of measurements (`detection.rs`), an actor that **started fighting**
 (→ Combat) alarms its comrades near it, unless its group outmatches the foe: group threat
 ratio at or above (confidence threshold + 0.5) × the alarm confidence multiplier (the
-wiki's example, 3: no game setting of FalloutNV.esm names it) [documented]. An actor that
+wiki's example, 3: no game setting of FalloutNV.esm names it) [documented]. Both sides are
+rated as they are at that moment, the weapon in hand and the health now, a co-op guest by
+the weapon its game reports (`Game::strength_now`, #9893); until then the player counted as
+in the last fight, and in a first fight not at all, so that one always called. Bare hands
+are rated by the damage they do, the Fists weapon's with the actor's Unarmed Damage
+[hypothesis: not measured], but a **player with no weapon in hand never stops the call**
+[observed: capture job p53G, 2026-12-24, #9892, 3 of 3 trials, as with a pistol,
+combat-groups.md §1; not rating such a player: design]; a foe whose damage is not known is left
+out, and with no other the comrades are called [design]. An actor that
 **noticed** a hostile (Normal → Alert) alarms them too [design: the owner's "alerting
 their friends when they sense an enemy presence"]. Who hears it: the actors measured in
 that round (drawn, near the player) and the other actors of the loaded cells, within
@@ -808,6 +842,32 @@ searches, and fights when it detects the foe. An alarm passed on by an ally is n
 on again. This is in addition to §10.3 (an ally that sees a fight joins it). Log:
 `combat group: A alarms B about C (noticed it | started fighting)`, `… sends no alarm …`.
 
+**What the original does when the first fighter dies** [observed: capture jobs
+`p52d_sneak_group_9443` and `p52j_sneak_group_late_9443`, 2026-12-24, save nvfairport, #9443].
+Three Powder Gangers (0x0016BA69) on open ground by day, the player sneaking in view of
+all three: one 450 units off facing the player, two behind it facing away, 790 or 1,520
+units off. The first detects the player and starts fighting; it is then killed with a
+silenced pistol. One run each; `IsInCombat`, `IsCombatTarget player`, `GetDetected player`
+of each and the word on the screen or `GetPCDetectionState`, two to ten times a second.
+
+| The first dies after | The other two | The sneak word |
+|---|---|---|
+| 0.4 s, others 1,520 off | detect the player but do not fight; come nearer; fight from about 20 s on, near the player | [DETECTED] until then, then [DANGER] |
+| 0.4 s, others 790 off | detect the player for 5 s, then lose them and wander off; one fights after about 60 s | [DETECTED], then [HIDDEN], later [DANGER] |
+| 1.4 s, others 790 off, not yet in the fight | the same, not back within 40 s | [DANGER], then [DETECTED], then [HIDDEN] |
+| 1.8 s, others 1,520 off, in the fight since 1.1 and 1.5 s | fight on to the end of the run, 40 s | [DANGER] throughout |
+| 5.8 s, others 790 or 1,520 off, in the fight | the same | [DANGER] throughout |
+| not at all | in the fight about 2 s after it began | [DANGER] |
+
+- **Comrades join the fight itself, 1 to 2 s after the first one starts it**, once they detect
+  the player too, and stay in it whether or not that one lives.
+- **A death alone starts no fight**: killed before they have joined, the first one takes the
+  fight with it, though they detect the player at that moment.
+- After the kill the word was never [CAUTION], which showed only for the first 0.2 to 0.5 s
+  of a fight.
+
+Not checked: comrades with no sight of the player, and a group indoors.
+
 ### 12.4 NPC against NPC [design on the wiki's Friendly Fire rules]
 
 - A hit by another actor goes to `Game::attacked_by_actor`: a victim that would not
@@ -823,6 +883,19 @@ on again. This is in addition to §10.3 (an ally that sees a fight joins it). Lo
   never kin when either's factions name the other's an enemy, and a faction in common that
   names no reactions counts only when one of them has no faction that does [design]. So
   Very Aggressive Fiends attack NCR troopers on sight, as neutrals.
+- **Kin that take no side** (#8576): a faction that names no reactions and that the
+  records put on enemies of each other is no side of a fight (`GameData::divided_faction`:
+  two actor records that list it have factions one of which names the other's Enemy;
+  15 of the 275 factions without reactions in the six masters, among them
+  GeneralIdleFaction, SmokerFaction, CreatureFaction, the Mojave civilians' dialogue
+  faction and Honest Hearts' NVDLC02TribalsFaction [observed]). Kin only by such
+  factions, where one of the two has a faction that names reactions and the other has
+  none, still never fight each other, but neither takes up the other's fights: no
+  Assistance (§10.3) and no alarm heard (§12.3) (`Game::kin_takes_no_side`,
+  `Game::help_reaction`) [engineering choice]. NVDLC02TribalsFaction holds White Legs,
+  Dead Horses and Sorrows alike; a Sorrow in it alone joined a White Leg's fight
+  against the player (docs/spec-notes/factions.md §9). All other kin help each other
+  as before.
 
 ### 12.5 Searching together [documented: GECK wiki Combat Search; design for the split]
 
@@ -854,7 +927,12 @@ on again. This is in addition to §10.3 (an ally that sees a fight joins it). Lo
   there, **hides** for the style's Wait Timer (no shots), steps out to the peek point and
   **waits to fire** for the Wait To Fire Timer, **fires** for the Fire Timer once it sees
   its target, and hides again [documented: the three timers]. Cover whose edge no longer
-  faces the target, or out of the weapon's range, is given up. Log: `takes cover … (a peek
+  faces the target, or out of the weapon's range, is given up; so is cover the one it
+  hides from has come within 256 units of (the edge's middle, `COVER_LEAVE_NEAR`) [design,
+  #8979: the player put 100 units in front of Cook-Cook, beyond the cover he hid behind
+  from the player's far start, was out of his sight at 130 units, and he went between
+  that cover and steps back for 25 s without a shot]. Log: `gives up its cover: … is at
+  it (… units from its edge)`. Log: `takes cover … (a peek
   … from it)`, `leaves its cover`, `gives up its cover`. Since §16 the edge is looked for
   within the weapon's reach less the 64-unit peek, and a fighter at its cover whose
   target is beyond its weapon's reach leaves it to close in (`leaves its cover to close in
@@ -896,11 +974,27 @@ on again. This is in addition to §10.3 (an ally that sees a fight joins it). Lo
   gunman whose target is nearer than 256 units (`BACK_OFF_WITHIN`) steps 192 units
   straight back from it, walking, and
   takes another step each time it gets there until the target is 64 units beyond that
-  distance. It comes before cover and flanks (the target is on top of it). Log:
+  distance. It comes before cover and flanks (the target is on top of it). Only from a
+  target it sees (`combat_tactics::steps_back`) [design, #8979]: a step straight back
+  from one it does not see keeps whatever hides it between them, and a post comes
+  before closing in, so it never saw it again; blind, it closes in instead. Log:
   `steps back from … , … units away (within …)`; the summary counts `steps back`. The
   weapon's Min Range is not used: it "tells combat AI they don't need to be closer than
   this value" [documented: GECK wiki Weapons], and the service rifle's 768 had the
   troopers backing away most of the fight (first run, 2026-10-16).
+  **Who stands instead** [design, #9221; `combat_tactics::stands_ground`]: a gunman that
+  would step back stands and fires when its target fights in close combat (melee, bare
+  hands or a creature's own attacks) and it is Foolhardy (Confidence 4), a robot (CREA
+  type 6), or a creature that runs no faster than a person walks (85.3 units/s,
+  `SLOW_RUN`). While it stands it takes no cover and no flank place either. It still
+  steps back from a gunman, and out of its own weapon's blast, where it could not fire.
+  A Foolhardy protectron had walked backwards at a crawl from a mutant with a bat until
+  it died, which looked like fleeing [observed: player report R-EB9TP39G's log]. The
+  original's rule is not known: observer check 9221-foolhardy-gunman-against-melee. Log:
+  `stands and fires at … , in melee … units away: no step back`; the battle summary
+  counts `stood instead`.
+  Accepted as built, Foolhardy people included (owner decision 2026-12-22, #9623): an exception to the
+  rule of 2026-10-16 that every gunman steps back.
   **Short-reach guns** [design, #2351; `combat_tactics::back_off_band`]: the step back
   must end no farther than where the gun stops closing in (§16), or it steps back past
   that and closes in again for ever: a bloatfly (Bloatfly1HP: Max Range 250, Min Range
@@ -924,7 +1018,11 @@ on again. This is in addition to §10.3 (an ally that sees a fight joins it). Lo
   of sight [design: owner 2026-10-19, fighters "flicker between targets"], or when
   another is nearer than half its target's distance (`TARGET_COMMIT_NEARER`: without
   it NCR troopers kept firing at Fiends 2,000 units off while melee Fiends charged
-  them, took no cover and lost the battle). A target out
+  them, took no cover and lost the battle). A target undetected but in plain view (cloaked,
+  in the dark) counts as detected for the 5 s, and is fired at, while it was detected in
+  the last 10 s [design, #9213: alert.md §2]. A gunman that has not seen its target for 2 s
+  logs why (`holds fire: … is in plain view but undetected`, `is outside its field of
+  view`, `is behind something`). A target out
   of sight is remembered, and the fighter goes back to it when it shows again within
   the margin.
 - **Strafing** [design: owner 2026-10-16, troopers "look like they dont know if they want
@@ -1028,7 +1126,7 @@ mixes the forward or back clip with a side one). So a fighter facing its target 
 goes at an angle, to a flank place round its target or backing off past something, plays a
 clip whose feet step up to 45° off where it goes, and they slide sideways over the ground.
 
-**The row** (Graphics › World and Animation, `npc-diagonal-movement`; off by default,
+**The row** (NVF Features › Visual Only, `npc-diagonal-movement`; off by default,
 owner decision 2026-12-08, #6536; `engine/nvforever/src/npc_diagonal.rs`) [design]:
 
 - The lower body turns about the actor's up axis toward the travel, by the angle between
@@ -1593,6 +1691,12 @@ animation combos". The player's swings already follow the attack clips' `a:` tex
   from the weapon's own attack group. So the style's attack chance sets how long combos
   run: at FalloutNV.esm's default 55 % about one blow in two goes on [hypothesis: the
   original's rule for when an NPC chains is not documented].
+- **The original's pace** [observed: campaign `creature_blows`, 2026-12-24, #9452; table in
+  combat-rules.md §10.2]: against a player standing still, medians of 1.6 s (cazador,
+  deathclaw) to 3.4 s (mole rat) between a creature's blows, a sledgehammer mutant 2.2 s,
+  with pauses that vary from blow to blow. Ours is the 1.2 s timer or the clip, so the
+  mole rat, the rat, the gecko and the mutant land 1.7 to 2.7 times the blows a second. Whether
+  to follow the original is the owner's call (docs/owner-review.md; #6083, #7297).
 - **Variants**: each swing takes its `_a` or `_b` clip by a roll of its own (as the
   player's, `fnv_combat::melee::swing_stem`), on a random sequence of its own so other
   fights roll as before.
@@ -1785,6 +1889,20 @@ documentation stops the rule is ours, tagged.
   - Walking speed: the AI's alert walking speed in game units a second (86.8 for people
     without their own) [hypothesis: the wiki's "around 110" from GetWalkSpeed is
     Oblivion's; with the masters' −110 base a person's modifier is about −23].
+  - **The Ghost People's encumbered speed** (#8449; theirs alone, owner decision
+    2026-12-19, `fnv_game::ghost_people`, `Game::dodge_speed`): 110 times the share of
+    its speed the Ghost keeps (`Awarenesses::pace_of`: crippled legs, a two-handed weapon
+    drawn), so 110 for one nothing slows and its Encumbered Speed Modifier is about 0
+    with the masters' base of −110 and mult of 1 (`combat_style::encumbered_speed`)
+    [documented: "Encumbered Speed is usually somewhere around 110", GECK wiki Combat
+    Style; design: that the page's 110 is the scale the styles' bases were written
+    against. What the original reads there is not known: observer check
+    8449-ghost-people-dodges-and-throws]. With their walking speed (72 to 87) it took 23
+    to 38 points off [observed: Ghost Trappers, Dodge % 75 and Not Under Attack Mult
+    0.75, dodged at 27.8 %, and the Ghost Harvesters and Seekers, Dodge % 25, at 0 %: a
+    Villa fight of 75 s gave 0 and 1 dodges in 53 and 49 decisions, then 9 in 59 with
+    the trappers at 56 %]. Everyone else keeps the walking speed above: read that way
+    for every fighter, the dogs' dodges rose from 25 % to 56 % (smoke `combat-dogs`).
 - **Which way** [hypothesis: the wiki names the multipliers but not how they combine]:
   weights back = Dodge Back While / Not Under Attack Mult, forward = Dodge Forward While /
   Not Attacking Mult ("attacking": its own blow on the way), sideways = 1, one roll among
@@ -1794,8 +1912,30 @@ documentation stops the rule is ours, tagged.
   L/R, Forward or Back Timer; it walks that long at its walking speed [hypothesis], to a
   navmesh point that far left, right, back or forward of the line to its target, facing
   its target as fighters do (people; creatures turn to the way they go, as for every
-  post). Forward stops at its melee stop distance (it never dodges into its target); a
-  dodge shorter than 32 units is an idle instead [design].
+  post, but the Ghost People, below). Forward stops at its melee stop distance (it never
+  dodges into its target); a dodge shorter than 32 units is an idle instead [design].
+- **A Ghost's dodge is a sidestep** (#8449; theirs alone, owner decision 2026-12-19)
+  [design]: one of the Ghost People (`fnv_game::ghost_people`) whose movement clips have
+  a walk to the left, to the right and backward (`creature_pace::sidesteps`) keeps its
+  heading and steps along the way of the dodge at once (`fnv_nav::Walker::sidestep`, set
+  by `fnv_ai` for `PostKind::Dodge` when the engine named it, `Ai::set_sidesteps`), drawn
+  facing its target with the sideways or backward leg clip (the fighters' lock). Its step
+  back from a target too near (a grenade's blast, §16) is the same sidestep: turned away
+  to walk, a Ghost Seeker lost sight of the target it kept its distance from and came
+  back, over and over. [observed: before, a creature turned on the spot at its turn rate
+  before it set off, so a Ghost Trapper's dodge of 0.65 s to its right was spent turning
+  (`mtturnright`) and it moved nowhere.] The Ghost People's folder has the three clips
+  (`locomotion\mtleft.kf`, `mtright.kf`, `mtbackward.kf`) [observed: `fnvtool bsa list`
+  of DeadMoney - Main.bsa]. Many other folders have them too (radscorpions, mantises,
+  bloatflies, feral ghouls, ants, super mutants and nightkin, Mister Handy and Gutsy,
+  protectrons, ED-E [observed: the lines `creature pace: … steps left, right and back`
+  of the smoke runs of 2026-12-19]); those creatures and people still turn to the way
+  they go, as before.
+- **No dodge clip** [observed: `fnvtool bsa list`, the 65 `.kf` of
+  `meshes\nvdlc01\creatures\ghosts`]: the Ghost People's folder has no clip named for
+  a dodge; the hops a player sees in their fights are the idle tree's combat idles
+  (`NVDLC01GhostCombatIdlesHopLeft`/`HopRight`, idles.md §14.4), played while they stand.
+  So a dodge is drawn with the walking clips, here and for every other actor.
 - **Not built**: Acrobatic Dodge % Chance (no documented meaning; 50 in one style).
 - Log: `npc combat: … dodges left|right|back|forward from … (… s, … units; … %)`; summary
   counts.
@@ -1986,6 +2126,13 @@ its blows), `crippled-torso-arms` (the player is held).
   from a power attack's clip: after the ghoul's lunge (hit at 0.67 s) its blow on the run
   had begun 232 units out by the lunge's time and missed.
 
+**A stall says why** (`npc_combat::stall_due`, #9837) [design]: a creature or melee fighter
+within 256 units beyond its strike distance that has decided nothing (no blow, hold or
+block, none due) for 5 s logs what keeps it, and again every 15 s: `… has begun no attack on
+… for 5 s: not facing it (80° off), …; at …, the target at …, moving at … units/s, stops
+within …, post …`. It changes nothing in the fight. A night stalker once stood 45 s without
+a line of log; the cause is not known.
+
 ### 18.4 Creatures' weapons (item 39, the nightkin's rebar club)
 
 Super mutants and nightkin are creatures (CREA type Super Mutant on
@@ -2083,6 +2230,87 @@ bloatfly and protectron folders also keep stance clips there.
   per second; at most one switch every 1.5 s, the new arm's equip clip played before it
   attacks. Mister Handy: saw within 192, flamer beyond. Mister Gutsy: flamer within 512,
   plasma gun beyond 600, and between the two the one in use.
+- **Its own attack first, once in reach** (#9836): a creature's own attack goes before the
+  gun in use once its target is within the distance it strikes from
+  (`body_weapon::Arm::strike`, `npc_combat::creature_spacing`). Not for:
+  - a Ranged Only style (`CSFireAntSoldier` 0x0014F436: the fire ant soldier stays at its
+    flame's distance, as the original's does, which flamed from about 430 to 200 units and
+    never changed weapon [observed: observer batch #9874, 2026-12-24]);
+  - a long flame, below: Gojira's;
+  - a creature held to its weapon by SetPreventWeaponSwitch.
+
+  A creature that has put its body weapons away (`body_weapons::BodyWeaponsAway`: its own
+  attack in use, or every arm's limb crippled) gets no embedded gun from `npc_combat`,
+  which gives one to any other creature with nothing drawn and the gun's node in its
+  skeleton. Before, the choice of its own attack was made and then undone there each
+  frame, so such a creature went on firing.
+- **On the way in** (#9851, #9836; `body_weapon::restrict_melee_first`). For a creature with
+  a body gun and an attack of its own, and either
+  - a **Melee Only** style (the lakelurk's 0x0014F451, the centaur's 0x0003A37D):
+    "melee/hand-to-hand as their primary weapon" [documented: GECK wiki Combat Style], not
+    the only one. Before, a gun taken up at a distance became fists: 0 shots; or
+  - no gun but **flames whose weapon's Max Range is no more than 700 units**, and not a
+    Ranged Only style (`body_weapon::short_flame`: the fire gecko, whose `CSNVFireGecko` 0x00113247 restricts
+    nothing). Before, it breathed fire on its way in.
+
+  The rule:
+  - Within 700 units of a target it can reach it starts no shot, so a short flame gets none
+    off on the way in.
+  - It takes up its own attack at once if it has not fired, else 2.5 s after its last shot,
+    wherever it is by then.
+  - A target no way reaches (§24) is shot at from any distance its gun reaches. Whether it
+    hides from such a target is judged by that gun also while its own attack is still in
+    hand; before, it ran to a hiding place first and never fired.
+  - It closes in all the time and takes no cover, whatever its style's Take Cover Chance
+    [design: the original's centaur kept coming on open ground; cover to be had was not
+    tried].
+  - A target that moves off is shot at again beyond the limit plus 15 % [design; a player
+    backing away from the fire gecko was not flamed].
+
+  What the original did [observed: captures `p52g_melee_only_9851`,
+  `p53c_lurk_centaur_9836` (one trial a distance), `p53a_fire_gecko_9836` (two) and
+  `p53b_gecko_backing_9836` (four runs), 2026-12-24, on open ground]:
+
+  | | Lakelurk, centaur | Fire gecko |
+  |---|---|---|
+  | Player in reach, standing | Begun at 750 units or nearer: no shot; at 850: one and none; at 950 or further: 1 to 6. The nearest shots began at 738 to 788, one at 573 | No flame, from 300 to 2,000 |
+  | Change to the own attack | 2.2 to 2.7 s after the last shot, 363 to 689 units off: no fixed distance | Within 1 s from 300 and 600, on arrival (203 to 211) from 1,000 and 2,000 |
+  | Own attack | | From about 200 to 245; at a player backing away begun from up to 490 |
+  | Player on a roof | Own attack first, the ranged one again after about 5 s, then firing on | The same, the first flame at 11.6 s from 627 units; from 438 nothing for 22 s, not copied |
+
+  And others, one or two runs each [observed: capture `p53k_roboscorpions_9851`,
+  2026-12-24]:
+
+  | From 1,000 or 2,000 units | On the way in | Change to the own attack |
+  |---|---|---|
+  | Suicide roboscorpion | fires at about 1,470, 1,220, 950 and 690; from 1,000 once, begun at 713 and 739; no stop | at 139 to 215 |
+  | Melee roboscorpion | fires only when its loot list gave it cells (below); in these four runs never | none: it has another weapon in hand from the start |
+  | Evolved centaur | one shot, begun at 822 | 2.7 s after it, at 440 |
+  | Lakelurk king | two, begun at 932 and 719 | 2.2 s after the last, at 543 |
+  | Gojira | no flame before 319; stops at 317 | never: flames on for 26 s |
+
+  - **The limit** is a round number among the nearest shots seen (690 to 740 units); one of
+    a lakelurk's began at 573, nearer than it allows. That one limit serves all is a
+    [hypothesis]: they have nearly the same one with different Min and Max Ranges, and the
+    lakelurk's lies above its weapon's Max Range. No documented field or setting fits: the
+    only one near by name, `fCombatDistanceMin`, is unused and much shorter [documented:
+    GECK wiki Unused Game Settings; Complete List of GameSettings].
+  - **Gojira** carries a flame whose Max Range is far longer than the gecko's and whose
+    projectile reaches no further than the gecko's. It keeps to its flame, near its target
+    too, and stands off by its flame's reach (§16: the shorter of the two, by half). That
+    the weapon's Max Range makes the difference is a [hypothesis]; their weapon lists (CREA
+    LNAM) differ too.
+- **A Melee Only creature's gun without rounds is none** (#9851,
+  `fnv_combat::data::CombatForms::has_rounds`): with an attack of its own, it does not use a
+  body gun while it carries no ammunition the gun accepts (WEAP NAM0), looked at through the
+  fight. So do the original's two roboscorpions [observed: capture `p53n_stinger_ammo_9851`,
+  2026-12-24, two fights each, begun at 1,500 units]: the melee one without cells fired no
+  shot, with cells (50 given, or some from its loot list) it fired twice a fight, at about
+  1,100 and 900, running on, and changed to its own attack at 490 to 505; the suicide one
+  with its cells taken fired none. The cells were not used up, nor are they here. That it
+  holds for every Melee Only creature is a [hypothesis]. Other styles are left out:
+  Securitrons and holograms (Ranged Only) can never carry rounds for their guns, and do
+  fire them.
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the
@@ -2125,6 +2353,29 @@ bloatfly and protectron folders also keep stance clips there.
   sentry bot's missile launcher fired every 0.63 s; now every 0.967 s (`2hlattackleft.kf`
   `a:R`), still without reloads (its folder has no reload clip).
 
+**What the original does under Melee Only** (the first runs; the rule built on these and
+the later ones: "On the way in", above) [observed: capture job
+`p52g_melee_only_9851`, 2026-12-24, save nvfairport, one creature at a time on open
+ground, the player standing in god mode, one run each; #9851]: `NVCrLakelurk` and
+`VCrTier2CentaurMed`, whose combat styles (0x0014F451, 0x0003A37D) are Melee Only, **do use
+their ranged body weapons**. A shot is counted by the fire event and a projectile by its
+impact; a Mister Gutsy was the control.
+
+| The fight begins at | Lakelurk (`LakelurkSonic2HL`) | Centaur (`CentaurSpitMissile`) |
+|---|---|---|
+| 300 and 600 units | changes to its other weapon first, closes in; no shot | the same |
+| 1,000 | one shot from about 920, closes in, changes at about 690 | one from about 720, changes at about 440 |
+| 2,000 | three shots, from about 1,920, 1,330 and 770; changes at about 420 | five, from about 1,700 to 860; changes at about 360 |
+| about 690 in the open, the player on a boxcar it cannot climb | takes up its other weapon, then the ranged one again after about 5 s and fires on: 7 shots in 16 s, creeping in to about 510 | the same: 11 shots in 20 s, without a step |
+| about 450, under the same boxcar, no line of sight | keeps the ranged weapon, goes to its foot and stands there; nothing in 27 s | the same |
+
+- With the ranged weapon in use both keep coming when the way is open; neither stops to
+  shoot from a distance. The weapon in use at the start is the ranged one.
+- So Melee Only keeps neither from a ranged body weapon; it reads as a preference for
+  melee once near enough [hypothesis]. The distance of the change was not the same twice,
+  and the other weapon was only seen to be another than the ranged one (their second
+  carried weapon, by the records [hypothesis]).
+
 **Not built**: VATS targeting of a body weapon; the original's own switching rule (a
 capture of a Mister Gutsy at several distances would settle it); the protectron's and
 other robots' clips and nodes were not looked at one by one (they take the same path:
@@ -2145,6 +2396,21 @@ checked against the original (observer-checks.md item 20):
   (frag, plasma and pulse grenades, dynamite), from the actor's inventory, the lowest
   FormID of those it carries; one used up per throw (rounds of guns still come from
   nowhere, owner 2026-10-17: a grenade is the weapon itself).
+- **The Ghost People** (#8449; of the creatures theirs alone, owner decision 2026-12-19,
+  `fnv_game::ghost_people`): a Ghost throws the grenade it holds as a person does (other
+  creatures still never throw). One whose combat style is not Melee Only, holding a hand
+  weapon (hand to hand or melee), takes up a grenade it carries that its weapon list
+  (CREA LNAM) holds while its target is more than 550 + 64 units away, and its hand
+  weapon again once the target is within 550 − 64 units (not within 3 s of the swap),
+  the grenades are thrown or the fight is over (`fnv_game::rearm`, "Thrown at range";
+  `Game::take_up_thrown`) [design: the same floor as the throw's; the list's part
+  hypothesis, creature-weapon-list.md §3]. The Ghost Seekers' Gas Tank
+  (`NVDLC01WeapGhostGasBomb`: Grenade Throw (1 Hand), projectile `Lobber` with an
+  explosion, listed in `NVDLC01GhostWeapons`, one carried) [observed: DeadMoney.esm,
+  `fnvtool esm decode`] is the case the rule was written from; a Ghost holding a gun
+  keeps it, as a gunman does, and people and every other creature are unchanged. When
+  and from where the original's Seekers throw: observer check
+  8449-ghost-people-dodges-and-throws.
 - **Who** (2026-11-01, issue #1303): only an actor whose held weapon is the grenade. A
   gunman keeps the grenades it carries [observed: observer check 20, o12_grenades and
   o13_airport on the airport runway: Powder Gangers carrying 4-10 dynamite threw none in
@@ -2191,7 +2457,8 @@ checked against the original (observer-checks.md item 20):
   when another grenade type is held. This fixes execution and inventory ownership;
   it does not retune timing toward the original or redefine mines and other throws.
 - Not built: choosing to swap from a gun to a grenade for one throw, throwing from the
-  clip's release key, grenades for creatures, mines.
+  clip's release key, mines, and weapons of animation type Thrown (1 Hand) (throwing
+  spears, tomahawks: the Ghost Harvesters carry 10 throwing spears and never throw one).
 
 ## 21. NPCs use their stimpaks (owner request 2026-10-25)
 
@@ -2348,7 +2615,11 @@ Combat is not a parity target; the rules are **[design]** unless tagged. Rules:
   condition kept). Ammunition is copied: one round of it is added to the fetcher's
   inventory and the source keeps its own. Then the weapon it went for is equipped. A
   fetch that has not arrived after 20 s, or whose item is gone, is dropped and the item
-  given up.
+  given up. An actor whose way has got no shorter for 2.5 s (`rearm::held_up`) while the
+  item is within its reach, 160 units horizontally and 192 up or down, takes it from where
+  it stands: what holds it up is what the item lies on [design, #9899: Violet pressed on a
+  rock 46 units from her ammunition until the 20 s were over]. It climbs to an item out of
+  reach from its way (actor-jumps.md §4).
 - **Fists** remain what an NPC fights with when nothing is usable and nothing is within
   reach.
 - **Not changed**: the weapon an actor starts with (the outfitting's rule by damage,
@@ -2446,7 +2717,21 @@ fighter or a creature had no answer at all.
   reach: `fnv_game::combat_group::Tactics::out_of_reach`, log `cannot reach …: no way to
   it` / `its way ends beyond its reach, twice; it closes in no more (aimed at …, its way
   ends at …)`. A way that reaches resets the count, so a target running about on the same
-  ground never counts. A way that ends short of where it aimed (the target's place, led
+  ground never counts. Returning from a combat/alert state (`Alert`, `Combat`, `Lost`) to
+  `State::Normal` clears the combat reach-retry timer (`no_way_to`) and consecutive failure
+  count (`reach_fails`) once on the transition (tracked via `was_in_combat` before early
+  returns such as rooted, AI-off, code-mod directive, restrained, quiet update, walk-up, or
+  continuing scripted weapon order) so a later fight starts fresh, while active combat/lost
+  states (including mid-combat `root`, scripted weapon orders, and loaded-area departures)
+  and a continuing scripted melee order staying in `State::Normal` preserve their own
+  backoff; physical relocation (`Ai::relocate`) still clears retry state unconditionally
+  because the actor moved to a new cell/position. Non-combat moving-package retries
+  (`follow_no_way`, keyed by `(package, target)`) stay separate from combat retries so
+  temporary combat interruptions preserve an active package retry, while package/target
+  changes, successful walks, regaining follow proximity (within horizontal and vertical
+  bounds while stationary or travelling), rooting, relocation, and loaded-area departures
+  invalidate it `[design]`. A way that ends short of where it
+  aimed (the target's place, led
   ahead of a running target) is tried once more to where the target stands now, unled
   (`reaches_unled`, searched without walking it): a lead past a wall or off the navmesh is
   no reason to count a target on open ground out of reach (a gecko chasing a running
@@ -2484,12 +2769,15 @@ fighter or a creature had no answer at all.
   target having a line of fire on it (looked at every `HIDE_LOOK_EVERY`, 0.25 s) for
   `HIDE_SEEN_FOR` (1 s) in a row, it gives the place up and looks for another, at most
   every `HIDE_MOVE_GAP` (2 s) so a fighter hit on its way does not turn about at every hit.
-  A place the AI found no way to is given up at once. The latest 8 places given up are not
-  taken again. Log `… leaves its hiding place from …: hurt there` / `its target has a line of
+  A place the AI found no way to is given up at once, and the next search waits
+  `COVER_RETRY` (2 s) rather than running that frame (a fighter on a navmesh island with
+  every place out of its way searched every frame before, #8764). The latest 8 places given
+  up are not taken again. Log `… leaves its hiding place from …: hurt there` / `its target has a line of
   fire on it there` / `no way there`.
 - **Nowhere to hide** (`combat_tactics::withdraw_point`): it moves `WITHDRAW_STEP` (1,024)
   straight away from its target, turning up to 90° either way where the navmesh does not
-  go on (as a flight's last try, §12.2), to a place farther from the target; post
+  go on (as a flight's last try, §12.2), to a place farther from the target and not one
+  another fighter's post holds nor one it gave up (#8764); post
   `Withdraw`, log `… has nowhere to hide from …, out of its reach: it moves away`. Hurt or
   seen there it moves again. With nowhere to go either it stands and logs `… and nowhere to
   go` (the `Cornered` event's counterpart).
@@ -2500,7 +2788,12 @@ fighter or a creature had no answer at all.
 - **Checks**: unit tests in `crates/fnv-ai/tests/carry.rs` (a target off the navmesh and one
   on a roof over it: out of reach only on the second try, no more closing in, a hiding post
   walked to, a new one taken, attacked once it comes down; a target running about on the
-  ground is never out of reach), `combat_tactics` (hiding places behind a rock on a
+  ground is never out of reach; returning to `State::Normal` clears combat `no_way_to` and
+  `reach_fails` once on the transition even under overriding activities/early returns while
+  mid-combat `root`, scripted weapon orders, loaded-area departures, and active combat/lost
+  searches preserve backoff, `relocate` clears backoff on physical move, and non-combat
+  `follow_no_way` retries survive temporary combat interruption of the same package while
+  invalidating on package/target switch, unload, and root), `combat_tactics` (hiding places behind a rock on a
   synthetic navmesh, a move away where there is none) and `npc_combat` (when a hiding place
   is given up; `hides_out_of_reach`: a gunman in range with a line of fire does not hide).
   Smoke `combat-out-of-reach-roof-melee` (the player on the roof of Goodsprings' general

@@ -8,6 +8,9 @@
 //! only, a timer that reads GameDaysPassed but brings nobody in, and the near misses of
 //! the last two rules: a den built like the first whose actor a quest's script names, and
 //! a trigger built like the ambush whose actors stand there from the start.
+//!
+//! Party mode (`fnv_game::Game::party_hit_counts`): in the host's game, another player's hit
+//! and kill are the player's in a story NPC's `OnHit player` and `OnDeath player` blocks.
 
 use crate::common;
 
@@ -15,6 +18,7 @@ use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig};
 use fnv_game::GameData;
+use fnv_script::vm::Value;
 use fnv_script::FunctionTable;
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
 use serde_json::Value as Json;
@@ -35,6 +39,7 @@ const S_TIMER: u32 = 0x907;
 const S_CAMP: u32 = 0x908;
 const S_STORY_QUEST: u32 = 0x909;
 const S_SCENE: u32 = 0x90A;
+const S_PARTY_NPC: u32 = 0x90B;
 // Bases.
 const B_DEN: u32 = 0xA00;
 const B_DEN_TRIGGER: u32 = 0xA01;
@@ -47,6 +52,7 @@ const B_ONE_ACTOR: u32 = 0xA07;
 const B_TIMER: u32 = 0xA08;
 const B_CAMP: u32 = 0xA09;
 const B_SCENE: u32 = 0xA0A;
+const B_PARTY_NPC: u32 = 0xA0B;
 // References.
 const R_DEN: u32 = 0xB00;
 const R_DEN_TRIGGER: u32 = 0xB01;
@@ -63,6 +69,7 @@ const R_GUARD: u32 = 0xB0B;
 const R_SCENE: u32 = 0xB0C;
 const R_LOCAL_A: u32 = 0xB0D;
 const R_LOCAL_B: u32 = 0xB0E;
+const R_PARTY_NPC: u32 = 0xB0F;
 
 /// A placed reference's "initially disabled" record flag.
 const INITIALLY_DISABLED: u32 = 0x800;
@@ -152,9 +159,16 @@ fn plugin_bytes() -> Vec<u8> {
         source_script(S_STORY_QUEST, "TestStoryQuestScript", "short iDone\nbegin GameMode\nif TestGuardRef.GetDead\nset iDone to 1\nendif\nend\n"),
         // Built like the ambush, but its actors stand there from the start.
         source_script(S_SCENE, "TestSceneScript", "short bDone\nbegin OnTriggerEnter player\nif bDone == 0\nTestLocalARef.Enable\nTestLocalBRef.Enable\nset bDone to 1\nendif\nend\n"),
+        // A story NPC whose blocks answer the player's hit and kill only.
+        source_script_with(
+            S_PARTY_NPC,
+            "TestPartyNpcScript",
+            "short iHit\nshort iKilled\nbegin OnHit player\nset iHit to iHit + 1\nend\nbegin OnDeath player\nset iKilled to 1\nend\n",
+            &[(1, "sSource", 0), (2, "iHit", 1), (3, "iKilled", 1)],
+        ),
     ]
     .concat();
-    let npcs = [npc(0x7, "Player", None), npc(B_CRITTER, "TestCritter", Some(S_CRITTER)), npc(B_PLAIN, "TestBandit", None), npc(B_QUEST_NPC, "TestQuestNpc", Some(S_QUEST_NPC))].concat();
+    let npcs = [npc(0x7, "Player", None), npc(B_CRITTER, "TestCritter", Some(S_CRITTER)), npc(B_PLAIN, "TestBandit", None), npc(B_QUEST_NPC, "TestQuestNpc", Some(S_QUEST_NPC)), npc(B_PARTY_NPC, "TestPartyNpc", Some(S_PARTY_NPC))].concat();
     let actis = [
         acti(B_DEN, "TestDen", S_DEN),
         acti(B_DEN_TRIGGER, "TestDenTrigger", S_DEN_TRIGGER),
@@ -188,6 +202,7 @@ fn plugin_bytes() -> Vec<u8> {
         placed(b"REFR", R_SCENE, "TestSceneRef", B_SCENE, 1200.0),
         placed(b"ACHR", R_LOCAL_A, "TestLocalARef", B_PLAIN, 1300.0),
         placed(b"ACHR", R_LOCAL_B, "TestLocalBRef", B_PLAIN, 1400.0),
+        placed(b"ACHR", R_PARTY_NPC, "TestPartyNpcRef", B_PARTY_NPC, 1500.0),
     ]
     .concat();
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestCell"))]);
@@ -225,7 +240,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
     g.new_game();
     g.player_entered(Some(FormId(CELL)));
     g
@@ -246,6 +261,7 @@ fn the_encounters_are_picked_by_what_their_scripts_do() {
         (S_TIMER, "a timer that brings nobody"),
         (S_CAMP, "a den whose actor the story names"),
         (S_SCENE, "a trigger for actors already there"),
+        (S_PARTY_NPC, "a story NPC's OnHit and OnDeath"),
     ] {
         assert!(!found.contains(&FormId(s)), "{what} is no encounter: {found:?}");
     }
@@ -260,4 +276,43 @@ fn an_encounter_counts_other_players_only_with_other_players_in_the_game() {
     g.coop_actors.insert(FormId(R_BANDIT_B), "B".into());
     assert!(g.coop_encounter(FormId(R_AMBUSH)));
     assert!(!g.coop_encounter(FormId(R_STORY_TRIGGER)));
+}
+
+#[test]
+fn with_party_mode_another_players_hit_and_kill_are_the_players_on_a_story_npc() {
+    use fnv_game::game::event::{ON_DEATH, ON_HIT};
+    let f = fixture();
+    let mut g = game(&f);
+    let npc = FormId(R_PARTY_NPC);
+    // Another player's actor in the host's game (any reference stands in for one here).
+    let other = FormId(R_BANDIT_B);
+    g.coop_actors.insert(other, "B".into());
+    let hit = |g: &mut Game<'_>, by: FormId| g.ref_event(npc, ON_HIT, Some(Value::Ref(by.0)), Some(by));
+    let hits = |g: &Game<'_>| g.ref_var_named(npc, "iHit").unwrap_or(0.0);
+
+    // Without party mode: only the host's own hit is the player's.
+    assert!(!g.party_hit_counts(ON_HIT));
+    hit(&mut g, other);
+    assert_eq!(hits(&g), 0.0, "another player's hit is not the player's without party mode");
+    hit(&mut g, FormId::PLAYER_REF);
+    assert_eq!(hits(&g), 1.0, "the host's own hit is");
+
+    // With it: the other player's hit and kill are.
+    g.party.on = true;
+    assert!(g.party_hit_counts(ON_HIT) && g.party_hit_counts(ON_DEATH));
+    hit(&mut g, other);
+    assert_eq!(hits(&g), 2.0, "another player's hit is the player's with party mode");
+    // Someone who is no player is still not.
+    hit(&mut g, FormId(R_LOCAL_A));
+    assert_eq!(hits(&g), 2.0, "an NPC's hit is never the player's");
+    g.ref_event(npc, ON_DEATH, Some(Value::Ref(other.0)), Some(other));
+    assert_eq!(g.ref_var_named(npc, "iKilled").unwrap_or(0.0), 1.0, "another player's kill is the player's with party mode");
+
+    // A guest's game runs no world actor's blocks of the host's story, party mode or not.
+    g.coop_guest = true;
+    assert!(!g.party_hit_counts(ON_HIT));
+    // Alone again: single player is unchanged.
+    g.coop_guest = false;
+    g.coop_actors.clear();
+    assert!(!g.party_hit_counts(ON_HIT));
 }

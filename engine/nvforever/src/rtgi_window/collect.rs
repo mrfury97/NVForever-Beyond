@@ -197,7 +197,7 @@ impl std::fmt::Display for WindowSummary {
         let (c, mib) = (&self.census, |b: usize| b as f64 / f64::from(1 << 20));
         write!(
             f,
-            "{} placed instances of {} meshes ({:.1} a mesh, {} files, {} copied), {} triangles ({} of the landscape in {} cells, {} without heights), {:.1} MiB read, scene {:.1} MiB; of {} shapes: {} outside the box, {} clutter, {} elsewhere, {} see-through, {} actors and effects, {} unseen; {} grey and {} white textures, {} emitters",
+            "{} placed instances of {} meshes ({:.1} a mesh, {} files, {} copied), {} triangles ({} of the landscape in {} cells, {} without heights), {:.1} MiB read, scene {:.1} MiB; of {} shapes: {} outside the box, {} clutter, {} with a transform that is no number, {} elsewhere, {} see-through, {} actors and effects, {} unseen; {} grey and {} white textures, {} emitters",
             self.placed,
             self.unique,
             self.sharing(),
@@ -212,6 +212,7 @@ impl std::fmt::Display for WindowSummary {
             c.candidates,
             c.outside,
             c.clutter,
+            c.unplaced,
             c.elsewhere,
             c.see_through,
             c.actors_and_effects,

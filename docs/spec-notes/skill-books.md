@@ -102,8 +102,10 @@ No skill book carries the flag (§1).
 
 ## 7. Not built
 
-Reading books that teach nothing (their OnEquip blocks), NPCs reading books, and the NVSE
-book functions (GetBookSkill, GetBookFlags, …).
+Reading books that teach nothing (their OnEquip blocks) and NPCs reading books.
+
+The book functions GetBookSkill / SetBookSkill and GetBookFlags / SetBookFlags are built
+(JohnnyGuitar; `crates/fnv-extender/src/nvse_jg1.rs`).
 
 ### Wave 6D-7 Live Observation (2026-11-25)
 - **Skill book pool, Comprehension, and 98/100 consumption** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging, catalog `tools/capture/nvse/catalogs/wave6d7_actors_avs_aid_slots_observed.json`, probe `w6d7_10_skill_book_equip_pool_comprehension_and_cap`]: equipping a skill book adds `+3` (`+4` with `Comprehension`) into the permanent modifier pool (`start(45.0/45.0)|noComp(45.0/48.0/48.0,c=0)|comp(45.0/52.0,c=0)`) and consumes the book even at skill `98` and `100` (`at98(113.0/100.0,c=0)|at100(115.0,c=0)`).

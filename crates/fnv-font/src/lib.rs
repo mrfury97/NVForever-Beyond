@@ -1,26 +1,72 @@
 //! The interface's bitmap fonts, `.fnt` files (docs/spec-notes/fonts.md).
 //!
-//! A `.fnt` file is a table of 256 glyphs, one per character code, over one texture that
-//! holds their pictures (§2). [`Font::parse`] reads it; [`Font::lines`] sets a text in
-//! lines, wrapping at a width (§3). Lengths are in the interface's units, which are the
-//! texture's texels at the font's own size.
+//! A `.fnt` file is a table of 256 glyphs, one per character code, over the texture that
+//! holds their pictures (§2; a font of more textures: [`Paged`], §2.4). [`Font::parse`]
+//! reads it; [`Font::lines`] sets a text in lines, wrapping at a width (§3). Lengths are in
+//! the interface's units, which are the texture's texels at the font's own size.
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum FontError {
-    #[error("font file is {found} bytes, expected {expected}")]
-    Size { found: usize, expected: usize },
-    #[error("font names {0} textures; only fonts with one are understood")]
+    #[error("font file is {found} bytes, which fits no layout of {textures} texture(s): expected {expected:?}")]
+    Size { found: usize, textures: u32, expected: Vec<usize> },
+    #[error("font names {0} textures; 1 to {MAX_PAGES} are read")]
     Textures(u32),
+    #[error("font names {0} textures; Font::parse reads fonts with one (Paged::parse reads more)")]
+    Paged(u32),
     #[error("font has no texture name")]
     NoTexture,
+    #[error("glyph {code} names texture {raw:#010x}, but the font has {pages}")]
+    Page { code: u8, raw: u32, pages: u32 },
 }
 
 /// Bytes before the glyph table: the size, two counts and the texture name's room (§2).
 const HEADER: usize = 12;
 const NAME_ROOM: usize = 284;
 const GLYPH: usize = 56;
-/// The size of every font file (§2).
+/// The size of every one-texture font file (§2).
 pub const FILE_SIZE: usize = HEADER + NAME_ROOM + 256 * GLYPH;
+/// The most textures (pages) a font is read with [design: a sanity bound; every file seen
+/// names one, the file of #8612 two].
+pub const MAX_PAGES: u32 = 16;
+
+/// Where a font of more than one texture keeps the further names (docs/spec-notes/fonts.md
+/// §2.4). Both are [hypothesis]; they give different file sizes for every count from 2 to
+/// [`MAX_PAGES`], so the file's size says which one a file is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Layout {
+    /// Each texture is the integer at bytes 8 to 11 (1 in the one-texture files) and its
+    /// name's 284 bytes: 288 bytes a texture.
+    Records,
+    /// The integer at bytes 8 to 11 once, then the names, 284 bytes each.
+    Names,
+}
+
+impl Layout {
+    fn name_at(self, page: usize) -> usize {
+        match self {
+            Layout::Records => HEADER + page * (4 + NAME_ROOM),
+            Layout::Names => HEADER + page * NAME_ROOM,
+        }
+    }
+
+    fn glyphs_at(self, pages: usize) -> usize {
+        self.name_at(pages - 1) + NAME_ROOM
+    }
+
+    fn size(self, pages: usize) -> usize {
+        self.glyphs_at(pages) + 256 * GLYPH
+    }
+}
+
+/// A texture's path in the game's files, from its name as a font file has it.
+pub fn page_dds_path(name: &str) -> String {
+    format!("textures\\fonts\\{}.dds", name.to_ascii_lowercase())
+}
+
+/// The same picture as a `.tex` file ([`Tex`], fonts.md §2.2).
+pub fn page_tex_path(name: &str) -> String {
+    format!("textures\\fonts\\{}.tex", name.to_ascii_lowercase())
+}
 
 /// A font's picture as a `.tex` file (docs/spec-notes/fonts.md §2.2): the width and the
 /// height as little-endian u32, then four bytes a texel, rows from the top, the colour in
@@ -146,6 +192,7 @@ impl Line {
     /// font's picture was not read).
     pub fn text_spaced(&self, font: &Font) -> String {
         let space = font.glyph(b' ').advance();
+        let caps_only = self.glyphs.iter().any(|g| g.ch.is_lowercase()) && font.caps_only();
         let mut out = String::new();
         let mut end = 0.0;
         let mut previous = None;
@@ -157,11 +204,140 @@ impl Line {
                 out.extend(std::iter::repeat_n(' ', n));
             }
             out.push(g.ch);
-            end = g.x + font.glyph_of(g.ch).advance();
+            end = g.x + font.glyph_of_in(caps_only, g.ch).advance();
             previous = Some(g.ch);
         }
         out
     }
+}
+
+/// A font file as it is, with any number of textures (pages, docs/spec-notes/fonts.md
+/// §2.4): its glyphs' corners are on their own page, `page_of` says which.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paged {
+    /// `texture` is the first page's name; the corners of `glyphs` are on their own page.
+    pub font: Font,
+    /// The pages' names as the file has them, without folder or extension.
+    pub pages: Vec<String>,
+    /// By character code, the page each glyph's picture is on.
+    pub page_of: Vec<u8>,
+}
+
+impl Paged {
+    pub fn parse(bytes: &[u8]) -> Result<Paged, FontError> {
+        if bytes.len() < HEADER {
+            return Err(FontError::Size { found: bytes.len(), textures: 0, expected: vec![FILE_SIZE] });
+        }
+        let count = u32_at(bytes, 4);
+        if count == 0 || count > MAX_PAGES {
+            return Err(FontError::Textures(count));
+        }
+        let n = count as usize;
+        let layout = [Layout::Records, Layout::Names]
+            .into_iter()
+            .find(|l| l.size(n) == bytes.len())
+            .ok_or_else(|| {
+                let mut expected = vec![Layout::Records.size(n), Layout::Names.size(n)];
+                expected.dedup();
+                FontError::Size { found: bytes.len(), textures: count, expected }
+            })?;
+        let pages = (0..n)
+            .map(|p| {
+                let name = &bytes[layout.name_at(p)..layout.name_at(p) + NAME_ROOM];
+                let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+                if end == 0 {
+                    return Err(FontError::NoTexture);
+                }
+                Ok(name[..end].iter().map(|&b| b as char).collect::<String>())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let start = layout.glyphs_at(n);
+        let mut page_of = Vec::with_capacity(256);
+        let glyphs = (0..256)
+            .map(|code| {
+                let at = start + code * GLYPH;
+                let f = |k: usize| f32_at(bytes, at + 4 * k);
+                // Numbers 1 to 8 are the four corners; the top left and bottom right say it all.
+                let glyph = Glyph { uv: [f(1), f(2), f(7), f(8)], width: f(9), height: f(10), before: f(11), after: f(12), ascent: f(13) };
+                let raw = u32_at(bytes, at);
+                // One texture: every glyph is on it, whatever its number 0 holds (the nine
+                // vanilla fonts write 0 there; a modded or tool-made one-texture file that
+                // writes something else is still drawn, as before #8612).
+                let page = if count == 1 {
+                    0
+                } else {
+                    page_number(raw, count).or_else(|| (!glyph.drawn()).then_some(0)).ok_or(FontError::Page { code: code as u8, raw, pages: count })?
+                };
+                page_of.push(page);
+                Ok(glyph)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let font = Font { size: f32_at(bytes, 0), texture: pages[0].clone(), glyphs, extra: Default::default() };
+        Ok(Paged { font, pages, page_of })
+    }
+
+    /// The font drawn from its pages stacked top to bottom in one picture, each at the left,
+    /// as [`stack_pages`] stacks them; `sizes` are the pages' sizes in texels, in order. The
+    /// glyphs' corners are moved onto that picture; a one-page font's are unchanged. None
+    /// when `sizes` does not give every page a size.
+    pub fn stack(&self, sizes: &[(u32, u32)]) -> Option<Font> {
+        if sizes.len() != self.pages.len() || sizes.iter().any(|&(w, h)| w == 0 || h == 0) {
+            return None;
+        }
+        let mut font = self.font.clone();
+        if sizes.len() == 1 {
+            return Some(font);
+        }
+        let width = sizes.iter().map(|s| s.0).max()? as f32;
+        let height = sizes.iter().map(|s| s.1 as f32).sum::<f32>();
+        let tops: Vec<f32> = sizes.iter().scan(0.0, |top, s| Some(std::mem::replace(top, *top + s.1 as f32))).collect();
+        for (glyph, &page) in font.glyphs.iter_mut().zip(&self.page_of) {
+            let (w, h) = (sizes[page as usize].0 as f32, sizes[page as usize].1 as f32);
+            let top = tops[page as usize];
+            let [l, t, r, b] = glyph.uv;
+            glyph.uv = [l * w / width, (top + t * h) / height, r * w / width, (top + b * h) / height];
+        }
+        Some(font)
+    }
+}
+
+/// A glyph's page from its number 0 (§2.4) [hypothesis: zero in every glyph of the nine
+/// one-texture fonts, so the page by its place; whether a file writes it as a float or as an
+/// integer is not known, so a whole float below the count is read first, then an integer
+/// below the count]. None for any other value.
+fn page_number(raw: u32, pages: u32) -> Option<u8> {
+    let float = f32::from_bits(raw);
+    if float.is_finite() && float >= 0.0 && float.fract() == 0.0 && float < pages as f32 {
+        return Some(float as u8);
+    }
+    (raw < pages).then_some(raw as u8)
+}
+
+/// Pages' pictures (width, height, four bytes a texel) stacked top to bottom in one, each at
+/// the left, the room right of a narrower page clear: the picture [`Paged::stack`] moves the
+/// glyphs onto. None when the stacked picture's size overflows, or a page's `rgba` holds
+/// fewer than `width * height` texels.
+pub fn stack_pages(pages: &[Tex]) -> Option<Tex> {
+    let width = pages.iter().map(|p| p.width).max().unwrap_or(0);
+    let height = pages.iter().try_fold(0u32, |sum, p| sum.checked_add(p.height))?;
+    // Every page's texels there before the picture is made.
+    for p in pages {
+        if p.rgba.len() < (p.width as usize).checked_mul(p.height as usize)?.checked_mul(4)? {
+            return None;
+        }
+    }
+    let bytes = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+    let mut rgba = vec![0u8; bytes];
+    let mut top = 0usize;
+    for p in pages {
+        let row = p.width as usize * 4;
+        for y in 0..p.height as usize {
+            let to = ((top + y) * width as usize) * 4;
+            rgba[to..to + row].copy_from_slice(&p.rgba[y * row..(y + 1) * row]);
+        }
+        top += p.height as usize;
+    }
+    Some(Tex { width, height, rgba })
 }
 
 fn f32_at(b: &[u8], at: usize) -> f32 {
@@ -295,40 +471,26 @@ pub fn cjk_enabled() -> bool {
 }
 
 impl Font {
+    /// A font file of one texture (§2); one naming more is refused with
+    /// [`FontError::Paged`] (read it with [`Paged::parse`] and draw it from its pages
+    /// stacked, [`Paged::stack`]).
     pub fn parse(bytes: &[u8]) -> Result<Font, FontError> {
-        if bytes.len() != FILE_SIZE {
-            return Err(FontError::Size { found: bytes.len(), expected: FILE_SIZE });
+        let paged = Paged::parse(bytes)?;
+        match paged.pages.len() {
+            1 => Ok(paged.font),
+            n => Err(FontError::Paged(n as u32)),
         }
-        let textures = u32_at(bytes, 4);
-        if textures != 1 {
-            return Err(FontError::Textures(textures));
-        }
-        let name = &bytes[HEADER..HEADER + NAME_ROOM];
-        let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-        if end == 0 {
-            return Err(FontError::NoTexture);
-        }
-        let texture = name[..end].iter().map(|&b| b as char).collect();
-        let glyphs = (0..256)
-            .map(|code| {
-                let at = HEADER + NAME_ROOM + code * GLYPH;
-                let f = |k: usize| f32_at(bytes, at + 4 * k);
-                // Numbers 1 to 8 are the four corners; the top left and bottom right say it all.
-                Glyph { uv: [f(1), f(2), f(7), f(8)], width: f(9), height: f(10), before: f(11), after: f(12), ascent: f(13) }
-            })
-            .collect();
-        Ok(Font { size: f32_at(bytes, 0), texture, glyphs, extra: Default::default() })
     }
 
     /// The texture's path in the game's files.
     pub fn texture_path(&self) -> String {
-        format!("textures\\fonts\\{}.dds", self.texture.to_ascii_lowercase())
+        page_dds_path(&self.texture)
     }
 
     /// The same picture as a `.tex` file ([`Tex`], fonts.md §2.2): the one whose letters
     /// the glyph table describes, where a localized install left the English `.dds` beside it.
     pub fn tex_path(&self) -> String {
-        format!("textures\\fonts\\{}.tex", self.texture.to_ascii_lowercase())
+        page_tex_path(&self.texture)
     }
 
     pub fn glyph(&self, code: u8) -> &Glyph {
@@ -358,12 +520,42 @@ impl Font {
         (provider.metrics)(c, self.size)
     }
 
-    /// The primary glyph, a runtime CJK glyph, or `?`.
-    pub fn glyph_of(&self, c: char) -> Glyph {
-        self.native_glyph(c)
+    /// Whether ASCII capitals `A..=Z` have pictures while lowercase `a..=z` are all empty
+    /// (as in `Glow_Futura_Caps_Large.fnt`, font 8).
+    fn caps_only(&self) -> bool {
+        (b'A'..=b'Z').all(|b| self.glyph(b).drawn()) && !(b'a'..=b'z').any(|b| self.glyph(b).drawn())
+    }
+
+    /// Fold an unpopulated lowercase letter to an uppercase bitmap glyph representable in the
+    /// active code page so `glyph_of`, `width`, and `Placed.code` / `bitmap_glyph` always agree.
+    fn resolve_display_char(&self, caps_only: bool, c: char) -> char {
+        if !caps_only || !c.is_lowercase() {
+            return c;
+        }
+        let page = fnv_util::text::code_page();
+        if self.extra.get(&c).is_some_and(Glyph::drawn) || page.code_of(c).is_some_and(|code| self.glyph(code).drawn()) {
+            return c;
+        }
+        let mut upper = c.to_uppercase();
+        if let (Some(up), None) = (upper.next(), upper.next()) {
+            if up != c && page.code_of(up).is_some_and(|code| self.glyph(code).drawn()) {
+                return up;
+            }
+        }
+        c
+    }
+
+    fn glyph_of_in(&self, caps_only: bool, c: char) -> Glyph {
+        let resolved = self.resolve_display_char(caps_only, c);
+        self.native_glyph(resolved)
             .copied()
             .or_else(|| self.cjk_glyph(c))
             .unwrap_or(*self.glyph(b'?'))
+    }
+
+    /// The primary glyph, a runtime CJK glyph, or `?`.
+    pub fn glyph_of(&self, c: char) -> Glyph {
+        self.glyph_of_in(c.is_lowercase() && self.caps_only(), c)
     }
 
     /// The bitmap slot drawn for a placed character, or its runtime CJK glyph.
@@ -395,14 +587,15 @@ impl Font {
 
     /// The width of a text set in one line.
     pub fn width(&self, text: &str) -> f32 {
+        let caps_only = text.chars().any(char::is_lowercase) && self.caps_only();
         if text.is_ascii() {
-            return text.chars().map(|c| self.glyph_of(c).advance()).sum();
+            return text.chars().map(|c| self.glyph_of_in(caps_only, c).advance()).sum();
         }
         let mut previous = None;
         let mut width = 0.0;
         for c in text.chars() {
             width += self.mixed_script_gap(previous, c);
-            width += self.glyph_of(c).advance();
+            width += self.glyph_of_in(caps_only, c).advance();
             previous = Some(c);
         }
         width
@@ -416,6 +609,7 @@ impl Font {
     }
 
     fn lines_with_cjk_wrap(&self, text: &str, wrap: Option<f32>, cjk_wrap: bool) -> Vec<Line> {
+        let caps_only = text.chars().any(char::is_lowercase) && self.caps_only();
         let mut out = Vec::new();
         for para in text.replace("\r\n", "\n").split('\n') {
             let mut line = Line::default();
@@ -438,9 +632,9 @@ impl Font {
                     let mut x = line.width + gap;
                     for c in run.chars() {
                         x += self.mixed_script_gap(previous, c);
-                        let code = code_of(c);
+                        let code = code_of(self.resolve_display_char(caps_only, c));
                         line.glyphs.push(Placed { code, ch: c, x });
-                        x += self.glyph_of(c).advance();
+                        x += self.glyph_of_in(caps_only, c).advance();
                         previous = Some(c);
                     }
                     line.width = x;
@@ -549,13 +743,126 @@ mod tests {
 
     #[test]
     fn a_wrong_file_is_refused() {
-        assert_eq!(Font::parse(&[0; 100]), Err(FontError::Size { found: 100, expected: FILE_SIZE }));
+        assert_eq!(Font::parse(&[0; 4]), Err(FontError::Size { found: 4, textures: 0, expected: vec![FILE_SIZE] }));
+        let mut b = vec![0; 100];
+        b[4] = 1;
+        assert_eq!(Font::parse(&b), Err(FontError::Size { found: 100, textures: 1, expected: vec![FILE_SIZE] }));
         let mut b = file();
         b[4] = 2;
-        assert_eq!(Font::parse(&b), Err(FontError::Textures(2)));
+        assert_eq!(Font::parse(&b), Err(FontError::Size { found: FILE_SIZE, textures: 2, expected: vec![FILE_SIZE + 288, FILE_SIZE + 284] }));
+        b[4] = 0;
+        assert_eq!(Font::parse(&b), Err(FontError::Textures(0)));
+        b[4] = 17;
+        assert_eq!(Font::parse(&b), Err(FontError::Textures(17)));
         let mut b = file();
         b[12] = 0;
         assert_eq!(Font::parse(&b), Err(FontError::NoTexture));
+    }
+
+    /// A synthetic font of two textures in one of the two candidate layouts (§2.4): `A` on
+    /// the first page, `B` on the second (number 0 written as `page`), the rest as [`file`].
+    fn two_pages(layout: Layout, page: impl Fn(u32) -> [u8; 4]) -> Vec<u8> {
+        let one = file();
+        let mut b = vec![0u8; layout.size(2)];
+        b[..12].copy_from_slice(&one[..12]);
+        b[4..8].copy_from_slice(&2u32.to_le_bytes());
+        for (p, name) in [&b"Two_0_Lod_A"[..], &b"Two_1_Lod_A"[..]].into_iter().enumerate() {
+            let at = layout.name_at(p);
+            if layout == Layout::Records {
+                b[at - 4..at].copy_from_slice(&1u32.to_le_bytes());
+            }
+            b[at..at + name.len()].copy_from_slice(name);
+        }
+        let start = layout.glyphs_at(2);
+        b[start..].copy_from_slice(&one[HEADER + NAME_ROOM..]);
+        let at = start + usize::from(b'B') * GLYPH;
+        b[at..at + 4].copy_from_slice(&page(1));
+        b
+    }
+
+    #[test]
+    fn a_font_of_two_textures_is_read_in_either_layout() {
+        for (layout, page) in [(Layout::Records, (|p: u32| (p as f32).to_le_bytes()) as fn(u32) -> [u8; 4]), (Layout::Names, |p: u32| p.to_le_bytes())] {
+            let b = two_pages(layout, page);
+            assert_eq!(Font::parse(&b), Err(FontError::Paged(2)));
+            let p = Paged::parse(&b).unwrap();
+            assert_eq!(p.pages, ["Two_0_Lod_A", "Two_1_Lod_A"]);
+            assert_eq!(p.font.texture, "Two_0_Lod_A");
+            assert_eq!((p.page_of[usize::from(b'A')], p.page_of[usize::from(b'B')]), (0, 1), "{layout:?}");
+            assert_eq!(p.font.size, 31.0);
+            assert_eq!(p.font.glyph(b'B').uv, [0.25, 0.5, 0.3, 0.6]);
+            assert_eq!(p.font.glyph(b'B').advance(), 11.0);
+            assert_eq!(page_dds_path(&p.pages[1]), "textures\\fonts\\two_1_lod_a.dds");
+            assert_eq!(page_tex_path(&p.pages[1]), "textures\\fonts\\two_1_lod_a.tex");
+        }
+    }
+
+    #[test]
+    fn a_one_texture_font_reads_the_same_either_way() {
+        let p = Paged::parse(&file()).unwrap();
+        assert_eq!(p.pages, ["Test_Lod"]);
+        assert!(p.page_of.iter().all(|&g| g == 0));
+        assert_eq!(Some(Font::parse(&file()).unwrap()), p.stack(&[(256, 256)]));
+        // With one texture every glyph is on it, whatever its number 0 holds (the owner's
+        // hotfix-sweep note on #8935): a drawn glyph writing 3 or 0.5 there is not refused.
+        let mut b = file();
+        let at = HEADER + NAME_ROOM + usize::from(b'A') * GLYPH;
+        assert!(Font::parse(&b).unwrap().glyph(b'A').drawn());
+        for raw in [3u32.to_le_bytes(), 0.5f32.to_le_bytes()] {
+            b[at..at + 4].copy_from_slice(&raw);
+            let p = Paged::parse(&b).unwrap();
+            assert!(p.page_of.iter().all(|&g| g == 0));
+        }
+    }
+
+    #[test]
+    fn a_glyph_on_a_page_the_font_lacks_is_refused() {
+        let b = two_pages(Layout::Names, |_| 2u32.to_le_bytes());
+        assert_eq!(Paged::parse(&b), Err(FontError::Page { code: b'B', raw: 2, pages: 2 }));
+        let b = two_pages(Layout::Names, |_| 0.5f32.to_le_bytes());
+        assert!(matches!(Paged::parse(&b), Err(FontError::Page { code: b'B', .. })));
+        // A glyph without a picture keeps any number and is put on the first page.
+        let mut b = two_pages(Layout::Names, |p| p.to_le_bytes());
+        let at = Layout::Names.glyphs_at(2) + usize::from(b' ') * GLYPH;
+        b[at..at + 4].copy_from_slice(&7u32.to_le_bytes());
+        assert_eq!(Paged::parse(&b).unwrap().page_of[usize::from(b' ')], 0);
+    }
+
+    #[test]
+    fn stacked_pages_move_each_glyph_onto_its_page() {
+        let p = Paged::parse(&two_pages(Layout::Records, |p| (p as f32).to_le_bytes())).unwrap();
+        assert_eq!(p.stack(&[(256, 256)]), None);
+        assert_eq!(p.stack(&[(256, 256), (0, 256)]), None);
+        // A 256 x 256 page over a 128 x 64 one: a 256 x 320 picture.
+        let f = p.stack(&[(256, 256), (128, 64)]).unwrap();
+        let a = f.glyph(b'A').uv;
+        let expect_a = [0.25, 0.5 * 256.0 / 320.0, 0.3, 0.6 * 256.0 / 320.0];
+        let b = f.glyph(b'B').uv;
+        let expect_b = [0.25 * 0.5, (256.0 + 0.5 * 64.0) / 320.0, 0.3 * 0.5, (256.0 + 0.6 * 64.0) / 320.0];
+        for (got, want) in a.iter().chain(&b).zip(expect_a.iter().chain(&expect_b)) {
+            assert!((got - want).abs() < 1e-6, "{a:?} {b:?}");
+        }
+        // Measures do not change.
+        assert_eq!(f.glyph(b'B').advance(), p.font.glyph(b'B').advance());
+        assert_eq!(f.width("AB"), p.font.width("AB"));
+    }
+
+    #[test]
+    fn pages_stack_top_to_bottom_at_the_left() {
+        let page = |w: u32, h: u32, v: u8| Tex { width: w, height: h, rgba: vec![v; (w * h * 4) as usize] };
+        let t = stack_pages(&[page(2, 1, 9), page(1, 2, 5)]).unwrap();
+        assert_eq!((t.width, t.height), (2, 3));
+        let px = |x: usize, y: usize| t.rgba[(y * 2 + x) * 4];
+        assert_eq!([px(0, 0), px(1, 0), px(0, 1), px(1, 1), px(0, 2), px(1, 2)], [9, 9, 5, 0, 5, 0]);
+    }
+
+    #[test]
+    fn pages_too_big_or_short_of_texels_do_not_stack() {
+        // Peer review on #8935: no overflow and no out-of-range slice on a bad caller's pages.
+        let empty = |w: u32, h: u32| Tex { width: w, height: h, rgba: Vec::new() };
+        assert_eq!(stack_pages(&[empty(1, u32::MAX), empty(1, 1)]), None, "the heights overflow");
+        assert_eq!(stack_pages(&[Tex { width: 2, height: 2, rgba: vec![0; 15] }]), None, "too few texels");
+        assert_eq!(stack_pages(&[]).map(|t| (t.width, t.height)), Some((0, 0)));
     }
 
     #[test]
@@ -748,5 +1055,68 @@ mod tests {
         assert_eq!(line("café", Windows1252).text_in(Windows1252), "café");
         // Read as Latin-1 the same codes were other letters (the old stand-in text).
         assert_ne!(line("Привет", Windows1251).text_in(Windows1252), "Привет");
+    }
+
+    #[test]
+    fn caps_only_bitmap_font_folds_missing_lowercase_to_uppercase_glyphs() {
+        let mut bytes = file();
+        // Clear lowercase ASCII glyphs `a..=z` to 0x0 with after=2.0 (matching Glow_Futura_Caps_Large).
+        for code in b'a'..=b'z' {
+            let at = HEADER + NAME_ROOM + usize::from(code) * GLYPH;
+            for k in 0..14 {
+                let v = if k == 12 { 2.0f32 } else { 0.0f32 };
+                bytes[at + 4 * k..at + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        let font = Font::parse(&bytes).unwrap();
+        // Raw table preserves empty lowercase glyphs (needed by interface::x_height caps-only detection).
+        assert!(!font.glyph(b'o').drawn());
+        assert!(font.glyph(b'O').drawn());
+        // Shaping, width, bitmap lookup, and placed codes fold to the uppercase glyphs.
+        assert_eq!(font.glyph_of('o'), *font.glyph(b'O'));
+        assert_eq!(font.width("Sample Speaker"), font.width("SAMPLE SPEAKER"));
+        let line = &font.lines("Sample Speaker", None)[0];
+        let drawn_codes: Vec<u8> = line.glyphs.iter().map(|g| g.code).collect();
+        assert_eq!(drawn_codes, b"SAMPLESPEAKER");
+        assert_eq!(line.text_spaced(&font), "Sample Speaker");
+        assert!(line.glyphs.iter().all(|g| font.bitmap_glyph(g).drawn()));
+        // Uppercase ink bounds apply to trailing folded lowercase letters too.
+        let last = line.glyphs.last().unwrap();
+        let r_glyph = font.glyph(b'R');
+        assert_eq!(font.ink(line).map(|(_, end)| end), Some(last.x + r_glyph.before + r_glyph.width));
+    }
+
+    #[test]
+    fn caps_only_bitmap_folding_agrees_with_bitmap_glyph_for_non_ascii() {
+        assert_eq!(fnv_util::text::code_page(), fnv_util::text::CodePage::Windows1252);
+        let mut bytes = file();
+        for code in b'a'..=b'z' {
+            let at = HEADER + NAME_ROOM + usize::from(code) * GLYPH;
+            for k in 0..14 {
+                let v = if k == 12 { 2.0f32 } else { 0.0f32 };
+                bytes[at + 4 * k..at + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        // Populate Windows-1252 uppercase `'É'` (0xC9) while leaving lowercase `'é'` (0xE9) empty.
+        let cap_at = HEADER + NAME_ROOM + 0xC9usize * GLYPH;
+        for (k, v) in [(9, 12.0f32), (10, 26.0), (12, 2.0), (13, 24.0)] {
+            bytes[cap_at + 4 * k..cap_at + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let mut font = Font::parse(&bytes).unwrap();
+        // Add an extended uppercase `'Č'` (not in Windows-1252) only in `extra`.
+        font.extra.insert('Č', Glyph { width: 15.0, height: 26.0, ascent: 24.0, ..Glyph::default() });
+
+        // Code-page accented `'é'` folds to `0xC9` cleanly across glyph_of and bitmap_glyph.
+        let line_latin1 = &font.lines("é", None)[0];
+        assert_eq!(line_latin1.glyphs[0].code, 0xC9);
+        assert_eq!(font.glyph_of('é'), *font.glyph(0xC9));
+        assert_eq!(font.bitmap_glyph(&line_latin1.glyphs[0]), font.glyph_of('é'));
+
+        // Unrepresentable extended `'č'` -> `'Č'` in `extra` is NOT folded into `glyph_of`
+        // or `Placed.code`, so shaping and bitmap placement both use `?`.
+        let line_ext = &font.lines("č", None)[0];
+        assert_eq!(line_ext.glyphs[0].code, b'?');
+        assert_eq!(font.glyph_of('č'), *font.glyph(b'?'));
+        assert_eq!(font.bitmap_glyph(&line_ext.glyphs[0]), font.glyph_of('č'));
     }
 }

@@ -1009,7 +1009,11 @@ fn follow(
         // Exit pressed in a hand: told now so nobody deals this seat in again; the hand
         // is played out before the menu closes [design].
         s.leave_told = true;
-        net.leave();
+        if !s.betting() && tables.as_deref().is_some_and(|t| !t.host) {
+            net.ask(Intent::Leave);
+        } else {
+            net.leave();
+        }
     }
     let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else { return };
     if !Tables::in_session(tables.as_deref()) {
@@ -1043,6 +1047,10 @@ fn follow(
     // Every tell in the order it came: one that ended a hand, then one that dealt the next.
     for view in std::mem::take(&mut net.queue) {
         follow_view(s, rt, &mut sim, &mut stats, &view, tables.as_deref(), now);
+        if s.leave_told && s.betting() {
+            net.detach();
+            break;
+        }
     }
 }
 
@@ -1067,9 +1075,9 @@ fn follow_view(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimSt
     };
     // A hand of this seat that never got its settling (a tell lost) is given up with its
     // stake back, so the menu is not stuck in it.
-    if new_round && s.table.phase == Phase::Playing {
+    if (new_round || (s.leave_told && view.seat(me).is_none())) && s.table.phase == Phase::Playing {
         let back = refund(rt, sim, s);
-        warn!("blackjack: a new hand came before this seat's last was settled: {back} chips given back");
+        warn!("blackjack: the seat's hand ended without settlement: {back} chips given back");
     }
     s.table.rules = view.rules;
     let steps: Vec<Step> = view.seat(me).map(|v| v.steps.clone()).unwrap_or_default();
@@ -1219,7 +1227,8 @@ fn schedule(s: &mut Session, events: Vec<Event>, mut t: f32, stats: &mut Blackja
                 if net != 0 {
                     s.sounds.push((t, UiEvent::RoundOver { won: net > 0 }));
                 }
-                if level >= 4 {
+                // No Casino Bans: never banned at the max winnings [design: docs/design/tweaks.md].
+                if rules::bans_at_max(&rt.game.tweaks, s.earnings, s.max_winnings) {
                     stats.banned += 1;
                     info!("blackjack: the earnings reached {} at {}: banned", s.max_winnings, s.def.name);
                     s.banned_at = Some(t);
@@ -1777,6 +1786,50 @@ mod tests {
         assert_eq!(r.s().table.rounds, 2, "both hands were played here");
         assert_eq!(r.s().table.phase, Phase::Playing);
         assert_eq!(r.chips() as u32 + r.s().table.staked(), r.s().chips + r.s().table.staked(), "the carried chips are what the menu counts");
+    }
+
+    #[test]
+    fn a_guest_exiting_on_its_turn_is_paid_once_and_the_menu_closes() {
+        let mut r = Rig::new(500);
+        r.frame(0.1);
+        r.frame(0.1);
+        r.host.stack(T, &cards("10h 7s 9c 8h 3d"));
+        r.wait(10);
+        r.press(BlackjackInput::Deal);
+        assert_eq!(r.chips(), 495);
+        r.wait(10);
+        r.press(BlackjackInput::Exit);
+        assert_eq!(r.app.world().resource::<BlackjackNet>().at, Some(T));
+        assert!(!r.s().betting());
+        r.frame(0.1);
+        assert_eq!(r.s().table.phase, Phase::Over);
+        assert!(r.s().betting());
+        assert!(r.app.world().resource::<BlackjackNet>().at.is_none());
+        r.wait(10);
+        r.frame(0.1);
+        assert_eq!(r.chips(), 505, "19 beats 18");
+        assert!(r.s().leaving.is_some());
+        r.frame(LEAVE_SECONDS + 0.1);
+        assert!(matches!(r.app.world().resource::<NextState<PlayState>>(), NextState::Pending(PlayState::Playing)));
+    }
+
+    #[test]
+    fn a_guest_removed_without_its_settlement_gets_the_stake_back() {
+        let mut r = Rig::new(500);
+        r.frame(0.1);
+        r.frame(0.1);
+        r.host.stack(T, &cards("10h 7s 9c 8h 3d"));
+        r.wait(10);
+        r.press(BlackjackInput::Deal);
+        assert_eq!(r.chips(), 495);
+        r.wait(10);
+        r.press(BlackjackInput::Exit);
+        // Lose the settlement, leaving only the updated roster.
+        r.app.world_mut().resource_mut::<BlackjackNet>().queue.remove(0);
+        r.frame(0.1);
+        assert_eq!(r.s().table.phase, Phase::Betting);
+        assert_eq!(r.chips(), 500);
+        assert!(r.s().leaving.is_some());
     }
 
     #[test]

@@ -40,7 +40,7 @@ use serde::Serialize;
 use crate::game::Game;
 
 /// The creature type Robot [documented: xEdit wbCreatureTypeEnum, 6].
-pub(crate) const ROBOT: i64 = 6;
+pub const ROBOT: i64 = 6;
 /// The master's Scrap Metal and Robotics Expert, by Editor ID [observed: FalloutNV.esm].
 pub(crate) const SCRAP_METAL: &str = "SpareParts";
 const ROBOTICS_EXPERT: &str = "RoboticsExpert";
@@ -636,10 +636,22 @@ Stimpak {}", now.max(0.0).ceil(), full, carried.map_or(0, |(_, n)| n)));
         self.is_teammate(actor) && self.ref_var_named(actor, var::AGGRESSIVE).is_some_and(|v| v == 0.0)
     }
 
-    /// Whether `other` fights the player or one of the player's teammates now: in a combat
-    /// state with one of them on its target list.
+    /// Whether `other` has a player or teammate on its combat list. In co-op a
+    /// downed body can still be listed until awareness settles.
     pub fn fights_the_players_side(&self, other: FormId) -> bool {
-        self.awareness.get(other).is_some_and(|a| a.state.in_combat() && a.targets.keys().any(|t| *t == FormId::PLAYER_REF || self.is_teammate(*t)))
+        self.awareness.get(other).is_some_and(|a| a.state.in_combat() && a.targets.keys().any(|&t| self.on_players_side(t)))
+    }
+
+    /// Whether `target` is the player, another player who is here, or a teammate; in co-op
+    /// not a downed player.
+    pub(crate) fn on_players_side(&self, target: FormId) -> bool {
+        if target == FormId::PLAYER_REF {
+            return !self.coop_game || !self.is_dead(target);
+        }
+        if self.coop_game && self.is_coop_actor(target) {
+            return self.present(target) && !self.is_dead(target);
+        }
+        self.is_teammate(target)
     }
 
     /// Whether `actor`'s current package (as last chosen) follows the player.

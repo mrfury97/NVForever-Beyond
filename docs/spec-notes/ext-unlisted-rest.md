@@ -15,7 +15,7 @@ plugins register 205 more commands with no wiki page and no catalogue row, by nv
 
 20 more log entries named `NONE` are placeholders, not commands. No script in the owner's
 mod lists calls any of these, so they go family by family. This note grows with each
-batch. Code: `crates/fnv-game/src/nvse_unlisted2.rs`; ShowOff's string maps live in the
+batch. Code: `crates/fnv-extender/src/nvse_unlisted2.rs`; ShowOff's string maps live in the
 VM, `crates/fnv-script/src/vm/jip.rs`. Catalogue rows come from `PAGELESS` in
 `tools/capture/script_functions.py`.
 
@@ -160,7 +160,7 @@ NVForever delegates `IsJumping_BROKEN` to `IsInAir`.
 
 These work on a JSON file under the game folder (a path starting `Data\` reaches Data, including NVForever's layer and VFS, decoded as UTF-8 with any UTF-8 BOM stripped [design]), by top-level key, sharing `Game::other.json.cache` with `JSONGetValue` (`nvse_sup5.rs`) [design]. Probed with a file of our own in the sandbox [observed: sets json1, json2; each command
 that crashed ran alone]. In NVForever, files a mod writes go to NVForever's own layer,
-never the game folder (`crate::mod_files`). Code: `crates/fnv-game/src/nvse_json.rs`.
+never the game folder (`crate::mod_files`). Code: `crates/fnv-extender/src/nvse_json.rs`.
 
 - **JSONCacheFile** `path flag`: reads the file into a cache; 0, or -4 for no such file.
 - **JSONIsFileCached** `path`: 1 or 0.
@@ -204,7 +204,7 @@ never the game folder (`crate::mod_files`). Code: `crates/fnv-game/src/nvse_json
 ## 7. kNVSE's animation commands (batch 3)
 
 Probed on a placed Doc Mitchell and the player [observed: sets knv1-knv3; the rows that
-crashed ran alone]. Code: `crates/fnv-game/src/nvse_unlisted2.rs`.
+crashed ran alone]. Code: `crates/fnv-extender/src/nvse_unlisted2.rs`.
 
 - **GetAnimPathBySequenceType** `type [n]` (alias GetAnimPathByType), on an actor: the
   actor's current file for type 0 (`Characters\_Male\Locomotion\mtidle.kf` for Doc, the
@@ -219,6 +219,12 @@ crashed ran alone]. Code: `crates/fnv-game/src/nvse_unlisted2.rs`.
 - **SetAnimInterpPriority, CopyAnimPriorities, RemoveAnimTextKey, QueueNextAnim,
   SetAnimAdditiveInterpsWeightMult**: 0, and no getter showed a change (`knv2.setprio` then
   `prio.after` -1; `queue` then `queued.after` 0). NVForever answers 0.
+  SetAnimAdditiveInterpsWeightMult takes four numbers and an optional fifth [observed: the
+  compile-shape run, §1]. That run used only zeros, so it does not tell an int from a float,
+  and no page documents the command. The Additive Hit Reactions mod passes `0.1` to it
+  [observed: a player's log, #9504], so at least one parameter takes a fraction; which one
+  is not known. NVForever types all five as floats, which refuses none of them
+  [hypothesis: the original compiles the mod's call].
 - **SetAnimCycleType, SetAnimDestFrame** `path n [n]`: 1 for an existing `.kf` file of the
   game and 0 for a missing `.kf` file [observed: knv2.cycletype, destframe; Fallout: New
   Vegas 1.4.0.525 + xNVSE 6.4.9 + kNVSE 37, 2026-11-23, `GSDocMitchellHouse`
@@ -447,6 +453,15 @@ trait overrides read back by `GetWaterTrait`.
   over one shot, about half a degree as radians]. Always `(0.0, 0.0)`, that script never
   saw the player turn with the recoil and brought the view back to where the shooting
   began: firing while turning right, the view was pulled left.
+  While a script has looking disabled (`DisablePlayerControls`, the looking flag), the view
+  does not turn, but NVForever still writes the turn the look input asks for that frame,
+  with the same order, signs and unit, and without the pitch's limit (the view is not
+  where the turn would take it) [hypothesis: observer check
+  8451-get-camera-movement-while-looking-disabled. HIPControl, Weapon Idle Position
+  Adjuster (no plugin: a ScriptRunner script `ln_HPControl.txt`, read as text, #8451),
+  disables looking with `DisablePlayerControls 0 1 0 1 1 0 0` while its editor is open and
+  moves the weapon each frame by the two values, which would do nothing if they read zero
+  then].
 
 - **GetWorldMapPosMults** `ref.GetWorldMapPosMults fX fY`: returns `0` and writes the
   reference's normalized world-map coordinates `(u, v)` into the two float out-variables

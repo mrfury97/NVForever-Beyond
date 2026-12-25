@@ -2,7 +2,7 @@
 
 Split out of #977 (docs/spec-notes/menu-xml.md §9, docs/design/ui-tile-tree.md). Code:
 `crates/fnv-game/src/ui_hudbar.rs` (conditions, fades, HudBarGetVisible, `tick`),
-`crates/fnv-game/src/nvse_sup7.rs` (the bound values, docs/spec-notes/ext-sup7.md §3),
+`crates/fnv-extender/src/nvse_sup7.rs` (the bound values, docs/spec-notes/ext-sup7.md §3),
 the frame step in `Game::tick` (`crates/fnv-game/src/game.rs`). Tests: the units in
 `ui_hudbar.rs`, `crates/fnv-game/tests/ui_more.rs` (`hud_bar_conditions_…`,
 `hud_bar_item_condition_…`, `hud_bars_vanish_…`), `crates/fnv-game/tests/sup7.rs`

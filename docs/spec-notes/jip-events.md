@@ -104,6 +104,16 @@ default 3]` [documented: SetGameMainLoopCallback].
   player.
 - Example on the page: delay 30 is described as half a second, which assumes 60 frames
   per second. NVForever counts frames, as documented, not time [decision].
+- Which frames count (#8763): the page does not say whether frames of the mode a callback
+  does not run in count towards its delay. NVForever counts only the frames its flags
+  select [hypothesis]: a game-mode callback's countdown stands still while a menu is open
+  and resumes where it stood, so callbacks registered on different frames keep their
+  stagger. Counting every frame made each game-mode callback due on the first frame after
+  a menu held open longer than its delay, and from then on all of them ran together on
+  one frame every `delay` frames (a periodic stutter in a player's heavily scripted load
+  order). A callback registered earlier in the same frame as the main-loop pass is not
+  counted down in that pass, and a callback carried over a load keeps the frames it had
+  left instead of running on the first frame after the load [design].
 - Observed: a lambda registered with delay 1 and flag 1 ran, with GetSelf the player
   [observed: loop.ran, loop.this]. How many times per frame was not measured: a capture
   query does not run on every game frame.

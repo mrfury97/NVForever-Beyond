@@ -1,0 +1,19 @@
+# Canonical TTW 3.4 core load order (18 ESMs, clean install without optional ESPs)
+FalloutNV.esm
+DeadMoney.esm
+HonestHearts.esm
+OldWorldBlues.esm
+LonesomeRoad.esm
+GunRunnersArsenal.esm
+ClassicPack.esm
+MercenaryPack.esm
+TribalPack.esm
+CaravanPack.esm
+Fallout3.esm
+Anchorage.esm
+ThePitt.esm
+BrokenSteel.esm
+PointLookout.esm
+Zeta.esm
+TaleOfTwoWastelands.esm
+YUPTTW.esm

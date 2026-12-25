@@ -1,0 +1,45 @@
+{
+  "format": "fnv.script.actions/1",
+  "title": "TTW companion Butch (Neutral karma recruitment in Muddy Rudder)",
+  "plugins": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm",
+    "CaravanPack.esm",
+    "Fallout3.esm",
+    "Anchorage.esm",
+    "ThePitt.esm",
+    "BrokenSteel.esm",
+    "PointLookout.esm",
+    "Zeta.esm",
+    "TaleOfTwoWastelands.esm",
+    "YUPTTW.esm"
+  ],
+  "given": [
+    {"kind": "global", "name": "bInDCWasteland", "value": 1},
+    {"kind": "quest", "quest": "CG04", "running": false, "completed": true, "stage": 200, "done": [200]},
+    {"kind": "quest", "quest": "MS16", "running": false, "completed": true, "stage": 210, "done": [210]},
+    {"kind": "quest", "quest": "MS16fin", "running": true}
+  ],
+  "actions": [
+    {"op": "set_av", "of": "player", "name": "Karma", "value": 0},
+    {"op": "go_to_cell", "cell": "RCLowerDeck"},
+    {"op": "call", "line": "ButchRef.MoveTo BelleBonnyRef"},
+    {"op": "advance_seconds", "seconds": 1},
+    {"op": "move_player", "to": "ButchRef"},
+    {"op": "talk", "actor": "ButchRef"},
+    {"op": "choose", "topic": "postMS16Greeting1A"},
+    {"op": "choose", "topic": "HireButch1"},
+    {"op": "choose", "topic": "HireButch2A"},
+    {"op": "wait_talk"},
+    {"op": "end_talk"},
+    {"op": "get_quest", "quest": "Followers", "fields": ["var.ButchHired", "var.ButchFired"]},
+    {"op": "get_quest", "quest": "VNPCFollowers", "fields": ["var.bHumanoidInParty", "var.bPlayerHasFollower", "var.nCurrentFollowers"]}
+  ]
+}

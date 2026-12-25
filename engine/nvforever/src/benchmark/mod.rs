@@ -344,7 +344,7 @@ pub(crate) fn run(args: &Args, selection: &str, line: &[String]) -> Result<(), S
     if stored && torture::selection(selection) {
         return Err("torture scenes bring their own graphics; --benchmark-settings stored is for world routes".into());
     }
-    let install = crate::setup::game_install(args.data.as_deref(), true)?;
+    let install = crate::setup::game_install(args.data.as_deref(), true, &|_| {})?;
     let quality = quality_job(
         args.benchmark_quality,
         stored,
@@ -367,6 +367,7 @@ pub(crate) fn run(args: &Args, selection: &str, line: &[String]) -> Result<(), S
         std::fs::create_dir(out.join("screenshots")).map_err(|e| e.to_string())?;
     }
     let revision = revision();
+    let build = build_info(revision.is_ok());
     let mut report = report::Report {
         schema_version: report::SCHEMA_VERSION,
         engine_version: nvf_build::describe().to_owned(),
@@ -378,6 +379,7 @@ pub(crate) fn run(args: &Args, selection: &str, line: &[String]) -> Result<(), S
         suite_version: path::suite_version(selection, builtin),
         skipped: Vec::new(),
         scene_files: selected.files,
+        build: Some(build),
         presets: Vec::new(),
     };
     let requested = args.benchmark_process.unwrap_or_default();
@@ -588,6 +590,29 @@ fn revision() -> Result<String, &'static str> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         built,
     )
+}
+
+/// What built this engine (report.rs `BuildInfo`, #5089). `checkout` says that the source
+/// checkout is the one this build came from ([`revision`] found its commit unchanged since
+/// the build), so only then are its uncommitted files counted.
+fn build_info(checkout: bool) -> report::BuildInfo {
+    let provenance = nvf_build::provenance();
+    report::BuildInfo {
+        provenance: provenance.label().to_owned(),
+        official: provenance.is_official(),
+        origin: nvf_build::ORIGIN.to_owned(),
+        commit: crate::build_commit().or_else(nvf_build::commit).map(str::to_owned),
+        profile: option_env!("NVF_BUILD_PROFILE").unwrap_or("unknown").to_owned(),
+        opt_level: option_env!("NVF_OPT_LEVEL").unwrap_or("unknown").to_owned(),
+        debug_assertions: cfg!(debug_assertions),
+        uncommitted_files: checkout
+            .then(|| {
+                crate::frame_telemetry::git_paths::uncommitted_files(std::path::Path::new(env!(
+                    "CARGO_MANIFEST_DIR"
+                )))
+            })
+            .flatten(),
+    }
 }
 
 impl Job {

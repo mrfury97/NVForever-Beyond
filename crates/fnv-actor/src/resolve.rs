@@ -168,6 +168,18 @@ pub struct CreatureAppearance {
     pub model_source: FormId,
 }
 
+/// A creature base's skeleton and model list as scripts changed them for the session
+/// (SetCRESkeletonModel, ToggleCreatureModel's list with only the models turned on;
+/// actors.md §10.7). `None`: the record's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CreatureModelChange {
+    pub skeleton: Option<String>,
+    pub models: Option<Vec<String>>,
+}
+
+/// [`CreatureModelChange`]s by creature base.
+pub type CreatureModelChanges = HashMap<FormId, CreatureModelChange>;
+
 /// Archive path of a creature's NIFZ entry: the name in the skeleton's folder
 /// [observed: docs/spec-notes/animation.md §4].
 pub fn creature_part_path(skeleton: &str, name: &str) -> String {
@@ -210,6 +222,11 @@ impl std::fmt::Display for ResolveError {
         }
     }
 }
+
+/// Pinned leveled-list picks for one actor seed: each leveled actor list FormID met along
+/// the actor's base / `TPLT` chain mapped to its resolved entry (`None` when the list was
+/// empty or rolled Chance none).
+pub type ActorPicks = BTreeMap<FormId, Option<FormId>>;
 
 /// Effective male and female worn-model paths for records changed by the session.
 /// Each entry already includes the authored and sex fallback for that record.
@@ -317,14 +334,16 @@ pub fn rng_for(reference: FormId) -> ChaCha8Rng {
     ChaCha8Rng::seed_from_u64(u64::from(reference.0))
 }
 
-/// The leveled choices of one actor: each LVLN is picked once (all template groups that
-/// name it see the same actor), and whether any choice could have gone another way.
-struct Choices {
+/// The leveled choices of one actor: each LVLN/LVLC is picked once (all template groups
+/// that name it see the same actor), and whether any choice could have gone another way.
+struct Choices<'p> {
     rng: ChaCha8Rng,
     /// The level leveled lists are read at (fnv_sim::zones; [`DISPLAY_LEVEL`] for a
     /// static display).
     at: LevelAt,
     picks: HashMap<FormId, FormId>,
+    pinned: Option<&'p ActorPicks>,
+    recorded: ActorPicks,
     random: bool,
 }
 
@@ -417,7 +436,23 @@ impl<'a> Resolver<'a> {
 
     /// Resolve worn models with the player's session paths, including armour addons.
     pub fn resolve_with_biped_models(&self, base: FormId, reference: FormId, wearing: Option<&[FormId]>, look: Option<&Look>, (change, at): (Change, LevelAt), biped_models: &BipedModels) -> Result<Appearance, ResolveError> {
-        let mut ch = Choices { rng: rng_for(reference), at, picks: HashMap::new(), random: false };
+        self.resolve_with_biped_models_pinned(base, reference, wearing, look, (change, at), biped_models, None).map(|(app, _)| app)
+    }
+
+    /// Resolve worn models with session paths and optional pinned leveled-actor picks,
+    /// returning both the resolved appearance and all leveled-actor picks encountered.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_with_biped_models_pinned(
+        &self,
+        base: FormId,
+        reference: FormId,
+        wearing: Option<&[FormId]>,
+        look: Option<&Look>,
+        (change, at): (Change, LevelAt),
+        biped_models: &BipedModels,
+        pinned: Option<&ActorPicks>,
+    ) -> Result<(Appearance, ActorPicks), ResolveError> {
+        let mut ch = Choices { rng: rng_for(reference), at, picks: HashMap::new(), pinned, recorded: ActorPicks::new(), random: false };
         let npc = self.actor_base(base, &mut ch, 0)?;
         let traits = self.template_source(npc, template::TRAITS, &mut ch)?;
         let model = self.template_source(npc, template::MODEL_ANIMATION, &mut ch)?;
@@ -630,7 +665,7 @@ impl<'a> Resolver<'a> {
                 parts.push(Part { role: "armor".into(), form: w, model: mesh_path(m), texture: None });
             }
         }
-        Ok(Appearance {
+        Ok((Appearance {
             npc: npc.id,
             edid: npc.edid.clone(),
             female,
@@ -651,7 +686,7 @@ impl<'a> Resolver<'a> {
             weapon,
             weapon_mods: 0,
             random: ch.random,
-        })
+        }, ch.recorded))
     }
 
     /// A head part and its extra parts, each once (`seen`): a part naming itself or a
@@ -681,7 +716,12 @@ impl<'a> Resolver<'a> {
 
     /// [`Self::first_pick`] at the level `at`.
     pub fn first_pick_at(&self, list: FormId, reference: FormId, at: LevelAt) -> Option<FormId> {
-        let mut ch = Choices { rng: rng_for(reference), at, picks: HashMap::new(), random: false };
+        self.first_pick_at_pinned(list, reference, at, None)
+    }
+
+    /// [`Self::first_pick_at`], consulting `pinned` before live lists.
+    pub fn first_pick_at_pinned(&self, list: FormId, reference: FormId, at: LevelAt, pinned: Option<&ActorPicks>) -> Option<FormId> {
+        let mut ch = Choices { rng: rng_for(reference), at, picks: HashMap::new(), pinned, recorded: ActorPicks::new(), random: false };
         if self.actors.leveled.contains_key(&list) {
             self.actor_base(list, &mut ch, 0).ok().map(|n| n.id)
         } else if self.actors.leveled_creatures.contains_key(&list) {
@@ -692,12 +732,22 @@ impl<'a> Resolver<'a> {
     }
 
     /// An NPC_ base for `id`, resolving leveled NPCs (LVLN) once per actor.
-    fn actor_base(&self, id: FormId, ch: &mut Choices, depth: u32) -> Result<&'a Npc, ResolveError> {
+    fn actor_base(&self, id: FormId, ch: &mut Choices<'_>, depth: u32) -> Result<&'a Npc, ResolveError> {
         if depth > MAX_DEPTH {
             return Err(ResolveError::TooDeep(id));
         }
         if let Some(n) = self.actors.npcs.get(&id) {
             return Ok(n);
+        }
+        if let Some(&pinned) = ch.pinned.and_then(|m| m.get(&id)) {
+            ch.recorded.insert(id, pinned);
+            return match pinned {
+                Some(next) => {
+                    ch.picks.insert(id, next);
+                    self.actor_base(next, ch, depth + 1)
+                }
+                None => Err(ResolveError::LeveledNone(id)),
+            };
         }
         if let Some(l) = self.actors.leveled.get(&id) {
             let next = match ch.picks.get(&id) {
@@ -707,10 +757,15 @@ impl<'a> Resolver<'a> {
                     ch.random |= distinct(pool.iter().map(|e| e.1)) > 1;
                     // Chance none (docs/spec-notes/actor-flags.md §6), as `fnv_game::templates`.
                     if !pool.is_empty() && leveled::rolls_none(&mut ch.rng, l.chance_none) {
+                        ch.recorded.insert(id, None);
                         return Err(ResolveError::LeveledNone(id));
                     }
-                    let p = pick_leveled(&l.entries, ch.at.all(l.all_levels), ch.at.level, &mut ch.rng).ok_or(ResolveError::LeveledEmpty(id))?;
+                    let Some(p) = pick_leveled(&l.entries, ch.at.all(l.all_levels), ch.at.level, &mut ch.rng) else {
+                        ch.recorded.insert(id, None);
+                        return Err(ResolveError::LeveledEmpty(id));
+                    };
                     ch.picks.insert(id, p);
+                    ch.recorded.insert(id, Some(p));
                     p
                 }
             };
@@ -724,7 +779,7 @@ impl<'a> Resolver<'a> {
 
     /// The NPC whose data a template-flag group comes from: follow `TPLT` while the
     /// current NPC has the group's flag set (§2.2).
-    fn template_source(&self, npc: &'a Npc, group: u16, ch: &mut Choices) -> Result<&'a Npc, ResolveError> {
+    fn template_source(&self, npc: &'a Npc, group: u16, ch: &mut Choices<'_>) -> Result<&'a Npc, ResolveError> {
         let mut cur = npc;
         for _ in 0..MAX_DEPTH {
             match cur.template {
@@ -745,19 +800,57 @@ impl<'a> Resolver<'a> {
 
     /// [`Self::resolve_creature`] with leveled lists read at `at`.
     pub fn resolve_creature_at(&self, base: FormId, reference: FormId, at: LevelAt) -> Result<CreatureAppearance, ResolveError> {
-        let mut ch = Choices { rng: rng_for(reference), at, picks: HashMap::new(), random: false };
+        self.resolve_creature_changed(base, reference, at, &CreatureModelChanges::new())
+    }
+
+    /// [`Self::resolve_creature_at`], consulting `pinned` before live lists and returning
+    /// all leveled-actor picks encountered.
+    pub fn resolve_creature_at_pinned(&self, base: FormId, reference: FormId, at: LevelAt, pinned: Option<&ActorPicks>) -> Result<(CreatureAppearance, ActorPicks), ResolveError> {
+        self.resolve_creature_changed_pinned(base, reference, at, &CreatureModelChanges::new(), pinned)
+    }
+
+    /// [`Self::resolve_creature_at`] with the skeleton and model list scripts gave
+    /// creature bases (SetCRESkeletonModel, ToggleCreatureModel; actors.md §10.7): the
+    /// change of the Model/Animation source is drawn in place of its record's.
+    pub fn resolve_creature_changed(
+        &self,
+        base: FormId,
+        reference: FormId,
+        at: LevelAt,
+        changes: &CreatureModelChanges,
+    ) -> Result<CreatureAppearance, ResolveError> {
+        self.resolve_creature_changed_pinned(base, reference, at, changes, None).map(|(c, _)| c)
+    }
+
+    /// [`Self::resolve_creature_changed`], consulting `pinned` before live lists and
+    /// returning all leveled-actor picks encountered.
+    pub fn resolve_creature_changed_pinned(
+        &self,
+        base: FormId,
+        reference: FormId,
+        at: LevelAt,
+        changes: &CreatureModelChanges,
+        pinned: Option<&ActorPicks>,
+    ) -> Result<(CreatureAppearance, ActorPicks), ResolveError> {
+        let mut ch = Choices { rng: rng_for(reference), at, picks: HashMap::new(), pinned, recorded: ActorPicks::new(), random: false };
         let crea = self.creature_base(base, &mut ch, 0)?;
         let model = self.creature_source(crea, template::MODEL_ANIMATION, &mut ch)?;
         let stats = self.creature_source(crea, template::STATS, &mut ch)?;
         let traits = self.creature_source(crea, template::TRAITS, &mut ch)?;
-        let skeleton =
-            model.skeleton.as_deref().filter(|s| !is_editor_marker(s)).map(mesh_path).ok_or(ResolveError::NoSkeleton(model.id))?;
-        let parts = model
-            .models
+        let change = changes.get(&model.id);
+        let skeleton = change
+            .and_then(|c| c.skeleton.as_deref())
+            .or(model.skeleton.as_deref())
+            .filter(|s| !is_editor_marker(s))
+            .map(mesh_path)
+            .ok_or(ResolveError::NoSkeleton(model.id))?;
+        let models = change.and_then(|c| c.models.as_deref()).unwrap_or(&model.models);
+        let parts = models
             .iter()
+            .filter(|m| !m.trim().is_empty())
             .map(|m| Part { role: "body".into(), form: model.id, model: creature_part_path(&skeleton, m), texture: None })
             .collect();
-        Ok(CreatureAppearance {
+        Ok((CreatureAppearance {
             creature: crea.id,
             body: model.id,
             edid: crea.edid.clone(),
@@ -768,16 +861,26 @@ impl<'a> Resolver<'a> {
             anims: model.anims.iter().map(|a| a.replace('/', "\\").to_ascii_lowercase()).collect(),
             random: ch.random,
             model_source: model.id,
-        })
+        }, ch.recorded))
     }
 
     /// A CREA base for `id`, resolving leveled creatures (LVLC) once per actor.
-    fn creature_base(&self, id: FormId, ch: &mut Choices, depth: u32) -> Result<&'a Creature, ResolveError> {
+    fn creature_base(&self, id: FormId, ch: &mut Choices<'_>, depth: u32) -> Result<&'a Creature, ResolveError> {
         if depth > MAX_DEPTH {
             return Err(ResolveError::TooDeep(id));
         }
         if let Some(c) = self.actors.creatures.get(&id) {
             return Ok(c);
+        }
+        if let Some(&pinned) = ch.pinned.and_then(|m| m.get(&id)) {
+            ch.recorded.insert(id, pinned);
+            return match pinned {
+                Some(next) => {
+                    ch.picks.insert(id, next);
+                    self.creature_base(next, ch, depth + 1)
+                }
+                None => Err(ResolveError::LeveledNone(id)),
+            };
         }
         if let Some(l) = self.actors.leveled_creatures.get(&id) {
             let next = match ch.picks.get(&id) {
@@ -787,10 +890,15 @@ impl<'a> Resolver<'a> {
                     ch.random |= distinct(pool.iter().map(|e| e.1)) > 1;
                     // Chance none (docs/spec-notes/actor-flags.md §6), as `fnv_game::templates`.
                     if !pool.is_empty() && leveled::rolls_none(&mut ch.rng, l.chance_none) {
+                        ch.recorded.insert(id, None);
                         return Err(ResolveError::LeveledNone(id));
                     }
-                    let p = pick_leveled(&l.entries, ch.at.all(l.all_levels), ch.at.level, &mut ch.rng).ok_or(ResolveError::LeveledEmpty(id))?;
+                    let Some(p) = pick_leveled(&l.entries, ch.at.all(l.all_levels), ch.at.level, &mut ch.rng) else {
+                        ch.recorded.insert(id, None);
+                        return Err(ResolveError::LeveledEmpty(id));
+                    };
                     ch.picks.insert(id, p);
+                    ch.recorded.insert(id, Some(p));
                     p
                 }
             };
@@ -804,7 +912,7 @@ impl<'a> Resolver<'a> {
 
     /// The creature whose data a template-flag group comes from (as
     /// [`Self::template_source`] for NPCs).
-    fn creature_source(&self, c: &'a Creature, group: u16, ch: &mut Choices) -> Result<&'a Creature, ResolveError> {
+    fn creature_source(&self, c: &'a Creature, group: u16, ch: &mut Choices<'_>) -> Result<&'a Creature, ResolveError> {
         let mut cur = c;
         for _ in 0..MAX_DEPTH {
             match cur.template {
@@ -816,7 +924,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// The carried items of `npc`, leveled lists resolved, in carried order.
-    fn carried(&self, npc: FormId, ch: &mut Choices) -> Vec<FormId> {
+    fn carried(&self, npc: FormId, ch: &mut Choices<'_>) -> Vec<FormId> {
         let Some(entries) = self.forms.entries(npc) else { return Vec::new() };
         let mut carried = Vec::new();
         for e in entries.iter() {
@@ -1006,6 +1114,54 @@ mod tests {
         let model = r.resolve_creature(FormId(4), FormId(0x901)).unwrap();
         assert_eq!(model.kind.as_deref(), Some("Animal"), "Use Model/Animation does not bring the type");
         assert!(model.skeleton.contains("model"), "{}", model.skeleton);
+    }
+
+    /// A creature whose skeleton and model list a script changed (SetCRESkeletonModel,
+    /// ToggleCreatureModel; #9134) is drawn on the new skeleton, from the new folder,
+    /// and a creature that takes its Model/Animation from it follows the change too.
+    #[test]
+    fn script_changed_skeleton_and_models_are_drawn() {
+        let mut actors = ActorForms::default();
+        let mutant = Creature {
+            id: FormId(1),
+            edid: None,
+            template: None,
+            template_flags: 0,
+            skeleton: Some("Creatures\\SMSpinebreakerDC\\Skeleton.NIF".into()),
+            models: vec!["sm_base.nif".into(), "sm_armor.nif".into()],
+            anims: Vec::new(),
+            base_scale: None,
+            kind: None,
+        };
+        let follower = Creature { id: FormId(2), template: Some(FormId(1)), template_flags: template::MODEL_ANIMATION, models: Vec::new(), ..mutant.clone() };
+        actors.creatures.insert(mutant.id, mutant);
+        actors.creatures.insert(follower.id, follower);
+        let forms = FormStore::default();
+        let r = Resolver { actors: &actors, forms: &forms };
+        let at = LevelAt::plain(DISPLAY_LEVEL);
+        let stock = r.resolve_creature_at(FormId(1), FormId(0x900), at).unwrap();
+        assert_eq!(stock.skeleton, "meshes\\creatures\\smspinebreakerdc\\skeleton.nif");
+        let mut changes = CreatureModelChanges::new();
+        changes.insert(
+            FormId(1),
+            CreatureModelChange {
+                skeleton: Some("creatures\\smspinebreaker\\skeleton.nif".into()),
+                models: Some(vec!["sm_armor.nif".into(), "nv_sm_v2_N_base.nif".into()]),
+            },
+        );
+        for base in [1, 2] {
+            let c = r.resolve_creature_changed(FormId(base), FormId(0x900), at, &changes).unwrap();
+            assert_eq!(c.skeleton, "meshes\\creatures\\smspinebreaker\\skeleton.nif", "creature {base}");
+            let parts: Vec<&str> = c.parts.iter().map(|p| p.model.as_str()).collect();
+            assert_eq!(parts, ["meshes\\creatures\\smspinebreaker\\sm_armor.nif", "meshes\\creatures\\smspinebreaker\\nv_sm_v2_n_base.nif"], "creature {base}");
+        }
+        // Only the skeleton changed: the record's models, in the new skeleton's folder.
+        changes.insert(FormId(1), CreatureModelChange { skeleton: Some("creatures\\smspinebreaker\\skeleton.nif".into()), models: None });
+        let c = r.resolve_creature_changed(FormId(1), FormId(0x900), at, &changes).unwrap();
+        assert_eq!(c.parts[0].model, "meshes\\creatures\\smspinebreaker\\sm_base.nif");
+        // A change of another creature leaves this one as its record has it.
+        let other: CreatureModelChanges = [(FormId(7), changes[&FormId(1)].clone())].into_iter().collect();
+        assert_eq!(r.resolve_creature_changed(FormId(1), FormId(0x900), at, &other).unwrap(), stock);
     }
 
     fn armors(list: &[(u32, f32, i32, u32)]) -> BTreeMap<FormId, (f32, i32, u32)> {

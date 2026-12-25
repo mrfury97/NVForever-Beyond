@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mods-page-three-visits"
+source = "issue #7901, the cause of #3916 (docs/spec-notes/mcm.md 6): the page opens MCM's window on the second and third visit too: UIO's includes are applied to the start menu once a visit, not dropped or doubled"
+note = "needs no mod in Data: the plugins, menu files and UIO list are the fixture home (its README.md). Run on 2026-12-24; engine/nvf-play/src/pause/mods_page_smoke_fixture.rs plays the same mod and clicks headless"
+areas = ["ui", "menus", "scripts"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/mods_page_smoke_fixture.rs", "engine/nvf-play/src/script.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-game/src/ui_functions.rs", "crates/fnv-ui/src/**", "tools/smoke/fixtures/mods-page-home/**", "tools/smoke/smoke/esp.py"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/mods-page-home", NVF_PLAY_TEST_MOD_LOG = "1", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PAUSE = "16:34", NVF_PLAY_TEST_PAUSE_MENU = "17:mods,20:back,22:mods,25:back,27:mods,30:shot,31:back" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "NVFModsPage.esp", "NVFModsPageMod.esp"]
+run_seconds = 36
+expect = [
+  { text = "tiles: MCM's window is open on the Mods page", count = 3, label = "MCM's window opens on each of the 3 visits" },
+  { re = "MCM's list: .*rows on: Mod1 \"Smoke Mod\"", label = "the mod's row is on the page" },
+  { text = "MCM's window did not open", count = 0, label = "no click is lost" },
+]
+order = [
+  ["pause menu: mods page", "tiles: MCM's window is open on the Mods page", "pause menu: mods page closed", "pause menu: mods page", "tiles: MCM's window is open on the Mods page", "pause menu: mods page closed", "pause menu: mods page", "tiles: MCM's window is open on the Mods page", "pause menu: mods page closed"],
+]

@@ -1791,7 +1791,7 @@ mod binding_release_tests {
         let item=fnv_sim::FormId(0xF203);
         forms.bases.insert(item,fnv_sim::forms::BaseForm{id:item,sig:*b"ALCH",edid:None,name:Some("Owned quantity stack".into()),
             script:None,prompt:None,voice_filter:false,data:fnv_sim::forms::BaseData::Item(fnv_sim::forms::Item{
-                kind:fnv_sim::forms::ItemKind::Aid,value:None,money:None,weight:None,slots:None,projectile:None,
+                kind:fnv_sim::forms::ItemKind::Aid,value:None,money:None,auto_worth:None,weight:None,slots:None,projectile:None,
                 health:None,non_playable:false,cant_drop:false,armor_class:default(),power_armor:false,
                 armor_dr:None,armor_dt:None,weapon_damage:None,weight_mods:[0.;3],drawable:false,not_for_npcs:false,
                 thrown:false,quest_item:false,icon:None,placed_count:None,teaches:None,cant_be_taken:false,

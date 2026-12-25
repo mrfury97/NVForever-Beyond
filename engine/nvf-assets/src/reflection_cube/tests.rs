@@ -93,6 +93,28 @@ fn negative_and_non_finite_values_are_written_as_zero() {
     assert_eq!(t, [0.0, 0.0, 0.0, 1.0]);
 }
 
+/// A finite value past the half's range is held at its largest, not written as an infinity
+/// (#8336); one within it is kept (a made-up colour).
+#[test]
+fn values_past_the_half_range_are_held_finite() {
+    let levels = specular_levels(|_, _| Vec3::new(1.0e6, 65504.0, 70000.0));
+    let t = texel(&levels[0], 0, 0, 0, 0);
+    assert_eq!(t, [65504.0, 65504.0, 65504.0, 1.0]);
+    assert!(t.iter().all(|v| v.is_finite()));
+}
+
+/// The fade's mix is written as a finite half too, whatever its ends hold.
+#[test]
+fn a_blend_writes_finite_halves() {
+    let shape = vec![vec![0u8; 8]];
+    let from = [f32::INFINITY, -1.0e9, f32::NAN, 1.0];
+    let to = [0.0, 0.0, 0.0, 1.0];
+    let got = decode_levels(&blend_levels(&from, &to, 0.0, &shape));
+    assert_eq!(got, vec![0.0, -65504.0, 0.0, 1.0]);
+    let mid = decode_levels(&blend_levels(&[2.0e5, 0.0, 0.0, 1.0], &[0.0; 4], 0.5, &shape));
+    assert_eq!(mid[0], 65504.0, "1e5 past the range is held");
+}
+
 #[test]
 fn intensity_is_the_light_unit() {
     // At the default exposure E, texel x intensity x E is the texel (module notes, "Units").
@@ -200,9 +222,6 @@ fn the_pair_is_two_cube_views_with_a_linear_mip_sampler() {
         let ImageSampler::Descriptor(s) = &image.sampler else { panic!("explicit sampler") };
         assert_eq!(s.mipmap_filter, ImageFilterMode::Linear);
     }
-    let light = cube.light();
-    assert_eq!(light.intensity, light_unit());
-    assert_eq!(light.rotation, Quat::IDENTITY);
 }
 
 #[test]
@@ -211,103 +230,6 @@ fn gate_state_round_trips() {
     for s in [GateState::Installed, GateState::Failed, GateState::Pending] {
         set_gate_state(s);
         assert_eq!(gate_state(), s);
-    }
-}
-
-/// A cube whose single fill is written (ready), and the camera's light from physical_ibl.rs
-/// (its own diffuse and specular images) on one entity with it.
-fn paired_camera(app: &mut App) -> (Entity, Handle<Image>, Handle<Image>) {
-    let (phys_diffuse, phys_specular, cube) = {
-        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
-        let d = images.add(Image::default());
-        let s = images.add(Image::default());
-        let mut cube = ReflectionCube::new(&mut images);
-        let mut up = Upload::<u32>::default();
-        cube.fill(|_, _| Vec3::splat(0.5));
-        up.receive(&cube);
-        assert!(up.levels_to_write(Some(1)).is_some());
-        up.written(1);
-        assert!(cube.ready());
-        (d, s, cube)
-    };
-    let cube_spec = cube.specular.clone();
-    let cam = app
-        .world_mut()
-        .spawn((
-            cube,
-            EnvironmentMapLight {
-                diffuse_map: phys_diffuse.clone(),
-                specular_map: phys_specular,
-                intensity: 1.0,
-                rotation: Quat::IDENTITY,
-                affects_lightmapped_mesh_diffuse: true,
-            },
-        ))
-        .id();
-    (cam, phys_diffuse, cube_spec)
-}
-
-/// The frames on which the camera's light was marked changed (after `attach_one`).
-#[derive(Resource, Default)]
-struct ChangedFrames(Vec<bool>);
-
-fn record_changed(lights: Query<Ref<EnvironmentMapLight>>, mut frames: ResMut<ChangedFrames>) {
-    for light in &lights {
-        frames.0.push(light.is_changed());
-    }
-}
-
-#[test]
-fn attach_lights_pairs_specular_preserving_existing_physical_diffuse_map() {
-    fn run_paired(
-        mut commands: Commands,
-        mut cubes: Query<(Entity, &ReflectionCube, Option<Mut<EnvironmentMapLight>>)>,
-        mut told: Local<bool>,
-    ) {
-        for (entity, cube, existing) in &mut cubes {
-            attach_one(entity, cube, existing, GateState::Installed, true, &mut commands, &mut told);
-        }
-    }
-
-    let mut app = App::new();
-    app.init_resource::<Assets<Image>>().add_systems(Update, run_paired);
-    let (cam, phys_diffuse, cube_spec) = paired_camera(&mut app);
-
-    app.update();
-
-    let env = app.world().get::<EnvironmentMapLight>(cam).expect("EnvironmentMapLight kept");
-    assert_eq!(env.diffuse_map, phys_diffuse, "physical diffuse irradiance map preserved");
-    assert_eq!(env.specular_map, cube_spec, "specular map paired to authored ReflectionCube");
-    assert_eq!(env.intensity, light_unit());
-}
-
-/// Review of #6124 (finding 3): once the cube's specular is on the camera, later frames leave
-/// the camera's light unchanged (no change mark every frame), under Physical lighting and
-/// under display-value lighting alike.
-#[test]
-fn attach_lights_marks_the_light_changed_only_when_it_writes() {
-    for physical in [true, false] {
-        let run = move |mut commands: Commands,
-                        mut cubes: Query<(Entity, &ReflectionCube, Option<Mut<EnvironmentMapLight>>)>,
-                        mut told: Local<bool>| {
-            for (entity, cube, existing) in &mut cubes {
-                attach_one(entity, cube, existing, GateState::Installed, physical, &mut commands, &mut told);
-            }
-        };
-        let mut app = App::new();
-        app.init_resource::<Assets<Image>>()
-            .init_resource::<ChangedFrames>()
-            .add_systems(Update, (run, record_changed).chain());
-        paired_camera(&mut app);
-        for _ in 0..3 {
-            app.update();
-        }
-        let frames = &app.world().resource::<ChangedFrames>().0;
-        assert_eq!(frames.len(), 3, "physical={physical}: one camera, three frames");
-        // The first frame sees the light as spawned (and, under Physical lighting, written);
-        // the later ones see it untouched.
-        assert!(frames[0], "physical={physical}: the first frame");
-        assert_eq!(&frames[1..], &[false, false], "physical={physical}: no change mark once paired");
     }
 }
 

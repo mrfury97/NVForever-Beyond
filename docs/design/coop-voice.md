@@ -113,7 +113,7 @@ original has no voice chat, and nothing here is read from it.
 
 ## Settings
 
-The player's own rows stand on the Settings page in Gameplay, Co-op, after the name tags
+The player's own rows stand on the Settings page's Co-op tab, after the name tags
 (`crates/nvf-settings-layout`, `docs/settings-reference.md`), saved in the settings file. The host's
 Voice range counts for everyone, so it is a row of the Lobby menu's Gameplay tab
 (`nvf_play::lobby_settings`, `coop-voice-range`): kept in `coop-lobby.ini` and sent to the guests with the

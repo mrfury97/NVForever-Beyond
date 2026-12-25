@@ -7,12 +7,20 @@
 
 import nvf_assets::surface_buffer::nvf_surface_mark;
 
+struct CheckParams {
+    // x, y: the main pass's rectangle width and height; z: the roughness from which the pass
+    // traces nothing.
+    rect: vec4<f32>,
+    // xy: origin of the active rectangle inside `before` and `after` (0 on single-sample views,
+    // where the copies are sized to the active rectangle; `main_pass_viewport.xy` on multisampled
+    // views); zw: origin of the active rectangle inside `surface_0` (`main_pass_viewport.xy`).
+    origin: vec4<u32>,
+}
+
 @group(0) @binding(0) var before: texture_2d<f32>;
 @group(0) @binding(1) var after: texture_2d<f32>;
 @group(0) @binding(2) var surface_0: texture_2d<f32>;
-// x, y: the main pass's rectangle from the origin; z: the roughness from which the pass traces
-// nothing.
-@group(0) @binding(3) var<uniform> rect: vec4<f32>;
+@group(0) @binding(3) var<uniform> params: CheckParams;
 // 0: changed
 // 1: traced
 // 2: pixels
@@ -26,15 +34,16 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation
         atomicStore(&group_counts[local], 0u);
     }
     workgroupBarrier();
-    if all(vec2<f32>(id.xy) < rect.xy) {
-        let a = textureLoad(before, id.xy, 0);
-        let b = textureLoad(after, id.xy, 0);
+    if all(vec2<f32>(id.xy) < params.rect.xy) {
+        let copy_xy = params.origin.xy + id.xy;
+        let a = textureLoad(before, copy_xy, 0);
+        let b = textureLoad(after, copy_xy, 0);
         let differs = (bitcast<vec4<u32>>(a) != bitcast<vec4<u32>>(b)) & (a != b);
         if any(differs) {
             atomicAdd(&group_counts[0], 1u);
         }
-        let t0 = textureLoad(surface_0, id.xy, 0);
-        if nvf_surface_mark(t0) != 0u && t0.b < rect.z {
+        let t0 = textureLoad(surface_0, params.origin.zw + id.xy, 0);
+        if nvf_surface_mark(t0) != 0u && t0.b < params.rect.z {
             atomicAdd(&group_counts[1], 1u);
         }
         atomicAdd(&group_counts[2], 1u);

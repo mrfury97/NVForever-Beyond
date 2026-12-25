@@ -123,6 +123,7 @@
 //! an earlier shot's (#7364) [design]; an explosion raises an Explosion event at its
 //! EXPL's level, owned by whoever set it off (none without a cause).
 
+use fnv_extender::traits::*;
 use crate::limbs::ActorRig;
 use crate::locomotion::Dying;
 use crate::ragdoll::Corpse;
@@ -245,6 +246,9 @@ pub struct DetectionState {
     last: HashMap<u32, ([f32; 3], f32)>,
     /// Each actor's compass heading at the last measurement, and when.
     headings: HashMap<u32, (f32, f32)>,
+    /// `NVF_PLAY_TEST_KILL_FIRST`: which placed actor first fought the player, since
+    /// when, killed.
+    first_fighter: Option<(FormId, f64, bool)>,
     /// The loudest shot each shooter fired since the last measurement.
     shots: HashMap<u32, f64>,
     /// Impacts (where, whose, how loud: [`impact_loudness`]), and actors hit (who, by
@@ -400,6 +404,21 @@ fn see_through() -> layers::LayerSet {
 fn unseen() -> bool {
     static UNSEEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *UNSEEN.get_or_init(|| std::env::var("NVF_PLAY_TEST_UNSEEN").is_ok_and(|v| v == "1"))
+}
+
+/// Test aid `NVF_PLAY_TEST_KILL_FIRST=<seconds>`: of the actors the run itself placed, the
+/// first to go into Combat with the player ([`first_placed_fighter`]) dies by the player's hand that many seconds (`Game::time`) after its fight began,
+/// once a run, so a kill does not hang on when the actor happened to see the player (#9443).
+fn kill_first_after() -> Option<f64> {
+    static AFTER: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *AFTER.get_or_init(|| std::env::var("NVF_PLAY_TEST_KILL_FIRST").ok().and_then(|v| v.trim().parse().ok()))
+}
+
+/// The first of `changes` in which an actor made at run time goes into Combat with the
+/// player, and when: the cell's own actors do not count (a radscorpion on the runway fought
+/// the player before the scenario's `killall`, #9443).
+fn first_placed_fighter(changes: &[Change]) -> Option<(FormId, f64)> {
+    changes.iter().find(|c| c.actor >= FormId::FIRST_DYNAMIC && c.to == State::Combat && c.about == Some(FormId::PLAYER_REF)).map(|c| (c.actor, c.time))
 }
 
 /// An actor's eyes, game space: `eye` above its feet (its origin), but for a body that is
@@ -1131,7 +1150,7 @@ fn measure(
         state.stats.pip_light_on += 1;
         state.stats.pip_light_most = state.stats.pip_light_most.max(light.first().copied().unwrap_or(0.0));
     }
-    // GetLightAmountAtPoint (`fnv_game::nvse_jip12`): this round's lights and base light,
+    // GetLightAmountAtPoint (`fnv_extender::nvse_jip12`): this round's lights and base light,
     // for a point measured as [`light_at`] measures an actor (in the sun outdoors while
     // it is up).
     {
@@ -1143,7 +1162,7 @@ fn measure(
             (if sun.is_some() { bytes(s.color_bytes(ColorType::Sunlight)) } else { shade }, shade)
         });
         let interior = s.and_then(|s| s.interior.as_ref()).map_or(0.5, |c| bytes(c.ambient.map(f32::from)));
-        rt.game.set_light_field(fnv_game::nvse_jip12::LightField { outdoors, interior, lights: lights.clone() });
+        rt.game.set_light_field(fnv_extender::nvse_jip12::LightField { outdoors, interior, lights: lights.clone() });
     }
 
     // Every detector against every target within reach.
@@ -1178,6 +1197,7 @@ fn measure(
     let player_shot = shots.get(&FormId::PLAYER_REF.0).copied().unwrap_or(0.0);
     let mut player_noise = 0.0;
     let mut player_cover = 0.0;
+    let first_fighter = &mut state.first_fighter;
     let (alert_changes, barks, held, companions) = with_world(rt, sim, |rt| {
         let g = &mut rt.game;
         // The player's own noise, for the sneak gauges (nvf_play::sneak_gauges).
@@ -1441,6 +1461,17 @@ fn measure(
             debug!("alert: {} does not say {topic}: {} said a line of that kind {:.0} s ago (group cooldown)", g.data.name(*who), g.data.name(*by), g.awareness.said.iter().rev().find(|s| s.speaker == *by).map_or(0.0, |s| g.time - s.time));
         }
         let changes = g.awareness.take_changes();
+        if let Some(after) = kill_first_after() {
+            if first_fighter.is_none() {
+                *first_fighter = first_placed_fighter(&changes).map(|(who, began)| (who, began, false));
+            }
+            if let Some((who, began, done)) = first_fighter.as_mut().filter(|f| !f.2 && g.time - f.1 >= after) {
+                *done = true;
+                if g.kill(*who, Some(FormId::PLAYER_REF)) {
+                    info!("test aid: the player killed {who}, the first to fight, {:.2} s after its fight began", g.time - *began);
+                }
+            }
+        }
         // Why each one that went into Combat about someone fights them (#3335: a player's
         // report showed an actor going for the companion and nothing saying why).
         let why: Vec<Option<String>> = changes.iter().map(|c| (c.to == State::Combat).then_some(c.about).flatten().map(|o| g.combat_reason(c.actor, o))).collect();
@@ -1669,6 +1700,17 @@ fn report(mut exit: MessageReader<AppExit>, state: Res<DetectionState>) {
 mod tests {
     use super::*;
     use fnv_game::sight::HALF_FIELD_OF_VIEW;
+
+    #[test]
+    fn the_first_fighter_is_one_the_run_placed() {
+        // #9443: the cell's own actor fights the player first and is passed over.
+        let change = |actor, to, about, time| Change { actor: FormId(actor), from: State::Normal, to, time, about: Some(FormId(about)), cause: None, at: None, value: None };
+        let player = FormId::PLAYER_REF.0;
+        let own = change(0x1234, State::Combat, player, 0.5);
+        assert_eq!(first_placed_fighter(&[own]), None);
+        let list = [own, change(0xFF00_0000, State::Alert, player, 6.0), change(0xFF00_0001, State::Combat, 0x1234, 6.1), change(0xFF00_0002, State::Combat, player, 6.2), change(0xFF00_0000, State::Combat, player, 6.3)];
+        assert_eq!(first_placed_fighter(&list), Some((FormId(0xFF00_0002), 6.2)));
+    }
 
     #[test]
     fn a_setting_changed_at_run_time_is_read_on_the_next_round() {

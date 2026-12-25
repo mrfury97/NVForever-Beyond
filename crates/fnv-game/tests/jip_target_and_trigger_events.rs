@@ -149,7 +149,7 @@ fn game(f: &Fixture) -> Game<'_> {
         p.cell = Some(FormId(CELL_A));
         p.pos = [0.0, 0.0, 0.0];
     }
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn q(g: &mut Game, body: &str) -> XVal {

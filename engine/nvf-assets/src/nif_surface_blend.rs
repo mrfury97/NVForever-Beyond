@@ -449,8 +449,8 @@ pub fn source_material<'a>(ordinary: Option<&'a MeshMaterial3d<NifMaterial>>, bl
 /// put the landscape palette in the same table row in bindless mode.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 #[data(50, NifSurfaceBlendUniform, binding_array(101))]
-#[cfg_attr(any(target_os = "macos", target_os = "ios"), bindless(index_table(range(50..454), binding(100))))]
-#[cfg_attr(not(any(target_os = "macos", target_os = "ios")), bindless(limit(512), index_table(range(50..454), binding(100))))]
+#[cfg_attr(apple_metal, bindless(index_table(range(50..454), binding(100))))]
+#[cfg_attr(not(apple_metal), bindless(limit(512), index_table(range(50..454), binding(100))))]
 #[bind_group_data(NifSurfaceBlendKey)]
 pub struct NifSurfaceBlendColour {
     pub falloff: Vec4,
@@ -728,6 +728,7 @@ impl MaterialExtension for NifSurfaceBlend {
         blend_interface(descriptor, key.bind_group_data.1);
         // The landscape takes no bounce light, and this surface is partly the landscape's.
         rtgi_volume_opt_out(descriptor);
+        crate::nif_material::surface_weather_opt_in(descriptor);
         rt_effects_opt_out(descriptor);
         Ok(())
     }

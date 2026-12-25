@@ -1,0 +1,12 @@
+id = "surface-weather-demo"
+name = "Surface Weather Field Trip"
+version = "0.1.0"
+api = "0.3.1"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Examples"]
+license = "MIT OR Apache-2.0"
+description = "Opt-in moving rain front, material studies, snow and dust patches, and local surface telemetry."
+permissions = ["events", "config", "game.read", "weather.write", "interop.call"]
+script-permissions = ["events", "config", "game.read", "weather.write", "interop.call"]
+function-prefix = "SurfaceTrip_"

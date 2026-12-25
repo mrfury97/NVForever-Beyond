@@ -5,7 +5,8 @@
 //! up are the renderer's (nvforever `knockouts.rs`).
 //!
 //! `NVF_PLAY_TEST_HIT=<seconds>:<reference>:<damage>[:<weapon>][:limb=<condition>][,…]`: at
-//! that time the player hits the reference (an Editor ID, a hex FormID) for that much
+//! that time the player hits the reference (an Editor ID, a hex FormID, the runner's
+//! `created:<base>` / `placed:<base>` / `scripted:<SCPT>`) for that much
 //! health damage, with that weapon (its OnHit block runs, as the boxing gloves' does), on
 //! the limb of that condition actor value (`limb=RightAttackCondition`: the damage is
 //! also limb damage on a part holding 1 % of the actor's health, so a hit of a few
@@ -43,7 +44,7 @@ impl Plugin for KnockoutsPlugin {
         };
         app.init_resource::<KnockoutStats>()
             .insert_resource(TestHits(hits))
-            .add_systems(Update, (test_hits.in_set(TestHitSet).run_if(in_state(PlayState::Playing)), report_news).chain().after(crate::PlaySet::Activation))
+            .add_systems(Update, (test_hits.in_set(TestHitSet).run_if(in_state(PlayState::Playing)), report_news).chain().after(crate::PlaySet::Activation).before(crate::PlaySet::Scripts))
             .add_systems(Last, report);
     }
 }
@@ -96,6 +97,13 @@ pub fn parse_hits(v: &str) -> Result<Vec<TestHit>, String> {
                 Some(l) => l.parse::<i32>().map_err(|_| format!("{item:?}: bad location {l:?}"))?,
                 None => 0,
             };
+            // A runner's name holds a colon (`created:<base>`, `placed:<base>`,
+            // `scripted:<SCPT>`): its two pieces are the target.
+            let joined;
+            if parts.len() > 2 && ["scripted", "placed", "created"].contains(&parts[1]) {
+                joined = format!("{}:{}", parts[1], parts[2]);
+                parts.splice(1..3, [joined.as_str()]);
+            }
             let (t, target, damage, weapon) = match parts.as_slice() {
                 [t, r, d] => (t, r, d, None),
                 [t, r, d, w] => (t, r, d, Some(w.to_string())),
@@ -246,6 +254,8 @@ mod tests {
         assert_eq!((h[0].target.as_str(), h[0].by.as_deref(), h[0].damage), ("player", Some("GSSunnySmilesREF"), 10.0));
         let h = parse_hits("6:EasyPeteRef:5:limb=LeftMobilityCondition:at=7").unwrap();
         assert_eq!((h[0].limb.as_deref(), h[0].location, h[0].damage), (Some("LeftMobilityCondition"), 7, 5.0));
+        let h = parse_hits("10:created:CrTurret01:5000:WeapKnife").unwrap();
+        assert_eq!((h[0].target.as_str(), h[0].damage, h[0].weapon.as_deref()), ("created:CrTurret01", 5000.0, Some("WeapKnife")));
         assert!(parse_hits("6:EasyPeteRef:5:at=leg").is_err());
         assert!(parse_hits("4:x").is_err());
         assert!(parse_hits("a:x:1").is_err());

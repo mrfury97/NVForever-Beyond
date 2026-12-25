@@ -1,0 +1,18 @@
+[[scenario]]
+name = "yes-man-screen-never-turns"
+source = "#9900 (regression of #2150): Yes Man's penthouse screen was no longer held still, as Immobile was read from the walking Securitron that supplies its base data. Its own record's flag counts (crates/fnv-game/src/actor_values.rs is_immobile), so it never turns, for a conversation or a StartCombat, and takes no part in a fight"
+note = "Lucky38World (the penthouse), as house-screen-never-turns: YesManMainframeREF (0x0016A21E, base YesManMainframe 0x0016A21D: Immobile, TNAM 0) stands where Mr. House's screen does, facing 135 degrees; House's is disabled and it is enabled at 5 s. --pos starts the player on top of the building; at 4.5 s they are moved beside the screen (VL38PentHouseSec04Spot) and at 5.5 s face it (57 degrees), so a turn to the player would read about 237. Talked to at 9 s, asked for its angle before and after the conversation, then set on the player at 45 s"
+areas = ["combat", "creatures", "dialogue"]
+paths = ["crates/fnv-game/src/actor_values.rs", "crates/fnv-game/src/templates.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/social.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_TALK = "9:YesManMainframeREF=", NVF_PLAY_TEST_TALK_DELAY = "4", NVF_PLAY_TEST_LOOK = "5.5:57:8", NVF_PLAY_TEST_CONSOLE = "4.5:player.moveto VL38PentHouseSec04Spot;5:Lucky38MrHouseREF.disable;5.2:YesManMainframeREF.enable;5.4:close;8:YesManMainframeREF.getangle z;8.4:close;44:YesManMainframeREF.getangle z;45:YesManMainframeREF.startcombat player;51:YesManMainframeREF.isincombat;51.5:YesManMainframeREF.getangle z;52:close" }
+args = ["--play", "--world", "Lucky38World", "--pos=-1039,5035,18990", "--heading", "0", "--no-voice"]
+run_seconds = 56
+order = [[
+  { re = 'ai: YesManMainframeREF never turns \(flagged Immobile, Turning Speed 0\)', label = "the screen is marked as never turning" },
+  { re = 'dialogue: conversation with \S+ ended', label = "a conversation with it runs and ends" },
+  { re = 'console: GetAngle on YesManMainframeREF >> 135\.00', label = "it keeps its heading after the conversation" },
+]]
+expect = [
+  { re = 'console: GetAngle on YesManMainframeREF >> 135\.00', count = 3, label = "its heading is the placed 135 degrees before and after the conversation and 6 s into a fight" },
+  { re = 'console: IsInCombat on YesManMainframeREF >> 0\.00', label = "it is in no fight" },
+]

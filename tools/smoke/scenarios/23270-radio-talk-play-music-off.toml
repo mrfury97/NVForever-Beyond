@@ -1,0 +1,20 @@
+[[scenario]]
+name = "radio-talk-play-music-off"
+source = "#8455 (docs/spec-notes/radio.md §6, §8): with Play Music off from the start (--no-music) the Pip-Boy plays Mojave Music Radio's songs at no level, and Radio New Vegas's DJ talk and news are heard as ever"
+areas = ["radio", "audio", "pipboy", "settings"]
+paths = ["crates/fnv-world/src/radio.rs", "crates/fnv-game/src/radio.rs", "engine/nvf-play/src/radio.rs", "engine/nvf-play/src/music.rs", "engine/nvf-play/src/audio_out.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "10:enable:RNVTARef", NVF_PLAY_TEST_RADIO = "2:next,12:tune=RadioNewVegasTA,56:off" }
+args = ["--cell", "Goodsprings", "--play", "--no-messages", "--no-music"]
+run_seconds = 60
+expect = [
+  { re = "radio: Play Music off: the stations' songs are silent and go on unheard, their talk is heard", count = 1 },
+  "pipboy radio: on, tuned to vCountryRadio",
+  { re = 'the Pip-Boy tuned to vCountryRadio playing sound\\songs\\radionv\\.* gain 0\.000\)', label = "the Pip-Boy plays the song at no level (#8455)" },
+  { re = 'the Pip-Boy tuned to \S+ playing sound\\songs\\.* gain (0\.0*[1-9]|[1-9])', count = 0, label = "no song at a level heard on the Pip-Boy" },
+  "pipboy radio: on, tuned to RadioNewVegasTA",
+  { re = 'radio: RadioNewVegasTA says RadioHello .*maleuniquemrnewvegas', label = "Mr. New Vegas opens the station" },
+  { re = 'the Pip-Boy tuned to RadioNewVegasTA playing sound\\voice\\.* gain (?P<n>[\d.]+)\)', range = [0.05, 10], label = "his lines play at a level heard" },
+  { re = 'the Pip-Boy tuned to RadioNewVegasTA playing sound\\voice\\', min = 5, label = "the Pip-Boy plays his lines" },
+  { re = 'audio categories after volumes: .*radio (?P<n>[\d.]+) s audible', range = [20, 1e9], label = "his talk is audible with Play Music off" },
+  { re = 'radio: Play Music off at exit; (?P<n>\d+) songs begun unheard with it off', range = [1, 1e9], label = "one or more songs begun unheard" },
+]

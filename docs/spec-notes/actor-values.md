@@ -59,8 +59,9 @@ An actor value is a base value and three pools added to it [documented: ActorVal
   that way (`actor_values::capped`).
 - The formulas read the *current* value of the attribute or skill they use, so damage
   to Charisma lowers Barter while it lasts [hypothesis; the wiki does not say which
-  value feeds them]. Health's maximum is the exception: it reads permanent Endurance, as
-  it did before this note (combat-rules.md §9).
+  value feeds them]. Health's maximum is an exception: player and hand-set NPC Health
+  use permanent Endurance. Auto-calculated NPC Health uses the Stats supplier's
+  unmodified Endurance [observed: [NPC natural Health](npc-natural-health.md), #8400].
 - `SetActorValue` on a player skill sets the part beside the attributes' formula: the
   value and the base read the number given plus the formula's result. From the console
   and from a script alike; set twice it stays (no compounding); `SetAV 0` leaves the
@@ -135,8 +136,8 @@ Settings]. A tagged skill gains `fAVDTagSkillBonus` (15) [documented].
   are not: no attribute fits all their stored values. The code uses Endurance for both
   [hypothesis for Big Guns: its best fit]. For the player, Survival follows Endurance
   [observed: the tag-skill screenshot, Endurance 7 and Intelligence 5, Survival tagged
-  at 35 = 2 + 14 + 4 + 15, chargen.md §2; the Fallout Wiki's skills page pairs it with
-  Endurance too], although the NPCs' stored Survival values fit Intelligence more often
+  at 35 = 2 + 14 + 4 + 15, chargen.md §2; and probe `w6d7_03`, Wave 6D-7 below, where Survival rises
+  with Endurance], although the NPCs' stored Survival values fit Intelligence more often
   (85.6 % against 25.6 %). Only the player and creatures are affected (§3.2).
 
 ### 3.2 NPCs
@@ -198,15 +199,15 @@ Settings]. A tagged skill gains `fAVDTagSkillBonus` (15) [documented].
 | 16 | Health | the maximum health of combat-rules.md §9 | as there |
 | 17 | Melee Damage | `fAVDMeleeDamageStrengthMult` (0.5) × (`fAVDMeleeDamageStrengthOffset` (0) + Strength), rounded down | the form [documented: Weapon Damage Formula]; the rounding [observed: o43a, 2026-12-13, #4363: on the player, Strength 1 to 10 read 0, 1, 1, 2, 2, 3, 3, 4, 4, 5 with GetAV and GetPermanentActorValue alike; Strength 6 damaged by 3 read 1, restored 3; settings 0.5 and 0] |
 | 56 | Unarmed Damage | `fAVDUnarmedDamageBase` (0.5) + `fAVDUnarmedDamageMult` (0.05) × Unarmed | [documented: Weapon Damage Formula] |
-| 19 | Poison Resistance | (Endurance − 1) × 5 | "derived from Endurance" [documented: Stats Tab - NPC]; the figures [documented: the Fallout Wiki's derived statistics table, END × 5 − 5; no setting in the masters] |
-| 20 | Rad Resistance | (Endurance − 1) × 2 | as Poison Resistance (the table: END × 2 − 2) |
+| 19 | Poison Resistance | (Endurance − 1) × 5 | the share of poison damage ignored, derived from Endurance [documented: Stats Tab - NPC]; the figures [hypothesis: no GECK wiki page gives any; observer check 9672-poison-and-rad-resistance; no setting in the masters] |
+| 20 | Rad Resistance | (Endurance − 1) × 2 | as Poison Resistance, for radiation; the figures too [hypothesis: the same check] |
 | 21 | Speed Multiplier | ACBS "Speed Multiplier" (percent) | [documented: xEdit; Stats Tab pages, "Speed Mult %"] |
 | 22 | Fatigue | ACBS "Fatigue" | creatures [documented: Stats Tab - Creatures]; NPCs [hypothesis: the page calls the field unused] |
 | 23 | Karma | ACBS "Karma" of the actor's own record | [documented: xEdit; GetBaseKarma] |
 | 46 | Inventory Weight | the weight the actor carries | an actor value [documented: GetCalculatedMaxCarryWeight]; that it is the carried weight [hypothesis] |
 | 18, 76 | Damage Resistance, Damage Threshold | 0 | worn armour is added by the engine's combat, outside the actor value |
-| — | Companion Nerve | a teammate's damage and armour × (1 + 0.05 × the player's Charisma) | [documented: Fallout Wiki, derived statistics "(CHA × 5)%" and Charisma (Fallout: New Vegas) "+5% to their damage and armor, up to … +50% at 10 Charisma"]; no setting in the masters [observed]; not an actor value. `Game::companion_nerve`; combat-rules.md §2 says where it applies [hypothesis] |
-| — | Reload speed | the reload clips play at (0.5 + 0.1 × Agility) × the Reload Speed perks (Rapid Reload × 1.25) | [documented: Fallout Wiki, Agility (Fallout: New Vegas); observed: Rapid Reload's PRKE, entry point 37, Multiply Value 1.25]; no setting in the masters [observed]. `fnv_combat::attack::reload_rate`; combat-rules.md §2 |
+| — | Companion Nerve | a teammate's damage and armour × (1 + 0.05 × the player's Charisma) | [hypothesis: observer check 9672-companion-nerve; the player's Charisma does not change a teammate's DT or DR actor values, observed: `w6d6p2_10`, Wave 6D-6 below]; no setting in the masters [observed]; not an actor value. `Game::companion_nerve`; combat-rules.md §2 says where it applies [hypothesis] |
+| — | Reload speed | the reload clips play at (0.5 + 0.1 × Agility) × the Reload Speed perks (Rapid Reload × 1.25) | Agility's part [hypothesis: observer check 9672-agility-weapon-handling-times], Rapid Reload's [observed: its PRKE, entry point 37, Multiply Value 1.25]; no setting in the masters [observed]. `fnv_combat::attack::reload_rate`; combat-rules.md §2 |
 
 Settings not in the load order take the number in brackets: the wiki's default where it
 gives one [documented], else the masters' value [observed].

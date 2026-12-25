@@ -1,0 +1,1785 @@
+{
+ "format": "fnv.capture.steps/1",
+ "name": "knvse_player",
+ "title": "knvse-player, runtime-compiled",
+ "start": "any save (read-only)",
+ "steps": [
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet fRes := IsPC1stPerson\nrPlayer.AuxVarSetFlt \"*nvfKPv\" fRes\nrPlayer.AuxVarSetFlt \"*nvfKPs\" (rPlayer.GetScale)\nSetFunctionValue fRes\nEnd\n",
+   "label": "kp.keep",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.GetScale)\nEnd\n",
+   "label": "kp.scale",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nToggleFirstPerson 0\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (IsPC1stPerson)\nEnd\n",
+   "label": "kp.third.plain.first",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimPlayingAlt Idle)\nEnd\n",
+   "label": "kp.third.plain.idle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\locomotion\\mtidle.kf\")\nEnd\n",
+   "label": "kp.third.plain.mtidle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\h2hidle.kf\")\nEnd\n",
+   "label": "kp.third.plain.h2h",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet aA := rPlayer.GetAnimationsByAnimGroup Idle\nlet fRes := 0\nlet sText := sv_Construct \"%g:\" (ar_Size aA)\nwhile fRes < (ar_Size aA)\n  let sText += \" \" + aA[fRes]\n  let fRes += 1\nloop\nSetFunctionValue sText\nEnd\n",
+   "label": "kp.third.plain.bygroup",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.SetActorAnimationPath 0 1 \"characters\\_male\\h2hidle.kf\")\nEnd\n",
+   "label": "kp.third.set",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle21",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle22",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle23",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle24",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle25",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle26",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle27",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle28",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle29",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.set.settle30",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (IsPC1stPerson)\nEnd\n",
+   "label": "kp.third.set.first",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimPlayingAlt Idle)\nEnd\n",
+   "label": "kp.third.set.idle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\locomotion\\mtidle.kf\")\nEnd\n",
+   "label": "kp.third.set.mtidle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\h2hidle.kf\")\nEnd\n",
+   "label": "kp.third.set.h2h",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet aA := rPlayer.GetAnimationsByAnimGroup Idle\nlet fRes := 0\nlet sText := sv_Construct \"%g:\" (ar_Size aA)\nwhile fRes < (ar_Size aA)\n  let sText += \" \" + aA[fRes]\n  let fRes += 1\nloop\nSetFunctionValue sText\nEnd\n",
+   "label": "kp.third.set.bygroup",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nToggleFirstPerson 1\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (IsPC1stPerson)\nEnd\n",
+   "label": "kp.first.thirdset.first",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimPlayingAlt Idle)\nEnd\n",
+   "label": "kp.first.thirdset.idle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\locomotion\\mtidle.kf\")\nEnd\n",
+   "label": "kp.first.thirdset.mtidle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\h2hidle.kf\")\nEnd\n",
+   "label": "kp.first.thirdset.h2h",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet aA := rPlayer.GetAnimationsByAnimGroup Idle\nlet fRes := 0\nlet sText := sv_Construct \"%g:\" (ar_Size aA)\nwhile fRes < (ar_Size aA)\n  let sText += \" \" + aA[fRes]\n  let fRes += 1\nloop\nSetFunctionValue sText\nEnd\n",
+   "label": "kp.first.thirdset.bygroup",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nToggleFirstPerson 0\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.again.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (IsPC1stPerson)\nEnd\n",
+   "label": "kp.third.again.first",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimPlayingAlt Idle)\nEnd\n",
+   "label": "kp.third.again.idle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\locomotion\\mtidle.kf\")\nEnd\n",
+   "label": "kp.third.again.mtidle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\h2hidle.kf\")\nEnd\n",
+   "label": "kp.third.again.h2h",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet aA := rPlayer.GetAnimationsByAnimGroup Idle\nlet fRes := 0\nlet sText := sv_Construct \"%g:\" (ar_Size aA)\nwhile fRes < (ar_Size aA)\n  let sText += \" \" + aA[fRes]\n  let fRes += 1\nloop\nSetFunctionValue sText\nEnd\n",
+   "label": "kp.third.again.bygroup",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nToggleFirstPerson 1\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.again.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.SetActorAnimationPath 1 1 \"characters\\_male\\h2hidle.kf\")\nEnd\n",
+   "label": "kp.first.set",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle21",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle22",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle23",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle24",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle25",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle26",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle27",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle28",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle29",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.first.set.settle30",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (IsPC1stPerson)\nEnd\n",
+   "label": "kp.first.set.first",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimPlayingAlt Idle)\nEnd\n",
+   "label": "kp.first.set.idle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\locomotion\\mtidle.kf\")\nEnd\n",
+   "label": "kp.first.set.mtidle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\h2hidle.kf\")\nEnd\n",
+   "label": "kp.first.set.h2h",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet aA := rPlayer.GetAnimationsByAnimGroup Idle\nlet fRes := 0\nlet sText := sv_Construct \"%g:\" (ar_Size aA)\nwhile fRes < (ar_Size aA)\n  let sText += \" \" + aA[fRes]\n  let fRes += 1\nloop\nSetFunctionValue sText\nEnd\n",
+   "label": "kp.first.set.bygroup",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nToggleFirstPerson 0\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.third.both.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (IsPC1stPerson)\nEnd\n",
+   "label": "kp.third.both.first",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimPlayingAlt Idle)\nEnd\n",
+   "label": "kp.third.both.idle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\locomotion\\mtidle.kf\")\nEnd\n",
+   "label": "kp.third.both.mtidle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\h2hidle.kf\")\nEnd\n",
+   "label": "kp.third.both.h2h",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet aA := rPlayer.GetAnimationsByAnimGroup Idle\nlet fRes := 0\nlet sText := sv_Construct \"%g:\" (ar_Size aA)\nwhile fRes < (ar_Size aA)\n  let sText += \" \" + aA[fRes]\n  let fRes += 1\nloop\nSetFunctionValue sText\nEnd\n",
+   "label": "kp.third.both.bygroup",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.SetActorAnimationPath 0 0 \"characters\\_male\\h2hidle.kf\")\nEnd\n",
+   "label": "kp.third.off",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.SetActorAnimationPath 1 0 \"characters\\_male\\h2hidle.kf\")\nEnd\n",
+   "label": "kp.first.off",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle21",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle22",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle23",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle24",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle25",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle26",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle27",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle28",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle29",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.off.settle30",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (IsPC1stPerson)\nEnd\n",
+   "label": "kp.off.after.first",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimPlayingAlt Idle)\nEnd\n",
+   "label": "kp.off.after.idle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\locomotion\\mtidle.kf\")\nEnd\n",
+   "label": "kp.off.after.mtidle",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.IsAnimSequencePlaying \"characters\\_male\\h2hidle.kf\")\nEnd\n",
+   "label": "kp.off.after.h2h",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nlet aA := rPlayer.GetAnimationsByAnimGroup Idle\nlet fRes := 0\nlet sText := sv_Construct \"%g:\" (ar_Size aA)\nwhile fRes < (ar_Size aA)\n  let sText += \" \" + aA[fRes]\n  let fRes += 1\nloop\nSetFunctionValue sText\nEnd\n",
+   "label": "kp.off.after.bygroup",
+   "field": "value",
+   "text": true
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nrPlayer.SetScale 1.1\nSetFunctionValue (rPlayer.GetScale)\nEnd\n",
+   "label": "kp.scale.set",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.set.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.set.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.set.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.set.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.set.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.GetScale)\nEnd\n",
+   "label": "kp.scale.third",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nToggleFirstPerson 1\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.first.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.GetScale)\nEnd\n",
+   "label": "kp.scale.first.read",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nToggleFirstPerson 0\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.scale.back.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nrPlayer.SetScale (rPlayer.AuxVarGetFlt \"*nvfKPs\")\nSetFunctionValue ((rPlayer.GetScale) == (rPlayer.AuxVarGetFlt \"*nvfKPs\"))\nEnd\n",
+   "label": "kp.scale.restore",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.GetNifBlockScale \"Bip01 Head\")\nEnd\n",
+   "label": "kp.bone.third",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.GetNifBlockScale \"NVFNone\")\nEnd\n",
+   "label": "kp.bone.missing",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nrPlayer.SetNifBlockScale \"Bip01 Head\" 1.5\nSetFunctionValue (rPlayer.GetNifBlockScale \"Bip01 Head\")\nEnd\n",
+   "label": "kp.bone.set",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.set.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.set.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.set.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.set.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.set.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.GetNifBlockScale \"Bip01 Head\")\nEnd\n",
+   "label": "kp.bone.third.next",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nToggleFirstPerson 1\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.first.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.GetNifBlockScale \"Bip01 Head\")\nEnd\n",
+   "label": "kp.bone.first.read",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nToggleFirstPerson 0\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle11",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle12",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle13",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle14",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle15",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle16",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle17",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle18",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle19",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.bone.back.settle20",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.GetNifBlockScale \"Bip01 Head\")\nEnd\n",
+   "label": "kp.bone.third.kept",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nrPlayer.SetNifBlockScale \"Bip01 Head\" 1\nSetFunctionValue (rPlayer.GetNifBlockScale \"Bip01 Head\")\nEnd\n",
+   "label": "kp.bone.restore",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nToggleFirstPerson (rPlayer.AuxVarGetFlt \"*nvfKPv\")\nrPlayer.AuxVarErase \"*nvfKPv\"\nrPlayer.AuxVarErase \"*nvfKPs\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.restore",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.restore.settle1",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.restore.settle2",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.restore.settle3",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.restore.settle4",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.restore.settle5",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.restore.settle6",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.restore.settle7",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.restore.settle8",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.restore.settle9",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue 1\nEnd\n",
+   "label": "kp.restore.settle10",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (IsPC1stPerson)\nEnd\n",
+   "label": "kp.restored.view",
+   "field": "value"
+  },
+  {
+   "query": "ref rPlayer\nfloat fRes\nfloat fI\nfloat fV\nstring_var sText\narray_var aA\nBegin Function { }\nlet rPlayer := GetFormFromMod \"FalloutNV.esm\" \"14\"\nSetFunctionValue (rPlayer.GetScale)\nEnd\n",
+   "label": "kp.restored.scale",
+   "field": "value"
+  }
+ ]
+}

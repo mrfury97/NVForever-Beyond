@@ -211,15 +211,7 @@ fn tell_water(phys: Option<Res<PhysState>>, d: Option<Res<PlayWorld>>, mut scrip
         if !c.swimming && c.feet[2] >= surface {
             return None;
         }
-        let ws = d.index.worldspaces.get(&phys.worldspace);
-        let water = match phys.space {
-            Space::Interior(id) => d.index.cells.get(&id).and_then(|cell| cell.water_type),
-            Space::Exterior => {
-                let cell = ws.and_then(|w| w.grid.get(&cell_of(c.feet[0], c.feet[1])));
-                cell.and_then(|id| d.index.cells.get(id)).and_then(|cell| cell.water_type)
-            }
-        }
-        .or(ws.and_then(|w| w.water))?;
+        let water = cell_water_type(&phys, d.index, c.feet[0], c.feet[1])?;
         Some(WaterContact { water: FormId(water), swimming: c.swimming })
     });
     if *last != contact {
@@ -236,6 +228,22 @@ fn tell_water(phys: Option<Res<PhysState>>, d: Option<Res<PlayWorld>>, mut scrip
         *last = contact;
     }
     rt.game.set_player_water(contact);
+}
+
+/// The water type of the cell water at (x, y) in the place the physics holds: the cell's
+/// (its XCWT), else the worldspace's (NAM2) [documented: GECK wiki GetCellWaterForm, "the
+/// parent worldspace's water form for exterior cells"]. Shared by the water the player is
+/// in and the water the crosshair is on (`crate::activate`, #8372).
+pub(crate) fn cell_water_type(phys: &PhysState, index: &fnv_world::WorldIndex, x: f32, y: f32) -> Option<u32> {
+    let ws = index.worldspaces.get(&phys.worldspace);
+    match phys.space {
+        Space::Interior(id) => index.cells.get(&id).and_then(|cell| cell.water_type),
+        Space::Exterior => {
+            let cell = ws.and_then(|w| w.grid.get(&cell_of(x, y)));
+            cell.and_then(|id| index.cells.get(id)).and_then(|cell| cell.water_type)
+        }
+    }
+    .or(ws.and_then(|w| w.water))
 }
 
 /// The exposure and the player's rads after the frame's tick, logged on change.
@@ -342,7 +350,7 @@ fn geiger(
 }
 
 #[derive(Component)]
-struct MeterRoot;
+pub(crate) struct MeterRoot;
 #[derive(Component)]
 struct Texts;
 #[derive(Component)]

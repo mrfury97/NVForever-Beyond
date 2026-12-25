@@ -88,7 +88,7 @@ fn manage(
     }
     if state.active.is_some() || state.failed.is_some() { return; }
     let Some(request) = wanted else { return; };
-    let Some(model) = models.model_with_cpu(MONITOR_MODEL) else { return; };
+    let Some(model) = models.model_with_cpu_pinned(MONITOR_MODEL) else { return; };
     // The image has integer texels; the mapping keeps the actual fractional
     // physical display rectangle used to present it.
     let size = request.stamp.display.size();

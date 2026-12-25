@@ -126,7 +126,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
+    fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() })
 }
 
 fn call(g: &mut Game, op: u16, on: u32, args: &[ArgValue]) -> f64 {
@@ -232,7 +232,7 @@ fn a_restored_game_rolls_at_the_players_level_before_any_tick() {
     assert_eq!(s.sim.config.player_level, 1);
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
     assert_eq!(world.roll_level(), 1);
-    let mut g2 = Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &s).unwrap();
+    let mut g2 = fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &s).unwrap();
     assert_eq!(g2.world.roll_level(), 20);
     assert_eq!(roll(&mut g2), vec![(FormId(PELT), 1)]);
     assert_eq!(g2.snapshot().sim.config.player_level, 1);
@@ -242,7 +242,7 @@ fn a_restored_game_rolls_at_the_players_level_before_any_tick() {
 fn a_game_with_no_level_set_keeps_the_configured_one() {
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig { player_level: 5, ..SimConfig::default() });
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.tick();
     assert_eq!(g.world.roll_level(), 5);
     assert_eq!(g.world.config().player_level, 5);
@@ -288,7 +288,7 @@ fn zone_levels_survive_a_snapshot() {
     g.player_entered(Some(FormId(ZONE_CELL)));
     let s = g.snapshot();
     let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
-    let g2 = Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &s).unwrap();
+    let g2 = fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &s).unwrap();
     assert_eq!(g2.world.zone_level(FormId(ZONE)), Some(5));
     assert_eq!(g2.world.fixed_level(FormId(EASY)), Some(LevelAt { level: 2, all_levels: true }));
 }
@@ -341,7 +341,7 @@ fn zone_respawns_getters_setters_and_cell_expiry_stay_consistent() {
     // Save/restore keeps SetZoneRespawns while resetting session-only SetZoneFlag changes.
     let snap: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.checked_snapshot().unwrap()).unwrap()).unwrap();
     let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let mut restored = Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
     assert_eq!(num(&mut restored, "GetZoneRespawns SafeZone"), 1.0);
     assert_eq!(num(&mut restored, "GetZoneRespawns TestZone"), 0.0);
     assert_eq!(num(&mut restored, "GetZoneFlag SafeZone 1"), 0.0);
@@ -433,7 +433,7 @@ fn session_zone_level_and_assignment_overrides_reach_spawns_and_survive_same_run
 
     // 4a. Fresh-run restore (without Session transfer) reverts all session overrides to authored values.
     let fresh_world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let mut fresh = Game::restore(&f.data, fresh_world, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
+    let mut fresh = fnv_extender::restore(&f.data, fresh_world, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
     assert_eq!(num(&mut fresh, "GetZoneMinLevel TestZone"), 5.0);
     assert_eq!(num(&mut fresh, "GetZoneFlag TestZone 1"), 0.0);
     assert_eq!(num(&mut fresh, "GetZoneMatchLevel SafeZone"), 1.0);
@@ -448,7 +448,7 @@ fn session_zone_level_and_assignment_overrides_reach_spawns_and_survive_same_run
     let gs = g2.take_session();
     let mut same_world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
     same_world.put_session(ws);
-    let mut same_run = Game::restore(&f.data, same_world, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
+    let mut same_run = fnv_extender::restore(&f.data, same_world, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
     same_run.put_session(gs);
     assert_eq!(num(&mut same_run, "GetZoneMinLevel TestZone"), 9.0);
     assert_eq!(num(&mut same_run, "GetZoneFlag TestZone 1"), 1.0);
@@ -596,7 +596,7 @@ fn no_lock_encounter_zone_levels_toggle_and_snapshot_stay_clean() {
     assert_eq!(g.world.zone_level(FormId(ZONE)), Some(20));
     let snap = g.snapshot();
     let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let mut restored = Game::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, GameConfig { strict: true, ..GameConfig::default() }, &snap).unwrap();
     assert!(!restored.tweaks.no_lock_encounter_zone_levels, "tweak is a setting, not saved");
     assert!(!restored.world.no_lock_encounter_zone_levels());
     assert_eq!(restored.world.zone_level(FormId(ZONE)), Some(20));

@@ -3,6 +3,7 @@
 //! and reputation getters, position strings, the centre of the bounds, ListToArray,
 //! KillActorAlt, AttachLight on the node mirror and the answers of the rest.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;
@@ -98,7 +99,7 @@ fn fixture() -> Fixture {
 
 fn game(f: &Fixture) -> Game<'_> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
     g.player_entered(Some(FormId(CELL)));
     g
 }
@@ -264,7 +265,7 @@ fn attach_light_adds_a_node_and_remove_takes_it() {
     assert_eq!(n(&mut g, "NpcRef.AttachLight \"NoSuchNode\" TestLight 0 0 0"), 0.0);
     assert_eq!(n(&mut g, "NpcRef.AttachLight \"Bip01 Head\" TestGun 0 0 0"), 0.0, "not a light");
     assert_eq!(n(&mut g, "NpcRef.AttachLight \"Bip01 Head\" TestLight 0 0 10"), 1.0);
-    let lname = fnv_game::nvse_unlisted::light_node_name(FormId(LIGH));
+    let lname = fnv_extender::nvse_unlisted::light_node_name(FormId(LIGH));
     assert_eq!(n(&mut g, &format!("NpcRef.GetNifBlockScale \"{lname}\"")), 1.0, "the light's node is in the mirror");
     let edits = g.scene.take_edits();
     assert!(edits.iter().any(|e| matches!(e, SceneEdit::Light { target, light, offset, .. } if target == "Bip01 Head" && light.0 == LIGH && offset[2] == 10.0)), "{edits:?}");
@@ -573,7 +574,7 @@ fn has_action_ref_tracks_active_action_furniture_and_scripted_doors() {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
     assert_eq!(data.script_of_base(FormId(DOOR_SCR)), Some(FormId(SCPT_DOOR)), "synthetic door script must be admitted");
-    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
 
     // Standing Player, standing NPC, unscripted door, furniture, and container all return 0.
     assert_eq!(n(&mut g, "PlayerREF.HasActionRef"), 0.0);
@@ -629,7 +630,7 @@ fn refresh_anim_data_queues_one_shot_and_refreshes_folder_entries() {
     let player = FormId::PLAYER_REF;
 
     // Seed a conditional AnimGroupOverride entry that only activates once player level >= 5.
-    g.anim_folders.entries.push(fnv_game::nvse_anim_folders::FolderEntry {
+    g.anim_folders.entries.push(fnv_extender::nvse_anim_folders::FolderEntry {
         forms: vec![player],
         folder: "TestRefresh".into(),
         condition: Some("GetLevel >= 5".into()),
@@ -654,7 +655,7 @@ fn refresh_anim_data_queues_one_shot_and_refreshes_folder_entries() {
 
     // Transient: snapshot + restore drops queued refresh requests.
     let snap = g.snapshot();
-    let restored = Game::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), g.cfg, &snap).unwrap();
+    let restored = fnv_extender::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), g.cfg, &snap).unwrap();
     assert!(!restored.anim_refresh_pending(player));
     assert!(!restored.anim_refresh_pending(npc));
 
@@ -673,7 +674,7 @@ fn refresh_anim_data_queues_one_shot_and_refreshes_folder_entries() {
 
 #[test]
 fn reload_equipped_models_queues_slot_masks_coalesces_and_is_transient() {
-    use fnv_game::nvse_gaps::{ALL_EQUIP_SLOTS, EQUIP_SLOT_WEAPON_BIT};
+    use fnv_extender::nvse_gaps::{ALL_EQUIP_SLOTS, EQUIP_SLOT_WEAPON_BIT};
     let f = fixture();
     let mut g = game(&f);
     let npc = FormId(NPC_REF);
@@ -692,7 +693,7 @@ fn reload_equipped_models_queues_slot_masks_coalesces_and_is_transient() {
 
     // Transient: snapshot + restore drops queued reload masks.
     let snap = g.snapshot();
-    let restored = Game::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), g.cfg, &snap).unwrap();
+    let restored = fnv_extender::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), g.cfg, &snap).unwrap();
     assert_eq!(restored.equipped_model_reload_mask(player), 0);
     assert_eq!(restored.equipped_model_reload_mask(npc), 0);
 
@@ -716,7 +717,7 @@ fn update_player_3d_queues_one_shot_and_is_transient() {
     assert!(g.update_player_3d_pending());
 
     let snap = g.snapshot();
-    let restored = Game::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), g.cfg, &snap).unwrap();
+    let restored = fnv_extender::restore(&f.data, World::restore(&f.forms, &f.refs, &snap.sim).unwrap(), g.cfg, &snap).unwrap();
     assert!(!restored.update_player_3d_pending());
 
     assert!(g.take_update_player_3d());

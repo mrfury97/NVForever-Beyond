@@ -12,8 +12,11 @@
 //!   its cell is loaded (it has collision: `PhysState::ref_cell`, `PhysState::created`).
 //! - **Set off.** A live actor (not dead) within the trigger radius that the mine does not
 //!   spare (`fnv_game::functions::mine_spares`: its owner, the owner's faction and
-//!   allies) starts its fuse, as long as that actor's Explosives skill makes it
-//!   (`MineRules::fuse`); the fuse burns on whoever stays. Distance is from the mine to
+//!   allies) starts its fuse, as long as that actor's Explosives skill makes it, on the
+//!   curve of who it is ([`setter_of`], `MineRules::fuse_by`, #6156): the player's and a
+//!   guest's stand-in's [design, #1659], an NPC's [documented], a creature's with
+//!   Explosives 0 [documented: GECK wiki, Projectile, "creatures have no skill score for
+//!   this"]; the fuse burns on whoever stays. Distance is from the mine to
 //!   the nearest point of the actor's upright body (feet to head) [design].
 //! - **Goes off.** At the fuse's end the mine is disabled (the capture saw a mine disabled
 //!   after it went off, simulation.md §1) and its PROJ's explosion goes off
@@ -59,7 +62,7 @@ use crate::sfx::{PlaySound, Sfx};
 use crate::sim::SimState;
 use crate::{PlaySet, RefChanged, RefVisual};
 use bevy::prelude::*;
-use fnv_combat::mine::{is_mine, Fuse, FuseStep, MineRules};
+use fnv_combat::mine::{is_mine, Fuse, FuseStep, MineRules, Setter};
 use fnv_combat::vec::{self, V3};
 use fnv_sim::forms::BaseData;
 use fnv_sim::FormId;
@@ -107,6 +110,19 @@ impl CoopSkills {
 /// on, another player is anyone [design].
 pub fn player_mine_spares(actor_is_owner: bool, actor_is_teammate: bool, actor_is_player: bool, friendly_fire_off: bool) -> bool {
     actor_is_owner || actor_is_teammate || (friendly_fire_off && actor_is_player)
+}
+
+/// Whose curve a mine's fuse takes when `a` sets it off (#6156): the player's for the
+/// player and a co-op player's stand-in (`player`), a creature's for a creature (a placed
+/// ACRE or a created CREA/LVLC, `SimState::is_creature`), an NPC's otherwise.
+pub(crate) fn setter_of(sim: &SimState, a: FormId, player: bool) -> Setter {
+    if player {
+        Setter::Player
+    } else if sim.is_creature(a.0) {
+        Setter::Creature
+    } else {
+        Setter::Npc
+    }
 }
 
 /// A guest's mine that could not be made: its item goes back to it.
@@ -173,7 +189,8 @@ pub struct Mines {
     live: HashMap<FormId, V3>,
     /// Whether each live mine's light is lit now (by FormID).
     lit: HashMap<u32, bool>,
-    /// (mine, actor) pairs whose perks kept the mine from going off, logged once.
+    /// (mine, actor) pairs whose perks or whose side kept the mine from going off, logged
+    /// once.
     spared: HashSet<(FormId, FormId)>,
     /// The game's DisableAllMines count last acted on.
     disabled_count: u64,
@@ -549,16 +566,37 @@ pub(crate) fn tick(
             let exterior = if m.coop_host { sim.world.peek(id).and_then(|r| r.cell).or_else(|| sim.refs.get(id).and_then(|r| r.cell)).map_or(exterior_here, |c| sim.world.placed.world_of(c).is_some()) } else { exterior_here };
             let radius = m.rules.trigger_radius(&p, exterior);
             let rt = script.as_deref().and_then(|s| s.rt.as_ref());
+            // Those on it whom its owner's side spares, logged below (#9146).
+            let mut owners_side: Vec<(FormId, f32)> = Vec::new();
             let near: Vec<(FormId, f32)> = bodies
                 .iter()
                 .map(|&(a, feet, h)| (a, body_distance(pos, feet, h)))
                 .filter(|&(_, d)| d <= radius)
-                .filter(|&(a, _)| match rt {
+                .filter(|&(a, d)| match rt {
                     // Not the dead, flying creatures (#7360) or the owner's side.
-                    Some(rt) => fnv_game::functions::sets_off_mine(&rt.game, owner, a) && !spares(&rt.game, owner, a, m.friendly_fire_off),
+                    Some(rt) => {
+                        if rt.game.is_dead(a) || rt.game.flies(a) {
+                            return false;
+                        }
+                        let sets_off = fnv_game::functions::sets_off_mine(&rt.game, owner, a) && !spares(&rt.game, owner, a, m.friendly_fire_off);
+                        if !sets_off {
+                            owners_side.push((a, d));
+                        }
+                        sets_off
+                    }
                     None => owner != Some(a),
                 })
                 .collect();
+            for (a, d) in owners_side {
+                if m.spared.insert((id, a)) {
+                    let whose = match owner {
+                        Some(o) if o == a => "it is its own mine".to_string(),
+                        Some(o) => format!("its owner {o} spares its side"),
+                        None => "its owner's side".to_string(),
+                    };
+                    info!("mines: {a} does not set off mine {id} at {d:.0} units: {whose}");
+                }
+            }
             // Light Step's Calculate Mine Explode Chance: an actor whose chance is 0 does
             // not set it off (the player, and teammates with ED-E's Light Step;
             // docs/spec-notes/perk-entry-points.md §8) [design: the masters' entries all
@@ -593,9 +631,11 @@ pub(crate) fn tick(
                     Some(k) => k.explosives,
                     None => actor_av(script.as_deref_mut(), &mut sim, a, fnv_game::actor_values::EXPLOSIVES).unwrap_or(50.0),
                 };
+                let a_player = a == FormId::PLAYER_REF || m.coop_skills.contains_key(&a) || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_coop_actor(a));
                 // The player's tweak: a mine stood on goes off at once [design: docs/design/tweaks.md].
-                let contact = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| if a == FormId::PLAYER_REF || rt.game.is_coop_actor(a) { rt.game.tweaks.contact_mines_player } else { rt.game.tweaks.contact_mines_npcs });
-                let secs = if contact && d <= CONTACT_DISTANCE { 0.0 } else { m.rules.fuse(&p, skill) };
+                let contact = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| if a_player { rt.game.tweaks.contact_mines_player } else { rt.game.tweaks.contact_mines_npcs });
+                let (fuse, skill) = m.rules.fuse_by(&p, setter_of(&sim, a, a_player), skill);
+                let secs = if contact && d <= CONTACT_DISTANCE { 0.0 } else { fuse };
                 info!("mines: {a} sets off mine {id} at {d:.0} units (trigger radius {radius:.0}): fuse {secs:.2} s at Explosives {skill:.0}");
                 m.burning.insert(id, Burning { fuse: Fuse::new(secs), by: Some(a) });
                 if m.coop_host {
@@ -653,10 +693,10 @@ pub(crate) fn tick(
     if live.len() != m.live.len() {
         info!("mines: {} live mine(s) in the loaded cells", live.len());
     }
-    // Scripts' GetMineArmed (`fnv_game::nvse_gaps`): live mines not going off and not
+    // Scripts' GetMineArmed (`fnv_extender::nvse_gaps`): live mines not going off and not
     // the player's.
     if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
-        // GetMineArmedEx (`fnv_game::nvse_jg6`): the player's live mines too.
+        // GetMineArmedEx (`fnv_extender::nvse_jg6`): the player's live mines too.
         rt.game.other.jg6.armed_mines_all = live.keys().filter(|id| !m.burning.contains_key(id)).copied().collect();
         rt.game.gaps.armed_mines = live
             .keys()
@@ -742,6 +782,29 @@ mod tests {
         // Anyone else is not spared, with it off too.
         assert!(!player_mine_spares(false, false, false, true));
         assert!(!player_mine_spares(false, false, false, false));
+    }
+
+    /// #6156: a placed creature takes the creature's curve (no Explosives, `fMinesDelayMin`
+    /// alone), a placed NPC the documented one, the player and a co-op player's stand-in
+    /// #1659's. A creature's Combat Skill still stands for its Explosives elsewhere
+    /// (`fnv_game::actor_values`); only the fuse reads it as 0.
+    #[test]
+    fn a_creature_sets_a_mine_off_at_once_an_npc_by_its_skill() {
+        let at = |id, sig: &[u8; 4]| fnv_sim::refs::PlacedRef { sig: *sig, ..crate::sim::placed_ref(id) };
+        let sim = SimState::over_placed([at(0x500, b"ACRE"), at(0x501, b"ACHR")]);
+        assert_eq!(setter_of(&sim, FormId(0x500), false), Setter::Creature);
+        assert_eq!(setter_of(&sim, FormId(0x501), false), Setter::Npc);
+        assert_eq!(setter_of(&sim, FormId::PLAYER_REF, true), Setter::Player);
+        assert_eq!(setter_of(&sim, FormId(0x501), true), Setter::Player, "a co-op player's stand-in");
+        let frag = fnv_combat::data::ProjectileStats { kind: Some("Lobber".into()), flags: vec!["Explosion".into(), "Alt. Trigger".into()], alt_trigger_timer: 3.0, alt_trigger_proximity: 100.0, ..Default::default() };
+        let rules = MineRules::default();
+        // A creature's Combat Skill of 50 would have been its Explosives: the fuse ignores it.
+        let (secs, skill) = rules.fuse_by(&frag, setter_of(&sim, FormId(0x500), false), 50.0);
+        assert!((secs - 0.2).abs() < 1e-5 && skill == 0.0, "{secs} at {skill}");
+        let (secs, _) = rules.fuse_by(&frag, setter_of(&sim, FormId(0x501), false), 50.0);
+        assert!((secs - 1.7).abs() < 1e-5, "an NPC at Explosives 50: {secs}");
+        let (secs, _) = rules.fuse_by(&frag, setter_of(&sim, FormId::PLAYER_REF, true), 20.0);
+        assert!((secs - 1.44).abs() < 1e-5, "the player keeps #1659's curve: {secs}");
     }
 
     /// A world with a mine projectile (`PROJ`) of one item, and one actor to stand in.

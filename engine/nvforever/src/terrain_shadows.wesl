@@ -46,6 +46,10 @@ struct Params {
     // The near window in this map's texels (min, max corners); empty (max <= min) for the near map.
     skip_min: vec2<f32>,
     skip_max: vec2<f32>,
+    // Row range [row_start, row_end) of this map to march in the current dispatch (time-sliced
+    // updates write one horizontal band per frame into the back buffer; 0..side for a full pass).
+    row_start: u32,
+    row_end: u32,
 }
 
 const NO_SHADOW: f32 = -1.0e30;
@@ -258,10 +262,11 @@ fn relief(own: vec2<i32>, h0: f32) -> f32 {
 
 @compute @workgroup_size(8, 8, 1)
 fn produce(@builtin(global_invocation_id) id: vec3<u32>) {
-    if id.x >= params.side || id.y >= params.side {
+    let row = params.row_start + id.y;
+    if id.x >= params.side || row >= params.row_end || row >= params.side {
         return;
     }
-    let own = vec2<i32>(id.xy);
+    let own = vec2<i32>(i32(id.x), i32(row));
     var result = vec4<f32>(NO_SHADOW, 0.0, 0.0, NO_SHADOW);
     // An invalid receiver texel gets no shadow, no relief, and NO_SHADOW height; every texel
     // gets no shadow when there is no light to march towards (steps 0), while keeping ground

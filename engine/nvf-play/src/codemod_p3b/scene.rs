@@ -211,6 +211,23 @@ impl Scene {
     }
 }
 impl Phase3bState {
+    // [design] FormId zero cannot identify a real interior. Resolve the
+    // owner's named cell at use time: registration can precede the queued
+    // DefineInteriorCell command, and a removed cell must stop matching.
+    fn interaction_here(&self, owner: &OwnerScope, prompt: &Interaction, loc: Location) -> bool {
+        if prompt.world == 0 && prompt.interior == Some(0) {
+            if let Some((key, name)) = prompt.key.strip_prefix("@cell/").and_then(|s| s.rsplit_once('/')) {
+                let Some((id, address)) = loc.interior.and_then(|id| self.interior_by_form.get(&id).map(|a| (id, a))) else {
+                    return false;
+                };
+                return !name.is_empty()
+                    && address.1 == key
+                    && self.interior_cells.get(address).is_some_and(|cell| cell.form_id == id && &cell.owner == owner);
+            }
+        }
+        prompt.interior == loc.interior && (loc.interior.is_some() || prompt.world == loc.world)
+    }
+
     pub(super) fn register(
         &mut self,
         owner: &OwnerScope,
@@ -252,7 +269,7 @@ impl Phase3bBridge {
         let scene = &s.scene;
         let mut best = None;
         for (&id, (owner, p)) in &scene.prompts {
-            if p.interior != loc.interior || (p.interior.is_none() && p.world != loc.world) {
+            if !s.interaction_here(owner, p, loc) {
                 continue;
             }
             let Some(at) = scene.anchor(owner, p) else {
@@ -281,8 +298,7 @@ impl Phase3bBridge {
         let Some(at) = s.scene.anchor(owner, p) else {
             return true;
         };
-        if p.interior == loc.interior
-            && (loc.interior.is_some() || p.world == loc.world)
+        if s.interaction_here(owner, p, loc)
             && at.distance(Vec3::from_array(eye)) <= reach
             && s.pending_v031_events.len() < 512
         {

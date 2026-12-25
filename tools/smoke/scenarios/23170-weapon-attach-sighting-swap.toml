@@ -1,0 +1,23 @@
+[[scenario]]
+name = "weapon-attach-sighting-swap"
+source = "permanent regression guard for base-WEAP AttachModel hotkey equip replay, 1st-person ModelHasBlock after pcModel=2 RenameNifBlock, and live sighting_entity down-the-sights aiming on repeated ADS"
+note = "stock FalloutNV.esm only: attaches 10mmpistol.nif to Laser Rifle (00004336, no static sighting node), equips via hotkey 4, renames its sighting node in 1st person (pcModel=2), verifies ModelHasBlock reflects the 1st-person rename, and aims twice"
+areas = ["combat", "camera", "scripts"]
+paths = [
+  "crates/fnv-game/src/nif_blocks.rs",
+  "crates/fnv-extender/src/nvse_jippp.rs",
+  "engine/nvforever/src/nif_attachments.rs",
+  "engine/nvforever/src/player_body.rs",
+]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GIVE = "00004336:1,00004485:24", NVF_PLAY_TEST_HOTKEYS = "0.5:assign:4:00004336,1.5:tap:4", NVF_PLAY_TEST_CONSOLE = '0.2:AttachModel 00004336 1 "weapons\\1handpistol\\10mmpistol.nif";0.4:close;4.2:PrintC "nvf mhb pre-rename %g", (ModelHasBlock player "##Slide");4.4:player.RenameNifBlock "##SightingNode" "OldIS" 2;4.6:player.RenameNifBlock "##Slide" "##SightingNode" 2;4.8:PrintC "nvf mhb post-rename slide %g sight %g", (ModelHasBlock player "##Slide"), (ModelHasBlock player "##SightingNode");5.0:close', NVF_PLAY_TEST_CONTROL = "2.5:weapon,6.0:aim,6.8:fire,8.0:aim,9.5:aim,11.5:aim" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 14
+expect = [
+  { re = 'hotkeys: slot 4: equipped Laser Rifle', label = "Laser Rifle equipped via hotkey (rebuilding PlayerBody before script replay)" },
+  { re = 'nvf mhb pre-rename 1', label = "base-WEAP AttachModel survived hotkey equip and attached ##Slide in 1st person" },
+  { re = 'nvf mhb post-rename slide 0 sight 1', label = "1st-person ModelHasBlock observes the pcModel=2 RenameNifBlock instead of untouched 3rd-person nodes" },
+  { re = 'player First rig: Aim\(Stand, "2hr", Level, true\) plays .*2hraimis\.kf', label = "live renamed sighting_entity selects first-person AimIS clip even with no static sighting node" },
+  { re = 'player First rig: Attack\(Stand, "2hr", "[^"]+", true\) plays ', label = "firing while aimed with live sighting_entity requests first-person AttackIS clip (sights_clips=true)" },
+  { re = 'true iron sights: the sights are on the eye', count = 2, label = "live renamed sighting_entity drives true iron sights on BOTH ADS #1 and ADS #2" },
+  { re = 'true iron sights: off the eye', count = 2, label = "letting go of Block lowers the sights cleanly after both ADS passes" },
+]

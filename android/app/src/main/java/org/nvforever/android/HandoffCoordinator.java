@@ -2,6 +2,14 @@ package org.nvforever.android;
 
 /** Pure request admission/state machine. Android adapters own actual UI/process operations. */
 final class HandoffCoordinator {
+    /**
+     * Transport-safe restart argument bounds shared across GameActivity and RestartActivity.
+     * 262,144 UTF-16 chars (~512 KiB in Binder Parcel) stays safely below Android's ~1 MiB
+     * shared per-process Binder IPC transaction buffer limit while allowing thousands of mod layers.
+     */
+    static final int MAX_RESTART_ARGS_CHARS = 262_144;
+    static final int MAX_RESTART_ARGS_COUNT = 4_096;
+
     enum Stage { COVERING, STOPPING, WAITING, COMPLETE, FAILED, CANCELLED }
     interface Processes {
         boolean alive(int pid);
@@ -17,8 +25,79 @@ final class HandoffCoordinator {
     private boolean foreground, committed, overlay;
     private long coverEpoch, elapsed, sampled;
     private String error = "";
+    /**
+     * Validates restart arguments before crossing Binder IPC between GameActivity and RestartActivity.
+     * Returns null when valid, or a descriptive error string matching GameActivity.restartEngine.
+     */
+    static String validateRestartArgs(String args) {
+        if (args == null || args.length() > MAX_RESTART_ARGS_CHARS) return "Loading arguments exceed bounds";
+        int len = args.length();
+        int i = skipJsonWs(args, 0, len);
+        if (i >= len || args.charAt(i) != '[') return "Invalid loading arguments";
+        i = skipJsonWs(args, i + 1, len);
+        if (i >= len) return "Invalid loading arguments";
+        if (args.charAt(i) == ']') {
+            return skipJsonWs(args, i + 1, len) == len ? null : "Invalid loading arguments";
+        }
+        int count = 0;
+        while (true) {
+            if (i >= len) return "Invalid loading arguments";
+            if (args.charAt(i) != '"') return "Invalid loading argument";
+            count++;
+            if (count > MAX_RESTART_ARGS_COUNT) return "Too many loading arguments";
+            i = skipJsonString(args, i, len);
+            if (i < 0) return "Invalid loading arguments";
+            i = skipJsonWs(args, i, len);
+            if (i >= len) return "Invalid loading arguments";
+            char ch = args.charAt(i);
+            if (ch == ']') {
+                return skipJsonWs(args, i + 1, len) == len ? null : "Invalid loading arguments";
+            }
+            if (ch != ',') return "Invalid loading arguments";
+            i = skipJsonWs(args, i + 1, len);
+            if (i < len && args.charAt(i) == ']') return "Invalid loading arguments";
+        }
+    }
+
+    private static int skipJsonWs(String s, int i, int len) {
+        while (i < len) {
+            char c = s.charAt(i);
+            if (c != ' ' && c != '\t' && c != '\r' && c != '\n') break;
+            i++;
+        }
+        return i;
+    }
+
+    private static int skipJsonString(String s, int i, int len) {
+        i++;
+        while (i < len) {
+            char c = s.charAt(i++);
+            if (c == '"') return i;
+            if (c < 0x20) return -1;
+            if (c == '\\') {
+                if (i >= len) return -1;
+                char esc = s.charAt(i++);
+                switch (esc) {
+                    case '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> {}
+                    case 'u' -> {
+                        if (i + 4 > len) return -1;
+                        for (int k = 0; k < 4; k++) {
+                            char h = s.charAt(i++);
+                            boolean hex = (h >= '0' && h <= '9')
+                                || (h >= 'a' && h <= 'f')
+                                || (h >= 'A' && h <= 'F');
+                            if (!hex) return -1;
+                        }
+                    }
+                    default -> { return -1; }
+                }
+            }
+        }
+        return -1;
+    }
+
     HandoffCoordinator(String request, String args, int oldPid, long now) {
-        if (request == null || !request.matches("[0-9a-f]{32}") || args == null || args.length() > 262144 || oldPid <= 0)
+        if (request == null || !request.matches("[0-9a-f]{32}") || validateRestartArgs(args) != null || oldPid <= 0)
             throw new IllegalArgumentException("Invalid private handoff request");
         this.request = request; this.args = args; this.oldPid = oldPid; sampled = now;
     }

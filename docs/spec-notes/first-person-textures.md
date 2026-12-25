@@ -1,7 +1,8 @@
 # First-person weapon textures
 
 How the weapon in the first-person view gets its detailed textures. Implemented in
-`engine/nvf-assets/src/texture.rs` (`first_person_texture`) and `model.rs`
+`engine/nvf-assets/src/texture.rs` (`first_person_texture`, and `missing_texture_twin` for
+§5) and `model.rs`
 (`ModelCtx::model_first_person`), used by `engine/nvforever/src/player_body.rs` for the arms
 rig's weapon.
 
@@ -37,7 +38,8 @@ rig's weapon.
 a shape of its model names (diffuse, normal map, glow map) is replaced by the file of the
 same folder whose name is `1stperson` followed by the texture's file name, when that file
 exists; otherwise the named texture is used. A name already starting with `1stperson` is
-kept. The third-person body and the world keep the model's own textures.
+kept. The third-person body and the world keep the model's own textures, unless a named
+file is missing (§5).
 
 Not known: whether the game applies the rule to other first-person models (the arms, the
 Pip-Boy); no `1stperson` textures exist outside the weapons folders, so it makes no
@@ -55,3 +57,24 @@ difference with the shipped data.
 - The log line `<model>: first person, N texture(s) in their 1stperson form (M by the name
   rule, …)` counts every texture the drawn shapes end up wearing in that form, whichever
   route put it there; M is the §3 rule's share.
+
+## 5. A missing texture falls back to its `1stperson` twin
+
+- The Old World Blues Transportalponder (WEAP `0100E1B0` in `OldWorldBlues.esm`) has the
+  world model `NVDLC03\Weapons\1handpistol\NVDLC03HandTeleporter.NIF`, with no texture
+  swap; it names `textures\nvdlc03\weapons\1handpistol\nvdlc03handteleporter.dds` and its
+  maps [documented: the record; observed: player report R-C8U2JABJ's log, #9133].
+- `OldWorldBlues - Main.bsa` holds only the `1stperson` forms of these
+  (`1stpersonnvdlc03handteleporter.dds`, `_n`, `em`, `glow`, `spec`); the plain names
+  ship in no archive [observed: `fnvtool bsa list`, #9133]. So the §3 rule textures it in
+  first person, and before this rule the third-person and world model drew untextured.
+- [hypothesis, #9133] The original shows it textured in third person. The rule NVForever
+  follows: wherever a model is drawn (world, dropped, third person, first person), a
+  texture whose named file exists in no archive or loose folder is read from its
+  `1stperson` twin (§3's name) when that exists. A named file that exists is always used;
+  when neither exists the name stays and fails to load as before. It runs when a texture
+  path is resolved (`texture::resolved_path`), after the PC form of an Xbox path.
+- Not known: whether the original falls back like this or reads the same texture set for
+  both views by another route; other DLC weapons shipping only `1stperson` textures are
+  covered by the same rule. Observer check:
+  [9133-transportalponder-third-person-texture](../handoff/observer-checks/9133-transportalponder-third-person-texture.md).

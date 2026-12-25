@@ -1,0 +1,17 @@
+[[scenario]]
+name = "ttw-created-beam-playgroup"
+source = "#8293 (player report, TTW Mothership Zeta): at the abduction the rocks that float up around the player were not seen"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). The abduction script (Zeta SCPT 0x0F00096D) places DLC05FXBeamMeUp (0x0F00A8DA, dlc05fxbeammeup.nif) with PlaceAtMe and plays its Forward, then Backward, which move its 78 rock shapes. Here the same by console: the created reference 0xFF000000 is drawn by nvf_play::dropped and its groups now play on it; on main it had no rig for them and they waited, 'not drawn, shown when it is'"
+areas = ["scripts", "animation"]
+paths = ["engine/nvf-play/src/dropped.rs", "engine/nvf-play/src/script_draw.rs", "engine/nvforever/src/object_anims.rs"]
+data_files = ["Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "5:player.placeatme 0F00A8DA 1;5.5:FF000000.playgroup forward 1;7.5:FF000000.playgroup backward 1;8:close" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--cell", "DLC04BogEntrance", "--play", "--no-voice", "--no-messages"]
+run_seconds = 11
+timeout = 900
+order = [[
+  { re = 'dropped reference 0xFF000000 drawn: meshes\\dlc05\\effects\\dlc05fxbeammeup\.nif' },
+  { re = 'playgroup: .* plays Forward.*, flag 1', label = "the created beam plays Forward" },
+  { re = 'playgroup: .* plays Backward.*, flag 1', label = "then Backward" },
+]]
+forbid = [{ re = 'not drawn, shown when it is', label = "a created reference's groups wait as if it were not drawn" }]

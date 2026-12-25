@@ -5,6 +5,7 @@
   {"kind": "actor_value", "of": "player", "av": "Speech", "value": 50}
  ],
  "actions": [
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "ArmorPowerT45d", "label": "torres trunk before"},
   {"op": "note", "text": "Path (Hardin made Elder): the brotherhood chain's walk through Still in the Dark to the three lost patrols' discs (copied from brotherhood.actions.json, stand-ins as noted there); Hardin asks for help ousting McNamara (VMS55 objectives 50-52); Ramos is told (51) and later asked about the Chain That Binds (53); the datastore's Elder dismissal incidents (52) and Chain That Binds entry (54) are read; Hardin hears of the Chain and of the patrols' discs and calls the vote of no confidence (VMS55 101); the settling fade makes him Elder. He then sets the player's task for joining (VMS55a 10): the Van Graffs and their men killed (the quest script sees eight dead, 20); Hardin's thanks (objective 19) and the power armour training (100)."},
   {"op": "note", "text": "Stand-in for finding the first lost patrol at REPCONN HQ and taking its holotape (the disc's OnAdd gives the note with the password)."},
   {"op": "add_item", "to": "player", "item": "HVMissionDisc01", "count": 1},
@@ -144,6 +145,16 @@
   {"op": "wait_talk"},
   {"op": "advance_seconds", "seconds": 1},
   {"op": "get_quest", "quest": "VMS55a", "fields": ["stage", "done.100", "completed"], "label": "final: VMS55a 100"},
-  {"op": "get_quest", "quest": "VDialogueHiddenValley", "fields": ["var.HVStore"], "label": "store opened"}
+  {"op": "get_quest", "quest": "VDialogueHiddenValley", "fields": ["var.HVStore"], "label": "store opened"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "ArmorPowerT45d", "label": "torres trunk: ArmorPowerT45d"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "ArmorPowerT45dHelmet", "label": "torres trunk: ArmorPowerT45dHelmet"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "ArmorPowerT51b", "label": "torres trunk: ArmorPowerT51b"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "ArmorPowerT51bHelmet", "label": "torres trunk: ArmorPowerT51bHelmet"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapNVGaussRifle", "label": "torres trunk: WeapNVGaussRifle"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapNVTriBeamLaserRifle", "label": "torres trunk: WeapNVTriBeamLaserRifle"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapNVLaserRCW", "label": "torres trunk: WeapNVLaserRCW"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapLaserRifle", "label": "torres trunk: WeapLaserRifle"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapLaserPistol", "label": "torres trunk: WeapLaserPistol"},
+  {"op": "get_item_count", "of": "VendorContainerTorresREF", "item": "WeapGatlingLaser", "label": "torres trunk: WeapGatlingLaser"}
  ]
 }

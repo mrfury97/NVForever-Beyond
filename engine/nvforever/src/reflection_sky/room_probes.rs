@@ -21,18 +21,18 @@
 //!   (the camera's own cube has the same content), from outside the nearest point of the
 //!   box, so a room's content does not jump when the eye crosses into it.
 //! - **How**: each is a Bevy light probe (`LightProbe`, a reflection probe: its transform
-//!   scales the unit cube to the box) with a [`ReflectionCube`] of its own; nvf_assets
-//!   `attach_lights` puts its `EnvironmentMapLight` on once its first fill is on the GPU. A
+//!   scales the unit cube to the box) with a [`ReflectionCube`] of its own;
+//!   environment_light.rs puts its `EnvironmentMapLight` on once its first fill is on the GPU. A
 //!   fragment inside a probe's box reads that probe's cube, any other the camera's
 //!   (bevy_pbr `environment_map_light`); Bevy takes the 8 probes nearest the camera
 //!   (`MAX_VIEW_LIGHT_PROBES`). Only authored materials read either: the reflection gate
-//!   (lights/reflection_gate.rs) still applies, and a view without a cube of its own keeps
+//!   (lights.rs, pbr_functions.wesl `NVF_LIGHTS_DISPLAY`) still applies, and a view without a cube of its own keeps
 //!   its authored metals at metallic 0 (nif_material.wesl `nvf_view_has_cube`).
 //! - **When**: checked with the camera's cube ([`CHECK_INTERVAL`]), each refilled on the
 //!   worker as the camera's is (a [`FillQueue`] of its own) when its inputs moved past a step
 //!   ([`Inputs::change`]); a refill fades in ([`fades`]).
 //! - **Not under Physical lighting**: there the camera's cube is paired with the sky's
-//!   diffuse cube (physical_ibl.rs), and a probe's black diffuse cube would take that
+//!   diffuse cube (environment_light.rs), and a probe's black diffuse cube would take that
 //!   diffuse light from authored surfaces in its box. One cube, as before, there.
 //! - **Under Scene** (the scene cube installed, scene_cube.rs): while a capture is bound, the
 //!   room marker it is anchored to gets no probe (reflection_sky.rs `wanted_probes`), so the
@@ -44,7 +44,9 @@
 //!   the summary the probe fills and the most probes at once.
 
 use super::*;
+use bevy::camera::visibility::RenderLayers;
 use bevy::light::LightProbe;
+use crate::place_layers::{Slot, SlotAware};
 
 /// The most room probes at once: Bevy's reflection probes per view (bevy_pbr light_probe
 /// `MAX_VIEW_LIGHT_PROBES`) [documented: engine/vendor/bevy_pbr/src/light_probe/mod.rs].
@@ -66,7 +68,7 @@ pub struct RoomProbe {
 }
 
 impl RoomProbe {
-    fn new(room: u32) -> RoomProbe {
+    pub(crate) fn new(room: u32) -> RoomProbe {
         RoomProbe { room, last: None, in_reach: 0, queue: FillQueue::default(), logged: None }
     }
 }
@@ -138,6 +140,7 @@ pub(super) fn update(
     eye: Vec3,
     lamps: &[(u64, Lamp)],
     profile: &DomeProfile,
+    slot: Slot,
 ) {
     let mut have: Vec<u32> = Vec::new();
     for (entity, mut probe) in probes.iter_mut() {
@@ -169,7 +172,13 @@ pub(super) fn update(
             continue;
         }
         let Some(light) = light else { continue };
-        let entity = commands.spawn((LightProbe::default(), probe_transform(room), Visibility::default())).id();
+        // On the current seamless doors place's slot (place_layers.rs): `SlotAware` lets
+        // `follow` remap it on crossings, and starting on `slot.place()` for B/C matches
+        // `follow` on the spawn frame itself.
+        let entity = commands.spawn((LightProbe::default(), probe_transform(room), Visibility::default(), SlotAware)).id();
+        if slot != Slot::A {
+            commands.entity(entity).insert(RenderLayers::layer(slot.place()));
+        }
         let mut probe = RoomProbe::new(*id);
         let (inputs, reach) = probe_inputs(light, *id, *room, eye, lamps);
         probe.in_reach = reach;

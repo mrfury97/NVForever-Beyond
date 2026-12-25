@@ -109,6 +109,11 @@ impl Registrar {
             compiled, owner: unit.unit.owner.form(), ctx }
     }
 
+    /// The registering script as an error's unit names it.
+    pub fn label(&self) -> String {
+        self.unit.single_line()
+    }
+
     /// Called only after the existing original error gate admits a diagnostic.
     pub fn diagnostic(&self) -> Diagnostic {
         Diagnostic { kind: self.kind, unit: self.unit.diagnostic(),

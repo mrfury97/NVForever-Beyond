@@ -4,7 +4,7 @@
   "given": [],
   "actions": [
     {"op": "note", "text": "Path, the NCR's peace: as gi-blues to the supply drop and Pacer's attack (stage 50); Elizabeth Kieran of the NCR (Topic002, 014: the NCR stands off, objective 101); the King's greeting (stage 101: Pacer's thugs leave). Travel is move_player; the stand-ins before 50 are gi-blues's."},
-    {"op": "note", "text": "Pacer keeps the King's door (KingsSchoolFrontStageDoorREF, locked, its key carried by Pacer only): his lines 'Here's 50 caps.' (INFO 0x00111471), 'Is 500 caps enough?' (0x0011147C) and the Speech 60 one (0x0011D8B3) unlock and open it [observed: their end scripts]. The player pays the 50."},
+    {"op": "note", "text": "Pacer keeps the King's door (KingsSchoolFrontStageDoorREF, locked, its key carried by Pacer only): his lines for a bribe of 50 caps (INFO 0x00111471), for one of 500 (0x0011147C) and the Speech 60 one (0x0011D8B3) unlock and open it [observed: their end scripts]. The player pays the 50."},
     {"op": "add_item", "to": "player", "item": "Caps001", "count": 50},
     {"op": "move_player", "to": "VFSPacerREF"},
     {"op": "talk", "actor": "VFSPacerREF", "label": "pacer greeting"},
@@ -40,7 +40,7 @@
     {"op": "choose", "topic": "VFreeformFreesideVFSLocalVictim03Topic000", "label": "roy 000"},
     {"op": "choose", "topic": "VFreeformFreesideVFSLocalVictim03Topic004", "label": "roy 004"},
     {"op": "wait_talk"},
-    {"op": "note", "text": "The walk over to Wayne: Roy's GameMode timer (0.5 s, not run while a conversation is open) has him say FSRoyTellsWayneToTalk first. Moving at once would put Roy's later SayTo to the player (VFSRoyTalksToPlayer, which shows objective 65 again) after the King completes 65, and the King's 'Have you found anything out?' greeting would then hold for the rest of the quest."},
+    {"op": "note", "text": "The walk over to Wayne: Roy's GameMode timer (0.5 s, not run while a conversation is open) has him say FSRoyTellsWayneToTalk first. Moving at once would put Roy's later SayTo to the player (VFSRoyTalksToPlayer, which shows objective 65 again) after the King completes 65, and the King's greeting asking for news would then hold for the rest of the quest."},
     {"op": "advance_seconds", "seconds": 4},
     {"op": "move_player", "to": "VFSWayneREF"},
     {"op": "talk", "actor": "VFSWayneREF", "label": "wayne greeting"},

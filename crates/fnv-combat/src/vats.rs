@@ -59,10 +59,10 @@ pub fn shot_ap_cost(w: &WeaponStats, a: &ApAttack) -> f32 {
 
 /// A weapon's VATS special attack (WEAP `VATS`; docs/design/vats-classic.md §9)
 /// [documented: xEdit wbDefinitionsFNV.pas WEAP, VATS: Effect, Skill, Dam. Mult, AP;
-/// fallout.wiki "Special Attack (Fallout: New Vegas)"; observed: FalloutNV.esm,
-/// WeapBaseballBat skill 50, 2.0, 35 AP beside its attack's 25, the page's Grand Slam
-/// "200 %, +10"; WeapNVMachete 0.7, 16 beside 20, Back Slash "70 %, -4"; so AP is the
-/// special attack's whole cost, and a weapon without one has 0 and 0].
+/// observed: FalloutNV.esm, WeapBaseballBat and WeapNVMachete, the one's AP above its
+/// plain attack's and the other's below; a weapon without one has 0 and 0]. The AP is the
+/// special attack's whole cost, not an addition [hypothesis: observer check
+/// 9672-vats-playback-damage].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct SpecialAttack {
     /// The actor effect it puts on the target (WeapSledgehammer's knocks down), if any.
@@ -744,11 +744,12 @@ pub fn restored_damage(damage: f32, max: f32, rate: f32, dt: f32) -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ClassicTuning {
     /// `fVATSMaxEngageDistance`: actors farther than this are not targets, units
-    /// [documented: fallout.wiki "Fallout 3 V.A.T.S.", game settings table, 5000].
+    /// [observed 2026-11-08: vats.engage, 5000 with the base game and its add-ons;
+    /// docs/spec-notes/ext-showoff.md].
     pub max_engage: f32,
-    /// `fVATSPlayerDamageMult`: the share of a hit's damage the player takes while the
-    /// queued attacks play [documented: fallout.wiki "Fallout: New Vegas V.A.T.S.", 75 %
-    /// in New Vegas against Fallout 3's 10 %].
+    /// `fVATSPlayerDamageMult`: the share of a hit's damage the player takes in V.A.T.S.
+    /// [documented: GECK wiki, "VATS Settings"], here while the queued attacks play
+    /// [hypothesis: that time, and the value; observer check 9672-vats-playback-damage].
     pub player_damage_mult: f32,
 }
 

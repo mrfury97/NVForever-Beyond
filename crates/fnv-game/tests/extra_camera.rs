@@ -1,10 +1,11 @@
 //! Clean-room unit and lifecycle tests for JIP LN `AttachExtraCamera` and
 //! `ProjectExtraCamera` (`crates/fnv-game/src/nvse_jip14.rs`).
 
+use fnv_extender::traits::*;
 use fnv_esm::raw::{write_subrecords, Subrecord};
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::game::{Game, GameConfig, RunCtx};
-use fnv_game::nvse_jip14::{
+use fnv_extender::nvse_jip14::{
     ExtraCameraTarget, EXTRA_CAMERA_DEFAULT_PX, EXTRA_CAMERA_MAX, EXTRA_CAMERA_MAX_FOV_DEG,
     EXTRA_CAMERA_MAX_PX, EXTRA_CAMERA_MIN_FOV_DEG, EXTRA_CAMERA_MIN_PX,
 };
@@ -104,7 +105,7 @@ impl Fixture {
 
     fn game(&self) -> Game<'_> {
         let world = World::new(&self.forms, &self.refs, SimConfig::default());
-        let mut g = Game::new(&self.data, world, GameConfig::default());
+        let mut g = fnv_extender::new_game(&self.data, world, GameConfig::default());
         g.player_entered(Some(FormId(CELL_A)));
         g
     }
@@ -210,7 +211,7 @@ fn clamping_caps_cross_interior_refusal_and_restore_cleanup() {
     let old_token = g.extra_camera_session();
     let snap = g.snapshot();
     let restored_world = World::new(&fx.forms, &fx.refs, SimConfig::default());
-    let restored = Game::restore(&fx.data, restored_world, GameConfig::default(), &snap).expect("restore");
+    let restored = fnv_extender::restore(&fx.data, restored_world, GameConfig::default(), &snap).expect("restore");
     assert!(restored.extra_cameras().is_empty());
     assert!(!Arc::ptr_eq(&old_token, &restored.extra_camera_session()));
 }

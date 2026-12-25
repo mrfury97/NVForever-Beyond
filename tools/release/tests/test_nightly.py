@@ -6,6 +6,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools" / "release"))
@@ -150,6 +151,89 @@ class Notes(unittest.TestCase):
         out = nightly.capped(lines)
         self.assertEqual(len(out), nightly.MAX_LINES + 1)
         self.assertEqual(out[-1], "- … and 5 more")
+
+
+class ProfilerPrefix(unittest.TestCase):
+    """The Profiler builds (#8602) share NVForever-Nightly's releases with the nightlies and
+    must never be mistaken for them, in either direction."""
+
+    P = nightly.PROFILER_PREFIX
+
+    def rel(self, tag, created, body=""):
+        return {"tag_name": tag, "created_at": created, "body": body}
+
+    def mixed(self):
+        return [self.rel("nightly-20261210.1", "2026-12-10T04:00:00Z", f"<!-- nvf-commit: {A} -->"),
+                self.rel("profiler-20261211.1", "2026-12-11T05:00:00Z", f"<!-- nvf-commit: {B} -->"),
+                self.rel("nightly-20261212.1", "2026-12-12T04:00:00Z"),
+                self.rel("profiler-20261209.1", "2026-12-09T05:00:00Z")]
+
+    def test_defaults_are_the_nightly_prefix(self):
+        self.assertEqual(nightly.TAG_PREFIX, "nightly-")
+        self.assertEqual(self.P, "profiler-")
+        rs = self.mixed()
+        self.assertEqual(nightly.newest_nightly(rs)["tag_name"], "nightly-20261212.1")
+        self.assertEqual(nightly.newest_nightly(rs, nightly.TAG_PREFIX)["tag_name"], "nightly-20261212.1")
+
+    def test_newest_of_each_kind(self):
+        rs = self.mixed()
+        self.assertEqual(nightly.newest_nightly(rs, self.P)["tag_name"], "profiler-20261211.1")
+        self.assertEqual(nightly.built_commit(nightly.newest_nightly(rs, self.P)), B)
+        self.assertIsNone(nightly.newest_nightly([r for r in rs if r["tag_name"].startswith("nightly-")], self.P))
+        self.assertIsNone(nightly.newest_nightly([r for r in rs if r["tag_name"].startswith("profiler-")][:0], self.P))
+
+    def test_build_ids_count_their_own_kind_only(self):
+        tags = ["nightly-20261212.1", "nightly-20261212.2", "profiler-20261212.1"]
+        day = dt.date(2026, 12, 12)
+        self.assertEqual(nightly.build_id(day, tags), "20261212.3")
+        self.assertEqual(nightly.build_id(day, tags, self.P), "20261212.2")
+        self.assertEqual(nightly.build_id(day, ["nightly-20261212.1"], self.P), "20261212.1")
+        self.assertEqual(nightly.build_id(day, ["profiler-20261212.4"]), "20261212.1")
+
+    def test_prune_never_crosses_kinds(self):
+        rs = [self.rel(f"profiler-202612{d:02}.1", f"2026-12-{d:02}T05:00:00Z") for d in range(1, 7)]
+        rs += [self.rel(f"nightly-202612{d:02}.1", f"2026-12-{d:02}T04:00:00Z") for d in range(1, 11)]
+        self.assertEqual(nightly.to_delete(rs, 4, self.P), ["profiler-20261202.1", "profiler-20261201.1"])
+        self.assertEqual(nightly.to_delete(rs, 7), ["nightly-20261203.1", "nightly-20261202.1", "nightly-20261201.1"])
+        self.assertEqual(nightly.to_delete(rs[:6], 4), [])
+
+    def test_profiler_notes(self):
+        text = nightly.notes_text(A, REPO, ["- one"], "v0.9.2", ["- one", "- two"], self.P)
+        self.assertIn("Profiler build of `main`", text)
+        self.assertIn("Tracy-instrumented", text)
+        self.assertIn("Automatic reports are off", text)
+        self.assertIn("## Since the previous profiler build\n\n- one\n", text)
+        self.assertIn("## Since v0.9.2\n\n- one\n- two\n", text)
+        self.assertNotIn("nightly", text)
+        self.assertEqual(nightly.built_commit({"body": text}), A)
+        first = nightly.notes_text(A, REPO, None, None, [], self.P)
+        self.assertNotIn("Since the previous", first)
+
+    def test_nightly_notes_are_unchanged_by_the_prefix_argument(self):
+        args = (A, REPO, ["- one"], "v0.9.2", ["- one", "- two"])
+        text = nightly.notes_text(*args)
+        self.assertEqual(text, nightly.notes_text(*args, nightly.TAG_PREFIX))
+        self.assertIn("Experimental build of `main`", text)
+        self.assertIn("## Since the previous nightly", text)
+        self.assertNotIn("profiler", text.lower())
+
+    def test_the_commands_take_the_prefix(self):
+        import argparse  # noqa: F401  (the parser is built inside main)
+        seen = {}
+        with mock.patch.dict(nightly.__dict__, {
+                "cmd_gate": lambda a: seen.update(gate=a.prefix) or 0,
+                "cmd_notes": lambda a: seen.update(notes=a.prefix) or 0,
+                "cmd_prune": lambda a: seen.update(prune=a.prefix) or 0}):
+            nightly.main(["gate", "--repo", "o/r", "--nightly-repo", "o/n", "--prefix", "profiler-"])
+            nightly.main(["notes", "--repo", "o/r", "--head", A, "--out", "x", "--prefix", "profiler-"])
+            nightly.main(["prune", "--nightly-repo", "o/n", "--keep", "4", "--prefix", "profiler-"])
+            self.assertEqual(seen, {"gate": "profiler-", "notes": "profiler-", "prune": "profiler-"})
+            seen.clear()
+            nightly.main(["gate", "--repo", "o/r", "--nightly-repo", "o/n"])
+            nightly.main(["prune", "--nightly-repo", "o/n"])
+            self.assertEqual(seen, {"gate": "nightly-", "prune": "nightly-"})
+        with self.assertRaises(SystemExit):
+            nightly.main(["prune", "--nightly-repo", "o/n", "--prefix", "other-"])
 
 
 class Workflow(unittest.TestCase):

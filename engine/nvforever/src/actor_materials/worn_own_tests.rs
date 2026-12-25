@@ -60,13 +60,13 @@ fn worn_shape_scrolls_its_texture_and_fades_its_alpha_over_time() {
     };
 
     let (uv, alpha) = step(&mut app, 0.5);
-    assert!(uv.abs_diff_eq(Affine2::from_translation(Vec2::new(0.25, 0.0)), 1e-5), "{uv:?}");
+    assert!(uv.abs_diff_eq(Affine2::from_translation(Vec2::new(-0.25, 0.0)), 1e-5), "{uv:?} (a U offset moves the lookup against it, #9072)");
     assert!((alpha - 0.5).abs() < 1e-5, "{alpha}");
     assert!(app.world().get::<ActorMaterials>(shape).is_some());
 
     // One second on: U goes on over its 2 s cycle, alpha has looped its 1 s one.
     let (uv, alpha) = step(&mut app, 1.0);
-    assert!(uv.abs_diff_eq(Affine2::from_translation(Vec2::new(0.75, 0.0)), 1e-5), "{uv:?}");
+    assert!(uv.abs_diff_eq(Affine2::from_translation(Vec2::new(-0.75, 0.0)), 1e-5), "{uv:?}");
     assert!((alpha - 0.5).abs() < 1e-5, "{alpha}");
     let (_, alpha) = step(&mut app, 0.25);
     assert!((alpha - 0.25).abs() < 1e-5, "{alpha}");

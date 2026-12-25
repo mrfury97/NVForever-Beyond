@@ -46,9 +46,15 @@ fn parse(text: &str) -> Option<u8> {
     nvf_play::settings::choice_of(text, &names(), |v| v.round().clamp(0.0, 2.0) as usize).map(|i| i as u8)
 }
 
-/// [`wanted`]'s rule: the test aid first, then the saved row, then Full.
+/// [`wanted`]'s rule: the test aid first, then the saved row, then the platform default
+/// (`Half` on Android to cut RGBA8 texture memory 4× under unified RAM, `Full` on Desktop)
+/// [design, #7981].
+fn decide_for(aid: Option<&str>, stored: Option<u8>, is_android: bool) -> u8 {
+    aid.and_then(parse).or(stored).unwrap_or(u8::from(is_android))
+}
+
 fn decide(aid: Option<&str>, stored: Option<u8>) -> u8 {
-    aid.and_then(parse).or(stored).unwrap_or(0)
+    decide_for(aid, stored, cfg!(target_os = "android"))
 }
 
 /// How many mip levels this run's world textures leave out: the test aid when set, else the
@@ -109,6 +115,10 @@ mod tests {
         assert_eq!(decide(Some("0"), Some(2)), 0);
         assert_eq!(decide(None, Some(1)), 1);
         assert_eq!(decide(None, None), 0, "Full by default");
+        assert_eq!(decide_for(None, None, false), 0, "Desktop defaults to Full");
+        assert_eq!(decide_for(None, None, true), 1, "Android defaults to Half");
+        assert_eq!(decide_for(Some("Full"), None, true), 0, "aid overrides Android Half default");
+        assert_eq!(decide_for(None, Some(0), true), 0, "stored INI overrides Android Half default");
         assert_eq!(decide(Some("huge"), Some(1)), 1, "an aid value that is no choice leaves the row's");
     }
 

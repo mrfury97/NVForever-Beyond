@@ -175,7 +175,7 @@ fn fixture() -> Fixture {
     Fixture { data, forms, refs }
 }
 fn game(f: &Fixture) -> Game<'_> {
-    Game::new(
+    fnv_extender::new_game(
         &f.data,
         World::new(&f.forms, &f.refs, SimConfig::default()),
         GameConfig {
@@ -388,7 +388,7 @@ fn disabled_deleted_and_checked_restore_states_follow_existing_world_lifecycle()
     let snap = g.checked_snapshot().unwrap();
     let back: GameSnapshot = serde_json::from_str(&serde_json::to_string(&snap).unwrap()).unwrap();
     let world = World::restore(&f.forms, &f.refs, &back.sim).unwrap();
-    let mut restored = Game::restore(&f.data, world, g.cfg, &back).unwrap();
+    let mut restored = fnv_extender::restore(&f.data, world, g.cfg, &back).unwrap();
     assert_eq!(refs(&mut restored, "OwnedHolder"), [kept]);
     restored.world.set_enabled(disabled, true).unwrap();
     assert_eq!(refs(&mut restored, "OwnedHolder"), [kept, disabled]);
