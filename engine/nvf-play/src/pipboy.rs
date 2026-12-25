@@ -652,6 +652,7 @@ impl Plugin for PipBoyPlugin {
             .init_resource::<PipBoyAid>()
             .init_resource::<PointerMoved>()
             .init_resource::<frame::Kit>()
+            .init_resource::<data::DataState>()
             .init_resource::<stats::Prepared>()
             .init_resource::<device_screen::ScreenFx>()
             .init_resource::<transition::PageChange>()
@@ -698,9 +699,13 @@ impl Plugin for PipBoyPlugin {
                     (image_scale, flat_screen),
                     // With `MapMenu` on, the DATA page's preparation too, before the tile pages'
                     // decisions and the frame (`data::prepare`); off, it does nothing.
+                    // Gate full `data::prepare` behind `pip.shown() || pip.is_changed()` so closed
+                    // gameplay frames don't lock `ResMut<ScriptState>`/`PhysState`/`Assets<Image>`;
+                    // `data::track_world` keeps read-only quest/map-marker tracking running while closed.
                     (
                         stats::prepare.run_if(|pip: Res<PipBoy>| pip.shown() || pip.is_changed()),
-                        data::prepare,
+                        data::prepare.run_if(|pip: Res<PipBoy>| pip.shown() || pip.is_changed()),
+                        data::track_world.run_if(|pip: Res<PipBoy>| !pip.shown() && !pip.is_changed()),
                     )
                         .chain(),
                     (

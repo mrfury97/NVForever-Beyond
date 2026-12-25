@@ -472,7 +472,7 @@ fn gather(
     markers: Option<Res<DataState>>,
     mut script: Option<ResMut<ScriptState>>,
     mut sim: ResMut<SimState>,
-    mut poll: Local<f32>,
+    (mut poll, mut bodies): (Local<f32>, Local<std::collections::HashMap<u32, [f32; 3]>>),
     mut near: ResMut<CompassNear>,
     mut logged: Local<[usize; 6]>,
     mut graph: Local<Option<DoorGraph>>,
@@ -506,7 +506,8 @@ fn gather(
     let heading = control.as_deref().map_or(player.heading, |c| c.view_heading(player.heading)).to_degrees();
     let feet = player.feet;
     let here = [feet[0], feet[1]];
-    let bodies: std::collections::HashMap<u32, [f32; 3]> = phys.npcs.iter().map(|(&id, b)| (id, b.ch.feet)).collect();
+    bodies.clear();
+    bodies.extend(phys.npcs.iter().map(|(&id, b)| (id, b.ch.feet)));
     // Every mark in range, and the kinds of those in the compass's window now (the log).
     let mut found_near: Vec<Near> = Vec::new();
     let mut marks: Vec<Mark> = Vec::new();
