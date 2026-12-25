@@ -486,10 +486,10 @@ pub fn bevy_to_game(p: Vec3) -> Vec3 {
 /// ([`StagedRoot`], seamless doors, #5771). Each root carries the layer slot of the place
 /// under it ([`PlaceRoot`]): A for both until a place is staged.
 pub fn setup_root(mut commands: Commands) {
-    let parent = commands.spawn((Name::new("World parent"), Transform::IDENTITY, Visibility::default())).id();
-    commands.spawn((Name::new("World"), WorldRoot, PlaceRoot { slot: Slot::A }, game_to_bevy(), Visibility::default(), ChildOf(parent)));
-    let parent = commands.spawn((Name::new("Staged world parent"), Transform::IDENTITY, Visibility::default())).id();
-    commands.spawn((Name::new("Staged world"), StagedRoot, PlaceRoot { slot: Slot::A }, game_to_bevy(), Visibility::default(), ChildOf(parent)));
+    let parent = commands.spawn((Name::new("World parent"), Transform::IDENTITY, Visibility::default(), bevy::camera::visibility::NoCpuCulling)).id();
+    commands.spawn((Name::new("World"), WorldRoot, PlaceRoot { slot: Slot::A }, game_to_bevy(), Visibility::default(), bevy::camera::visibility::NoCpuCulling, ChildOf(parent)));
+    let parent = commands.spawn((Name::new("Staged world parent"), Transform::IDENTITY, Visibility::default(), bevy::camera::visibility::NoCpuCulling)).id();
+    commands.spawn((Name::new("Staged world"), StagedRoot, PlaceRoot { slot: Slot::A }, game_to_bevy(), Visibility::default(), bevy::camera::visibility::NoCpuCulling, ChildOf(parent)));
 }
 
 #[derive(Resource, Default)]
@@ -3197,7 +3197,8 @@ fn spawn_ref(
     if override_model.is_none()
         && (shadow_gpu.is_some() || active_batch.is_some())
         && !base.worn_only
-        && matches!(&base.sig, b"STAT" | b"SCOL" | b"CONT" | b"FURN" | b"MSTT" | b"ACTI")
+        && (matches!(&base.sig, b"STAT" | b"SCOL" | b"CONT" | b"FURN" | b"MSTT" | b"ACTI")
+            || (&base.sig == b"DOOR" && p.teleport))
     {
         if let Some(path) = base.world_model_path() {
             if !is_drawn_marker(base.form_id, &path) {

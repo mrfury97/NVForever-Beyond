@@ -420,9 +420,12 @@ fn try_collect_static_ref_inner(
     out: &mut Vec<BatchItem>,
 ) -> Option<CollectedStatic> {
     // 1. Only pure static / static-collection records (or rigid non-animated CONT/FURN/MSTT/ACTI
-    //    for shadow-only GPU offload, guarded by `Changed<Transform>` dynamic fallback).
+    //    and static teleport DOORs for witness-backed GPU offload, guarded by `Changed<Transform>`
+    //    dynamic fallback).
     let sig_ok = matches!(&base.sig, b"STAT" | b"SCOL")
-        || (allow_cont_furn && matches!(&base.sig, b"CONT" | b"FURN" | b"MSTT" | b"ACTI"));
+        || (allow_cont_furn
+            && (matches!(&base.sig, b"CONT" | b"FURN" | b"MSTT" | b"ACTI")
+                || (&base.sig == b"DOOR" && p.teleport)));
     if !sig_ok {
         return None;
     }

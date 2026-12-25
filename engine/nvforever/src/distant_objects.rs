@@ -230,6 +230,16 @@ pub struct DistantCell {
     pub grid: Grid,
 }
 
+/// Attached to a [`DistantCell`] once it allocates an `OuterWorldGpu` cell so
+/// witness-backed persistent/`enable_parent` distant refs can sync `Changed<Visibility>` in O(1).
+#[derive(Component, Clone, Copy)]
+struct DistantOuterCell(OuterCellId);
+
+/// Marker on headless `(RefVisual, Visibility, NoCpuCulling, DrawOnly)` witnesses for
+/// persistent/`enable_parent` distant refs offloaded to `OuterWorldGpu`.
+#[derive(Component)]
+struct DistantGpuRef;
+
 /// The LOD model of a full model (`meshes\...\name.nif`): `name_lod.nif` beside it when
 /// `exists` says so, else `name_lod_0.nif` (one community pack's naming), else none.
 pub fn lod_model(full: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
@@ -1338,7 +1348,7 @@ pub fn stream(
             continue;
         }
         let origin = cell_origin(c);
-        let entity = commands.spawn((Name::new(format!("Distant cell {},{}", c.0, c.1)), DistantCell { grid: c }, nvf_play::DrawOnlyCell, Transform::from_translation(origin), Visibility::Hidden)).id();
+        let entity = commands.spawn((Name::new(format!("Distant cell {},{}", c.0, c.1)), DistantCell { grid: c }, nvf_play::DrawOnlyCell, Transform::from_translation(origin), Visibility::Hidden, bevy::camera::visibility::NoCpuCulling)).id();
         commands.entity(root).add_child(entity);
         let mut sp = CellSpawn { entity, grid: c, replaces, list, plan, next: 0, later: Vec::new(), origin, stamp: now, segment, drawn: HashMap::new(), full_of: HashMap::new(), refused_min: None, dirty: false, batch_items: Vec::new(), batch_refs: Vec::new(), batch_task: None, outer_cell: None };
         spawn_refs(&mut commands, &ctx, st, &mut sp, &mut budget, deadline, &mut models, &mut emittance, outer_gpu.as_deref_mut());
@@ -1862,7 +1872,7 @@ fn spawn_refs(commands: &mut Commands, ctx: &SpawnCtx, st: &mut DistantState, sp
         first = false;
         let (i, ch) = sp.plan[sp.next];
         sp.next += 1;
-        if !spawn_one(commands, ctx, st, sp, (budget, predecessor), i, ch, models, emittance) {
+        if !spawn_one(commands, ctx, st, sp, (budget, predecessor), i, ch, models, emittance, outer_gpu.as_deref_mut()) {
             sp.later.push((i, ch));
         }
     }
@@ -1905,6 +1915,9 @@ fn spawn_refs(commands: &mut Commands, ctx: &SpawnCtx, st: &mut DistantState, sp
             if !submit.is_empty() {
                 if sp.outer_cell.is_none() {
                     sp.outer_cell = gpu.alloc_cell();
+                    if let Some(cid) = sp.outer_cell {
+                        commands.entity(sp.entity).insert(DistantOuterCell(cid));
+                    }
                 }
                 if let Some(cid) = sp.outer_cell {
                     let fallback_idx = gpu.add_cell_items(cid, sp.origin, &submit, &models.materials);
@@ -1941,7 +1954,7 @@ fn spawn_refs(commands: &mut Commands, ctx: &SpawnCtx, st: &mut DistantState, sp
 
 /// One planned reference; false when its model is not prepared (asked of the workers).
 #[allow(clippy::too_many_arguments)]
-fn spawn_one(commands: &mut Commands, ctx: &SpawnCtx, st: &mut DistantState, sp: &mut CellSpawn, (budget, predecessor): (&mut Budget, u64), i: usize, ch: Choice, models: &mut ModelCtx, emittance: &mut EmittanceState) -> bool {
+fn spawn_one(commands: &mut Commands, ctx: &SpawnCtx, st: &mut DistantState, sp: &mut CellSpawn, (budget, predecessor): (&mut Budget, u64), i: usize, ch: Choice, models: &mut ModelCtx, emittance: &mut EmittanceState, outer_gpu: Option<&mut OuterWorldGpuState>) -> bool {
     let list = sp.list.clone();
     let e = &list.entries[i];
     let r = e.p.form_id;
@@ -2002,6 +2015,102 @@ fn spawn_one(commands: &mut Commands, ctx: &SpawnCtx, st: &mut DistantState, sp:
             world::spawn_model_filtered(commands, sp.entity, ctx.world, &e.p, r, &base, rt, models, emittance, &ctx.streamer.hide, &mut st.models, SpawnMode::Scenery, Some(&res.mask));
         }
         true
+    } else if let Some(gpu) = outer_gpu.filter(|g| g.enabled()) {
+        // Persistent / `enable_parent` / rigid scripted distant statics: offload GPU-eligible
+        // shapes straight to `OuterWorldGpu` with a lightweight headless `RefVisual` witness
+        // (`NoCpuCulling`, `DistantGpuRef`) so `activate::sync_visuals` keeps toggling them in O(1).
+        let mut tmp_items = Vec::new();
+        if let Some(res) = crate::static_batch::try_collect_static_shadow_ref(
+            ctx.world,
+            &e.p,
+            r,
+            &base,
+            path,
+            &base.world_alt_textures,
+            e.enabled,
+            rt,
+            ctx.sim,
+            &ctx.streamer.hide,
+            models,
+            emittance,
+            false,
+            &mut tmp_items,
+        ) {
+            let mut submit = Vec::new();
+            let mut submit_shape_idx = Vec::new();
+            for (ci, item) in tmp_items.iter().enumerate() {
+                if !item.is_transparent
+                    && models
+                        .materials
+                        .get(&item.material)
+                        .is_some_and(OuterWorldGpuState::material_eligible)
+                {
+                    submit.push(OuterSubmitItem {
+                        ref_id: r,
+                        mesh_id: item.mesh.id(),
+                        geom: item.geom.clone(),
+                        material: item.material.clone(),
+                        transform: item.transform,
+                        cast_shadow: false,
+                        blend_eligible: false,
+                        tree: None,
+                    });
+                    submit_shape_idx.push(res.shape_indices[ci]);
+                }
+            }
+            let mut handled_mask = vec![false; res.total_shapes];
+            let mut handled_count = 0usize;
+            if !submit.is_empty() {
+                if sp.outer_cell.is_none() {
+                    sp.outer_cell = gpu.alloc_cell();
+                    if let Some(cid) = sp.outer_cell {
+                        commands.entity(sp.entity).insert(DistantOuterCell(cid));
+                    }
+                }
+                if let Some(cid) = sp.outer_cell {
+                    let fallback = gpu.add_cell_items(cid, sp.origin, &submit, &models.materials);
+                    let mut fallback_set = vec![false; submit.len()];
+                    for fi in fallback {
+                        if let Some(slot) = fallback_set.get_mut(fi) {
+                            *slot = true;
+                        }
+                    }
+                    for (si, &shape_idx) in submit_shape_idx.iter().enumerate() {
+                        if !fallback_set[si] {
+                            if let Some(slot) = handled_mask.get_mut(shape_idx) {
+                                if !*slot {
+                                    *slot = true;
+                                    handled_count += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if handled_count > 0 {
+                commands.spawn((
+                    nvf_play::RefVisual(r),
+                    Transform::IDENTITY,
+                    Visibility::Inherited,
+                    bevy::camera::visibility::NoCpuCulling,
+                    nvf_play::DrawOnly,
+                    DistantGpuRef,
+                    ChildOf(sp.entity),
+                ));
+                st.models.shapes += handled_count;
+                if handled_count == res.total_shapes && !res.has_addon {
+                    st.models.refs_drawn += 1;
+                    true
+                } else {
+                    world::spawn_model_filtered(commands, sp.entity, ctx.world, &e.p, r, &base, rt, models, emittance, &ctx.streamer.hide, &mut st.models, SpawnMode::Scenery, Some(&handled_mask));
+                    true
+                }
+            } else {
+                world::spawn_model(commands, sp.entity, ctx.world, &e.p, r, &base, rt, models, emittance, &ctx.streamer.hide, &mut st.models, SpawnMode::Scenery)
+            }
+        } else {
+            world::spawn_model(commands, sp.entity, ctx.world, &e.p, r, &base, rt, models, emittance, &ctx.streamer.hide, &mut st.models, SpawnMode::Scenery)
+        }
     } else {
         world::spawn_model(commands, sp.entity, ctx.world, &e.p, r, &base, rt, models, emittance, &ctx.streamer.hide, &mut st.models, SpawnMode::Scenery)
     };
@@ -2228,12 +2337,36 @@ pub fn report(mut exit: MessageReader<AppExit>, state: Res<DistantState>) {
     );
 }
 
+/// Synchronize `Changed<Visibility>` on witness-backed distant GPU refs (`DistantGpuRef`)
+/// to their `OuterWorldGpu` cell in O(1) when `activate::sync_visuals` enables/disables them.
+fn sync_distant_gpu_visibility(
+    mut outer_gpu: Option<ResMut<OuterWorldGpuState>>,
+    changed_refs: Query<
+        (&nvf_play::RefVisual, &Visibility, &ChildOf),
+        (With<DistantGpuRef>, Changed<Visibility>),
+    >,
+    cells: Query<&DistantOuterCell>,
+) {
+    let Some(gpu) = outer_gpu.as_deref_mut() else {
+        return;
+    };
+    if !gpu.enabled() {
+        return;
+    }
+    for (rv, vis, child_of) in &changed_refs {
+        if let Ok(cell) = cells.get(child_of.parent()) {
+            gpu.set_ref_hidden_in_cell(cell.0, rv.0, *vis == Visibility::Hidden);
+        }
+    }
+}
+
 pub struct DistantObjectsPlugin;
 
 impl Plugin for DistantObjectsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DistantState>()
             .add_systems(Update, (stream.run_if(world::world_not_held), fade_distant).chain().after(full_detail::fade_ring).before(fade::fade_cells))
+            .add_systems(PostUpdate, sync_distant_gpu_visibility.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
             .add_systems(Last, report);
     }
 }
