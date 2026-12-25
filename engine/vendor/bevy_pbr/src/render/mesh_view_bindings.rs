@@ -1108,6 +1108,7 @@ enum CachedBindingResource {
     SamplerArray(Vec<Sampler>),
     TextureView(TextureView),
     TextureViewArray(Vec<TextureView>),
+    AccelerationStructure(Tlas),
 }
 
 impl CachedBindingResource {
@@ -1135,6 +1136,9 @@ impl CachedBindingResource {
                     .map(|tv| TextureView::from((*tv).clone()))
                     .collect(),
             )),
+            BindingResource::AccelerationStructure(tlas) => {
+                Some(Self::AccelerationStructure((*tlas).clone()))
+            }
             _ => None,
         }
     }
@@ -1163,6 +1167,9 @@ impl CachedBindingResource {
             (Self::TextureView(tv), BindingResource::TextureView(r)) => &**tv == *r,
             (Self::TextureViewArray(cached), BindingResource::TextureViewArray(arr)) => {
                 cached.len() == arr.len() && cached.iter().zip(*arr).all(|(a, b)| &**a == *b)
+            }
+            (Self::AccelerationStructure(cached), BindingResource::AccelerationStructure(r)) => {
+                cached == *r
             }
             _ => false,
         }

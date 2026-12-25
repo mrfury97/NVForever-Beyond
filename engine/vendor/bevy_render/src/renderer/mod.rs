@@ -94,16 +94,29 @@ pub fn render_system(
     world.run_schedule(RenderGraph);
 
     {
-        let render_device = world.resource::<RenderDevice>();
-        let render_queue = world.resource::<RenderQueue>();
+        let has_screenshots = crate::view::screenshot::has_pending_screenshots(world);
+        let has_readbacks = crate::gpu_readback::has_pending_readbacks(world);
 
-        let mut encoder =
-            render_device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        if has_screenshots || has_readbacks {
+            let render_device = world.resource::<RenderDevice>();
+            let render_queue = world.resource::<RenderQueue>();
 
-        crate::view::screenshot::submit_screenshot_commands(world, screenshot_state, &mut encoder);
-        crate::gpu_readback::submit_readback_commands(world, &mut encoder);
+            let mut encoder =
+                render_device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
-        render_queue.submit([encoder.finish()]);
+            if has_screenshots {
+                crate::view::screenshot::submit_screenshot_commands(
+                    world,
+                    screenshot_state,
+                    &mut encoder,
+                );
+            }
+            if has_readbacks {
+                crate::gpu_readback::submit_readback_commands(world, &mut encoder);
+            }
+
+            render_queue.submit([encoder.finish()]);
+        }
     }
 
     {

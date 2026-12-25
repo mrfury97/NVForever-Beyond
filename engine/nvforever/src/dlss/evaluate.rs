@@ -426,6 +426,9 @@ pub(super) struct Evaluator {
     results: Vec<(&'static str, SlResult, u64)>,
     said: Vec<&'static str>,
     alpha: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    /// Cached `DepthOnly` view of the current depth texture so we don't call
+    /// `vkCreateImageView`/`vkDestroyImageView` every frame.
+    depth_view: Option<(wgpu::Texture, wgpu::TextureView)>,
     /// The device's function table for the barriers around the evaluate, taken once (a clone of
     /// ash's table; the device itself outlives the spike, `win::Held`).
     raw_device: Option<ash::Device>,
@@ -454,6 +457,7 @@ impl Evaluator {
             results: Vec::new(),
             said: Vec::new(),
             alpha: None,
+            depth_view: None,
             raw_device: None,
             proof: OutputProof::default(),
             readback: None,
@@ -550,6 +554,7 @@ impl Evaluator {
     /// shutdown. The options are forgotten: the next DLSS frame sets them again, a new
     /// generation. Nothing when no options are set ([`Self::release_due`]).
     pub(super) fn release(&mut self, api: &Api, held: &Held) {
+        self.depth_view = None;
         if !self.release_due() {
             return;
         }
@@ -628,7 +633,18 @@ impl Evaluator {
         }
 
         // The raw handles before anything is recorded, so a failure leaves the encoder as it was.
-        let depth_view = frame.depth.create_view(&wgpu::TextureViewDescriptor { label: Some("dlss_depth"), aspect: wgpu::TextureAspect::DepthOnly, ..default() });
+        let depth_view = match self.depth_view.as_ref() {
+            Some((tex, view)) if tex == frame.depth => view.clone(),
+            _ => {
+                let view = frame.depth.create_view(&wgpu::TextureViewDescriptor {
+                    label: Some("dlss_depth"),
+                    aspect: wgpu::TextureAspect::DepthOnly,
+                    ..default()
+                });
+                self.depth_view = Some((frame.depth.clone(), view.clone()));
+                view
+            }
+        };
         let color_in: &wgpu::Texture = frame.target.main_texture().deref();
         let color_in_view: &wgpu::TextureView = frame.target.main_texture_view().deref();
         let output: &wgpu::Texture = frame.target.main_texture_other().deref();

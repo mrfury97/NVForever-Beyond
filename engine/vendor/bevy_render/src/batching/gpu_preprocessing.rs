@@ -3064,23 +3064,36 @@ pub fn write_batched_instance_buffers<GFBD>(
 ///
 /// The bin data consists of the IDs of the mesh instances, as well as the
 /// metadata needed for the `unpack_bins` shader to unpack them.
+/// Scratch maps reused across frames by [`write_binned_instance_buffers`] to avoid
+/// per-frame / per-view-phase `HashSet` and `MainEntityHashMap` heap allocations.
+#[derive(Default)]
+pub struct WriteBinnedInstanceScratch {
+    seen_views: HashSet<RetainedViewEntity>,
+    rep_metadata: MainEntityHashMap<BatchSetSceneUnpackingMetadata>,
+}
+
 pub fn write_binned_instance_buffers<BPI, GFBD>(
     mut views: Query<&ExtractedView>,
     mut view_binned_render_phases: ResMut<ViewBinnedRenderPhases<BPI>>,
     bin_unpacking_buffers: ResMut<SceneUnpackingBuffers>,
     render_device: Res<RenderDevice>,
     render_queue: Res<RenderQueue>,
+    mut scratch: bevy_ecs::system::Local<WriteBinnedInstanceScratch>,
 ) where
     BPI: BinnedPhaseItem,
     GFBD: GetFullBatchData,
 {
     let bin_unpacking_buffers = bin_unpacking_buffers.into_inner();
+    let WriteBinnedInstanceScratch {
+        seen_views: all_seen_view_entities,
+        rep_metadata: representative_entity_to_batch_set_scene_unpacking_metadata,
+    } = &mut *scratch;
 
     let phase_type_id = TypeId::of::<BPI>();
 
     // Record all the `RetainedViewEntity` keys that we saw so that we can
     // delete buffers corresponding to views that went away.
-    let mut all_seen_view_entities = HashSet::new();
+    all_seen_view_entities.clear();
 
     for extracted_view in &mut views {
         all_seen_view_entities.insert(extracted_view.retained_view_entity);
@@ -3123,8 +3136,7 @@ pub fn write_binned_instance_buffers<BPI, GFBD>(
         // We use the *representative entity* as the key for the later loop to
         // find the `BatchSetBinUnpackingMetadata`, because it's a unique value
         // that can be fetched from the `BinnedRenderPhaseBatchSet`.
-        let mut representative_entity_to_batch_set_scene_unpacking_metadata =
-            MainEntityHashMap::default();
+        representative_entity_to_batch_set_scene_unpacking_metadata.clear();
 
         for batch_set in batch_sets {
             let main_entity = batch_set.first_batch.representative_entity.1;

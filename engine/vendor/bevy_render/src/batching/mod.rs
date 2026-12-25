@@ -201,10 +201,23 @@ where
     BPI: BinnedPhaseItem,
 {
     for phase in phases.values_mut() {
-        phase.multidrawable_meshes.sort_unstable_keys();
-        phase.batchable_meshes.sort_unstable_keys();
-        phase.unbatchable_meshes.sort_unstable_keys();
-        phase.non_mesh_items.sort_unstable_keys();
+        let dirty = phase.sort_dirty;
+        if dirty == 0 {
+            continue;
+        }
+        if dirty & (1 << 0) != 0 {
+            phase.multidrawable_meshes.sort_unstable_keys();
+        }
+        if dirty & (1 << 1) != 0 {
+            phase.batchable_meshes.sort_unstable_keys();
+        }
+        if dirty & (1 << 2) != 0 {
+            phase.unbatchable_meshes.sort_unstable_keys();
+        }
+        if dirty & (1 << 3) != 0 {
+            phase.non_mesh_items.sort_unstable_keys();
+        }
+        phase.sort_dirty = 0;
     }
 }
 
