@@ -167,6 +167,11 @@ where
     /// The gpu preprocessing mode configured for the view this phase is associated
     /// with.
     gpu_preprocessing_mode: GpuPreprocessingMode,
+
+    /// NVForever dirty-sort bitmask (bits 0..3 for multidrawable, batchable, unbatchable,
+    /// non-mesh): skips per-frame `sort_unstable_keys()` on steady views whose bin keys did
+    /// not change.
+    pub(crate) sort_dirty: u8,
 }
 
 /// All entities that share a mesh and a material and can be batched as part of
@@ -1093,6 +1098,7 @@ where
                         let mut new_batch_set = RenderMultidrawableBatchSet::new();
                         new_batch_set.insert(bin_key.clone(), main_entity, input_uniform_index);
                         entry.insert(new_batch_set);
+                        self.sort_dirty |= 1 << 0;
                     }
                 }
             }
@@ -1107,6 +1113,7 @@ where
                     }
                     indexmap::map::Entry::Vacant(entry) => {
                         entry.insert(RenderBin::from_entity(main_entity, input_uniform_index));
+                        self.sort_dirty |= 1 << 1;
                     }
                 }
             }
@@ -1126,6 +1133,7 @@ where
                             entities,
                             buffer_indices: default(),
                         });
+                        self.sort_dirty |= 1 << 2;
                     }
                 }
             }
@@ -1143,6 +1151,7 @@ where
                         let mut entities = MainEntityHashMap::default();
                         entities.insert(main_entity, entity);
                         entry.insert(NonMeshEntities { entities });
+                        self.sort_dirty |= 1 << 3;
                     }
                 }
             }
@@ -1470,7 +1479,7 @@ where
         };
 
         if let Some(ref cached_bin_key) = cached_binned_entity.cached_bin_key {
-            remove_entity_from_bin(
+            self.sort_dirty |= remove_entity_from_bin(
                 main_entity,
                 cached_bin_key,
                 &mut self.multidrawable_meshes,
@@ -1495,7 +1504,8 @@ fn remove_entity_from_bin<BPI>(
     batchable_meshes: &mut IndexMap<(BPI::BatchSetKey, BPI::BinKey), RenderBin>,
     unbatchable_meshes: &mut IndexMap<(BPI::BatchSetKey, BPI::BinKey), UnbatchableBinnedEntities>,
     non_mesh_items: &mut IndexMap<(BPI::BatchSetKey, BPI::BinKey), NonMeshEntities>,
-) where
+) -> u8
+where
     BPI: BinnedPhaseItem,
 {
     match entity_bin_key.phase_type {
@@ -1512,6 +1522,7 @@ fn remove_entity_from_bin<BPI>(
                 // afterwards.
                 if batch_set_entry.get_mut().is_empty() {
                     batch_set_entry.swap_remove();
+                    return 1 << 0;
                 }
             }
         }
@@ -1526,6 +1537,7 @@ fn remove_entity_from_bin<BPI>(
                 // If the bin is now empty, remove the bin.
                 if bin_entry.get_mut().is_empty() {
                     bin_entry.swap_remove();
+                    return 1 << 1;
                 }
             }
         }
@@ -1540,6 +1552,7 @@ fn remove_entity_from_bin<BPI>(
                 // If the bin is now empty, remove the bin.
                 if bin_entry.get_mut().entities.is_empty() {
                     bin_entry.swap_remove();
+                    return 1 << 2;
                 }
             }
         }
@@ -1554,10 +1567,12 @@ fn remove_entity_from_bin<BPI>(
                 // If the bin is now empty, remove the bin.
                 if bin_entry.get_mut().entities.is_empty() {
                     bin_entry.swap_remove();
+                    return 1 << 3;
                 }
             }
         }
     }
+    0
 }
 
 impl<BPI> BinnedRenderPhase<BPI>
@@ -1581,6 +1596,7 @@ where
             },
             cached_entity_bin_keys: MainEntityHashMap::default(),
             gpu_preprocessing_mode: gpu_preprocessing,
+            sort_dirty: 0,
         }
     }
 }

@@ -648,6 +648,12 @@ fn knocks(
     let steps = phys.world.steps();
     let stepped = steps != ws.steps;
     ws.steps = steps;
+    if !stepped && steps > 0 && phys.world.dynamic_bodies_awake() == 0 {
+        let dyn_count = phys.placed_dynamic.len() + phys.created.values().filter(|c| c.dynamic).count();
+        if ws.tracked.len() == dyn_count {
+            return;
+        }
+    }
     let bodies = phys.placed_dynamic.keys().copied().chain(phys.created.iter().filter(|(_, c)| c.dynamic).map(|(&id, _)| id));
     // Kept across frames for its memory; this frame's bodies only.
     seen.clear();

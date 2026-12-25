@@ -4758,7 +4758,7 @@ pub struct NvfSharedShadowViews {
 }
 
 /// NVForever hosted shadow views: how many of them share a command encoder.
-const NVF_HOSTED_VIEWS_PER_ENCODER: usize = 2;
+const NVF_HOSTED_VIEWS_PER_ENCODER: usize = 4;
 
 fn nvf_hosted_shadow_views_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

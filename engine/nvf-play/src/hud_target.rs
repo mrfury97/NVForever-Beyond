@@ -295,7 +295,14 @@ fn aim(
     mut aim_hostile: ResMut<AimHostile>,
     mut trace: ResMut<SelectionTrace>,
     combat: Option<Res<Combat>>,
-    (pick, locks, tweaks, vats): (Option<Res<crate::activate::Target>>, Option<Res<crate::control::ControlLocks>>, Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::vats_mode::VatsMode>>),
+    (pick, locks, tweaks, vats, ray_cache, frame): (
+        Option<Res<crate::activate::Target>>,
+        Option<Res<crate::control::ControlLocks>>,
+        Option<Res<crate::tweaks::TweakSettings>>,
+        Option<Res<crate::vats_mode::VatsMode>>,
+        Option<Res<crate::activate::CrosshairRayCache>>,
+        Option<Res<bevy::diagnostic::FrameCount>>,
+    ),
     mut memory: Local<Memory>,
     mut fighters_scratch: Local<Vec<(u32, f32)>>,
 ) {
@@ -325,16 +332,25 @@ fn aim(
     let Some(player) = player else { return };
     let crosshair = control.as_deref().and_then(|c| c.crosshair);
     let (eye, dir) = crate::control::Crosshair::ray(crosshair.as_ref(), player.eye(), player.look_dir());
-    let aimed = phys.and_then(|mut p| {
-        let mut filter = p.player.as_ref().map_or_else(Filter::default, |c| Filter::excluding(c.key()));
-        filter.exclude_layers.insert(layers::TRIGGER);
-        // A body the player's grab holds is not aimed at (#6943).
-        filter.exclude.extend(p.world.held_key());
-        match p.world.queries_for_ray(eye, dir, AIM_RANGE, &filter).ray(eye, dir, AIM_RANGE, &filter)?.owner {
-            Owner::Actor { form_id, .. } => Some(form_id),
-            _ => None,
-        }
+    let cached_hit = ray_cache.as_deref().zip(frame.as_deref()).and_then(|(c, f)| {
+        let same_ray = c.frame == Some(f.0)
+            && c.eye.iter().zip(eye).all(|(a, b)| a.to_bits() == b.to_bits())
+            && c.dir.iter().zip(dir).all(|(a, b)| a.to_bits() == b.to_bits());
+        same_ray.then(|| c.actor.filter(|&(_, dist)| dist <= AIM_RANGE).map(|(id, _)| id))
     });
+    let aimed = match cached_hit {
+        Some(hit) => hit,
+        None => phys.and_then(|mut p| {
+            let mut filter = p.player.as_ref().map_or_else(Filter::default, |c| Filter::excluding(c.key()));
+            filter.exclude_layers.insert(layers::TRIGGER);
+            // A body the player's grab holds is not aimed at (#6943).
+            filter.exclude.extend(p.world.held_key());
+            match p.world.queries_for_ray(eye, dir, AIM_RANGE, &filter).ray(eye, dir, AIM_RANGE, &filter)?.owner {
+                Owner::Actor { form_id, .. } => Some(form_id),
+                _ => None,
+            }
+        }),
+    };
     *held = held_age(*held, aimed, dt);
     let kept = *held;
     // The pick, and whether a prompt is up: `crate::reticle` draws one for any pick unless
@@ -345,70 +361,71 @@ fn aim(
     let eye = player.eye();
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     let hide_cloaked = tweaks.as_ref().is_some_and(|t| t.no_red_crosshair_on_cloaked);
-    let (found, foe, anatomy) = with_world(rt, &mut sim, |rt| {
-        let foe = aimed.is_some_and(|a| {
-            let (r, g) = (FormId(a), &mut rt.game);
-            let fighting = g.awareness.get(r).and_then(|x| x.combat_target()).is_some_and(|(t, _)| t == FormId::PLAYER_REF);
-            // The player's tweak: an unseen (Invisibility, Chameleon) foe does not give
-            // itself away [design: docs/design/tweaks.md].
-            let cloaked = hide_cloaked && {
-                let av = |g: &mut fnv_game::Game, v: u16| fnv_game::functions::actor_value_capped(g, r, v);
-                av(g, fnv_game::detection::INVISIBILITY) >= 1.0 || av(g, fnv_game::detection::CHAMELEON) >= 1.0
-            };
-            !cloaked && !g.is_dead(r) && (fighting || g.would_attack(r, FormId::PLAYER_REF))
-        });
-        // In order ([`candidates`]).
-        let away = |at: Option<[f32; 3]>| at.map_or(f32::INFINITY, |p| ((p[0] - eye[0]).powi(2) + (p[1] - eye[1]).powi(2) + (p[2] - eye[2]).powi(2)).sqrt());
-        fighters_scratch.clear();
-        for (id, a) in &rt.game.awareness.actors {
-            if *id != FormId::PLAYER_REF && a.combat_target().is_some_and(|(t, _)| t == FormId::PLAYER_REF) {
-                fighters_scratch.push((id.0, away(a.at)));
-            }
+    let away = |at: Option<[f32; 3]>| at.map_or(f32::INFINITY, |p| ((p[0] - eye[0]).powi(2) + (p[1] - eye[1]).powi(2) + (p[2] - eye[2]).powi(2)).sqrt());
+    fighters_scratch.clear();
+    for (id, a) in &rt.game.awareness.actors {
+        if *id != FormId::PLAYER_REF && a.combat_target().is_some_and(|(t, _)| t == FormId::PLAYER_REF) {
+            fighters_scratch.push((id.0, away(a.at)));
         }
-        let order = if chosen.is_none() && aimed.is_none() && hit_last.is_none() && kept.is_none() && fighters_scratch.is_empty() {
-            Vec::new()
-        } else {
-            candidates(aimed, hit_last, &fighters_scratch, kept.map(|h| h.0))
-        };
+    }
+    let (found, foe, anatomy) = if chosen.is_none() && aimed.is_none() && hit_last.is_none() && kept.is_none() && fighters_scratch.is_empty() {
         trace.builds += 1;
-        trace.fighters_sorted += fighters_scratch.iter().filter(|f| f.1 <= AIM_RANGE).count() as u64;
-        let first = chosen.or(order.first().copied());
-        let found = chosen.into_iter().chain(order).find_map(|id| {
-            let r = FormId(id);
-            let g = &mut rt.game;
-            // [design, #2659] Keep the playback victim's empty bar until playback ends.
-            if g.is_dead(r) && chosen != Some(id) {
-                return None;
+        (None, false, false)
+    } else {
+        with_world(rt, &mut sim, |rt| {
+            let foe = aimed.is_some_and(|a| {
+                let (r, g) = (FormId(a), &mut rt.game);
+                let fighting = g.awareness.get(r).and_then(|x| x.combat_target()).is_some_and(|(t, _)| t == FormId::PLAYER_REF);
+                // The player's tweak: an unseen (Invisibility, Chameleon) foe does not give
+                // itself away [design: docs/design/tweaks.md].
+                let cloaked = hide_cloaked && {
+                    let av = |g: &mut fnv_game::Game, v: u16| fnv_game::functions::actor_value_capped(g, r, v);
+                    av(g, fnv_game::detection::INVISIBILITY) >= 1.0 || av(g, fnv_game::detection::CHAMELEON) >= 1.0
+                };
+                !cloaked && !g.is_dead(r) && (fighting || g.would_attack(r, FormId::PLAYER_REF))
+            });
+            // In order ([`candidates`]).
+            let order = candidates(aimed, hit_last, &fighters_scratch, kept.map(|h| h.0));
+            trace.builds += 1;
+            trace.fighters_sorted += fighters_scratch.iter().filter(|f| f.1 <= AIM_RANGE).count() as u64;
+            let first = chosen.or(order.first().copied());
+            let found = chosen.into_iter().chain(order).find_map(|id| {
+                let r = FormId(id);
+                let g = &mut rt.game;
+                // [design, #2659] Keep the playback victim's empty bar until playback ends.
+                if g.is_dead(r) && chosen != Some(id) {
+                    return None;
+                }
+                // Still here: enabled, not deleted, in a loaded cell.
+                let gone = !(g.present(r) && g.cell_of(r).is_some_and(|c| g.loaded_cells.contains(&c)));
+                let fighting = g.awareness.get(r).and_then(|a| a.combat_target()).is_some_and(|(t, _)| t == FormId::PLAYER_REF);
+                let max = g.max_health(r);
+                // The player's tweak counts a raised Health (Buffout and the like) in the
+                // bar's whole [design: docs/design/tweaks.md].
+                let max = if g.tweaks.buffed_health_bars { max + fnv_game::functions::actor_value_temporary(g, r, fnv_game::actor_values::HEALTH).max(0.0) } else { max };
+                let health = fnv_game::functions::actor_health(g, r).unwrap_or(max);
+                let hostile = fighting || g.would_attack(r, FormId::PLAYER_REF);
+                let case = Case {
+                    hurt: health < max,
+                    dead: false,
+                    gone,
+                    aimed: aimed == Some(id),
+                    fighting,
+                    picked: picked == Some(id),
+                    prompt,
+                    since_hit: hit_ago.get(&id).copied(),
+                    since_aimed: kept.filter(|h| h.0 == id).map(|h| h.1),
+                };
+                let why = if chosen == Some(id) && !gone { Why::Aimed } else { why_shown(&case)? };
+                Some((id, if max > 0.0 { (health / max).clamp(0.0, 1.0) as f32 } else { 0.0 }, health as f32, hostile, why))
+            });
+            let anatomy = found.is_some() && rt.game.player_has_entry(fnv_game::perks::SEE_ENEMY_HEALTH);
+            if found.is_some_and(|f| Some(f.0) == first) {
+                trace.builds_first_won += 1;
             }
-            // Still here: enabled, not deleted, in a loaded cell.
-            let gone = !(g.present(r) && g.cell_of(r).is_some_and(|c| g.loaded_cells.contains(&c)));
-            let fighting = g.awareness.get(r).and_then(|a| a.combat_target()).is_some_and(|(t, _)| t == FormId::PLAYER_REF);
-            let max = g.max_health(r);
-            // The player's tweak counts a raised Health (Buffout and the like) in the
-            // bar's whole [design: docs/design/tweaks.md].
-            let max = if g.tweaks.buffed_health_bars { max + fnv_game::functions::actor_value_temporary(g, r, fnv_game::actor_values::HEALTH).max(0.0) } else { max };
-            let health = fnv_game::functions::actor_health(g, r).unwrap_or(max);
-            let hostile = fighting || g.would_attack(r, FormId::PLAYER_REF);
-            let case = Case {
-                hurt: health < max,
-                dead: false,
-                gone,
-                aimed: aimed == Some(id),
-                fighting,
-                picked: picked == Some(id),
-                prompt,
-                since_hit: hit_ago.get(&id).copied(),
-                since_aimed: kept.filter(|h| h.0 == id).map(|h| h.1),
-            };
-            let why = if chosen == Some(id) && !gone { Why::Aimed } else { why_shown(&case)? };
-            Some((id, if max > 0.0 { (health / max).clamp(0.0, 1.0) as f32 } else { 0.0 }, health as f32, hostile, why))
-        });
-        let anatomy = found.is_some() && rt.game.player_has_entry(fnv_game::perks::SEE_ENEMY_HEALTH);
-        if found.is_some_and(|f| Some(f.0) == first) {
-            trace.builds_first_won += 1;
-        }
-        (found, foe, anatomy)
-    });
+            (found, foe, anatomy)
+        })
+    };
     trace.frames += 1;
     let selected = found.map(|f| Selected { form_id: f.0, why: f.4, since_hit: hit_ago.get(&f.0).copied() });
     if selected.map(|s| (s.form_id, s.why)) != trace.last.map(|s| (s.form_id, s.why)) {

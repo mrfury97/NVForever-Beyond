@@ -638,7 +638,19 @@ fn gather(
     } else {
         None
     };
-    let mut now = HudView { shown: hidden.is_none(), kill_cam: killcam, hidden, ..view.clone() };
+    let mut now = HudView {
+        shown: hidden.is_none(),
+        enemy_shown: false,
+        health: view.health,
+        action_points: view.action_points,
+        heading: view.heading,
+        weapon: if combat.is_some() { HudWeapon::default() } else { view.weapon.clone() },
+        sneak: None,
+        detected_by: None,
+        armor: None,
+        kill_cam: killcam,
+        hidden,
+    };
     let mut sneak_who: Option<String> = None;
     // [design, #2659] Only the classic enemy piece survives playback, including its
     // attack camera, but not a kill camera. All other HUD visibility rules keep using `shown`.
@@ -1800,7 +1812,10 @@ fn pips(
     let ap_lit = lit(view.action_points, PIPS);
     let enemy_range = lit_middle(enemy, ENEMY_PIPS);
     let pip_state = (hp_lit, ap_lit, enemy_range, hp_red, ap_red, after);
-    if after.is_none() && !view.is_changed() && !target.is_changed() && tweaks.as_ref().is_none_or(|t| !t.is_changed()) && *last_pips == Some(pip_state) {
+    // `pip_state` captures every value that affects pip visibility/colour, and `*last_pips` is
+    // cleared on rebuild; skipping `!view.is_changed()` avoids iterating 105 Pip entities on
+    // every camera turn when only `view.heading` changed.
+    if after.is_none() && *last_pips == Some(pip_state) {
         return;
     }
     *last_pips = Some(pip_state);
@@ -1888,7 +1903,7 @@ fn texts(
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     mut face_: Local<Kept<Face>>,
-    mut shown: Local<(Option<String>, Option<String>, Option<(Sneak, Option<String>)>, Option<String>)>,
+    mut shown: Local<(Option<(Option<(u32, u32)>, Option<String>, bool)>, Option<String>, Option<(Sneak, Option<String>)>, Option<String>)>,
     ammo: Query<Entity, With<AmmoText>>,
     name: Query<Entity, With<EnemyName>>,
     stats: Query<Entity, With<EnemyStats>>,
@@ -1912,19 +1927,20 @@ fn texts(
     }
     let face_ = face_.get_or_make(|| screen_face(FONT, plain_font(36.0, 15.0), data.as_deref(), &mut images, bc_supported(formats.as_deref())));
     let font = &face_.font;
-    let text = ammo_text(view.weapon.ammo);
-    let abbrev = view.weapon.abbrev.as_deref().unwrap_or("");
+    let abbrev = view.weapon.abbrev.as_deref();
     // Both texts make the key: swapping ammo of the same count changes only the label.
     // The player's tweak: the ammo's label under the count [design: docs/design/tweaks.md].
     let under = tweaks.as_ref().is_some_and(|t| t.ammo_label_under);
-    let key = format!("{abbrev}|{text}|{under}");
-    if shown.0.as_deref() != Some(key.as_str()) {
+    let ammo_same = shown.0.as_ref().is_some_and(|(a, ab, u)| *a == view.weapon.ammo && ab.as_deref() == abbrev && *u == under);
+    if !ammo_same {
         if let Ok(e) = ammo.single() {
+            let text = ammo_text(view.weapon.ammo);
+            let abbrev_str = abbrev.unwrap_or("");
             let places = Places::new(font);
             commands.entity(e).despawn_related::<Children>().with_children(|p| {
                 if let Some(line) = font.lines(&text, None).into_iter().next() {
                     set_line(p, face_, &line, places.ammo_right - line.width, LOWER_BASE, amber(255.0));
-                    if let Some(label) = font.lines(abbrev, None).into_iter().next().filter(|_| !abbrev.is_empty()) {
+                    if let Some(label) = font.lines(abbrev_str, None).into_iter().next().filter(|_| !abbrev_str.is_empty()) {
                         if under {
                             set_line(p, face_, &label, places.ammo_right - label.width, LOWER_BASE + AMMO_LABEL_DROP, amber(255.0));
                         } else {
@@ -1933,18 +1949,18 @@ fn texts(
                     }
                 }
             });
-            shown.0 = Some(key);
+            shown.0 = Some((view.weapon.ammo, view.weapon.abbrev.clone(), under));
         }
     }
-    let enemy = target.0.as_ref().map(|t| t.name.clone());
-    if shown.1 != enemy {
+    let enemy = target.0.as_ref().map(|t| t.name.as_str());
+    if shown.1.as_deref() != enemy {
         if let Ok(e) = name.single() {
             commands.entity(e).despawn_related::<Children>().with_children(|p| {
-                if let Some(line) = enemy.as_deref().and_then(|n| font.lines(n, None).into_iter().next()) {
+                if let Some(line) = enemy.and_then(|n| font.lines(n, None).into_iter().next()) {
                     set_line(p, face_, &line, centred_x(font, &line, ENEMY_MIDDLE), ENEMY_NAME_BASE, crime_colour());
                 }
             });
-            shown.1 = enemy;
+            shown.1 = enemy.map(str::to_string);
         }
     }
     // Living Anatomy: "Health … DT …" centred under the name, in its colour.
@@ -1959,19 +1975,19 @@ fn texts(
             shown.3 = anatomy;
         }
     }
-    let sneak_now = view.sneak.map(|s| (s, view.detected_by.clone().filter(|_| s == Sneak::Detected)));
-    if shown.2 != sneak_now {
+    let sneak_ref = view.sneak.map(|s| (s, view.detected_by.as_deref().filter(|_| s == Sneak::Detected)));
+    let sneak_same = shown.2.as_ref().map(|(s, by)| (*s, by.as_deref())) == sneak_ref;
+    if !sneak_same {
         if let Ok(e) = sneak.single() {
             commands.entity(e).despawn_related::<Children>().with_children(|p| {
-                if let Some((s, by)) = &sneak_now {
-                    let s = *s;
-                    if let Some(line) = font.lines(by.as_deref().unwrap_or(s.word()), None).into_iter().next() {
+                if let Some((s, by)) = sneak_ref {
+                    if let Some(line) = font.lines(by.unwrap_or(s.word()), None).into_iter().next() {
                         let colour = if s.warning() { crime_colour() } else { amber(255.0) };
                         set_line(p, face_, &line, (SNEAK.x - line.width) / 2.0, SNEAK_BASE, colour);
                     }
                 }
             });
-            shown.2 = sneak_now;
+            shown.2 = sneak_ref.map(|(s, by)| (s, by.map(str::to_string)));
         }
     }
 }

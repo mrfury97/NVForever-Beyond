@@ -64,7 +64,16 @@ pub struct PerkMarksPlugin;
 
 impl Plugin for PerkMarksPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PerkMarks>().init_resource::<ActorDrawDistance>().add_systems(Update, mark.in_set(PlaySet::Ui));
+        app.init_resource::<PerkMarks>().init_resource::<ActorDrawDistance>().add_systems(
+            Update,
+            mark.in_set(PlaySet::Ui).run_if(
+                |state: Res<State<PlayState>>, control: Option<Res<PlayerControl>>, marks: Res<PerkMarks>| {
+                    (*state.get() == PlayState::Playing
+                        && control.is_some_and(|c| c.aiming && c.weapon_out && !c.cinematic))
+                        || !marks.0.is_empty()
+                },
+            ),
+        );
     }
 }
 
@@ -80,6 +89,14 @@ pub fn searched(data: &fnv_game::data::GameData, base: FormId) -> bool {
     }
 }
 
+#[derive(Default)]
+struct MarkLocal {
+    poll: f32,
+    logged: [usize; 2],
+    bodies: std::collections::HashMap<u32, [f32; 3]>,
+    was_aiming: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn mark(
     time: Res<Time>,
@@ -93,26 +110,38 @@ fn mark(
     mut script: Option<ResMut<ScriptState>>,
     mut sim: ResMut<SimState>,
     mut marks: ResMut<PerkMarks>,
-    (mut poll, mut logged): (Local<f32>, Local<[usize; 2]>),
+    mut local: Local<MarkLocal>,
 ) {
-    *poll += time.delta_secs();
-    if *poll < POLL {
-        return;
-    }
-    *poll = 0.0;
     let classic_vats = vats.as_deref().is_some_and(crate::vats_mode::VatsMode::classic_holds_aim);
     let aiming = *state.get() == PlayState::Playing && control.aiming && control.weapon_out && !control.cinematic && !classic_vats && combat.is_some();
+    if aiming {
+        if !local.was_aiming {
+            local.was_aiming = true;
+            local.poll = 0.0;
+        } else {
+            local.poll += time.delta_secs();
+            if local.poll < POLL {
+                return;
+            }
+            local.poll = 0.0;
+        }
+    } else {
+        local.was_aiming = false;
+        local.poll = 0.0;
+    }
     let mut now: Vec<(FormId, FormId, &'static str)> = Vec::new();
     if let (true, Some(player), Some(phys), Some(rt)) = (aiming, player, phys, script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
         let feet = player.feet;
         let drawn = *drawn;
-        let bodies: std::collections::HashMap<u32, [f32; 3]> = phys.npcs.iter().map(|(&id, b)| (id, b.ch.feet)).collect();
+        local.bodies.clear();
+        local.bodies.extend(phys.npcs.iter().map(|(&id, b)| (id, b.ch.feet)));
+        let bodies = &local.bodies;
         now = with_world(rt, &mut sim, |rt| {
             let g = &mut rt.game;
             let mut out = Vec::new();
             let dist = |at: [f32; 3]| ((at[0] - feet[0]).powi(2) + (at[1] - feet[1]).powi(2) + (at[2] - feet[2]).powi(2)).sqrt();
             if let Some(shader) = g.data.default_object(DefaultObject::SpotterEffect).filter(|_| g.player_has_entry(fnv_game::perks::HAS_IMPROVED_SPOTTING)) {
-                for (r, at) in crate::compass::actors_near(g, &bodies) {
+                for (r, at) in crate::compass::actors_near(g, bodies) {
                     if !spotter_reaches(dist(at), drawn) || g.is_dead(r) || !g.present(r) {
                         continue;
                     }
@@ -149,8 +178,8 @@ fn mark(
     }
     let counts = [now.iter().filter(|m| m.2 == "Spotter").count(), now.iter().filter(|m| m.2 != "Spotter").count()];
     for (i, (perk, what)) in [("Spotter", "hostile actors"), ("Search and Mark", "items")].into_iter().enumerate() {
-        if counts[i] != logged[i] {
-            logged[i] = counts[i];
+        if counts[i] != local.logged[i] {
+            local.logged[i] = counts[i];
             info!("perk marks: {perk} marks {} {what} while the player aims", counts[i]);
         }
     }

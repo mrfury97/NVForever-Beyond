@@ -526,7 +526,9 @@ mod parallel {
                     return;
                 }
 
-                *parent_transform = GlobalTransform::from(*transform);
+                // NVForever: use `set_if_neq` on roots so static parent wrappers (e.g. `World parent`)
+                // do not falsely mark `GlobalTransform` changed every frame a descendant moves.
+                parent_transform.set_if_neq(GlobalTransform::from(*transform));
 
                 // SAFETY: the parent entities passed into this function are taken from iterating
                 // over the root entity query. Queries iterate over disjoint entities, preventing

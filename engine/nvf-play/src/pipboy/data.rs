@@ -878,6 +878,39 @@ pub struct Tools<'w> {
     glyphs: Res<'w, crate::pad::PadGlyphs>,
 }
 
+/// Lightweight read-only quest & map-marker tracker that runs while the Pip-Boy is closed
+/// (`!pip.shown() && !pip.is_changed()`), avoiding `ResMut<ScriptState>`/`PhysState`/`Assets<Image>`
+/// contention inside `PlaySet::Ui` while preserving identical `POLL` discovery behaviour.
+#[allow(clippy::too_many_arguments)]
+pub fn track_world(
+    time: Res<Time<Real>>,
+    mut state: ResMut<DataState>,
+    script: Option<Res<ScriptState>>,
+    sim: Option<Res<SimState>>,
+    world: Option<Res<PlayWorld>>,
+    location: Option<Res<Location>>,
+    player: Option<Res<Player>>,
+    mut staggered: Local<bool>,
+) {
+    if !*staggered {
+        *staggered = true;
+        // Stagger by 0.04s so 4 Hz marker/quest tracking doesn't collide with 10 Hz compass.
+        state.poll = -0.04;
+    }
+    state.poll += time.delta_secs();
+    if state.poll >= POLL {
+        state.poll = 0.0;
+        track_readonly(
+            &mut state,
+            script.as_deref(),
+            sim.as_deref(),
+            world.as_deref(),
+            location.as_deref(),
+            player.as_deref(),
+        );
+    }
+}
+
 /// With the DATA page drawn from its file switched on (`[UI] TileMenus=MapMenu`), the page's
 /// preparation, before the tile page's decision and the frame (docs/spec-notes/pipboy.md §5.3.1):
 /// the quests and markers kept track of, the player's input taken, notes marked read, the Local
@@ -1625,7 +1658,25 @@ fn discovery_radius(radius: f32, reveal: f32) -> f32 {
 }
 
 fn track(st: &mut DataState, game: &Game) {
-    if let Some(rt) = game.script.as_ref().and_then(|s| s.rt.as_ref()) {
+    track_readonly(
+        st,
+        game.script.as_deref(),
+        game.sim.as_deref(),
+        game.world.as_deref(),
+        game.location.as_deref(),
+        game.player.as_deref(),
+    );
+}
+
+fn track_readonly(
+    st: &mut DataState,
+    script: Option<&ScriptState>,
+    sim: Option<&SimState>,
+    world: Option<&PlayWorld>,
+    location: Option<&Location>,
+    player: Option<&Player>,
+) {
+    if let Some(rt) = script.and_then(|s| s.rt.as_ref()) {
         // A co-op guest's list as it changes (the host's quests in, and out with why).
         if rt.game.coop_guest {
             let now: Vec<u32> = guest_quests(&rt.game).into_iter().map(|k| k.form).collect();
@@ -1653,28 +1704,28 @@ fn track(st: &mut DataState, game: &Game) {
             }
         }
     }
-    let (Some(loc), Some(player)) = (game.location.as_ref(), game.player.as_ref()) else { return };
+    let (Some(loc), Some(player)) = (location, player) else { return };
     if loc.interior.is_none() {
         st.outdoors = Some((loc.world, player.feet, player.heading));
         let feet = player.feet;
-        let world = loc.world;
+        let world_id = loc.world;
         // A plugin's value as it is (0 included); the default only when none sets it.
-        let reveal = game.sim.as_ref().and_then(|s| s.forms.setting_f32("iMapMarkerRevealDistance")).unwrap_or(REVEAL_DISTANCE);
+        let reveal = sim.and_then(|s| s.forms.setting_f32("iMapMarkerRevealDistance")).unwrap_or(REVEAL_DISTANCE);
         // A marker not in the world now (Initially Disabled and never enabled, a script's
         // Disable) is not found: Fallout3.esm's 42 switched-off design markers (`DC23b`)
         // never are, a quest's marker is once enabled; a found marker disabled later stays
         // found (#3123) [hypothesis: as `known` leaves it off the map].
-        let present = |form: u32| is_codemod_marker(form) || game.sim.as_ref().is_none_or(|s| s.present(form));
-        let mut found: Vec<u32> = markers(st, game)
+        let present = |form: u32| is_codemod_marker(form) || sim.is_none_or(|s| s.present(form));
+        let mut found: Vec<u32> = markers_from(st, world, sim)
             .into_iter()
             .flatten()
             .filter(|m| {
                 let r = discovery_radius(m.radius, reveal);
-                m.world == world && r > 0.0 && (m.pos[0] - feet[0]).hypot(m.pos[1] - feet[1]) <= r && present(m.form)
+                m.world == world_id && r > 0.0 && (m.pos[0] - feet[0]).hypot(m.pos[1] - feet[1]) <= r && present(m.form)
             })
             .map(|m| m.form)
             .collect();
-        for m in st.codemod_markers.iter().filter(|m| m.world == world) {
+        for m in st.codemod_markers.iter().filter(|m| m.world == world_id) {
             let r = discovery_radius(m.radius, reveal);
             if r > 0.0 && (m.pos[0] - feet[0]).hypot(m.pos[1] - feet[1]) <= r {
                 found.push(m.form);
@@ -1693,8 +1744,12 @@ fn track(st: &mut DataState, game: &Game) {
 
 /// The map markers, read once.
 fn markers<'a>(st: &'a mut DataState, game: &Game) -> Option<&'a Vec<read::Marker>> {
+    markers_from(st, game.world.as_deref(), game.sim.as_deref())
+}
+
+fn markers_from<'a>(st: &'a mut DataState, world: Option<&PlayWorld>, sim: Option<&SimState>) -> Option<&'a Vec<read::Marker>> {
     if st.markers.is_none() {
-        let (w, sim) = (game.world.as_ref()?, game.sim.as_ref()?);
+        let (w, sim) = (world?, sim?);
         let ms = read::markers(w.lo, w.schema, sim.refs);
         info!("pipboy data: {} map markers ({} with a reputation)", ms.len(), ms.iter().filter(|m| m.reputation.is_some()).count());
         st.markers = Some(ms);
@@ -3868,7 +3923,13 @@ const TARGET_POLL: f32 = 0.25;
 
 /// Evaluate the active quest's target conditions (`Game::check_quest_targets`) four times
 /// a second, and log each target that is marked or loses its mark.
-pub(crate) fn refresh_quest_targets(time: Res<Time<Real>>, state: Option<ResMut<DataState>>, mut script: Option<ResMut<ScriptState>>, sim: Option<ResMut<SimState>>) {
+pub(crate) fn refresh_quest_targets(
+    time: Res<Time<Real>>,
+    state: Option<ResMut<DataState>>,
+    mut script: Option<ResMut<ScriptState>>,
+    sim: Option<ResMut<SimState>>,
+    mut staggered: Local<bool>,
+) {
     let (Some(mut st), Some(mut sim)) = (state, sim) else { return };
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     st.target_poll -= time.delta_secs();
@@ -3876,7 +3937,14 @@ pub(crate) fn refresh_quest_targets(time: Res<Time<Real>>, state: Option<ResMut<
         return;
     }
     let _probe = bevy::log::info_span!("upd::ui_quest_targets").entered();
-    st.target_poll = TARGET_POLL;
+    // Keep frame-1 evaluation immediate, then offset the second tick so 4 Hz quest target
+    // checks don't collide with 10 Hz compass or 4 Hz map-marker tracking.
+    st.target_poll = if !*staggered {
+        *staggered = true;
+        0.14
+    } else {
+        TARGET_POLL
+    };
     // A co-op guest marks the host's quest (`Game::coop_host_quest`).
     let quest = if rt.game.coop_guest { rt.game.coop_host_quest.as_ref().map(|h| h.quest) } else { st.active_quest.map(FormId).or(rt.game.ui.active_quest) };
     // The conditions read the world played (`crate::script::with_world`).

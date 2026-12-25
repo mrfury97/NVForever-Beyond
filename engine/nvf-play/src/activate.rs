@@ -54,6 +54,7 @@ impl Plugin for ActivatePlugin {
     fn build(&self, app: &mut App) {
         crate::visual_root_cache::install(app);
         app.init_resource::<Target>()
+            .init_resource::<CrosshairRayCache>()
             .init_resource::<touch::TouchActivation>()
             .init_resource::<HudMessage>()
             .init_resource::<ActivateNext>()
@@ -66,6 +67,17 @@ impl Plugin for ActivatePlugin {
 /// The reference under the crosshair, if it can be activated.
 #[derive(Resource, Default, Debug)]
 pub struct Target(pub Option<Targeted>);
+
+/// Cached result of the long crosshair physics raycast (`RETICLE_REACH`) already cast by
+/// [`find_target`] this frame, reused by `crate::hud_target::aim` (`AIM_RANGE`) when the
+/// ray origin, direction, and frame match so we don't fire a duplicate 8192u raycast.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub(crate) struct CrosshairRayCache {
+    pub(crate) frame: Option<u32>,
+    pub(crate) eye: [f32; 3],
+    pub(crate) dir: [f32; 3],
+    pub(crate) actor: Option<(u32, f32)>,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Targeted {
@@ -320,19 +332,26 @@ pub(crate) fn find_target(
     parts: Option<Res<crate::hitvol::ActorParts>>,
     combat: Option<Res<crate::combat::Combat>>,
     place: PickPlace,
-    (mut p2b_hooks, p2c, p3b, location): (
+    (mut p2b_hooks, p2c, p3b, location, frame, mut ray_cache): (
         Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>,
         Option<Res<crate::codemod_p2c::Phase2cBridge>>,
         Option<Res<crate::codemod_p3b::Phase3bBridge>>,
         Option<Res<crate::Location>>,
+        Option<Res<bevy::diagnostic::FrameCount>>,
+        Option<ResMut<CrosshairRayCache>>,
     ),
 ) {
     let Some(player) = player else { return };
     let crosshair = control.as_deref().and_then(|c| c.crosshair);
     let (eye, dir) = crate::control::Crosshair::ray(crosshair.as_ref(), player.eye(), player.look_dir());
     let mut picker=TargetPicker {phys:phys.as_deref_mut(),sim:&mut sim,play:&play,
-        visuals:&visuals,script:script.as_deref_mut(),talkers:&mut talkers,parts:parts.as_deref(),combat:combat.as_deref(),talk:talk.as_deref(),bindings:Some(&*input.bindings),here:place.here(),p2b_hooks:p2b_hooks.as_deref_mut()};
+        visuals:&visuals,script:script.as_deref_mut(),talkers:&mut talkers,parts:parts.as_deref(),combat:combat.as_deref(),talk:talk.as_deref(),bindings:Some(&*input.bindings),here:place.here(),p2b_hooks:p2b_hooks.as_deref_mut(),far_actor:None};
     let (mut new, note)=picker.at(eye,dir,true);
+    if let (Some(cache), Some(frame)) = (ray_cache.as_deref_mut(), frame) {
+        if picker.phys.is_some() {
+            *cache = CrosshairRayCache { frame: Some(frame.0), eye, dir, actor: picker.far_actor };
+        }
+    }
     if let Some(touch)=touch.as_deref_mut() {
         if let Some(point)=touch.point() {
             if admission.allows(point.id) && input.virtual_action_allowed(crate::bindings::Control::Activate) {
@@ -461,6 +480,8 @@ struct TargetPicker<'a,'w,'s>{
     /// The place picks keep to ([`PickPlace::here`]).
     here:Option<crate::Location>,
     p2b_hooks: Option<&'a mut crate::codemod_p2b::Phase2bEventQueue>,
+    /// Actor hit by the long crosshair ray (`RETICLE_REACH`) on `publish_crosshair` calls.
+    far_actor: Option<(u32, f32)>,
 }
 impl TargetPicker<'_,'_,'_>{
     fn at(&mut self,eye:[f32;3],dir:[f32;3],publish_crosshair:bool)->(Option<Targeted>, Option<String>){
@@ -491,6 +512,12 @@ impl TargetPicker<'_,'_,'_>{
         // what is beyond it (#6943).
         filter.exclude.extend(p.world.held_key());
         let far_hit = p.world.queries().ray(eye, dir, fnv_game::functions::senses::RETICLE_REACH, &filter);
+        if publish_crosshair {
+            self.far_actor = far_hit.as_ref().and_then(|h| match h.owner {
+                Owner::Actor { form_id, .. } => Some((form_id, h.distance)),
+                _ => None,
+            });
+        }
         far = far_hit.as_ref().map(|h| h.distance);
         far_limb = far_hit.as_ref().and_then(|h| reticle_target_limb(h.owner, parts, combat));
         far_node = far_hit.as_ref().and_then(|h| match h.owner {
@@ -1746,15 +1773,25 @@ pub fn sync_visuals(
     mut changes: MessageReader<RefChanged>,
     mut visuals: ParamSet<(NewVisuals, AllVisuals)>,
     index: Option<Res<VisualRootCache>>,
+    mut present: Local<HashMap<u32, bool>>,
+    mut changed: Local<HashMap<u32, (usize, bool)>>,
 ) {
     let script = script.as_deref();
-    let mut present: HashMap<u32, bool> = HashMap::new();
-    for (r, mut v) in &mut visuals.p0() {
-        if !*present.entry(r.0).or_insert_with(|| drawn(&sim, script, r.0)) {
-            v.set_if_neq(Visibility::Hidden);
+    {
+        let mut p0 = visuals.p0();
+        if !p0.is_empty() {
+            present.clear();
+            for (r, mut v) in &mut p0 {
+                if !*present.entry(r.0).or_insert_with(|| drawn(&sim, script, r.0)) {
+                    v.set_if_neq(Visibility::Hidden);
+                }
+            }
         }
     }
-    let mut changed: HashMap<u32, (usize, bool)> = HashMap::new();
+    if changes.is_empty() {
+        return;
+    }
+    changed.clear();
     for m in changes.read() {
         changed
             .entry(m.form_id)
@@ -1766,7 +1803,7 @@ pub fn sync_visuals(
     }
     let mut all = visuals.p1();
     if let Some(index) = index {
-        for (&id, (n, _)) in &mut changed {
+        for (&id, (n, _)) in &mut *changed {
             let target = if drawn(&sim, script, id) { Visibility::Inherited } else { Visibility::Hidden };
             for &entity in index.entities(id) {
                 let Ok((visual, mut visibility)) = all.get_mut(entity) else { continue };
@@ -1786,7 +1823,7 @@ pub fn sync_visuals(
         }
     }
     let mut restored_unloaded = 0usize;
-    for (id, (n, all_restored)) in changed {
+    for (&id, &(n, all_restored)) in &*changed {
         let how = if !sim.present(id) {
             "gone"
         } else if drawn(&sim, script, id) {
