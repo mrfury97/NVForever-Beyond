@@ -67,13 +67,23 @@ impl StaticShapeCpu {
     pub const MAX_SHAPE_VERTS: usize = 20_000;
 
     pub fn from_mesh(mesh: &Mesh) -> Option<Arc<Self>> {
+        Self::from_mesh_with_limit(mesh, Self::MAX_SHAPE_VERTS)
+    }
+
+    /// Build CPU static geometry without the CPU-batching vertex cap (for GPU mega-buffer
+    /// offload such as distant LOD object blocks).
+    pub fn from_mesh_unbounded(mesh: &Mesh) -> Option<Arc<Self>> {
+        Self::from_mesh_with_limit(mesh, usize::MAX)
+    }
+
+    fn from_mesh_with_limit(mesh: &Mesh, max_verts: usize) -> Option<Arc<Self>> {
         if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
             return None;
         }
         let VertexAttributeValues::Float32x3(pos) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)? else {
             return None;
         };
-        if pos.len() < 3 || pos.len() > Self::MAX_SHAPE_VERTS {
+        if pos.len() < 3 || pos.len() > max_verts {
             return None;
         }
         let VertexAttributeValues::Float32x3(norm) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)? else {
@@ -2855,7 +2865,11 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
         let static_cpu = if static_eligible_base
             && matches!(material.base.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_))
         {
-            StaticShapeCpu::from_mesh(&mesh)
+            if props.lod_building {
+                StaticShapeCpu::from_mesh_unbounded(&mesh)
+            } else {
+                StaticShapeCpu::from_mesh(&mesh)
+            }
         } else {
             None
         };

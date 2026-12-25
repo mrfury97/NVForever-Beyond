@@ -214,6 +214,7 @@ pub(crate) fn switch_to<S: Into<Option<SkyState>>>(
     }
 
     lod.set_enabled(commands, false);
+    let freed_lod_gpu_cells = lod.take_pending_free_gpu_cells();
     // Also with --no-lod: the settings page can switch distant LOD on later.
     let gen = if args.no_lodgen {
         None
@@ -227,7 +228,9 @@ pub(crate) fn switch_to<S: Into<Option<SkyState>>>(
             }
         }
     };
-    *lod = LodState::new(world, crate::lod_settings(args), !args.no_lod, gen).with_origin(crate::lod::grid_origin(game, world));
+    *lod = LodState::new(world, crate::lod_settings(args), !args.no_lod, gen)
+        .with_origin(crate::lod::grid_origin(game, world))
+        .with_pending_free_gpu_cells(freed_lod_gpu_cells);
 
     water.clear(commands);
     Ok(())
