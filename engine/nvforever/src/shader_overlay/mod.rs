@@ -22,6 +22,7 @@ use crate::medium_air_demand::AirStrengthSetting;
 use crate::medium_air_local::AirLocalTuning;
 use crate::night_sky::NightSkyTuning;
 use crate::pbr_dof::PbrDofTuning;
+use crate::physical_celestial::PhysicalCelestialTuning;
 use crate::physical_ibl::PhysicalIblTuning;
 use crate::post::PostTuning;
 use crate::shafts::ShaftsTuning;
@@ -290,6 +291,7 @@ impl ShaderOverlayState {
                     || (vp.sky_saturation - svp.sky_saturation).abs() > 1e-4
                     || self.config.physical_ibl != self.saved_config.physical_ibl
                     || self.config.night_sky != self.saved_config.night_sky
+                    || self.config.physical_celestial != self.saved_config.physical_celestial
             }
             PageId::Clouds => self.config.clouds != self.saved_config.clouds,
             PageId::Fog => {
@@ -362,6 +364,7 @@ impl ShaderOverlayState {
                 self.config.visual_preset.sky_saturation = def.visual_preset.sky_saturation;
                 self.config.physical_ibl = def.physical_ibl;
                 self.config.night_sky = def.night_sky;
+                self.config.physical_celestial = def.physical_celestial;
             }
             PageId::Clouds => self.config.clouds = def.clouds,
             PageId::Fog => {
@@ -444,6 +447,7 @@ impl ShaderOverlayState {
     pub fn reset_all(&mut self, air_strength: Option<&mut AirStrengthSetting>) {
         let def = ShaderConfig::default();
         self.config.sky = def.sky;
+        self.config.physical_celestial = def.physical_celestial;
         self.config.clouds = def.clouds;
         self.config.fog = def.fog;
         self.config.bend_sss = def.bend_sss;
@@ -600,6 +604,7 @@ impl Plugin for ShaderOverlayPlugin {
         let shafts_tuning: ShaftsTuning = state.config.shafts.into();
         let physical_ibl_tuning: PhysicalIblTuning = state.config.physical_ibl.into();
         let night_sky_tuning: NightSkyTuning = state.config.night_sky.into();
+        let physical_celestial_tuning: PhysicalCelestialTuning = state.config.physical_celestial.into();
         let light_shadow_tuning: LightShadowTuning = state.config.light_shadows.into();
         let distant_lights_tuning: DistantLightsTuning = state.config.distant_lights.into();
         let post_tuning: PostTuning = state.config.post_extra.into();
@@ -626,6 +631,7 @@ impl Plugin for ShaderOverlayPlugin {
             .insert_resource(shafts_tuning)
             .insert_resource(physical_ibl_tuning)
             .insert_resource(night_sky_tuning)
+            .insert_resource(physical_celestial_tuning)
             .insert_resource(light_shadow_tuning)
             .insert_resource(distant_lights_tuning)
             .insert_resource(post_tuning)
@@ -849,6 +855,7 @@ fn sync_live_tuning_b(
         Option<ResMut<ShaftsTuning>>,
         Option<ResMut<PhysicalIblTuning>>,
         Option<ResMut<NightSkyTuning>>,
+        Option<ResMut<PhysicalCelestialTuning>>,
     ),
     mut world_fx: (
         Option<ResMut<LightShadowTuning>>,
@@ -886,6 +893,9 @@ fn sync_live_tuning_b(
     }
     if let Some(ref mut r) = atmo.5 {
         r.set_if_neq(state.config.night_sky.into());
+    }
+    if let Some(ref mut r) = atmo.6 {
+        r.set_if_neq(state.config.physical_celestial.into());
     }
     if let Some(ref mut r) = world_fx.0 {
         r.set_if_neq(state.config.light_shadows.into());
@@ -1182,6 +1192,10 @@ mod tests {
         st.config.terrain.pom_self_shadow = false;
         st.config.terrain.pom_shadow_strength = 0.5;
         st.config.depth_of_field.enabled = true;
+        st.config.physical_celestial.physical_sun = true;
+        st.config.physical_celestial.physical_moon = true;
+        st.config.physical_celestial.sun_noon_elevation_deg = 46.0;
+        st.config.physical_celestial.moon_brightness = 1.6;
 
         app.insert_resource(st)
             .init_resource::<BendTuning>()
@@ -1196,6 +1210,7 @@ mod tests {
             .init_resource::<ShaftsTuning>()
             .init_resource::<PhysicalIblTuning>()
             .init_resource::<NightSkyTuning>()
+            .init_resource::<PhysicalCelestialTuning>()
             .init_resource::<LightShadowTuning>()
             .init_resource::<DistantLightsTuning>()
             .init_resource::<PostTuning>()
@@ -1227,5 +1242,9 @@ mod tests {
         assert!(!w.resource::<TerrainTuning>().pom_self_shadow);
         assert_eq!(w.resource::<TerrainTuning>().shadow_delta(), -1.0);
         assert!(w.resource::<PbrDofTuning>().enabled);
+        assert!(w.resource::<PhysicalCelestialTuning>().physical_sun);
+        assert!(w.resource::<PhysicalCelestialTuning>().physical_moon);
+        assert_eq!(w.resource::<PhysicalCelestialTuning>().sun_noon_elevation_deg, 46.0);
+        assert_eq!(w.resource::<PhysicalCelestialTuning>().moon_brightness, 1.6);
     }
 }

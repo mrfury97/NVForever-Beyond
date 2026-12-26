@@ -3942,6 +3942,9 @@ fn fine_terms_logging(sky: &crate::sky::SkyState) -> bool {
 /// moon 1.0, new moon 0.18; 0.12 without a moon).
 fn archetype_moon_weight(sky: &crate::sky::SkyState) -> f32 {
     if sky.climate.has_moon() {
+        if let Some(m) = sky.celestial_moon_mul {
+            return (0.14 + 0.86 * m).clamp(0.0, 2.0);
+        }
         let lit = crate::night_sky::lit_share(sky.moon_phase());
         ((0.18 + 0.82 * lit) * sky.moon_brightness_multiplier()).clamp(0.0, 2.0)
     } else {

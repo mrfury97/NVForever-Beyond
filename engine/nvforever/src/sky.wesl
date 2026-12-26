@@ -49,6 +49,13 @@ struct SkyLight {
     // Visual preset sky overrides (tone_presets.rs): x sky brightness scale (1 unchanged),
     // y sky saturation multiplier (1 unchanged).
     preset: vec4<f32>,
+    // Physical Moon star occlusion (physical_celestial.rs; zero when off): x SUN_DISTANCE
+    // (distance from sky centre to moon disc for reflection-safe aim), w cos(angular_radius)
+    // of the opaque lunar disc (> 0 activates depth-free angular star masking behind the moon).
+    moon_disc: vec4<f32>,
+    // Physical Moon atmospheric sky aureole (physical_celestial.rs; zero when off): rgb lunar
+    // Rayleigh+Mie scatter radiance, w effective haze factor.
+    moon_atmo: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> sky: SkyLight;
@@ -384,6 +391,44 @@ fn night_star_factor(instance_index: u32, world_position: vec3<f32>, added: vec3
     return 1.0;
 }
 
+// Depth-free angular star occlusion behind the opaque lunar disc (physical_celestial.rs):
+// hides stars behind the dark crescent without writing depth into the sky prepass. Aims from
+// the active camera toward the moon billboard so planar water reflections stay aligned.
+fn physical_moon_star_mask(instance_index: u32, dir: vec3<f32>) -> f32 {
+    let cos_thresh = sky.moon_disc.w;
+    if cos_thresh <= 0.0 || sky.params.z >= 0.5 {
+        return 1.0;
+    }
+    let moon_dist = max(sky.moon_disc.x, 1.0);
+    let to_moon = night_centre(instance_index) - live_sun_dir() * moon_dist - view.world_position.xyz;
+    let len2 = dot(to_moon, to_moon);
+    if len2 < 1e-8 {
+        return 1.0;
+    }
+    let m_cos = dot(dir, to_moon * inverseSqrt(len2));
+    return 1.0 - smoothstep(cos_thresh - 0.00025, cos_thresh + 0.00025, m_cos);
+}
+
+// Physical lunar Rayleigh + Henyey-Greenstein Mie sky aureole (physical_celestial.rs):
+// active in both Physical PBR and Display lighting modes whenever `sky.moon_atmo.w > 0`.
+fn physical_moon_sky_aureole(dir: vec3<f32>, sd: vec3<f32>, display_scale: f32) -> vec3<f32> {
+    if sky.moon_atmo.w <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let md = -sd;
+    let cos_m = clamp(dot(dir, md), -1.0, 1.0);
+    let mu_m = max(dir.y, 0.0);
+    let above_h = smoothstep(-0.08, 0.02, dir.y);
+    let ray_col = mix(BETA_R / BETA_R.b, vec3<f32>(1.0), 0.30);
+    let ray_phase = 0.22 * (1.0 + cos_m * cos_m) * (0.40 + 0.60 * pow(1.0 - mu_m, 3.0));
+    let g = 0.82;
+    let d = max((1.0 - g) * (1.0 - g) + 2.0 * g * (1.0 - cos_m), 1e-5);
+    let mie_phase = pow(min((1.0 - g) * (1.0 - g) / d, 1.0), 1.5);
+    let ray = ray_col * (0.045 * ray_phase);
+    let mie = mix(ray_col, vec3<f32>(1.0), 0.65) * (0.12 * sky.moon_atmo.w * mie_phase);
+    return sky.moon_atmo.rgb * (ray + mie) * (above_h * display_scale);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -417,6 +462,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             var a = c.rgb * select(1.0, c.a, sky.params.y > 0.5);
             // Night sky detail: the stars twinkle (#6478; the display-value path below too).
             a *= night_star_factor(in.instance_index, in.world_position.xyz, a);
+            a *= physical_moon_star_mask(in.instance_index, dir);
             out.color = vec4(a * 1.35, 1.0);
         } else if sky.params.y > 0.5 {
             let a = clamp(c.a, 0.0, 1.0);
@@ -447,6 +493,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let mie_core = mix(ray_col, vec3<f32>(1.0), 0.80) * (0.14 * lobe_in);
                 phys_sky += (ray_sky + mie_aura + mie_core) * (sky.twilight.w * above_h);
             }
+            phys_sky += physical_moon_sky_aureole(dir, sd, 1.0);
             // A visual preset grades the whole physical dome once: the sky, the twilight glow and
             // the lunar scatter above (as main grades the weather dome).
             if sky.preset.x != 1.0 || sky.preset.y != 1.0 {
@@ -461,9 +508,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let disc_core = smoothstep(0.99978, 0.99993, dot(dir, sd)) * 18.0;
             sky_rad += sky.sun.rgb * (sun_tex * 2.4 + vec3<f32>(disc_core)) + sky.glare.rgb * glare_tex * 1.1;
             // Night sky detail: the moon's glow, drawn with the sun's disc and glare as in the
-            // display-value path. Linear light added to linear light: there the same term goes
-            // through tony_inverse, which is close to the identity at its size (0.1 or less).
-            sky_rad += night_moon_part(in.instance_index, vec3(1.0), dir);
+            // display-value path. Skipped on the dome when Physical Moon's `moon_atmo` aureole
+            // is active so the two lunar halos do not stack.
+            if sky.moon_atmo.w <= 0.0 {
+                sky_rad += night_moon_part(in.instance_index, vec3(1.0), dir);
+            }
             out.color = vec4(sky_rad, 1.0);
         } else if sky.params.w > 0.5 {
             let clear_day = day_vis * phys_weight;
@@ -485,15 +534,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         @if(PREMULTIPLY_ALPHA) out.color = premultiply_alpha(pbr_input.material.flags, out.color);
         return out;
     }
+    var moon_aureole = vec3<f32>(0.0);
     if sky.params.w > 0.5 {
         // The sky is centred on the camera: the view ray is the fragment's direction.
         var add = sky.glare.rgb * sun_texel(glare_texture, sun_sampler, dir, sky.glare.w, vec3(0.0));
         if sky.params.w > 1.5 {
             add += sky.sun.rgb * sun_texel(sun_texture, sun_sampler, dir, sky.sun.w, sky.disc.xyz);
+            moon_aureole = physical_moon_sky_aureole(dir, live_sun_dir(), 0.75);
         }
-        // Night sky detail: the moon's glow on the dome (behind the clouds), moonlight on the
-        // clouds (their colour; the blend weighs it by the texture's alpha).
-        add += night_moon_part(in.instance_index, pbr_input.material.base_color.rgb * sky.params.x, dir);
+        // Night sky detail: the moon's glow on the dome (behind the clouds, skipped when
+        // Physical Moon's `moon_atmo` aureole is active so halos don't double-stack), and
+        // moonlight on the clouds (their colour; the blend weighs it by the texture's alpha).
+        if sky.params.w <= 1.5 || sky.moon_atmo.w <= 0.0 {
+            add += night_moon_part(in.instance_index, pbr_input.material.base_color.rgb * sky.params.x, dir);
+        }
         c = vec4(c.rgb + add, c.a);
     }
     var out: FragmentOutput;
@@ -503,7 +557,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var a = c.rgb * select(1.0, c.a, sky.params.y > 0.5);
         // Night sky detail: the stars (the additive parts the light does not apply to) twinkle.
         a *= night_star_factor(in.instance_index, in.world_position.xyz, a);
-        out.color = vec4(to_tonemap_input(a, sky.glow.w), 1.0);
+        a *= physical_moon_star_mask(in.instance_index, dir);
+        // Under HDR tonemappers (!is_tone_clipped), keep `to_tonemap_input` below its 0.9875
+        // asymptote and carry excess star brightness linearly so high `star_strength` stays crisp.
+        if !is_tone_clipped(sky.glow.w) {
+            let base_star = min(a, vec3<f32>(0.90));
+            let excess_star = max(a - base_star, vec3<f32>(0.0));
+            out.color = vec4(to_tonemap_input(base_star, sky.glow.w) + excess_star * 3.5, 1.0);
+        } else {
+            out.color = vec4(to_tonemap_input(a, sky.glow.w), 1.0);
+        }
     } else if sky.params.y > 0.5 {
         // Moon disc (masser_*.dds): authored with a bright background behind a faint DXT5
         // alpha halo intended for D3D9 sRGB blending (~alpha^2.2 in linear light). Convert
@@ -518,7 +581,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let moon_alpha = select(0.0, pow(a, moon_exp), a > 1e-5);
         out.color = vec4(c.rgb * moon_gain, moon_alpha);
     } else {
-        out.color = vec4(to_tonemap_input(c.rgb, sky.glow.w), c.a);
+        // Add Physical Moon's linear sky aureole after `to_tonemap_input` under HDR tonemappers
+        // so bright twilight + high `physical_moon_sky_glow` never hit the inverse asymptote.
+        if !is_tone_clipped(sky.glow.w) {
+            out.color = vec4(to_tonemap_input(c.rgb, sky.glow.w) + moon_aureole, c.a);
+        } else {
+            out.color = vec4(to_tonemap_input(c.rgb + moon_aureole, sky.glow.w), c.a);
+        }
     }
     @if(PREMULTIPLY_ALPHA) out.color = premultiply_alpha(pbr_input.material.flags, out.color);
     return out;

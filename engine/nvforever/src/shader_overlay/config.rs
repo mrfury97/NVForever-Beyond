@@ -16,6 +16,7 @@ use crate::light_shadows::LightShadowTuning;
 use crate::medium_air_local::AirLocalTuning;
 use crate::night_sky::NightSkyTuning;
 use crate::pbr_dof::PbrDofTuning;
+use crate::physical_celestial::PhysicalCelestialTuning;
 use crate::physical_ibl::PhysicalIblTuning;
 use crate::post::PostTuning;
 use crate::shafts::ShaftsTuning;
@@ -157,6 +158,16 @@ pub const FL_HOTSPOT_LIMIT_RANGE: (f32, f32) = (0.0, 5.0);
 pub const FL_COOKIE_STRENGTH_RANGE: (f32, f32) = (0.0, 1.0);
 pub const FL_CONTACT_SHADOWS_RANGE: (f32, f32) = (0.0, 1.0);
 pub const FL_VOLUMETRIC_RANGE: (f32, f32) = (0.0, 2.0);
+pub const SUN_NOON_ELEVATION_RANGE: (f32, f32) = (20.0, 75.0);
+pub const SUN_AZIMUTH_OFFSET_RANGE: (f32, f32) = (-180.0, 180.0);
+pub const PHYS_SUN_STRENGTH_RANGE: (f32, f32) = (0.0, 2.5);
+pub const PHYS_SUN_AMBIENT_RANGE: (f32, f32) = (0.25, 1.0);
+pub const PHYS_MOON_STRENGTH_RANGE: (f32, f32) = (0.0, 2.5);
+pub const PHYS_MOON_AMBIENT_RANGE: (f32, f32) = (0.25, 1.0);
+pub const PHYS_MOON_SKY_GLOW_RANGE: (f32, f32) = (0.0, 2.0);
+pub const MOON_BRIGHTNESS_RANGE: (f32, f32) = (0.0, 4.0);
+pub const STAR_STRENGTH_RANGE: (f32, f32) = (0.0, 5.0);
+pub const STAR_TWINKLE_SCALE_RANGE: (f32, f32) = (0.0, 5.0);
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
@@ -1925,6 +1936,98 @@ impl SurfaceDebugConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct PhysicalCelestialConfig {
+    pub physical_sun: bool,
+    pub physical_sun_arc: bool,
+    pub sun_noon_elevation_deg: f32,
+    pub sun_azimuth_offset_deg: f32,
+    pub seasonal_declination: bool,
+    pub physical_sun_strength: f32,
+    pub physical_sun_ambient_balance: f32,
+    pub weather_coupling: bool,
+    pub physical_twilight: bool,
+    pub physical_moon: bool,
+    pub physical_moon_strength: f32,
+    pub physical_moon_ambient_balance: f32,
+    pub physical_moon_sky_glow: f32,
+    pub moon_brightness: f32,
+    pub star_strength: f32,
+    pub star_twinkle_scale: f32,
+    pub star_moon_occlusion: bool,
+}
+
+impl Default for PhysicalCelestialConfig {
+    fn default() -> Self {
+        Self::from(PhysicalCelestialTuning::default())
+    }
+}
+
+impl From<PhysicalCelestialTuning> for PhysicalCelestialConfig {
+    fn from(t: PhysicalCelestialTuning) -> Self {
+        Self {
+            physical_sun: t.physical_sun,
+            physical_sun_arc: t.physical_sun_arc,
+            sun_noon_elevation_deg: t.sun_noon_elevation_deg,
+            sun_azimuth_offset_deg: t.sun_azimuth_offset_deg,
+            seasonal_declination: t.seasonal_declination,
+            physical_sun_strength: t.physical_sun_strength,
+            physical_sun_ambient_balance: t.physical_sun_ambient_balance,
+            weather_coupling: t.weather_coupling,
+            physical_twilight: t.physical_twilight,
+            physical_moon: t.physical_moon,
+            physical_moon_strength: t.physical_moon_strength,
+            physical_moon_ambient_balance: t.physical_moon_ambient_balance,
+            physical_moon_sky_glow: t.physical_moon_sky_glow,
+            moon_brightness: t.moon_brightness,
+            star_strength: t.star_strength,
+            star_twinkle_scale: t.star_twinkle_scale,
+            star_moon_occlusion: t.star_moon_occlusion,
+        }
+    }
+}
+
+impl From<PhysicalCelestialConfig> for PhysicalCelestialTuning {
+    fn from(c: PhysicalCelestialConfig) -> Self {
+        Self {
+            physical_sun: c.physical_sun,
+            physical_sun_arc: c.physical_sun_arc,
+            sun_noon_elevation_deg: c.sun_noon_elevation_deg,
+            sun_azimuth_offset_deg: c.sun_azimuth_offset_deg,
+            seasonal_declination: c.seasonal_declination,
+            physical_sun_strength: c.physical_sun_strength,
+            physical_sun_ambient_balance: c.physical_sun_ambient_balance,
+            weather_coupling: c.weather_coupling,
+            physical_twilight: c.physical_twilight,
+            physical_moon: c.physical_moon,
+            physical_moon_strength: c.physical_moon_strength,
+            physical_moon_ambient_balance: c.physical_moon_ambient_balance,
+            physical_moon_sky_glow: c.physical_moon_sky_glow,
+            moon_brightness: c.moon_brightness,
+            star_strength: c.star_strength,
+            star_twinkle_scale: c.star_twinkle_scale,
+            star_moon_occlusion: c.star_moon_occlusion,
+        }
+    }
+}
+
+impl PhysicalCelestialConfig {
+    pub fn clamp_all(&mut self) {
+        let d = Self::default();
+        self.sun_noon_elevation_deg = sanitize_f32(self.sun_noon_elevation_deg, d.sun_noon_elevation_deg, SUN_NOON_ELEVATION_RANGE);
+        self.sun_azimuth_offset_deg = sanitize_f32(self.sun_azimuth_offset_deg, d.sun_azimuth_offset_deg, SUN_AZIMUTH_OFFSET_RANGE);
+        self.physical_sun_strength = sanitize_f32(self.physical_sun_strength, d.physical_sun_strength, PHYS_SUN_STRENGTH_RANGE);
+        self.physical_sun_ambient_balance = sanitize_f32(self.physical_sun_ambient_balance, d.physical_sun_ambient_balance, PHYS_SUN_AMBIENT_RANGE);
+        self.physical_moon_strength = sanitize_f32(self.physical_moon_strength, d.physical_moon_strength, PHYS_MOON_STRENGTH_RANGE);
+        self.physical_moon_ambient_balance = sanitize_f32(self.physical_moon_ambient_balance, d.physical_moon_ambient_balance, PHYS_MOON_AMBIENT_RANGE);
+        self.physical_moon_sky_glow = sanitize_f32(self.physical_moon_sky_glow, d.physical_moon_sky_glow, PHYS_MOON_SKY_GLOW_RANGE);
+        self.moon_brightness = sanitize_f32(self.moon_brightness, d.moon_brightness, MOON_BRIGHTNESS_RANGE);
+        self.star_strength = sanitize_f32(self.star_strength, d.star_strength, STAR_STRENGTH_RANGE);
+        self.star_twinkle_scale = sanitize_f32(self.star_twinkle_scale, d.star_twinkle_scale, STAR_TWINKLE_SCALE_RANGE);
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct ShaderConfig {
@@ -1934,6 +2037,7 @@ pub struct ShaderConfig {
     pub bend_sss: BendSssConfig,
     pub fog: FogConfig,
     pub sky: SkyConfig,
+    pub physical_celestial: PhysicalCelestialConfig,
     pub clouds: CloudConfig,
     pub ssgi: SsgiConfig,
     pub ssr_pbr: SsrPbrConfig,
@@ -1984,6 +2088,7 @@ impl ShaderConfig {
 
         let ds = SkyConfig::default();
         self.sky.brightness = sanitize_f32(self.sky.brightness, ds.brightness, SKY_BRIGHTNESS_RANGE);
+        self.physical_celestial.clamp_all();
 
         self.visual_preset.clamp_all();
         self.clouds.clamp_all();
@@ -2197,7 +2302,25 @@ impl ShaderConfig {
              cookie_strength = {:.4}\n\
              contact_shadows = {:.4}\n\
              volumetric_intensity = {:.4}\n\
-             debug_view = {}\n",
+             debug_view = {}\n\n\
+             [physical_celestial]\n\
+             physical_sun = {}\n\
+             physical_sun_arc = {}\n\
+             sun_noon_elevation_deg = {:.2}\n\
+             sun_azimuth_offset_deg = {:.2}\n\
+             seasonal_declination = {}\n\
+             physical_sun_strength = {:.4}\n\
+             physical_sun_ambient_balance = {:.4}\n\
+             weather_coupling = {}\n\
+             physical_twilight = {}\n\
+             physical_moon = {}\n\
+             physical_moon_strength = {:.4}\n\
+             physical_moon_ambient_balance = {:.4}\n\
+             physical_moon_sky_glow = {:.4}\n\
+             moon_brightness = {:.4}\n\
+             star_strength = {:.4}\n\
+             star_twinkle_scale = {:.4}\n\
+             star_moon_occlusion = {}\n",
             c.clouds.density,
             c.clouds.steps,
             c.clouds.shape,
@@ -2312,6 +2435,23 @@ impl ShaderConfig {
             c.flashlight_deferred.contact_shadows,
             c.flashlight_deferred.volumetric_intensity,
             c.flashlight_deferred.debug_view,
+            c.physical_celestial.physical_sun,
+            c.physical_celestial.physical_sun_arc,
+            c.physical_celestial.sun_noon_elevation_deg,
+            c.physical_celestial.sun_azimuth_offset_deg,
+            c.physical_celestial.seasonal_declination,
+            c.physical_celestial.physical_sun_strength,
+            c.physical_celestial.physical_sun_ambient_balance,
+            c.physical_celestial.weather_coupling,
+            c.physical_celestial.physical_twilight,
+            c.physical_celestial.physical_moon,
+            c.physical_celestial.physical_moon_strength,
+            c.physical_celestial.physical_moon_ambient_balance,
+            c.physical_celestial.physical_moon_sky_glow,
+            c.physical_celestial.moon_brightness,
+            c.physical_celestial.star_strength,
+            c.physical_celestial.star_twinkle_scale,
+            c.physical_celestial.star_moon_occlusion,
         );
         let d = &c.depth_of_field;
         let dof_toml = format!(
@@ -2849,6 +2989,23 @@ gamma = 0.92
         cfg.post_extra.physical_halation = false;
         cfg.terrain.pom_self_shadow = false;
         cfg.terrain.pom_shadow_strength = 1.45;
+        cfg.physical_celestial.physical_sun = true;
+        cfg.physical_celestial.physical_sun_arc = true;
+        cfg.physical_celestial.sun_noon_elevation_deg = 48.0;
+        cfg.physical_celestial.sun_azimuth_offset_deg = -22.5;
+        cfg.physical_celestial.seasonal_declination = true;
+        cfg.physical_celestial.physical_sun_strength = 1.65;
+        cfg.physical_celestial.physical_sun_ambient_balance = 0.52;
+        cfg.physical_celestial.weather_coupling = false;
+        cfg.physical_celestial.physical_twilight = false;
+        cfg.physical_celestial.physical_moon = true;
+        cfg.physical_celestial.physical_moon_strength = 1.40;
+        cfg.physical_celestial.physical_moon_ambient_balance = 0.65;
+        cfg.physical_celestial.physical_moon_sky_glow = 1.15;
+        cfg.physical_celestial.moon_brightness = 1.85;
+        cfg.physical_celestial.star_strength = 2.10;
+        cfg.physical_celestial.star_twinkle_scale = 1.75;
+        cfg.physical_celestial.star_moon_occlusion = false;
 
         let reparsed = ShaderConfig::from_toml(&cfg.to_toml()).expect("unwound pbr toml roundtrips");
         assert_eq!(reparsed, cfg);
@@ -2868,6 +3025,12 @@ gamma = 0.92
         bad.flashlight_deferred.range = 50.0;
         bad.flashlight_deferred.intensity = 99.0;
         bad.surface_debug.channel = 99;
+        bad.physical_celestial.sun_noon_elevation_deg = 120.0;
+        bad.physical_celestial.sun_azimuth_offset_deg = -400.0;
+        bad.physical_celestial.physical_sun_strength = f32::NAN;
+        bad.physical_celestial.physical_moon_ambient_balance = 0.05;
+        bad.physical_celestial.moon_brightness = 12.0;
+        bad.physical_celestial.star_strength = -3.0;
         bad.clamp_all();
         assert_eq!(bad.clouds.cirrus_scale, CLOUD_CIRRUS_SCALE_RANGE.1);
         assert_eq!(bad.light_shadows.pcss_softness, PCSS_SOFTNESS_RANGE.0);
@@ -2882,5 +3045,11 @@ gamma = 0.92
         assert_eq!(bad.flashlight_deferred.range, FL_RANGE_RANGE.0);
         assert_eq!(bad.flashlight_deferred.intensity, FL_INTENSITY_RANGE.1);
         assert_eq!(bad.surface_debug.channel, 8);
+        assert_eq!(bad.physical_celestial.sun_noon_elevation_deg, SUN_NOON_ELEVATION_RANGE.1);
+        assert_eq!(bad.physical_celestial.sun_azimuth_offset_deg, SUN_AZIMUTH_OFFSET_RANGE.0);
+        assert_eq!(bad.physical_celestial.physical_sun_strength, 1.0);
+        assert_eq!(bad.physical_celestial.physical_moon_ambient_balance, PHYS_MOON_AMBIENT_RANGE.0);
+        assert_eq!(bad.physical_celestial.moon_brightness, MOON_BRIGHTNESS_RANGE.1);
+        assert_eq!(bad.physical_celestial.star_strength, STAR_STRENGTH_RANGE.0);
     }
 }

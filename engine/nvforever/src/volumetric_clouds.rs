@@ -2913,7 +2913,7 @@ fn inputs(sky: &SkyState, c: &CloudCoverOutput, blended: &BlendedCover, temporal
             ambient: scale_rgb(daylight.map_or_else(|| sky.color(ColorType::Ambient), |d| d.ground), amb_mult),
             elevation: sky.sun_elevation(),
         },
-        moon_extra: sky.moon_brightness_multiplier() - 1.0,
+        moon_extra: sky.celestial_moon_mul.unwrap_or_else(|| sky.moon_brightness_multiplier()) - 1.0,
         ..VolumeInputs::default()
     })
 }

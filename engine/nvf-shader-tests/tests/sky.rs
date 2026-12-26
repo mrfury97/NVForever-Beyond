@@ -32,10 +32,14 @@ fn the_sky_shader_compiles_with_the_night_sky_detail() {
             compiled.module.entry_points.iter().any(|e| e.stage == naga::ShaderStage::Fragment),
             "{extra:?}: a fragment entry point"
         );
-        // sky.rs `SkyLight`: eleven vec4s in the Rust struct's order (ShaderType, std140).
+        // sky.rs `SkyLight`: thirteen vec4s in the Rust struct's order (ShaderType, std140).
         let (names, span) = sky_light_members(&compiled);
-        assert_eq!(names, ["params", "glow", "sun_dir", "sun", "glare", "moon", "night", "disc", "twilight", "twilight_upper", "preset"], "{extra:?}");
-        assert_eq!(span, 11 * 16, "{extra:?}");
+        assert_eq!(
+            names,
+            ["params", "glow", "sun_dir", "sun", "glare", "moon", "night", "disc", "twilight", "twilight_upper", "preset", "moon_disc", "moon_atmo"],
+            "{extra:?}"
+        );
+        assert_eq!(span, 13 * 16, "{extra:?}");
         // The live per-frame sun direction buffer (group 3, binding 107: sky.rs `SkyDisplay::smooth_sun`).
         assert!(
             compiled
@@ -56,7 +60,7 @@ fn the_sky_shader_compiles_with_the_night_sky_detail() {
         );
         // The night sky detail's helpers, which both of the fragment's paths call (the Physical
         // branch too, #6478), are in the composed module (names may carry the composer's suffix).
-        for helper in ["night_moon_part", "night_star_factor"] {
+        for helper in ["night_moon_part", "night_star_factor", "physical_moon_star_mask", "physical_moon_sky_aureole"] {
             assert!(
                 compiled.module.functions.iter().any(|(_, f)| f.name.as_deref().is_some_and(|n| n.contains(helper))),
                 "{extra:?}: {helper} is compiled"

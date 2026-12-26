@@ -33,6 +33,8 @@ pub(super) fn sky() -> SkyState {
         moon_textures: Default::default(), lightning_request: false,
         moonlight: None, cloud_upgrade: None, display_lights: DisplayLights::default(),
         codemod_override: None, preview_clock: None,
+        celestial_arc: None, celestial_twilight: false,
+        celestial_ambient_mul: None, celestial_moon_mul: None,
     }
 }
 

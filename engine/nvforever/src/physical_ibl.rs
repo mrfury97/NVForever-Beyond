@@ -1499,8 +1499,10 @@ fn update_physical_ibl(
         state.last = Some(params);
     }
 
+    let cel_amb = if sky.interior.is_none() { sky.celestial_ambient_mul.unwrap_or(1.0) } else { 1.0 };
     let scale = preset_scale(&sky, presets.as_deref(), creator.as_deref())
-        * tuning.as_deref().map_or(1.0, |t| t.intensity_scale);
+        * tuning.as_deref().map_or(1.0, |t| t.intensity_scale)
+        * cel_amb;
     published.set_if_neq(SkyLight { cubes: state.diffuse.clone().zip(state.specular.clone()), rebuilds: state.base_sent, scale });
 }
 

@@ -692,6 +692,18 @@ pub(crate) fn dawn_glow_share(c: &fnv_world::sky::Climate, hour: f32) -> f32 {
 /// with the slope switching on and off at once; a developer build's time-lapse measured the
 /// dawn sky's step starting at exactly 06:00 [observed, docs/design/graphics-enhanced.md].
 pub(crate) fn dawn_hold(c: &fnv_world::sky::Climate, hour: f32, rise: f32) -> f32 {
+    dawn_hold_with_arc(c, hour, rise, None, 0.0)
+}
+
+/// [`dawn_hold`] using `arc` when a physical solar arc is active so lowered arcs do not open
+/// the dawn twilight glow before the sun actually reaches `rise`.
+pub(crate) fn dawn_hold_with_arc(
+    c: &fnv_world::sky::Climate,
+    hour: f32,
+    rise: f32,
+    arc: Option<crate::physical_celestial::PhysicalSunArc>,
+    days_passed: f32,
+) -> f32 {
     if !hour.is_finite() || !sun_climbing(c, hour) {
         return 1.0;
     }
@@ -701,9 +713,13 @@ pub(crate) fn dawn_hold(c: &fnv_world::sky::Climate, hour: f32, rise: f32) -> f3
         // The climbing part of the night: before sunrise begins.
         return 0.0;
     }
-    let at_begin = climate_sun_y(c, begin);
+    let sun_y_at = |h: f32| match arc {
+        Some(a) => (game_to_bevy().rotation * Vec3::from_array(a.sun_direction_game(c, h, days_passed))).normalize_or(Vec3::Y).y,
+        None => climate_sun_y(c, h),
+    };
+    let at_begin = sun_y_at(begin);
     let from = if at_begin.is_finite() { at_begin.clamp(0.0, rise * 0.5) } else { 0.0 };
-    smoothstep(from, rise, climate_sun_y(c, hour))
+    smoothstep(from, rise, sun_y_at(hour))
 }
 
 /// How much of the night's floor ([`SkyState::physical_horizon_color`] kept at least the
@@ -829,6 +845,12 @@ pub struct SkyLight {
     /// Visual preset sky overrides (`tone_presets.rs`): x sky brightness scale (1 unchanged),
     /// y sky saturation multiplier (1 unchanged).
     pub preset: Vec4,
+    /// Physical Moon angular star occlusion (`physical_celestial.rs`; zero when off):
+    /// x `SUN_DISTANCE`, w `cos(moon_angular_radius)` (> 0 activates star masking behind the moon).
+    pub moon_disc: Vec4,
+    /// Physical Moon atmospheric sky aureole (`physical_celestial.rs`; zero when off):
+    /// rgb lunar Rayleigh+Mie scatter radiance, w effective haze factor.
+    pub moon_atmo: Vec4,
 }
 
 impl Default for SkyLight {
@@ -845,6 +867,8 @@ impl Default for SkyLight {
             twilight: Vec4::ZERO,
             twilight_upper: Vec4::ZERO,
             preset: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            moon_disc: Vec4::ZERO,
+            moon_atmo: Vec4::ZERO,
         }
     }
 }
@@ -901,6 +925,7 @@ impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         bevy::asset::embedded_asset!(app, "sky.wesl");
         app.init_resource::<SkyTuning>()
+            .init_resource::<crate::physical_celestial::PhysicalCelestialTuning>()
             .add_plugins(MaterialPlugin::<SkyMaterial>::default())
             .add_systems(Update, sync_smooth_sun.after(update_sky));
     }
@@ -1281,6 +1306,17 @@ pub struct SkyState {
     /// of day (`set_preview_hour` / `clear_preview_hour`) [design, #7524]. Never written back
     /// to the game simulation (`sky_follows_game`) or saves.
     preview_clock: Option<PreviewClock>,
+    /// Active physical solar arc synced from [`crate::physical_celestial::PhysicalCelestialTuning`]
+    /// (`None` uses vanilla's fixed 9°-south path).
+    pub celestial_arc: Option<crate::physical_celestial::PhysicalSunArc>,
+    /// Active below-horizon visual twilight continuity synced from `PhysicalCelestialTuning`.
+    pub celestial_twilight: bool,
+    /// Active outdoor ambient contrast multiplier synced from `PhysicalCelestialTuning`
+    /// (`None` = neutral `1.0`; read by `physical_ibl.rs` so Physical PBR surfaces follow it too).
+    pub celestial_ambient_mul: Option<f32>,
+    /// Active nighttime moonlight irradiance multiplier synced from `PhysicalCelestialTuning`
+    /// (`None` falls back to `MoonlightNVSE.ini`; read by volumetric clouds).
+    pub celestial_moon_mul: Option<f32>,
 }
 
 /// Saved clock state during a live tool's temporary time-of-day preview [design, #7524].
@@ -1541,6 +1577,10 @@ impl SkyState {
             display_lights: DisplayLights::default(),
             codemod_override: None,
             preview_clock: None,
+            celestial_arc: None,
+            celestial_twilight: false,
+            celestial_ambient_mul: None,
+            celestial_moon_mul: None,
         })
     }
 
@@ -1635,6 +1675,10 @@ impl SkyState {
         fresh.shadow_reach = self.shadow_reach;
         fresh.shadow_layout = self.shadow_layout;
         fresh.grade = self.grade;
+        fresh.celestial_arc = self.celestial_arc;
+        fresh.celestial_twilight = self.celestial_twilight;
+        fresh.celestial_ambient_mul = self.celestial_ambient_mul;
+        fresh.celestial_moon_mul = self.celestial_moon_mul;
         if let Some(saved) = saved {
             fresh.restore_saved(saved);
         }
@@ -2305,7 +2349,7 @@ impl SkyState {
         if let Some(dir) = self.codemod_override.as_deref().and_then(|o| o.sun_direction_game) {
             return game_to_bevy().rotation * Vec3::from_array(dir);
         }
-        game_to_bevy().rotation * Vec3::from_array(sun_direction(&self.climate, self.sun_light_hour(), SUN_SOUTH))
+        game_to_bevy().rotation * Vec3::from_array(self.raw_sun_dir_game(self.sun_light_hour()))
     }
 
     /// Sun elevation above the horizon in degrees at [`Self::sun_light_hour`].
@@ -2877,7 +2921,13 @@ impl SkyState {
             SkySteps::Old => self.hour.rem_euclid(24.0) < 12.0,
         };
         let key = if morning { (c.sunrise.0 + c.sunrise.1) * 0.5 } else { (c.sunset.0 + c.sunset.1) * 0.5 };
-        let scale = self.sky_scale() * dawn_glow_share(c, self.hour);
+        let dawn_share = match SkyStepsAid::get() {
+            aid if aid.steps == SkySteps::Smooth && self.celestial_arc.is_some() => {
+                dawn_hold_with_arc(c, self.hour, aid.rise, self.celestial_arc, self.days_passed)
+            }
+            _ => dawn_glow_share(c, self.hour),
+        };
+        let scale = self.sky_scale() * dawn_share;
         crate::atmo_luts::TwilightColours {
             horizon: Vec3::from_array(self.color_at(ColorType::Horizon, key)) * scale,
             upper: Vec3::from_array(self.color_at(ColorType::Fog, key)) * scale,
@@ -2992,11 +3042,17 @@ impl SkyState {
     /// How daylight changes the sky's display colours now (see [`SkyLight`]).
     fn light(&self, fair_sun: f32, fair_disc: f32) -> SkyLight {
         // The disc and glare fade out as the sun sets [hypothesis: the game shows no glare
-        // once the sun is down].
-        let fade = if self.interior.is_some() { 0.0 } else { smoothstep(-2.0, 3.0, self.sun_elevation()) };
+        // once the sun is down]. Under Physical Twilight the visual disc sinks deeper below the
+        // horizon smoothly while the shadow caster stays clamped.
+        let fade = if self.interior.is_some() {
+            0.0
+        } else if self.celestial_twilight {
+            smoothstep(-6.0, 2.5, self.sun_elevation())
+        } else {
+            smoothstep(-2.0, 3.0, self.sun_elevation())
+        };
         let sun_col = Vec3::from_array(self.color(ColorType::Sun)) * fade;
-        let south = SUN_SOUTH;
-        let dir = game_to_bevy().rotation * Vec3::from_array(sun_direction(&self.climate, self.hour, south));
+        let dir = self.sun_dir();
         let half_tan = |deg: f32| (deg / 2.0).to_radians().tan();
         let fair_value = |base: f32, fair: f32| base + (fair - base) * fair_sun;
         let [fair_size, fair_glare, fair_gain] = FairSun::get().at(self.sun_elevation());
@@ -3027,6 +3083,8 @@ impl SkyState {
             // w: the gate's lower edge, which the shader takes as a value (#8403).
             twilight_upper: if clearness > 0.0 { twilight.upper.extend(twilight.gate_low) } else { Vec4::ZERO },
             preset: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            moon_disc: Vec4::ZERO,
+            moon_atmo: Vec4::ZERO,
         }
     }
 
@@ -3044,12 +3102,22 @@ impl SkyState {
         if v > 0.0 && v.is_finite() { v } else { 1.0 }
     }
 
+    /// Sun direction in game axes for `hour`, following `celestial_arc` when enabled or vanilla
+    /// `SUN_SOUTH` otherwise.
+    fn raw_sun_dir_game(&self, hour: f32) -> [f32; 3] {
+        if let Some(arc) = self.celestial_arc {
+            arc.sun_direction_game(&self.climate, hour, self.days_passed)
+        } else {
+            sun_direction(&self.climate, hour, SUN_SOUTH)
+        }
+    }
+
     /// Direction towards the sun, in Bevy's axes (also below the horizon).
     pub fn sun_dir(&self) -> Vec3 {
         if let Some(dir) = self.codemod_override.as_deref().and_then(|o| o.sun_direction_game) {
             return game_to_bevy().rotation * Vec3::from_array(dir);
         }
-        game_to_bevy().rotation * Vec3::from_array(sun_direction(&self.climate, self.hour, SUN_SOUTH))
+        game_to_bevy().rotation * Vec3::from_array(self.raw_sun_dir_game(self.hour))
     }
 
     /// Direction towards the sun, in game axes (also below the horizon).
@@ -3057,7 +3125,7 @@ impl SkyState {
         if let Some(dir) = self.codemod_override.as_deref().and_then(|o| o.sun_direction_game) {
             return dir;
         }
-        sun_direction(&self.climate, self.hour, SUN_SOUTH)
+        self.raw_sun_dir_game(self.hour)
     }
 
     /// Direction towards the sun at [`Self::real_hour`], in game axes, so non-visual
@@ -3067,24 +3135,24 @@ impl SkyState {
         if let Some(dir) = self.codemod_override.as_deref().and_then(|o| o.sun_direction_game) {
             return dir;
         }
-        sun_direction(&self.climate, self.real_hour(), SUN_SOUTH)
+        self.raw_sun_dir_game(self.real_hour())
     }
 
     /// Compass heading of the sun in degrees (0 north, 90 east).
     pub fn sun_heading(&self) -> f32 {
-        let d = sun_direction(&self.climate, self.hour, SUN_SOUTH);
+        let d = self.raw_sun_dir_game(self.hour);
         d[0].atan2(d[1]).to_degrees().rem_euclid(360.0)
     }
 
     /// Sun elevation above the horizon in degrees.
     pub fn sun_elevation(&self) -> f32 {
-        sun_direction(&self.climate, self.hour, SUN_SOUTH)[2].clamp(-1.0, 1.0).asin().to_degrees()
+        self.raw_sun_dir_game(self.hour)[2].clamp(-1.0, 1.0).asin().to_degrees()
     }
 
     /// Sun elevation in degrees at another `hour` of the same climate (any value; the
     /// heat haze's afternoon lag, `heat_haze.rs`).
     pub fn sun_elevation_at(&self, hour: f32) -> f32 {
-        sun_direction(&self.climate, hour, SUN_SOUTH)[2].clamp(-1.0, 1.0).asin().to_degrees()
+        self.raw_sun_dir_game(hour)[2].clamp(-1.0, 1.0).asin().to_degrees()
     }
 
     /// Star and moon visibility (0..1) at this hour.
@@ -4182,7 +4250,7 @@ pub fn log_sun_cascades(
 /// the directional light is the moon, from the opposite side) and the share of its
 /// strength the light has at that height (it fades out within [`HORIZON_FADE`]; [`update_sky`]).
 pub fn sun_height_and_fade(sky: &SkyState) -> (f32, f32) {
-    let y = (game_to_bevy().rotation * Vec3::from_array(sun_direction(&sky.climate, sky.hour, SUN_SOUTH))).y;
+    let y = sky.sun_dir().y;
     (y, (y.abs() / HORIZON_FADE.sin()).min(1.0))
 }
 
@@ -4332,7 +4400,12 @@ pub fn update_night_sky(
     mut moon: Query<(&mut Transform, &MeshMaterial3d<SkyMaterial>, &mut MoonDisc), (Without<FlyCam>, Without<Stars>)>,
     mut materials: ResMut<Assets<SkyMaterial>>,
     mut last: Local<Option<(f32, f32)>>,
-    (photo, mut last_cam): (Option<Res<nvf_play::photo_mode::PhotoMode>>, Local<Option<Vec3>>),
+    (photo, mut last_cam, celestial_tuning, mut last_night_visual): (
+        Option<Res<nvf_play::photo_mode::PhotoMode>>,
+        Local<Option<Vec3>>,
+        Option<Res<crate::physical_celestial::PhysicalCelestialTuning>>,
+        Local<(Option<(f32, f32, u32)>, Option<([f32; 4], usize)>)>,
+    ),
 ) {
     let _probe = crate::profile::ProbeScope::enter("upd::sky_night");
     let Ok(cam_t) = cam.single() else { return };
@@ -4356,19 +4429,26 @@ pub fn update_night_sky(
     }
     let indoors = sky.interior.is_some();
     // Move the moon disc smoothly every frame with the game clock (`sun_light_dir`),
-    // while keeping its texture/alpha material refresh on the sky's half-minute cadence (#6175).
+    // while keeping its texture/alpha material refresh on the sky's half-minute cadence (#6175)
+    // plus smooth harvest-moon tint tracking when Physical Moon is active.
     let sun_dir = sky.sun_light_dir();
     let (star_vis, moon_vis) = if indoors { (0.0, 0.0) } else { sky.night_visibility() };
-    let refresh = *last != Some((sky.hour, sky.days_passed));
+    let cel = celestial_tuning.as_deref().copied().unwrap_or_default();
+    let cel_changed = celestial_tuning.as_ref().is_some_and(|t| t.is_changed());
+    let time_changed = *last != Some((sky.hour, sky.days_passed));
     *last = Some((sky.hour, sky.days_passed));
+    let star_mul = if cel.star_strength.is_finite() { cel.star_strength.clamp(0.0, 5.0) } else { 1.0 };
+    let star_key = (sky.hour, sky.days_passed, star_mul.to_bits());
+    let stars_visible = star_vis > 0.0 && star_mul > 0.0;
+    let refresh_stars = time_changed || cel_changed || (stars_visible && last_night_visual.0 != Some(star_key));
     for (mut t, m, mut vis) in &mut stars {
         if t.translation != cam_pos {
             t.translation = cam_pos;
         }
-        vis.set_if_neq(if star_vis > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
-        if refresh {
+        vis.set_if_neq(if stars_visible { Visibility::Inherited } else { Visibility::Hidden });
+        if refresh_stars {
             let c = sky.color(ColorType::Stars);
-            let v = star_vis * STAR_STRENGTH;
+            let v = star_vis * STAR_STRENGTH * star_mul;
             let color = Color::LinearRgba(LinearRgba::new(c[0] * v, c[1] * v, c[2] * v, 1.0));
             // Read first: taking the material mutably marks it changed, and by day (the
             // stars at 0) every half game minute wrote the same black again.
@@ -4377,21 +4457,38 @@ pub fn update_night_sky(
                     mat.base.base_color = color;
                 }
             }
+            if stars_visible {
+                last_night_visual.0 = Some(star_key);
+            } else {
+                last_night_visual.0 = None;
+            }
         }
     }
+    let moon_bright = if cel.moon_brightness.is_finite() { cel.moon_brightness.clamp(0.0, 4.0) } else { 1.0 };
+    let clearness_now = if cel.physical_moon { sky.physical_sky_clearness() } else { 1.0 };
     for (mut t, m, mut disc) in &mut moon {
         let moon_dir = -sun_dir;
         if indoors || moon_vis <= 0.0 || moon_dir.y < MOON_HIDDEN_Y {
             if t.scale != Vec3::ZERO {
                 t.scale = Vec3::ZERO;
             }
+            last_night_visual.1 = None;
             continue;
         }
         let target = Transform::from_translation(cam_pos + moon_dir * SUN_DISTANCE).looking_at(cam_pos, Vec3::Y);
         t.set_if_neq(target);
         let phase = sky.moon_phase();
-        if refresh || disc.shown != Some(phase) {
-            let color = Color::LinearRgba(LinearRgba::new(1.0, 1.0, 1.0, moon_vis));
+        let tint = if cel.physical_moon {
+            crate::physical_celestial::eval_moon_atmo_tint(moon_dir.y, clearness_now)
+        } else {
+            Vec3::ONE
+        };
+        let want_rgba = [tint.x * moon_bright, tint.y * moon_bright, tint.z * moon_bright, moon_vis];
+        let moon_visual_moved = last_night_visual.1.is_none_or(|(prev_rgba, prev_phase)| {
+            prev_phase != phase || prev_rgba.iter().zip(want_rgba).any(|(a, b)| (a - b).abs() > 1e-3)
+        });
+        if time_changed || cel_changed || disc.shown != Some(phase) || moon_visual_moved {
+            let color = Color::LinearRgba(LinearRgba::new(want_rgba[0], want_rgba[1], want_rgba[2], want_rgba[3]));
             // Read first, as the stars.
             if materials.get(&m.0).is_some_and(|mat| mat.base.base_color_texture != disc.phases[phase] || mat.base.base_color != color) {
                 if let Some(mut mat) = materials.get_mut(&m.0) {
@@ -4400,6 +4497,7 @@ pub fn update_night_sky(
                 }
             }
             disc.shown = Some(phase);
+            last_night_visual.1 = Some((want_rgba, phase));
         }
     }
 }
@@ -4692,11 +4790,12 @@ pub fn update_sky(
     mut dome_shown: Local<Option<DomeShown>>,
     mut last_interior_fog: Local<Option<(f32, f32, f32)>>,
     screen: Option<Res<crate::imagespace::ScreenModifiers>>,
-    (tweaks, fog_tuning, sky_tuning, light_shadow_tuning): (
+    (tweaks, fog_tuning, sky_tuning, light_shadow_tuning, celestial_tuning): (
         Option<Res<nvf_play::tweaks::TweakSettings>>,
         Option<Res<crate::fog::FogTuning>>,
         Option<Res<SkyTuning>>,
         Option<Res<crate::light_shadows::LightShadowTuning>>,
+        Option<Res<crate::physical_celestial::PhysicalCelestialTuning>>,
     ),
     volume: (
         Option<Res<crate::volumetric_clouds::CloudVolumeShown>>,
@@ -4705,12 +4804,23 @@ pub fn update_sky(
         Option<Res<nvf_play::creator::CreatorMenu>>,
         Option<Res<nvf_play::photo_mode::PhotoMode>>,
     ),
-    mut last_fair_sun: Local<([f32; 2], Option<[f32; 6]>)>,
+    mut last_fair_sun: Local<([f32; 2], Option<[f32; 6]>, (Vec4, Vec4))>,
 ) {
     let _probe = crate::profile::ProbeScope::enter("upd::sky");
     let _timed = crate::codemod_probe::Timed::new(crate::codemod_probe::K::SkyNs);
     crate::codemod_probe::add(crate::codemod_probe::K::SkyPasses, 1);
-    let tuning_changed = fog_tuning.as_ref().is_some_and(|t| t.is_changed()) || sky_tuning.as_ref().is_some_and(|t| t.is_changed());
+    let cel = celestial_tuning.as_deref().copied().unwrap_or_default();
+    let want_arc = cel.active_arc();
+    let want_twilight = cel.physical_sun && cel.physical_twilight;
+    let arc_changed = sky.celestial_arc != want_arc || sky.celestial_twilight != want_twilight;
+    if arc_changed {
+        sky.celestial_arc = want_arc;
+        sky.celestial_twilight = want_twilight;
+    }
+    let tuning_changed = fog_tuning.as_ref().is_some_and(|t| t.is_changed())
+        || sky_tuning.as_ref().is_some_and(|t| t.is_changed())
+        || celestial_tuning.as_ref().is_some_and(|t| t.is_changed())
+        || arc_changed;
     let mut cam = cam;
     // What the image space modifiers on the screen do to the Sunlight Dimmer and the
     // Emissive Mult (image-modifiers.md §11), on top of the image space's.
@@ -4754,6 +4864,8 @@ pub fn update_sky(
         crate::codemod_probe::add(crate::codemod_probe::K::SkyChanged, 1);
     }
     if let Some(l) = sky.interior {
+        sky.celestial_ambient_mul = None;
+        sky.celestial_moon_mul = None;
         if !changed {
             return;
         }
@@ -4813,8 +4925,29 @@ pub fn update_sky(
     }
     // The sun light turns with the game clock every frame, not with the sky's half-minute
     // steps (`SkyState::sun_light_hour`); its colour still changes with the sky below.
+    let physical = nvf_assets::authored::physical_pbr();
     let light_dir = sky.sun_light_dir();
-    let moon_mult = sky.moon_brightness_multiplier();
+    let clearness_now = sky.physical_sky_clearness();
+    let sun_eval = crate::physical_celestial::eval_physical_sun(&cel, light_dir.y, clearness_now, physical);
+    let moon_eval = crate::physical_celestial::eval_physical_moon(
+        &cel,
+        light_dir.y,
+        sky.night_visibility().1,
+        sky.days_passed + sky.sun_light_hour() / 24.0,
+        sky.climate.moon_phase_length(),
+        sky.climate.has_moon(),
+        clearness_now,
+    );
+    let moon_mult = if cel.physical_moon && sky.climate.has_moon() {
+        moon_eval.illuminance_mul
+    } else {
+        sky.moon_brightness_multiplier()
+    };
+    let cel_amb_mul = sun_eval.ambient_mul * moon_eval.ambient_mul;
+    sky.celestial_ambient_mul = if (cel_amb_mul - 1.0).abs() > 1e-4 { Some(cel_amb_mul) } else { None };
+    sky.celestial_moon_mul = if cel.physical_moon && sky.climate.has_moon() { Some(moon_eval.illuminance_mul) } else { None };
+    let flash = Vec3::from_array(sky.flash);
+    let sunlight = sky.color(ColorType::Sunlight);
     if let Ok((mut light, mut t)) = sun.single_mut() {
         let dir_mult = sky
             .codemod_override
@@ -4823,12 +4956,81 @@ pub fn update_sky(
             .unwrap_or(1.0);
         let base_full = PI * unit * sky.sun_scale() * sun_mod * dir_mult;
         let full = if preset_light.sun == 1.0 { base_full } else { base_full * preset_light.sun };
+        let full_effective = if light_dir.y >= 0.0 && cel.physical_sun { full * sun_eval.illuminance_mul } else { full };
         let pcss_on = light_shadow_tuning.as_deref().map_or(true, |t| t.pcss_sun_shadows);
         let pcss_softness = light_shadow_tuning.as_deref().map_or(1.0, |t| t.pcss_softness.clamp(0.1, 3.0));
-        aim_sun(&mut light, &mut t, light_dir, to_bevy.rotation * Vec3::Y, full, moon_mult, pcss_on, pcss_softness);
+        let axis = sky.celestial_arc.map_or_else(
+            || to_bevy.rotation * Vec3::Y,
+            |arc| to_bevy.rotation * Vec3::from_array(arc.rotation_axis_game(sky.days_passed)),
+        );
+        let min_shadow_y = if light_dir.y >= 0.0 && cel.physical_sun && cel.physical_twilight {
+            Some(crate::physical_celestial::MIN_SUN_SHADOW_SIN_EL)
+        } else if light_dir.y < 0.0 && cel.physical_moon {
+            Some(crate::physical_celestial::MIN_MOON_SHADOW_SIN_EL)
+        } else {
+            None
+        };
+        aim_sun_with_clamp(&mut light, &mut t, light_dir, axis, full_effective, moon_mult, pcss_on, pcss_softness, min_shadow_y);
         // The display lighting's illuminance, whatever the mode (DisplayLights).
-        sky.display_lights.sun_illuminance = sun_illuminance(light_dir.y, full, moon_mult, false);
+        sky.display_lights.sun_illuminance = sun_illuminance(light_dir.y, full_effective, moon_mult, false);
+        // Keep directional light colour synced with continuous `light_dir` every frame so sun↔moon
+        // horizon flips and harvest-moon elevation shifts never lag behind the 30s sky step.
+        let is_day = light_dir.y >= 0.0;
+        let tinted_display_src = if is_day && cel.physical_sun && !physical {
+            crate::physical_celestial::apply_tint(sunlight, sun_eval.display_tint)
+        } else if !is_day && cel.physical_moon {
+            crate::physical_celestial::apply_tint(sunlight, moon_eval.disc_tint)
+        } else {
+            sunlight
+        };
+        let display_color = crate::lights::display_color(tinted_display_src.map(crate::lights::linear_to_display));
+        let want_color = if physical {
+            if is_day {
+                to_color(sky.physical_sun_color())
+            } else if cel.physical_moon {
+                // Use raw night Sunlight directly (never daytime `physical_sun_color`) so a
+                // horizon-crossing frame never double-reddens moonlight.
+                to_color(crate::physical_celestial::apply_tint(sunlight, moon_eval.disc_tint))
+            } else {
+                to_color(sunlight)
+            }
+        } else {
+            display_color
+        };
+        if light.color != want_color {
+            light.color = want_color;
+        }
+        sky.display_lights.sun_color = display_color;
     }
+    // Keep outdoor ambient synced with continuous sun/moon ambient balance every frame.
+    {
+        let amb = sky.color(ColorType::Ambient);
+        let amb_mult = sky
+            .codemod_override
+            .as_deref()
+            .and_then(|o| o.ambient_intensity)
+            .unwrap_or(1.0);
+        let want_amb_color = crate::lights::display_ambient([amb[0] + flash.x, amb[1] + flash.y, amb[2] + flash.z].map(crate::lights::linear_to_display));
+        let base_amb = if preset_light.ambient == 1.0 { unit * AMBIENT_SHARE * amb_mult } else { unit * AMBIENT_SHARE * preset_light.ambient * amb_mult };
+        let want_amb_bright = if (cel_amb_mul - 1.0).abs() > 1e-4 { base_amb * cel_amb_mul } else { base_amb };
+        if ambient.color != want_amb_color {
+            ambient.color = want_amb_color;
+        }
+        if (ambient.brightness - want_amb_bright).abs() > 1e-4 {
+            ambient.brightness = want_amb_bright;
+        }
+        (sky.display_lights.ambient_color, sky.display_lights.ambient_brightness) = (ambient.color, ambient.brightness);
+    }
+    let want_moon_disc = if moon_eval.star_occlusion_cos > 0.0 {
+        Vec4::new(SUN_DISTANCE, 0.0, 0.0, moon_eval.star_occlusion_cos)
+    } else {
+        Vec4::ZERO
+    };
+    let want_moon_atmo = moon_eval.sky_atmo;
+    let cel_moon_changed = (last_fair_sun.2 .0.w == 0.0) != (want_moon_disc.w == 0.0)
+        || !last_fair_sun.2 .0.abs_diff_eq(want_moon_disc, 1e-3)
+        || (last_fair_sun.2 .1.w == 0.0) != (want_moon_atmo.w == 0.0)
+        || !last_fair_sun.2 .1.abs_diff_eq(want_moon_atmo, 1e-3);
     // Use the same authored cover and weather bias as the fair cumulus, before the
     // renderer splits low and high layers. A volume handover can occur at a frozen hour.
     // The disc's weight is the same without the sun's elevation: it stays to the horizon.
@@ -4845,17 +5047,17 @@ pub fn update_sky(
     // A weight that reached 0 is written whatever it was: without the fair volume sky the sun is
     // exactly the plain sky's.
     let ended = [(fair_sun, last_fair_sun.0[0]), (fair_disc, last_fair_sun.0[1])].iter().any(|&(now, was)| now == 0.0 && was != 0.0);
-    if !changed && !ended && (fair_sun - last_fair_sun.0[0]).abs() < 1e-4 && (fair_disc - last_fair_sun.0[1]).abs() < 1e-4 {
+    if !changed && !ended && !cel_moon_changed && (fair_sun - last_fair_sun.0[0]).abs() < 1e-4 && (fair_disc - last_fair_sun.0[1]).abs() < 1e-4 {
         return;
     }
     last_fair_sun.0 = [fair_sun, fair_disc];
+    last_fair_sun.2 = (want_moon_disc, want_moon_atmo);
 
     // Daylight on every sky part that takes it (see SkyLight).
     let mut light = sky.light(fair_sun, fair_disc);
     let sky_gain = sky_tuning.as_deref().map_or(1.0, |t| t.brightness.clamp(0.2, 2.5));
     light.disc.w = sky_gain;
     light.glow.w = active_curve.code();
-    let flash = Vec3::from_array(sky.flash);
     light.glow += flash.extend(0.0);
     // Align the sky dome's sun disc and sun glare with `[lighting] sun` (bit-identical at 1.0)
     // [design, #7524].
@@ -4863,9 +5065,9 @@ pub fn update_sky(
         light.sun = (light.sun.truncate() * preset_light.sun).extend(light.sun.w);
         light.glare = (light.glare.truncate() * preset_light.sun).extend(light.glare.w);
     }
-    // Physical lighting night lunar scatter strength (0 by day, on new/absent moon, or outside
-    // Physical lighting), packed into `twilight.w` so SkyLight keeps its 11-vec4 std140 layout.
-    let phys_moon = if nvf_assets::authored::physical_pbr() && !crate::lights::display_clip() && sky.climate.has_moon() {
+    // Physical lighting night lunar scatter strength (0 by day, on new/absent moon, outside
+    // Physical lighting, or when superseded by Physical Moon's `moon_atmo` aureole).
+    let phys_moon = if !cel.physical_moon && nvf_assets::authored::physical_pbr() && !crate::lights::display_clip() && sky.climate.has_moon() {
         let moon_y = (-sky.sun_dir().y).max(0.0);
         let moon_vis = sky.night_visibility().1;
         let lit = crate::night_sky::lit_share(sky.moon_phase());
@@ -4876,6 +5078,8 @@ pub fn update_sky(
     };
     light.twilight.w = phys_moon;
     light.preset = Vec4::new(preset_light.sky, preset_atmo.sky_saturation, 0.0, 0.0);
+    light.moon_disc = want_moon_disc;
+    light.moon_atmo = want_moon_atmo;
     // Written only when the light moved noticeably: each write remakes the material's
     // uniform buffer on the GPU, and writing every frame (the sun creeps a little each
     // frame) made and freed GPU memory every frame, part of the night stalls (#897). A
@@ -4886,7 +5090,7 @@ pub fn update_sky(
         let old = m.extension.light;
         // The night sky detail's fields are night_sky.rs's own: kept as they are.
         let new = SkyLight { params: light.params.with_y(old.params.y).with_z(old.params.z).with_w(old.params.w), moon: old.moon, night: old.night, ..light };
-        let exact = ended || preset_changed;
+        let exact = ended || preset_changed || tuning_changed;
         let same = |a: Vec4, b: Vec4| if exact { a == b } else { a.abs_diff_eq(b, 1e-3) };
         let same_preset = |a: Vec4, b: Vec4| {
             if exact || (a.x == 1.0) != (b.x == 1.0) || (a.y == 1.0) != (b.y == 1.0) {
@@ -4895,7 +5099,21 @@ pub fn update_sky(
                 a.abs_diff_eq(b, 1e-3)
             }
         };
-        if same(old.params, new.params) && same(old.glow, new.glow) && same(old.sun_dir, new.sun_dir) && same(old.sun, new.sun) && same(old.glare, new.glare) && same(old.disc, new.disc) && same(old.twilight, new.twilight) && (old.twilight.w == 0.0) == (new.twilight.w == 0.0) && same(old.twilight_upper, new.twilight_upper) && same_preset(old.preset, new.preset) {
+        if same(old.params, new.params)
+            && same(old.glow, new.glow)
+            && same(old.sun_dir, new.sun_dir)
+            && same(old.sun, new.sun)
+            && same(old.glare, new.glare)
+            && same(old.disc, new.disc)
+            && same(old.twilight, new.twilight)
+            && (old.twilight.w == 0.0) == (new.twilight.w == 0.0)
+            && same(old.twilight_upper, new.twilight_upper)
+            && same_preset(old.preset, new.preset)
+            && same(old.moon_disc, new.moon_disc)
+            && (old.moon_disc.w == 0.0) == (new.moon_disc.w == 0.0)
+            && same(old.moon_atmo, new.moon_atmo)
+            && (old.moon_atmo.w == 0.0) == (new.moon_atmo.w == 0.0)
+        {
             continue;
         }
         if let Some(mut m) = materials.get_mut(id) {
@@ -4930,29 +5148,12 @@ pub fn update_sky(
             mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, cols);
         }
     }
-    let physical = nvf_assets::authored::physical_pbr();
     let clear_rgb = if physical {
         apply_sky_color_preset(sky.physical_horizon_color(), preset_light.sky, preset_atmo.sky_saturation)
     } else {
         lower
     };
     clear.0 = to_color(clear_rgb.map(|c| c * sky_gain));
-
-    let sunlight = sky.color(ColorType::Sunlight);
-    if let Ok((mut light, _)) = sun.single_mut() {
-        let display_color = crate::lights::display_color(sunlight.map(crate::lights::linear_to_display));
-        light.color = if physical { to_color(sky.physical_sun_color()) } else { display_color };
-        sky.display_lights.sun_color = display_color;
-    }
-    let amb = sky.color(ColorType::Ambient);
-    let amb_mult = sky
-        .codemod_override
-        .as_deref()
-        .and_then(|o| o.ambient_intensity)
-        .unwrap_or(1.0);
-    ambient.color = crate::lights::display_ambient([amb[0] + flash.x, amb[1] + flash.y, amb[2] + flash.z].map(crate::lights::linear_to_display));
-    ambient.brightness = if preset_light.ambient == 1.0 { unit * AMBIENT_SHARE * amb_mult } else { unit * AMBIENT_SHARE * preset_light.ambient * amb_mult };
-    (sky.display_lights.ambient_color, sky.display_lights.ambient_brightness) = (ambient.color, ambient.brightness);
 
     // No fog: the fog colour's alpha scales the whole effect, so zero turns it off.
     let range = sky.fog_override.map(|(n, f)| (n, f, 1.0)).or_else(|| sky.fog());
@@ -5019,7 +5220,8 @@ pub fn initial_fog() -> DistanceFog {
 /// about it as the sun moves, instead of also rolling as they did with the world's up:
 /// less crawl along the shadows' edges while the sun light follows the clock every frame
 /// (`SkyState::sun_light_hour`). [engineering choice]
-pub(crate) fn aim_sun(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn aim_sun_with_clamp(
     light: &mut Mut<DirectionalLight>,
     t: &mut Mut<Transform>,
     sun_dir: Vec3,
@@ -5028,11 +5230,17 @@ pub(crate) fn aim_sun(
     moon_mult: f32,
     pcss_enabled: bool,
     pcss_softness: f32,
+    min_shadow_y: Option<f32>,
 ) {
     // Below the horizon the light comes from the opposite side (moonlight colour is the
     // weather's night "sunlight") [hypothesis].
-    let from = if sun_dir.y >= 0.0 { sun_dir } else { -sun_dir };
-    t.set_if_neq(Transform::IDENTITY.looking_to(-from, axis));
+    let raw_from = if sun_dir.y >= 0.0 { sun_dir } else { -sun_dir };
+    let from = match min_shadow_y {
+        Some(min_y) => crate::physical_celestial::clamp_shadow_elevation(raw_from, min_y),
+        None => raw_from,
+    };
+    let up = crate::physical_celestial::safe_light_up(from, axis);
+    t.set_if_neq(Transform::IDENTITY.looking_to(-from, up));
     let physical = nvf_assets::authored::physical_pbr();
     let illuminance = sun_illuminance(sun_dir.y, full, moon_mult, physical);
     if light.illuminance != illuminance {
@@ -5308,6 +5516,10 @@ mod tests {
             display_lights: DisplayLights::default(),
             codemod_override: None,
             preview_clock: None,
+            celestial_arc: None,
+            celestial_twilight: false,
+            celestial_ambient_mul: None,
+            celestial_moon_mul: None,
         };
         sky.place(Some(None), false);
         assert_eq!((sky.rolls, sky.pick), (0, SAVED), "the first look keeps the saved weather");
@@ -5393,6 +5605,10 @@ mod tests {
             display_lights: DisplayLights::default(),
             codemod_override: None,
             preview_clock: None,
+            celestial_arc: None,
+            celestial_twilight: false,
+            celestial_ambient_mul: None,
+            celestial_moon_mul: None,
         }
     }
 

@@ -57,6 +57,10 @@ fn carry_sky(from: &SkyState, s: &mut SkyState) {
     s.moon_textures = from.moon_textures.clone();
     s.moonlight = from.moonlight;
     s.cloud_upgrade = from.cloud_upgrade;
+    s.celestial_arc = from.celestial_arc;
+    s.celestial_twilight = from.celestial_twilight;
+    s.celestial_ambient_mul = from.celestial_ambient_mul;
+    s.celestial_moon_mul = from.celestial_moon_mul;
 }
 
 /// Seed current gates before restoring sampled placement and selecting weather

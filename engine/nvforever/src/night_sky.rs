@@ -373,8 +373,9 @@ struct DetailState {
 }
 
 /// What the detail depends on in the sky: climate, weather, the one fading out, the fade,
-/// the hour, the days passed (the phase), `--fog`, and live overlay detail scale bits.
-type Key = (u32, u32, Option<u32>, f32, f32, f32, Option<(f32, f32)>, u32);
+/// the hour, the days passed (the phase), `--fog`, live overlay detail scale bits,
+/// star twinkle scale bits, physical-moon star-twinkle flag, and quantized moon direction.
+type Key = (u32, u32, Option<u32>, f32, f32, f32, Option<(f32, f32)>, u32, u32, bool, [u32; 3]);
 
 /// Every frame after the sky's parts: with the switch on, outdoors, the detail from the sky
 /// as it is now into each part's uniform where it moved; otherwise zero (once).
@@ -383,13 +384,17 @@ fn update_detail(
     graphics: Option<Res<crate::graphics::Graphics>>,
     sky: Option<Res<SkyState>>,
     tuning: Option<Res<NightSkyTuning>>,
+    celestial: Option<Res<crate::physical_celestial::PhysicalCelestialTuning>>,
     parts: Query<(&MeshMaterial3d<SkyMaterial>, Has<Stars>, Has<SkyDome>), Or<(With<Stars>, With<SkyDome>, With<CloudLayer>)>>,
     mut materials: ResMut<Assets<SkyMaterial>>,
     mut state: Local<DetailState>,
 ) {
     let wanted = graphics.as_deref().is_some_and(|g| g.night_sky_detail);
+    let cel = celestial.as_deref().copied().unwrap_or_default();
+    let twinkle_scale = if cel.star_twinkle_scale.is_finite() { cel.star_twinkle_scale.clamp(0.0, 5.0) } else { 1.0 };
+    let stars_only_twinkle = !wanted && cel.physical_moon && twinkle_scale > 0.0;
     let indoors = sky.as_deref().is_none_or(|s| s.interior.is_some());
-    let d = match sky.as_deref().filter(|_| wanted && !indoors) {
+    let d = match sky.as_deref().filter(|_| (wanted || stars_only_twinkle) && !indoors) {
         None => {
             if state.active {
                 state.active = false;
@@ -402,6 +407,22 @@ fn update_detail(
                 return;
             }
             Detail::default()
+        }
+        Some(sky) if stars_only_twinkle => {
+            if state.active {
+                state.active = false;
+                state.logged = None;
+                state.derived = None;
+                state.applied = false;
+            }
+            let (fog, fog_power) = crate::fog::weather_parts(sky);
+            let haze = haze_share(fog, fog_power);
+            let amp = (twinkle_amplitude(haze, 1.0) * twinkle_scale).clamp(0.0, TWINKLE_MOST);
+            Detail {
+                stars: Vec4::new(amp, twinkle_cells(), 0.0, 0.0),
+                haze,
+                ..Detail::default()
+            }
         }
         Some(sky) => {
             // Read once; the tests' runs keep the multiplier at 1 whatever the environment holds.
@@ -420,7 +441,21 @@ fn update_detail(
                 }
             });
             let mult = m * tuning.as_deref().map_or(1.0, |t| t.detail_scale);
-            let key: Key = (sky.climate.form_id, sky.weather.form_id, sky.look.prev.as_ref().map(|p| p.form_id), sky.look.fade, sky.hour, sky.days_passed, sky.fog_override, mult.to_bits());
+            let moon_dir = -sky.sun_dir();
+            let dir_bits = [moon_dir.x.to_bits(), moon_dir.y.to_bits(), moon_dir.z.to_bits()];
+            let key: Key = (
+                sky.climate.form_id,
+                sky.weather.form_id,
+                sky.look.prev.as_ref().map(|p| p.form_id),
+                sky.look.fade,
+                sky.hour,
+                sky.days_passed,
+                sky.fog_override,
+                mult.to_bits(),
+                twinkle_scale.to_bits(),
+                cel.physical_moon,
+                dir_bits,
+            );
             if let Some((_, d)) = state.derived.filter(|(k, _)| *k == key) {
                 d
             } else {
@@ -430,14 +465,17 @@ fn update_detail(
                 let inputs = Inputs {
                     has_moon,
                     moon_vis: sky.night_visibility().1,
-                    moon_dir: -sky.sun_dir(),
+                    moon_dir,
                     phase,
                     fog,
                     fog_power,
                     moonlight: sky.color(ColorType::Sunlight),
                     multiplier: mult,
                 };
-                let d = detail(&inputs);
+                let mut d = detail(&inputs);
+                if (twinkle_scale - 1.0).abs() > 1e-4 {
+                    d.stars.x = (d.stars.x * twinkle_scale).clamp(0.0, TWINKLE_MOST);
+                }
                 // The log: on, when the lit share changes, and when the weather or its haze moves
                 // notably (not during a time-lapse).
                 let name = sky.weather.edid.as_deref();

@@ -30,7 +30,10 @@ use super::config::{
     SKIN_SSS_RADIUS_MM_RANGE, SKIN_SSS_SPEC_PROTECT_RANGE, SKIN_SSS_STRENGTH_RANGE,
     SKIN_SSS_WARMTH_RANGE, FL_CONTACT_SHADOWS_RANGE, FL_COOKIE_STRENGTH_RANGE, FL_FALLOFF_RANGE,
     FL_HOTSPOT_LIMIT_RANGE, FL_INNER_RATIO_RANGE, FL_INTENSITY_RANGE, FL_OUTER_ANGLE_RANGE,
-    FL_RANGE_RANGE, FL_VOLUMETRIC_RANGE,
+    FL_RANGE_RANGE, FL_VOLUMETRIC_RANGE, SUN_NOON_ELEVATION_RANGE, SUN_AZIMUTH_OFFSET_RANGE,
+    PHYS_SUN_STRENGTH_RANGE, PHYS_SUN_AMBIENT_RANGE, PHYS_MOON_STRENGTH_RANGE,
+    PHYS_MOON_AMBIENT_RANGE, PHYS_MOON_SKY_GLOW_RANGE, MOON_BRIGHTNESS_RANGE,
+    STAR_STRENGTH_RANGE, STAR_TWINKLE_SCALE_RANGE,
 };
 use super::skin::{Palette, BUILT_IN_SKINS};
 use super::{
@@ -212,6 +215,13 @@ pub(super) enum ToggleKey {
     FlDeferredPreview,
     FlDeferredReplaceForward,
     FlDeferredDebug,
+    PhysSunEnable,
+    PhysSunArc,
+    PhysSunSeasonalDecl,
+    PhysSunWeatherCoupling,
+    PhysSunTwilight,
+    PhysMoonEnable,
+    PhysMoonStarOcclusion,
     EnvFreezeClock,
 }
 
@@ -430,6 +440,16 @@ pub(super) enum SliderKey {
     PcssSunSoftness,
     AirLocalStrength,
     TerrainPomShadowStrength,
+    SunNoonElevation,
+    SunAzimuthOffset,
+    PhysSunStrength,
+    PhysSunAmbientBalance,
+    PhysMoonStrength,
+    PhysMoonAmbientBalance,
+    PhysMoonSkyGlow,
+    MoonBrightness,
+    StarStrength,
+    StarTwinkleScale,
     EnvGameHour,
 }
 
@@ -608,6 +628,16 @@ impl SliderKey {
             Self::FlCookieStrength => (FL_COOKIE_STRENGTH_RANGE.0, FL_COOKIE_STRENGTH_RANGE.1, 0.05, false),
             Self::FlContactShadows => (FL_CONTACT_SHADOWS_RANGE.0, FL_CONTACT_SHADOWS_RANGE.1, 0.05, false),
             Self::FlVolumetric => (FL_VOLUMETRIC_RANGE.0, FL_VOLUMETRIC_RANGE.1, 0.05, false),
+            Self::SunNoonElevation => (SUN_NOON_ELEVATION_RANGE.0, SUN_NOON_ELEVATION_RANGE.1, 1.0, false),
+            Self::SunAzimuthOffset => (SUN_AZIMUTH_OFFSET_RANGE.0, SUN_AZIMUTH_OFFSET_RANGE.1, 2.0, false),
+            Self::PhysSunStrength => (PHYS_SUN_STRENGTH_RANGE.0, PHYS_SUN_STRENGTH_RANGE.1, 0.05, false),
+            Self::PhysSunAmbientBalance => (PHYS_SUN_AMBIENT_RANGE.0, PHYS_SUN_AMBIENT_RANGE.1, 0.02, false),
+            Self::PhysMoonStrength => (PHYS_MOON_STRENGTH_RANGE.0, PHYS_MOON_STRENGTH_RANGE.1, 0.05, false),
+            Self::PhysMoonAmbientBalance => (PHYS_MOON_AMBIENT_RANGE.0, PHYS_MOON_AMBIENT_RANGE.1, 0.02, false),
+            Self::PhysMoonSkyGlow => (PHYS_MOON_SKY_GLOW_RANGE.0, PHYS_MOON_SKY_GLOW_RANGE.1, 0.05, false),
+            Self::MoonBrightness => (MOON_BRIGHTNESS_RANGE.0, MOON_BRIGHTNESS_RANGE.1, 0.05, false),
+            Self::StarStrength => (STAR_STRENGTH_RANGE.0, STAR_STRENGTH_RANGE.1, 0.1, false),
+            Self::StarTwinkleScale => (STAR_TWINKLE_SCALE_RANGE.0, STAR_TWINKLE_SCALE_RANGE.1, 0.1, false),
             Self::EnvGameHour => (0.0, 23.95, 0.25, false),
         }
     }
@@ -780,6 +810,16 @@ impl SliderKey {
             Self::PcssSunSoftness => cfg.light_shadows.pcss_softness,
             Self::AirLocalStrength => cfg.air_local.strength_scale,
             Self::TerrainPomShadowStrength => cfg.terrain.pom_shadow_strength,
+            Self::SunNoonElevation => cfg.physical_celestial.sun_noon_elevation_deg,
+            Self::SunAzimuthOffset => cfg.physical_celestial.sun_azimuth_offset_deg,
+            Self::PhysSunStrength => cfg.physical_celestial.physical_sun_strength,
+            Self::PhysSunAmbientBalance => cfg.physical_celestial.physical_sun_ambient_balance,
+            Self::PhysMoonStrength => cfg.physical_celestial.physical_moon_strength,
+            Self::PhysMoonAmbientBalance => cfg.physical_celestial.physical_moon_ambient_balance,
+            Self::PhysMoonSkyGlow => cfg.physical_celestial.physical_moon_sky_glow,
+            Self::MoonBrightness => cfg.physical_celestial.moon_brightness,
+            Self::StarStrength => cfg.physical_celestial.star_strength,
+            Self::StarTwinkleScale => cfg.physical_celestial.star_twinkle_scale,
             Self::EnvGameHour => 12.0,
         }
     }
@@ -1052,6 +1092,16 @@ impl SliderKey {
             Self::PcssSunSoftness => cfg.light_shadows.pcss_softness = clamped,
             Self::AirLocalStrength => cfg.air_local.strength_scale = clamped,
             Self::TerrainPomShadowStrength => cfg.terrain.pom_shadow_strength = clamped,
+            Self::SunNoonElevation => cfg.physical_celestial.sun_noon_elevation_deg = clamped,
+            Self::SunAzimuthOffset => cfg.physical_celestial.sun_azimuth_offset_deg = clamped,
+            Self::PhysSunStrength => cfg.physical_celestial.physical_sun_strength = clamped,
+            Self::PhysSunAmbientBalance => cfg.physical_celestial.physical_sun_ambient_balance = clamped,
+            Self::PhysMoonStrength => cfg.physical_celestial.physical_moon_strength = clamped,
+            Self::PhysMoonAmbientBalance => cfg.physical_celestial.physical_moon_ambient_balance = clamped,
+            Self::PhysMoonSkyGlow => cfg.physical_celestial.physical_moon_sky_glow = clamped,
+            Self::MoonBrightness => cfg.physical_celestial.moon_brightness = clamped,
+            Self::StarStrength => cfg.physical_celestial.star_strength = clamped,
+            Self::StarTwinkleScale => cfg.physical_celestial.star_twinkle_scale = clamped,
             Self::EnvGameHour => {}
         }
     }
@@ -1156,7 +1206,8 @@ impl SliderKey {
             Self::GrassDensityScale | Self::GrassThinStrength => format!("{:.0}%", v * 100.0),
             Self::GrassMinSize | Self::GrassLodDistance | Self::GrassThinStart | Self::WetnessWaterlineHeight | Self::FlRange => format!("{:.0}", v.round()),
             Self::SkinSssRadiusMm => format!("{v:.1} mm"),
-            Self::FlOuterAngle => format!("{v:.0} deg"),
+            Self::FlOuterAngle | Self::SunNoonElevation => format!("{v:.0} deg"),
+            Self::SunAzimuthOffset => format!("{v:+.0} deg"),
             _ => format!("{v:.2}"),
         }
     }
@@ -1829,6 +1880,41 @@ pub(super) fn update_overlay_ui(
             ToggleKey::FlDeferredDebug => {
                 state.config.flashlight_deferred.debug_view = !state.config.flashlight_deferred.debug_view;
             }
+            ToggleKey::PhysSunEnable => {
+                let next = !state.config.physical_celestial.physical_sun;
+                state.config.physical_celestial.physical_sun = next;
+                state.status_line = format!("Physical Sun {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::PhysSunArc => {
+                let next = !state.config.physical_celestial.physical_sun_arc;
+                state.config.physical_celestial.physical_sun_arc = next;
+                state.status_line = format!("Physical Sun Arc {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::PhysSunSeasonalDecl => {
+                let next = !state.config.physical_celestial.seasonal_declination;
+                state.config.physical_celestial.seasonal_declination = next;
+                state.status_line = format!("Seasonal solar declination {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::PhysSunWeatherCoupling => {
+                let next = !state.config.physical_celestial.weather_coupling;
+                state.config.physical_celestial.weather_coupling = next;
+                state.status_line = format!("Weather coupling {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::PhysSunTwilight => {
+                let next = !state.config.physical_celestial.physical_twilight;
+                state.config.physical_celestial.physical_twilight = next;
+                state.status_line = format!("Physical Twilight {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::PhysMoonEnable => {
+                let next = !state.config.physical_celestial.physical_moon;
+                state.config.physical_celestial.physical_moon = next;
+                state.status_line = format!("Physical Moon {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::PhysMoonStarOcclusion => {
+                let next = !state.config.physical_celestial.star_moon_occlusion;
+                state.config.physical_celestial.star_moon_occlusion = next;
+                state.status_line = format!("Moon star occlusion {}", if next { "ON" } else { "OFF" });
+            }
             ToggleKey::EnvFreezeClock => {
                 if let Some(ref mut ec) = game_res.7 {
                     let next = !ec.freeze_clock;
@@ -2192,6 +2278,13 @@ pub(super) fn update_overlay_ui(
         ToggleKey::FlDeferredPreview => cfg.flashlight_deferred.always_on_preview,
         ToggleKey::FlDeferredReplaceForward => cfg.flashlight_deferred.replace_forward_spot,
         ToggleKey::FlDeferredDebug => cfg.flashlight_deferred.debug_view,
+        ToggleKey::PhysSunEnable => cfg.physical_celestial.physical_sun,
+        ToggleKey::PhysSunArc => cfg.physical_celestial.physical_sun_arc,
+        ToggleKey::PhysSunSeasonalDecl => cfg.physical_celestial.seasonal_declination,
+        ToggleKey::PhysSunWeatherCoupling => cfg.physical_celestial.weather_coupling,
+        ToggleKey::PhysSunTwilight => cfg.physical_celestial.physical_twilight,
+        ToggleKey::PhysMoonEnable => cfg.physical_celestial.physical_moon,
+        ToggleKey::PhysMoonStarOcclusion => cfg.physical_celestial.star_moon_occlusion,
         ToggleKey::EnvFreezeClock => game_res.7.as_deref().is_some_and(|e| e.freeze_clock),
     };
     let all_toggle_keys = [
@@ -2262,6 +2355,13 @@ pub(super) fn update_overlay_ui(
         ToggleKey::FlDeferredPreview,
         ToggleKey::FlDeferredReplaceForward,
         ToggleKey::FlDeferredDebug,
+        ToggleKey::PhysSunEnable,
+        ToggleKey::PhysSunArc,
+        ToggleKey::PhysSunSeasonalDecl,
+        ToggleKey::PhysSunWeatherCoupling,
+        ToggleKey::PhysSunTwilight,
+        ToggleKey::PhysMoonEnable,
+        ToggleKey::PhysMoonStarOcclusion,
         ToggleKey::EnvFreezeClock,
     ];
     for tk in all_toggle_keys {
@@ -2539,6 +2639,27 @@ pub(super) fn update_overlay_ui(
                     }
                     ToggleKey::FlDeferredDebug => {
                         state.config.flashlight_deferred.debug_view != state.saved_config.flashlight_deferred.debug_view
+                    }
+                    ToggleKey::PhysSunEnable => {
+                        state.config.physical_celestial.physical_sun != state.saved_config.physical_celestial.physical_sun
+                    }
+                    ToggleKey::PhysSunArc => {
+                        state.config.physical_celestial.physical_sun_arc != state.saved_config.physical_celestial.physical_sun_arc
+                    }
+                    ToggleKey::PhysSunSeasonalDecl => {
+                        state.config.physical_celestial.seasonal_declination != state.saved_config.physical_celestial.seasonal_declination
+                    }
+                    ToggleKey::PhysSunWeatherCoupling => {
+                        state.config.physical_celestial.weather_coupling != state.saved_config.physical_celestial.weather_coupling
+                    }
+                    ToggleKey::PhysSunTwilight => {
+                        state.config.physical_celestial.physical_twilight != state.saved_config.physical_celestial.physical_twilight
+                    }
+                    ToggleKey::PhysMoonEnable => {
+                        state.config.physical_celestial.physical_moon != state.saved_config.physical_celestial.physical_moon
+                    }
+                    ToggleKey::PhysMoonStarOcclusion => {
+                        state.config.physical_celestial.star_moon_occlusion != state.saved_config.physical_celestial.star_moon_occlusion
                     }
                     ToggleKey::PresetBypass
                     | ToggleKey::Gfx(_)
@@ -3523,6 +3644,16 @@ fn slider_label(skey: SliderKey) -> &'static str {
         SliderKey::FlCookieStrength => "Flashlight lens cookie",
         SliderKey::FlContactShadows => "Flashlight contact shadows",
         SliderKey::FlVolumetric => "Flashlight volumetric shaft",
+        SliderKey::SunNoonElevation => "Sun noon elevation",
+        SliderKey::SunAzimuthOffset => "Sun azimuth offset",
+        SliderKey::PhysSunStrength => "Physical sun strength",
+        SliderKey::PhysSunAmbientBalance => "Sun ambient balance",
+        SliderKey::PhysMoonStrength => "Physical moon strength",
+        SliderKey::PhysMoonAmbientBalance => "Moon ambient balance",
+        SliderKey::PhysMoonSkyGlow => "Lunar sky aureole",
+        SliderKey::MoonBrightness => "Moon disc brightness",
+        SliderKey::StarStrength => "Starfield brightness",
+        SliderKey::StarTwinkleScale => "Star twinkle intensity",
         SliderKey::EnvGameHour => "Game hour (00:00-23:57)",
     }
 }
@@ -3596,6 +3727,13 @@ fn toggle_label(tk: ToggleKey) -> &'static str {
         ToggleKey::FlDeferredPreview => "Flashlight always-on preview",
         ToggleKey::FlDeferredReplaceForward => "Replace legacy forward spot light",
         ToggleKey::FlDeferredDebug => "Flashlight PBR & shadow debug view",
+        ToggleKey::PhysSunEnable => "Physical Sun optics (live)",
+        ToggleKey::PhysSunArc => "Physical east-south-west sun arc",
+        ToggleKey::PhysSunSeasonalDecl => "Seasonal Mojave declination",
+        ToggleKey::PhysSunWeatherCoupling => "Weather clearness coupling",
+        ToggleKey::PhysSunTwilight => "Physical twilight & shadow clamp",
+        ToggleKey::PhysMoonEnable => "Physical Moon optics (phase & harvest)",
+        ToggleKey::PhysMoonStarOcclusion => "Occlude stars behind moon disc",
         ToggleKey::EnvFreezeClock => "Freeze time-of-day clock",
     }
 }
@@ -3628,6 +3766,25 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             slider_row(SliderKey::NightSkyDetailScale),
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::NightSkyDetail)), key: ToggleKey::Gfx(GfxBoolKey::NightSkyDetail), restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::PhysicalPbr)), key: ToggleKey::Gfx(GfxBoolKey::PhysicalPbr), restart: true },
+            RowSpec::SubHeader("Physical Sun"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::PhysSunEnable), key: ToggleKey::PhysSunEnable, restart: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::PhysSunArc), key: ToggleKey::PhysSunArc, restart: false },
+            slider_row(SliderKey::SunNoonElevation),
+            slider_row(SliderKey::SunAzimuthOffset),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::PhysSunSeasonalDecl), key: ToggleKey::PhysSunSeasonalDecl, restart: false },
+            slider_row(SliderKey::PhysSunStrength),
+            slider_row(SliderKey::PhysSunAmbientBalance),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::PhysSunWeatherCoupling), key: ToggleKey::PhysSunWeatherCoupling, restart: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::PhysSunTwilight), key: ToggleKey::PhysSunTwilight, restart: false },
+            RowSpec::SubHeader("Physical Moon & Stars"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::PhysMoonEnable), key: ToggleKey::PhysMoonEnable, restart: false },
+            slider_row(SliderKey::PhysMoonStrength),
+            slider_row(SliderKey::PhysMoonAmbientBalance),
+            slider_row(SliderKey::PhysMoonSkyGlow),
+            slider_row(SliderKey::MoonBrightness),
+            slider_row(SliderKey::StarStrength),
+            slider_row(SliderKey::StarTwinkleScale),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::PhysMoonStarOcclusion), key: ToggleKey::PhysMoonStarOcclusion, restart: false },
         ],
         PageId::Clouds => vec![
             RowSpec::SubHeader("Clouds"),
@@ -4118,6 +4275,13 @@ fn spawn_row(
         ToggleKey::FlDeferredPreview => state.config.flashlight_deferred.always_on_preview,
         ToggleKey::FlDeferredReplaceForward => state.config.flashlight_deferred.replace_forward_spot,
         ToggleKey::FlDeferredDebug => state.config.flashlight_deferred.debug_view,
+        ToggleKey::PhysSunEnable => state.config.physical_celestial.physical_sun,
+        ToggleKey::PhysSunArc => state.config.physical_celestial.physical_sun_arc,
+        ToggleKey::PhysSunSeasonalDecl => state.config.physical_celestial.seasonal_declination,
+        ToggleKey::PhysSunWeatherCoupling => state.config.physical_celestial.weather_coupling,
+        ToggleKey::PhysSunTwilight => state.config.physical_celestial.physical_twilight,
+        ToggleKey::PhysMoonEnable => state.config.physical_celestial.physical_moon,
+        ToggleKey::PhysMoonStarOcclusion => state.config.physical_celestial.star_moon_occlusion,
                 ToggleKey::EnvFreezeClock => env_ctrl.is_some_and(|e| e.freeze_clock),
             };
             p.spawn(Node {
