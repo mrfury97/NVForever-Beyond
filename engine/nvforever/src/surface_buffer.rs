@@ -56,8 +56,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::fly::FlyCam;
 
+pub(crate) mod flashlight_deferred;
 pub(crate) mod reflect;
 mod resolve;
+pub(crate) mod skin_sss;
 pub(crate) mod ssr_pbr;
 pub(crate) mod view;
 pub(crate) mod wetness;
@@ -172,6 +174,7 @@ pub(crate) struct SurfaceBufferConsumers {
     pub sss: bool,
     pub dlss_rr: bool,
     pub wetness: bool,
+    pub flashlight: bool,
 }
 
 impl SurfaceBufferConsumers {
@@ -185,6 +188,7 @@ impl SurfaceBufferConsumers {
             || self.sss
             || self.dlss_rr
             || self.wetness
+            || self.flashlight
     }
 
     /// Human-readable reader summary for startup/change logging.
@@ -207,6 +211,9 @@ impl SurfaceBufferConsumers {
         }
         if self.wetness {
             names.push("screen-space wetness".to_string());
+        }
+        if self.flashlight {
+            names.push("deferred PBR flashlight".to_string());
         }
         if self.debug_view {
             names.push(format!("the developer view ({})", view::AID));
@@ -232,12 +239,19 @@ pub(crate) struct SurfaceBufferLiveConsumers {
     pub ssgi: bool,
     pub ssr_universal: bool,
     pub wetness: bool,
+    pub sss: bool,
+    pub flashlight: bool,
     pub debug_view: Option<view::Channel>,
 }
 
 impl SurfaceBufferLiveConsumers {
     pub(crate) fn any_live(self) -> bool {
-        self.ssgi || self.ssr_universal || self.wetness || self.debug_view.is_some()
+        self.ssgi
+            || self.ssr_universal
+            || self.wetness
+            || self.sss
+            || self.flashlight
+            || self.debug_view.is_some()
     }
 }
 
@@ -372,9 +386,13 @@ impl Plugin for SurfaceBufferPlugin {
             bevy::asset::embedded_asset!(app, "surface_reflections_view.wesl");
             bevy::asset::embedded_asset!(app, "surface_ssr_pbr.wesl");
             bevy::asset::embedded_asset!(app, "surface_wetness.wesl");
+            bevy::asset::embedded_asset!(app, "surface_skin_sss.wesl");
+            bevy::asset::embedded_asset!(app, "surface_flashlight.wesl");
         }
         ssr_pbr::build_main(app);
         wetness::build_main(app);
+        skin_sss::build_main(app);
+        flashlight_deferred::build_main(app);
         if let Some(channel) = shown {
             view::build_main(app, channel);
         }
@@ -390,6 +408,8 @@ impl Plugin for SurfaceBufferPlugin {
             .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources));
         resolve::build(render_app);
         wetness::build_render(render_app);
+        flashlight_deferred::build_render(render_app);
+        skin_sss::build_render(render_app);
         ssr_pbr::build_render(render_app);
         if let Some(channel) = shown {
             view::build_render(render_app, channel);
@@ -425,9 +445,10 @@ fn extract(
         debug_aid: startup.0.debug_aid,
         debug_view: startup.0.debug_view || live.debug_view.is_some(),
         ssgi: live.ssgi,
-        sss: startup.0.sss,
+        sss: startup.0.sss || live.sss,
         dlss_rr: startup.0.dlss_rr,
         wetness: live.wetness,
+        flashlight: live.flashlight,
     };
     let asked = combined.any();
     // Avoid duplicating the startup "off: no reader" line on frame 1 when nothing is active.

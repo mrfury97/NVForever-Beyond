@@ -303,6 +303,7 @@ impl ShaderOverlayState {
             PageId::Shadows => {
                 self.config.bend_sss != self.saved_config.bend_sss
                     || self.config.light_shadows != self.saved_config.light_shadows
+                    || self.config.skin_sss != self.saved_config.skin_sss
             }
             PageId::Indirect => {
                 self.config.ao != self.saved_config.ao
@@ -315,6 +316,7 @@ impl ShaderOverlayState {
                 (vp.shafts_strength - svp.shafts_strength).abs() > 1e-4
                     || self.config.shafts != self.saved_config.shafts
                     || self.config.air_local != self.saved_config.air_local
+                    || self.config.flashlight_deferred != self.saved_config.flashlight_deferred
             }
             PageId::Tonemapping => vp.is_tonemapping_dirty(svp),
             PageId::GlowBloom => {
@@ -373,6 +375,7 @@ impl ShaderOverlayState {
             PageId::Shadows => {
                 self.config.bend_sss = def.bend_sss;
                 self.config.light_shadows = def.light_shadows;
+                self.config.skin_sss = def.skin_sss;
             }
             PageId::Indirect => {
                 self.config.ao = def.ao;
@@ -424,6 +427,7 @@ impl ShaderOverlayState {
                 self.config.visual_preset.shafts_strength = def.visual_preset.shafts_strength;
                 self.config.shafts = def.shafts;
                 self.config.air_local = def.air_local;
+                self.config.flashlight_deferred = def.flashlight_deferred;
             }
             PageId::DepthOfField => self.config.depth_of_field = def.depth_of_field,
             PageId::WaterMisc => {
@@ -447,6 +451,8 @@ impl ShaderOverlayState {
         self.config.ssgi = def.ssgi;
         self.config.ssr_pbr = def.ssr_pbr;
         self.config.wetness = def.wetness;
+        self.config.skin_sss = def.skin_sss;
+        self.config.flashlight_deferred = def.flashlight_deferred;
         self.config.surface_debug = def.surface_debug;
         self.config.aerial = def.aerial;
         self.config.haze = def.haze;
@@ -858,6 +864,8 @@ fn sync_live_tuning_b(
     mut gbuffer_fx: (
         Option<ResMut<crate::surface_buffer::ssr_pbr::SsrPbrTuning>>,
         Option<ResMut<crate::surface_buffer::wetness::WetnessTuning>>,
+        Option<ResMut<crate::surface_buffer::skin_sss::SkinSssTuning>>,
+        Option<ResMut<crate::surface_buffer::flashlight_deferred::FlashlightDeferredTuning>>,
         Option<ResMut<crate::surface_buffer::SurfaceBufferLiveConsumers>>,
     ),
 ) {
@@ -912,7 +920,13 @@ fn sync_live_tuning_b(
     if let Some(ref mut r) = gbuffer_fx.1 {
         r.set_if_neq(state.config.wetness.into());
     }
-    if let Some(ref mut live) = gbuffer_fx.2 {
+    if let Some(ref mut r) = gbuffer_fx.2 {
+        r.set_if_neq(state.config.skin_sss.into());
+    }
+    if let Some(ref mut r) = gbuffer_fx.3 {
+        r.set_if_neq(state.config.flashlight_deferred.into());
+    }
+    if let Some(ref mut live) = gbuffer_fx.4 {
         let want_dbg = state.config.surface_debug.to_channel();
         if live.debug_view != want_dbg {
             live.debug_view = want_dbg;

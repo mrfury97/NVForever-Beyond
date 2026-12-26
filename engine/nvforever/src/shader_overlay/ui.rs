@@ -26,6 +26,11 @@ use super::config::{
     TAA_CAMERA_LOCKED_RANGE, TEXT_SCALE_RANGE, WATER_CAUSTICS_RANGE, WATER_SKY_REFLECT_RANGE,
     WETNESS_AMOUNT_RANGE, WETNESS_POROSITY_RANGE, WETNESS_PUDDLE_COVERAGE_RANGE,
     WETNESS_PUDDLE_ROUGHNESS_RANGE, WETNESS_RAIN_RIPPLES_RANGE, WETNESS_WATERLINE_HEIGHT_RANGE,
+    SKIN_SSS_ALBEDO_DETAIL_RANGE, SKIN_SSS_DEPTH_FOLLOW_RANGE, SKIN_SSS_NORMAL_FOLLOW_RANGE,
+    SKIN_SSS_RADIUS_MM_RANGE, SKIN_SSS_SPEC_PROTECT_RANGE, SKIN_SSS_STRENGTH_RANGE,
+    SKIN_SSS_WARMTH_RANGE, FL_CONTACT_SHADOWS_RANGE, FL_COOKIE_STRENGTH_RANGE, FL_FALLOFF_RANGE,
+    FL_HOTSPOT_LIMIT_RANGE, FL_INNER_RATIO_RANGE, FL_INTENSITY_RANGE, FL_OUTER_ANGLE_RANGE,
+    FL_RANGE_RANGE, FL_VOLUMETRIC_RANGE,
 };
 use super::skin::{Palette, BUILT_IN_SKINS};
 use super::{
@@ -201,6 +206,12 @@ pub(super) enum ToggleKey {
     WetnessEnable,
     WetnessForce,
     WetnessDebug,
+    SkinSssEnable,
+    SkinSssDebug,
+    FlDeferredEnable,
+    FlDeferredPreview,
+    FlDeferredReplaceForward,
+    FlDeferredDebug,
     EnvFreezeClock,
 }
 
@@ -323,6 +334,22 @@ pub(super) enum SliderKey {
     WetnessPorosity,
     WetnessPuddleRoughness,
     WetnessWaterlineHeight,
+    SkinSssStrength,
+    SkinSssRadiusMm,
+    SkinSssAlbedoDetail,
+    SkinSssDepthFollow,
+    SkinSssNormalFollow,
+    SkinSssSpecProtect,
+    SkinSssWarmth,
+    FlIntensity,
+    FlRange,
+    FlOuterAngle,
+    FlInnerRatio,
+    FlFalloff,
+    FlHotspotLimit,
+    FlCookieStrength,
+    FlContactShadows,
+    FlVolumetric,
     DistantLightsBrightness,
     DistantLightsShimmer,
     DistantLightsHalo,
@@ -565,6 +592,22 @@ impl SliderKey {
             Self::WetnessPorosity => (WETNESS_POROSITY_RANGE.0, WETNESS_POROSITY_RANGE.1, 0.05, false),
             Self::WetnessPuddleRoughness => (WETNESS_PUDDLE_ROUGHNESS_RANGE.0, WETNESS_PUDDLE_ROUGHNESS_RANGE.1, 0.01, false),
             Self::WetnessWaterlineHeight => (WETNESS_WATERLINE_HEIGHT_RANGE.0, WETNESS_WATERLINE_HEIGHT_RANGE.1, 4.0, false),
+            Self::SkinSssStrength => (SKIN_SSS_STRENGTH_RANGE.0, SKIN_SSS_STRENGTH_RANGE.1, 0.05, false),
+            Self::SkinSssRadiusMm => (SKIN_SSS_RADIUS_MM_RANGE.0, SKIN_SSS_RADIUS_MM_RANGE.1, 0.5, false),
+            Self::SkinSssAlbedoDetail => (SKIN_SSS_ALBEDO_DETAIL_RANGE.0, SKIN_SSS_ALBEDO_DETAIL_RANGE.1, 0.02, false),
+            Self::SkinSssDepthFollow => (SKIN_SSS_DEPTH_FOLLOW_RANGE.0, SKIN_SSS_DEPTH_FOLLOW_RANGE.1, 0.1, false),
+            Self::SkinSssNormalFollow => (SKIN_SSS_NORMAL_FOLLOW_RANGE.0, SKIN_SSS_NORMAL_FOLLOW_RANGE.1, 0.05, false),
+            Self::SkinSssSpecProtect => (SKIN_SSS_SPEC_PROTECT_RANGE.0, SKIN_SSS_SPEC_PROTECT_RANGE.1, 0.05, false),
+            Self::SkinSssWarmth => (SKIN_SSS_WARMTH_RANGE.0, SKIN_SSS_WARMTH_RANGE.1, 0.05, false),
+            Self::FlIntensity => (FL_INTENSITY_RANGE.0, FL_INTENSITY_RANGE.1, 0.2, false),
+            Self::FlRange => (FL_RANGE_RANGE.0, FL_RANGE_RANGE.1, 100.0, false),
+            Self::FlOuterAngle => (FL_OUTER_ANGLE_RANGE.0, FL_OUTER_ANGLE_RANGE.1, 1.0, false),
+            Self::FlInnerRatio => (FL_INNER_RATIO_RANGE.0, FL_INNER_RATIO_RANGE.1, 0.05, false),
+            Self::FlFalloff => (FL_FALLOFF_RANGE.0, FL_FALLOFF_RANGE.1, 0.5, false),
+            Self::FlHotspotLimit => (FL_HOTSPOT_LIMIT_RANGE.0, FL_HOTSPOT_LIMIT_RANGE.1, 0.1, false),
+            Self::FlCookieStrength => (FL_COOKIE_STRENGTH_RANGE.0, FL_COOKIE_STRENGTH_RANGE.1, 0.05, false),
+            Self::FlContactShadows => (FL_CONTACT_SHADOWS_RANGE.0, FL_CONTACT_SHADOWS_RANGE.1, 0.05, false),
+            Self::FlVolumetric => (FL_VOLUMETRIC_RANGE.0, FL_VOLUMETRIC_RANGE.1, 0.05, false),
             Self::EnvGameHour => (0.0, 23.95, 0.25, false),
         }
     }
@@ -625,6 +668,22 @@ impl SliderKey {
             Self::WetnessPorosity => cfg.wetness.porosity_darkening,
             Self::WetnessPuddleRoughness => cfg.wetness.puddle_roughness,
             Self::WetnessWaterlineHeight => cfg.wetness.waterline_height,
+            Self::SkinSssStrength => cfg.skin_sss.strength,
+            Self::SkinSssRadiusMm => cfg.skin_sss.radius_mm,
+            Self::SkinSssAlbedoDetail => cfg.skin_sss.albedo_detail,
+            Self::SkinSssDepthFollow => cfg.skin_sss.depth_follow,
+            Self::SkinSssNormalFollow => cfg.skin_sss.normal_follow,
+            Self::SkinSssSpecProtect => cfg.skin_sss.spec_protect,
+            Self::SkinSssWarmth => cfg.skin_sss.warmth,
+            Self::FlIntensity => cfg.flashlight_deferred.intensity,
+            Self::FlRange => cfg.flashlight_deferred.range,
+            Self::FlOuterAngle => cfg.flashlight_deferred.outer_angle_deg,
+            Self::FlInnerRatio => cfg.flashlight_deferred.inner_ratio,
+            Self::FlFalloff => cfg.flashlight_deferred.falloff,
+            Self::FlHotspotLimit => cfg.flashlight_deferred.hotspot_limit,
+            Self::FlCookieStrength => cfg.flashlight_deferred.cookie_strength,
+            Self::FlContactShadows => cfg.flashlight_deferred.contact_shadows,
+            Self::FlVolumetric => cfg.flashlight_deferred.volumetric_intensity,
             Self::DistantLightsBrightness => cfg.distant_lights.brightness_scale,
             Self::DistantLightsShimmer => cfg.distant_lights.shimmer_scale,
             Self::DistantLightsHalo => cfg.distant_lights.halo_scale,
@@ -796,6 +855,22 @@ impl SliderKey {
             Self::WetnessPorosity => cfg.wetness.porosity_darkening = clamped,
             Self::WetnessPuddleRoughness => cfg.wetness.puddle_roughness = clamped,
             Self::WetnessWaterlineHeight => cfg.wetness.waterline_height = clamped,
+            Self::SkinSssStrength => cfg.skin_sss.strength = clamped,
+            Self::SkinSssRadiusMm => cfg.skin_sss.radius_mm = clamped,
+            Self::SkinSssAlbedoDetail => cfg.skin_sss.albedo_detail = clamped,
+            Self::SkinSssDepthFollow => cfg.skin_sss.depth_follow = clamped,
+            Self::SkinSssNormalFollow => cfg.skin_sss.normal_follow = clamped,
+            Self::SkinSssSpecProtect => cfg.skin_sss.spec_protect = clamped,
+            Self::SkinSssWarmth => cfg.skin_sss.warmth = clamped,
+            Self::FlIntensity => cfg.flashlight_deferred.intensity = clamped,
+            Self::FlRange => cfg.flashlight_deferred.range = clamped,
+            Self::FlOuterAngle => cfg.flashlight_deferred.outer_angle_deg = clamped,
+            Self::FlInnerRatio => cfg.flashlight_deferred.inner_ratio = clamped,
+            Self::FlFalloff => cfg.flashlight_deferred.falloff = clamped,
+            Self::FlHotspotLimit => cfg.flashlight_deferred.hotspot_limit = clamped,
+            Self::FlCookieStrength => cfg.flashlight_deferred.cookie_strength = clamped,
+            Self::FlContactShadows => cfg.flashlight_deferred.contact_shadows = clamped,
+            Self::FlVolumetric => cfg.flashlight_deferred.volumetric_intensity = clamped,
             Self::DistantLightsBrightness => cfg.distant_lights.brightness_scale = clamped,
             Self::DistantLightsShimmer => cfg.distant_lights.shimmer_scale = clamped,
             Self::DistantLightsHalo => cfg.distant_lights.halo_scale = clamped,
@@ -1079,7 +1154,9 @@ impl SliderKey {
             Self::DofScatterMaxSprites => format!("{:.0}", v.round()),
             Self::DofDistantStart | Self::DofDistantEnd => format!("{v:.0}"),
             Self::GrassDensityScale | Self::GrassThinStrength => format!("{:.0}%", v * 100.0),
-            Self::GrassMinSize | Self::GrassLodDistance | Self::GrassThinStart | Self::WetnessWaterlineHeight => format!("{:.0}", v.round()),
+            Self::GrassMinSize | Self::GrassLodDistance | Self::GrassThinStart | Self::WetnessWaterlineHeight | Self::FlRange => format!("{:.0}", v.round()),
+            Self::SkinSssRadiusMm => format!("{v:.1} mm"),
+            Self::FlOuterAngle => format!("{v:.0} deg"),
             _ => format!("{v:.2}"),
         }
     }
@@ -1723,6 +1800,35 @@ pub(super) fn update_overlay_ui(
             ToggleKey::WetnessDebug => {
                 state.config.wetness.debug_view = !state.config.wetness.debug_view;
             }
+            ToggleKey::SkinSssEnable => {
+                let next = !state.config.skin_sss.enabled;
+                state.config.skin_sss.enabled = next;
+                state.status_line = format!("G-Buffer Burley Skin SSS {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::SkinSssDebug => {
+                state.config.skin_sss.debug_view = !state.config.skin_sss.debug_view;
+            }
+            ToggleKey::FlDeferredEnable => {
+                let next = !state.config.flashlight_deferred.enabled;
+                state.config.flashlight_deferred.enabled = next;
+                state.status_line = format!("Deferred PBR Flashlight {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::FlDeferredPreview => {
+                let next = !state.config.flashlight_deferred.always_on_preview;
+                state.config.flashlight_deferred.always_on_preview = next;
+                if next {
+                    state.config.flashlight_deferred.enabled = true;
+                }
+                state.status_line = format!("Flashlight always-on preview {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::FlDeferredReplaceForward => {
+                let next = !state.config.flashlight_deferred.replace_forward_spot;
+                state.config.flashlight_deferred.replace_forward_spot = next;
+                state.status_line = format!("Replace legacy forward spot {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::FlDeferredDebug => {
+                state.config.flashlight_deferred.debug_view = !state.config.flashlight_deferred.debug_view;
+            }
             ToggleKey::EnvFreezeClock => {
                 if let Some(ref mut ec) = game_res.7 {
                     let next = !ec.freeze_clock;
@@ -2080,6 +2186,12 @@ pub(super) fn update_overlay_ui(
         ToggleKey::WetnessEnable => cfg.wetness.enabled,
         ToggleKey::WetnessForce => cfg.wetness.force_wetness,
         ToggleKey::WetnessDebug => cfg.wetness.debug_view,
+        ToggleKey::SkinSssEnable => cfg.skin_sss.enabled,
+        ToggleKey::SkinSssDebug => cfg.skin_sss.debug_view,
+        ToggleKey::FlDeferredEnable => cfg.flashlight_deferred.enabled,
+        ToggleKey::FlDeferredPreview => cfg.flashlight_deferred.always_on_preview,
+        ToggleKey::FlDeferredReplaceForward => cfg.flashlight_deferred.replace_forward_spot,
+        ToggleKey::FlDeferredDebug => cfg.flashlight_deferred.debug_view,
         ToggleKey::EnvFreezeClock => game_res.7.as_deref().is_some_and(|e| e.freeze_clock),
     };
     let all_toggle_keys = [
@@ -2144,6 +2256,12 @@ pub(super) fn update_overlay_ui(
         ToggleKey::WetnessEnable,
         ToggleKey::WetnessForce,
         ToggleKey::WetnessDebug,
+        ToggleKey::SkinSssEnable,
+        ToggleKey::SkinSssDebug,
+        ToggleKey::FlDeferredEnable,
+        ToggleKey::FlDeferredPreview,
+        ToggleKey::FlDeferredReplaceForward,
+        ToggleKey::FlDeferredDebug,
         ToggleKey::EnvFreezeClock,
     ];
     for tk in all_toggle_keys {
@@ -2403,6 +2521,24 @@ pub(super) fn update_overlay_ui(
                     }
                     ToggleKey::WetnessDebug => {
                         state.config.wetness.debug_view != state.saved_config.wetness.debug_view
+                    }
+                    ToggleKey::SkinSssEnable => {
+                        state.config.skin_sss.enabled != state.saved_config.skin_sss.enabled
+                    }
+                    ToggleKey::SkinSssDebug => {
+                        state.config.skin_sss.debug_view != state.saved_config.skin_sss.debug_view
+                    }
+                    ToggleKey::FlDeferredEnable => {
+                        state.config.flashlight_deferred.enabled != state.saved_config.flashlight_deferred.enabled
+                    }
+                    ToggleKey::FlDeferredPreview => {
+                        state.config.flashlight_deferred.always_on_preview != state.saved_config.flashlight_deferred.always_on_preview
+                    }
+                    ToggleKey::FlDeferredReplaceForward => {
+                        state.config.flashlight_deferred.replace_forward_spot != state.saved_config.flashlight_deferred.replace_forward_spot
+                    }
+                    ToggleKey::FlDeferredDebug => {
+                        state.config.flashlight_deferred.debug_view != state.saved_config.flashlight_deferred.debug_view
                     }
                     ToggleKey::PresetBypass
                     | ToggleKey::Gfx(_)
@@ -3371,6 +3507,22 @@ fn slider_label(skey: SliderKey) -> &'static str {
         SliderKey::WetnessPorosity => "Porosity darkening",
         SliderKey::WetnessPuddleRoughness => "Puddle gloss (roughness)",
         SliderKey::WetnessWaterlineHeight => "Shoreline wet height",
+        SliderKey::SkinSssStrength => "Skin scatter strength",
+        SliderKey::SkinSssRadiusMm => "Skin scatter radius",
+        SliderKey::SkinSssAlbedoDetail => "Skin pore/albedo detail",
+        SliderKey::SkinSssDepthFollow => "Skin depth tightness",
+        SliderKey::SkinSssNormalFollow => "Skin normal follow",
+        SliderKey::SkinSssSpecProtect => "Skin specular protect",
+        SliderKey::SkinSssWarmth => "Skin subsurface warmth",
+        SliderKey::FlIntensity => "Flashlight intensity",
+        SliderKey::FlRange => "Flashlight range",
+        SliderKey::FlOuterAngle => "Flashlight cone angle",
+        SliderKey::FlInnerRatio => "Flashlight hotspot ratio",
+        SliderKey::FlFalloff => "Flashlight falloff",
+        SliderKey::FlHotspotLimit => "Flashlight hotspot cap",
+        SliderKey::FlCookieStrength => "Flashlight lens cookie",
+        SliderKey::FlContactShadows => "Flashlight contact shadows",
+        SliderKey::FlVolumetric => "Flashlight volumetric shaft",
         SliderKey::EnvGameHour => "Game hour (00:00-23:57)",
     }
 }
@@ -3438,6 +3590,12 @@ fn toggle_label(tk: ToggleKey) -> &'static str {
         ToggleKey::WetnessEnable => "Screen-space wetness & puddles",
         ToggleKey::WetnessForce => "Force wet preview (dry weather)",
         ToggleKey::WetnessDebug => "Wetness & puddles debug view",
+        ToggleKey::SkinSssEnable => "Burley Skin SSS (G-Buffer, MSAA-safe)",
+        ToggleKey::SkinSssDebug => "Skin SSS mask & radius debug view",
+        ToggleKey::FlDeferredEnable => "Deferred PBR tactical flashlight",
+        ToggleKey::FlDeferredPreview => "Flashlight always-on preview",
+        ToggleKey::FlDeferredReplaceForward => "Replace legacy forward spot light",
+        ToggleKey::FlDeferredDebug => "Flashlight PBR & shadow debug view",
         ToggleKey::EnvFreezeClock => "Freeze time-of-day clock",
     }
 }
@@ -3538,6 +3696,16 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::TerrainShadows)), key: ToggleKey::Gfx(GfxBoolKey::TerrainShadows), restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::FineShadows)), key: ToggleKey::Gfx(GfxBoolKey::FineShadows), restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::SubsurfaceScattering)), key: ToggleKey::Gfx(GfxBoolKey::SubsurfaceScattering), restart: true },
+            RowSpec::SubHeader("G-Buffer Burley Skin SSS (MSAA-Safe)"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::SkinSssEnable), key: ToggleKey::SkinSssEnable, restart: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::SkinSssDebug), key: ToggleKey::SkinSssDebug, restart: false },
+            slider_row(SliderKey::SkinSssStrength),
+            slider_row(SliderKey::SkinSssRadiusMm),
+            slider_row(SliderKey::SkinSssAlbedoDetail),
+            slider_row(SliderKey::SkinSssDepthFollow),
+            slider_row(SliderKey::SkinSssNormalFollow),
+            slider_row(SliderKey::SkinSssSpecProtect),
+            slider_row(SliderKey::SkinSssWarmth),
             RowSpec::SubHeader("ALCS Point/Spot Lamp Shadows"),
             RowSpec::Choice { label: "Lamp shadows mode", key: ChoiceKey::LightShadows },
             slider_row(SliderKey::LightShadowMaxLights),
@@ -3594,6 +3762,20 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             slider_row(SliderKey::ShaftsScale),
             slider_row(SliderKey::ShaftsLength),
             slider_row(SliderKey::ShaftsSourceRadius),
+            RowSpec::SubHeader("Deferred PBR Tactical Flashlight (G-Buffer)"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::FlDeferredEnable), key: ToggleKey::FlDeferredEnable, restart: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::FlDeferredPreview), key: ToggleKey::FlDeferredPreview, restart: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::FlDeferredReplaceForward), key: ToggleKey::FlDeferredReplaceForward, restart: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::FlDeferredDebug), key: ToggleKey::FlDeferredDebug, restart: false },
+            slider_row(SliderKey::FlIntensity),
+            slider_row(SliderKey::FlRange),
+            slider_row(SliderKey::FlOuterAngle),
+            slider_row(SliderKey::FlInnerRatio),
+            slider_row(SliderKey::FlFalloff),
+            slider_row(SliderKey::FlHotspotLimit),
+            slider_row(SliderKey::FlCookieStrength),
+            slider_row(SliderKey::FlContactShadows),
+            slider_row(SliderKey::FlVolumetric),
         ],
         PageId::Tonemapping => {
             let mut rows = vec![
@@ -3930,6 +4112,12 @@ fn spawn_row(
                 ToggleKey::WetnessEnable => state.config.wetness.enabled,
                 ToggleKey::WetnessForce => state.config.wetness.force_wetness,
                 ToggleKey::WetnessDebug => state.config.wetness.debug_view,
+        ToggleKey::SkinSssEnable => state.config.skin_sss.enabled,
+        ToggleKey::SkinSssDebug => state.config.skin_sss.debug_view,
+        ToggleKey::FlDeferredEnable => state.config.flashlight_deferred.enabled,
+        ToggleKey::FlDeferredPreview => state.config.flashlight_deferred.always_on_preview,
+        ToggleKey::FlDeferredReplaceForward => state.config.flashlight_deferred.replace_forward_spot,
+        ToggleKey::FlDeferredDebug => state.config.flashlight_deferred.debug_view,
                 ToggleKey::EnvFreezeClock => env_ctrl.is_some_and(|e| e.freeze_clock),
             };
             p.spawn(Node {
@@ -4421,7 +4609,7 @@ fn write_slider_val(
     key.write(cfg, air, val);
 }
 
-const DEBUG_VIEW_COUNT: usize = 27;
+const DEBUG_VIEW_COUNT: usize = 29;
 
 pub(super) fn debug_view_index(cfg: &config::ShaderConfig) -> usize {
     if cfg.bend_sss.debug_view {
@@ -4440,6 +4628,10 @@ pub(super) fn debug_view_index(cfg: &config::ShaderConfig) -> usize {
         18
     } else if cfg.surface_debug.channel > 0 {
         (cfg.surface_debug.channel.min(8) + 18) as usize
+    } else if cfg.skin_sss.debug_view {
+        27
+    } else if cfg.flashlight_deferred.debug_view {
+        28
     } else {
         0
     }
@@ -4454,6 +4646,8 @@ pub(super) fn apply_debug_view_index(cfg: &mut config::ShaderConfig, idx: usize)
     cfg.ssr_pbr.debug_view = false;
     cfg.wetness.debug_view = false;
     cfg.surface_debug.channel = 0;
+    cfg.skin_sss.debug_view = false;
+    cfg.flashlight_deferred.debug_view = false;
     match idx % DEBUG_VIEW_COUNT {
         0 => {}
         1 => cfg.bend_sss.debug_view = true,
@@ -4463,7 +4657,9 @@ pub(super) fn apply_debug_view_index(cfg: &mut config::ShaderConfig, idx: usize)
         5..=16 => cfg.depth_of_field.debug_view = ((idx % DEBUG_VIEW_COUNT) - 4) as u32,
         17 => cfg.ssr_pbr.debug_view = true,
         18 => cfg.wetness.debug_view = true,
-        n => cfg.surface_debug.channel = (n - 18) as u32,
+        19..=26 => cfg.surface_debug.channel = ((idx % DEBUG_VIEW_COUNT) - 18) as u32,
+        27 => cfg.skin_sss.debug_view = true,
+        _ => cfg.flashlight_deferred.debug_view = true,
     }
 }
 
@@ -4484,7 +4680,9 @@ fn debug_view_name(idx: usize) -> String {
         23 => "G-Buffer: Material Flags".to_string(),
         24 => "G-Buffer: Bounce Kind".to_string(),
         25 => "G-Buffer: Reflection Mark".to_string(),
-        _ => "G-Buffer: Reflection Weight".to_string(),
+        26 => "G-Buffer: Reflection Weight".to_string(),
+        27 => "Skin SSS: Burley Mask & Radius".to_string(),
+        _ => "Flashlight: Deferred PBR & Shadows".to_string(),
     }
 }
 
@@ -4908,6 +5106,8 @@ mod tests {
             cfg.ssr_pbr.debug_view = true;
             cfg.wetness.debug_view = true;
             cfg.surface_debug.channel = 3;
+            cfg.skin_sss.debug_view = true;
+            cfg.flashlight_deferred.debug_view = true;
 
             apply_debug_view_index(&mut cfg, idx);
             assert_eq!(debug_view_index(&cfg), idx);
@@ -4919,7 +5119,9 @@ mod tests {
                 + usize::from(cfg.depth_of_field.debug_view > 0)
                 + usize::from(cfg.ssr_pbr.debug_view)
                 + usize::from(cfg.wetness.debug_view)
-                + usize::from(cfg.surface_debug.channel > 0);
+                + usize::from(cfg.surface_debug.channel > 0)
+                + usize::from(cfg.skin_sss.debug_view)
+                + usize::from(cfg.flashlight_deferred.debug_view);
             if idx == 0 {
                 assert_eq!(active_count, 0);
             } else {

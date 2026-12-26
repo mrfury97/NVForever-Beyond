@@ -22,6 +22,8 @@ use crate::shafts::ShaftsTuning;
 use crate::sky::SkyTuning;
 use crate::ssao::AoTuning;
 use crate::ssgi::SsgiTuning;
+use crate::surface_buffer::flashlight_deferred::FlashlightDeferredTuning;
+use crate::surface_buffer::skin_sss::SkinSssTuning;
 use crate::surface_buffer::ssr_pbr::SsrPbrTuning;
 use crate::surface_buffer::wetness::WetnessTuning;
 use crate::taa::TaaTuning;
@@ -139,6 +141,22 @@ pub const GRASS_DIST_SCALE_RANGE: (f32, f32) = (0.25, 2.5);
 pub const GRASS_LOD_DISTANCE_RANGE: (f32, f32) = (500.0, 10_000.0);
 pub const GRASS_THIN_START_RANGE: (f32, f32) = (400.0, 12_000.0);
 pub const GRASS_THIN_STRENGTH_RANGE: (f32, f32) = (0.0, 0.85);
+pub const SKIN_SSS_STRENGTH_RANGE: (f32, f32) = (0.0, 1.5);
+pub const SKIN_SSS_RADIUS_MM_RANGE: (f32, f32) = (1.0, 20.0);
+pub const SKIN_SSS_ALBEDO_DETAIL_RANGE: (f32, f32) = (0.50, 1.0);
+pub const SKIN_SSS_DEPTH_FOLLOW_RANGE: (f32, f32) = (0.2, 4.0);
+pub const SKIN_SSS_NORMAL_FOLLOW_RANGE: (f32, f32) = (0.0, 1.0);
+pub const SKIN_SSS_SPEC_PROTECT_RANGE: (f32, f32) = (0.0, 1.0);
+pub const SKIN_SSS_WARMTH_RANGE: (f32, f32) = (0.5, 2.0);
+pub const FL_INTENSITY_RANGE: (f32, f32) = (0.1, 10.0);
+pub const FL_RANGE_RANGE: (f32, f32) = (200.0, 6000.0);
+pub const FL_OUTER_ANGLE_RANGE: (f32, f32) = (10.0, 60.0);
+pub const FL_INNER_RATIO_RANGE: (f32, f32) = (0.10, 0.95);
+pub const FL_FALLOFF_RANGE: (f32, f32) = (0.0, 12.0);
+pub const FL_HOTSPOT_LIMIT_RANGE: (f32, f32) = (0.0, 5.0);
+pub const FL_COOKIE_STRENGTH_RANGE: (f32, f32) = (0.0, 1.0);
+pub const FL_CONTACT_SHADOWS_RANGE: (f32, f32) = (0.0, 1.0);
+pub const FL_VOLUMETRIC_RANGE: (f32, f32) = (0.0, 2.0);
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
@@ -1734,6 +1752,150 @@ impl WetnessConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct SkinSssConfig {
+    pub enabled: bool,
+    pub strength: f32,
+    pub radius_mm: f32,
+    pub albedo_detail: f32,
+    pub depth_follow: f32,
+    pub normal_follow: f32,
+    pub spec_protect: f32,
+    pub warmth: f32,
+    pub debug_view: bool,
+}
+
+impl Default for SkinSssConfig {
+    fn default() -> Self {
+        Self::from(SkinSssTuning::default())
+    }
+}
+
+impl From<SkinSssTuning> for SkinSssConfig {
+    fn from(t: SkinSssTuning) -> Self {
+        Self {
+            enabled: t.enabled,
+            strength: t.strength,
+            radius_mm: t.radius_mm,
+            albedo_detail: t.albedo_detail,
+            depth_follow: t.depth_follow,
+            normal_follow: t.normal_follow,
+            spec_protect: t.spec_protect,
+            warmth: t.warmth,
+            debug_view: t.debug_view,
+        }
+    }
+}
+
+impl From<SkinSssConfig> for SkinSssTuning {
+    fn from(c: SkinSssConfig) -> Self {
+        Self {
+            enabled: c.enabled,
+            strength: c.strength,
+            radius_mm: c.radius_mm,
+            albedo_detail: c.albedo_detail,
+            depth_follow: c.depth_follow,
+            normal_follow: c.normal_follow,
+            spec_protect: c.spec_protect,
+            warmth: c.warmth,
+            debug_view: c.debug_view,
+        }
+    }
+}
+
+impl SkinSssConfig {
+    pub fn clamp_all(&mut self) {
+        let d = Self::default();
+        self.strength = sanitize_f32(self.strength, d.strength, SKIN_SSS_STRENGTH_RANGE);
+        self.radius_mm = sanitize_f32(self.radius_mm, d.radius_mm, SKIN_SSS_RADIUS_MM_RANGE);
+        self.albedo_detail = sanitize_f32(self.albedo_detail, d.albedo_detail, SKIN_SSS_ALBEDO_DETAIL_RANGE);
+        self.depth_follow = sanitize_f32(self.depth_follow, d.depth_follow, SKIN_SSS_DEPTH_FOLLOW_RANGE);
+        self.normal_follow = sanitize_f32(self.normal_follow, d.normal_follow, SKIN_SSS_NORMAL_FOLLOW_RANGE);
+        self.spec_protect = sanitize_f32(self.spec_protect, d.spec_protect, SKIN_SSS_SPEC_PROTECT_RANGE);
+        self.warmth = sanitize_f32(self.warmth, d.warmth, SKIN_SSS_WARMTH_RANGE);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct FlashlightDeferredConfig {
+    pub enabled: bool,
+    pub always_on_preview: bool,
+    pub replace_forward_spot: bool,
+    pub intensity: f32,
+    pub range: f32,
+    pub outer_angle_deg: f32,
+    pub inner_ratio: f32,
+    pub falloff: f32,
+    pub hotspot_limit: f32,
+    pub cookie_strength: f32,
+    pub contact_shadows: f32,
+    pub volumetric_intensity: f32,
+    pub debug_view: bool,
+}
+
+impl Default for FlashlightDeferredConfig {
+    fn default() -> Self {
+        Self::from(FlashlightDeferredTuning::default())
+    }
+}
+
+impl From<FlashlightDeferredTuning> for FlashlightDeferredConfig {
+    fn from(t: FlashlightDeferredTuning) -> Self {
+        Self {
+            enabled: t.enabled,
+            always_on_preview: t.always_on_preview,
+            replace_forward_spot: t.replace_forward_spot,
+            intensity: t.intensity,
+            range: t.range,
+            outer_angle_deg: t.outer_angle_deg,
+            inner_ratio: t.inner_ratio,
+            falloff: t.falloff,
+            hotspot_limit: t.hotspot_limit,
+            cookie_strength: t.cookie_strength,
+            contact_shadows: t.contact_shadows,
+            volumetric_intensity: t.volumetric_intensity,
+            debug_view: t.debug_view,
+        }
+    }
+}
+
+impl From<FlashlightDeferredConfig> for FlashlightDeferredTuning {
+    fn from(c: FlashlightDeferredConfig) -> Self {
+        Self {
+            enabled: c.enabled,
+            always_on_preview: c.always_on_preview,
+            replace_forward_spot: c.replace_forward_spot,
+            intensity: c.intensity,
+            range: c.range,
+            outer_angle_deg: c.outer_angle_deg,
+            inner_ratio: c.inner_ratio,
+            falloff: c.falloff,
+            hotspot_limit: c.hotspot_limit,
+            cookie_strength: c.cookie_strength,
+            contact_shadows: c.contact_shadows,
+            volumetric_intensity: c.volumetric_intensity,
+            debug_view: c.debug_view,
+        }
+    }
+}
+
+impl FlashlightDeferredConfig {
+    pub fn clamp_all(&mut self) {
+        let d = Self::default();
+        self.intensity = sanitize_f32(self.intensity, d.intensity, FL_INTENSITY_RANGE);
+        self.range = sanitize_f32(self.range, d.range, FL_RANGE_RANGE);
+        self.outer_angle_deg = sanitize_f32(self.outer_angle_deg, d.outer_angle_deg, FL_OUTER_ANGLE_RANGE);
+        self.inner_ratio = sanitize_f32(self.inner_ratio, d.inner_ratio, FL_INNER_RATIO_RANGE);
+        self.falloff = sanitize_f32(self.falloff, d.falloff, FL_FALLOFF_RANGE);
+        self.hotspot_limit = sanitize_f32(self.hotspot_limit, d.hotspot_limit, FL_HOTSPOT_LIMIT_RANGE);
+        self.cookie_strength = sanitize_f32(self.cookie_strength, d.cookie_strength, FL_COOKIE_STRENGTH_RANGE);
+        self.contact_shadows = sanitize_f32(self.contact_shadows, d.contact_shadows, FL_CONTACT_SHADOWS_RANGE);
+        self.volumetric_intensity = sanitize_f32(self.volumetric_intensity, d.volumetric_intensity, FL_VOLUMETRIC_RANGE);
+    }
+}
+
 /// Live G-buffer channel debug selector (`0` = Off, `1..=8` = Normal, Roughness, Albedo,
 /// Metallic, Flags, Bounce, Mark, Weight).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -1776,6 +1938,8 @@ pub struct ShaderConfig {
     pub ssgi: SsgiConfig,
     pub ssr_pbr: SsrPbrConfig,
     pub wetness: WetnessConfig,
+    pub skin_sss: SkinSssConfig,
+    pub flashlight_deferred: FlashlightDeferredConfig,
     pub surface_debug: SurfaceDebugConfig,
     pub ao: AoConfig,
     pub aerial: AerialConfig,
@@ -1826,6 +1990,8 @@ impl ShaderConfig {
         self.ssgi.clamp_all();
         self.ssr_pbr.clamp_all();
         self.wetness.clamp_all();
+        self.skin_sss.clamp_all();
+        self.flashlight_deferred.clamp_all();
         self.surface_debug.clamp_all();
         self.ao.clamp_all();
         self.aerial.clamp_all();
@@ -2007,7 +2173,31 @@ impl ShaderConfig {
              waterline_height = {:.1}\n\
              debug_view = {}\n\n\
              [surface_debug]\n\
-             channel = {}\n",
+             channel = {}\n\n\
+             [skin_sss]\n\
+             enabled = {}\n\
+             strength = {:.4}\n\
+             radius_mm = {:.2}\n\
+             albedo_detail = {:.4}\n\
+             depth_follow = {:.4}\n\
+             normal_follow = {:.4}\n\
+             spec_protect = {:.4}\n\
+             warmth = {:.4}\n\
+             debug_view = {}\n\n\
+             [flashlight_deferred]\n\
+             enabled = {}\n\
+             always_on_preview = {}\n\
+             replace_forward_spot = {}\n\
+             intensity = {:.4}\n\
+             range = {:.1}\n\
+             outer_angle_deg = {:.2}\n\
+             inner_ratio = {:.4}\n\
+             falloff = {:.4}\n\
+             hotspot_limit = {:.4}\n\
+             cookie_strength = {:.4}\n\
+             contact_shadows = {:.4}\n\
+             volumetric_intensity = {:.4}\n\
+             debug_view = {}\n",
             c.clouds.density,
             c.clouds.steps,
             c.clouds.shape,
@@ -2100,6 +2290,28 @@ impl ShaderConfig {
             c.wetness.waterline_height,
             c.wetness.debug_view,
             c.surface_debug.channel,
+            c.skin_sss.enabled,
+            c.skin_sss.strength,
+            c.skin_sss.radius_mm,
+            c.skin_sss.albedo_detail,
+            c.skin_sss.depth_follow,
+            c.skin_sss.normal_follow,
+            c.skin_sss.spec_protect,
+            c.skin_sss.warmth,
+            c.skin_sss.debug_view,
+            c.flashlight_deferred.enabled,
+            c.flashlight_deferred.always_on_preview,
+            c.flashlight_deferred.replace_forward_spot,
+            c.flashlight_deferred.intensity,
+            c.flashlight_deferred.range,
+            c.flashlight_deferred.outer_angle_deg,
+            c.flashlight_deferred.inner_ratio,
+            c.flashlight_deferred.falloff,
+            c.flashlight_deferred.hotspot_limit,
+            c.flashlight_deferred.cookie_strength,
+            c.flashlight_deferred.contact_shadows,
+            c.flashlight_deferred.volumetric_intensity,
+            c.flashlight_deferred.debug_view,
         );
         let d = &c.depth_of_field;
         let dof_toml = format!(
@@ -2518,6 +2730,30 @@ gamma = 0.92
         cfg.wetness.debug_view = true;
 
         cfg.surface_debug.channel = 5;
+        cfg.skin_sss.enabled = true;
+        cfg.skin_sss.strength = 1.25;
+        cfg.skin_sss.radius_mm = 11.0;
+        cfg.skin_sss.albedo_detail = 0.80;
+        cfg.skin_sss.depth_follow = 1.6;
+        cfg.skin_sss.normal_follow = 0.70;
+        cfg.skin_sss.spec_protect = 0.90;
+        cfg.skin_sss.warmth = 1.15;
+        cfg.skin_sss.debug_view = true;
+
+        cfg.flashlight_deferred.enabled = true;
+        cfg.flashlight_deferred.always_on_preview = true;
+        cfg.flashlight_deferred.replace_forward_spot = false;
+        cfg.flashlight_deferred.intensity = 3.5;
+        cfg.flashlight_deferred.range = 3200.0;
+        cfg.flashlight_deferred.outer_angle_deg = 34.0;
+        cfg.flashlight_deferred.inner_ratio = 0.55;
+        cfg.flashlight_deferred.falloff = 5.0;
+        cfg.flashlight_deferred.hotspot_limit = 2.0;
+        cfg.flashlight_deferred.cookie_strength = 0.80;
+        cfg.flashlight_deferred.contact_shadows = 0.90;
+        cfg.flashlight_deferred.volumetric_intensity = 0.60;
+        cfg.flashlight_deferred.debug_view = true;
+
         cfg.heat_haze.mask_view = true;
 
         cfg.shafts.strength_scale = 1.5;
@@ -2627,6 +2863,10 @@ gamma = 0.92
         bad.ssr_pbr.max_roughness = 0.01;
         bad.wetness.wetness_amount = 5.0;
         bad.wetness.puddle_roughness = 0.0;
+        bad.skin_sss.radius_mm = 99.0;
+        bad.skin_sss.strength = -1.0;
+        bad.flashlight_deferred.range = 50.0;
+        bad.flashlight_deferred.intensity = 99.0;
         bad.surface_debug.channel = 99;
         bad.clamp_all();
         assert_eq!(bad.clouds.cirrus_scale, CLOUD_CIRRUS_SCALE_RANGE.1);
@@ -2637,6 +2877,10 @@ gamma = 0.92
         assert_eq!(bad.ssr_pbr.max_roughness, SSR_PBR_MAX_ROUGHNESS_RANGE.0);
         assert_eq!(bad.wetness.wetness_amount, WETNESS_AMOUNT_RANGE.1);
         assert_eq!(bad.wetness.puddle_roughness, WETNESS_PUDDLE_ROUGHNESS_RANGE.0);
+        assert_eq!(bad.skin_sss.radius_mm, SKIN_SSS_RADIUS_MM_RANGE.1);
+        assert_eq!(bad.skin_sss.strength, SKIN_SSS_STRENGTH_RANGE.0);
+        assert_eq!(bad.flashlight_deferred.range, FL_RANGE_RANGE.0);
+        assert_eq!(bad.flashlight_deferred.intensity, FL_INTENSITY_RANGE.1);
         assert_eq!(bad.surface_debug.channel, 8);
     }
 }

@@ -741,3 +741,15 @@ fn fragment_output_zero_initialised_per_backend() {
     assert!(msl.lines().any(|l| l.contains("FragmentOutput ") && l.trim_end().ends_with("= {};")), "MSL:\n{msl}");
     assert!(msl.contains("[[color(1)]]"), "MSL:\n{msl}");
 }
+
+#[test]
+fn gbuf_skin_hair_eye_classification_tags_compile_cleanly() {
+    let mut compiler = Compiler::with_ambient_occlusion_hook();
+    for tag in ["NVF_GBUF_SKIN", "NVF_GBUF_HAIR", "NVF_GBUF_EYE"] {
+        let compiled = compiler.compile(NIF, &[DEF, tag]);
+        let mut locations = fragment_locations(&compiled);
+        locations.sort();
+        assert_eq!(locations, vec![0, 1, 2, 3], "{tag}: expected 4 color targets");
+        assert!(has_function(&compiled, "nvf_surface_encode_flags"), "{tag}: missing flag encoding");
+    }
+}

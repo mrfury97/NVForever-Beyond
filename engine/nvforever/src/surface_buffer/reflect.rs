@@ -1151,6 +1151,7 @@ pub(super) fn build_render(render_app: &mut bevy::app::SubApp, settings: PassSet
                 .in_set(Core3dSystems::MainPass)
                 .after(super::resolve::first_sample_resolve)
                 .after(crate::sss::screen::ScreenSssPass)
+                .after(super::skin_sss::SkinSssPassSet)
                 .before(bevy::pbr::main_transmissive_pass_3d)
                 .before(crate::fsr::capture_opaque),
         );

@@ -1933,9 +1933,9 @@ fn nif_fragment(
     // reflection cube mark/weight written above on reflective authored materials).
     @if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE) {
         var nvf_flags = FLAG_VALID;
-        @if(NVF_SKIN_SSS) nvf_flags |= FLAG_SKIN;
-        @if(NVF_HAIR) nvf_flags |= FLAG_HAIR;
-        @if(NVF_EYE) nvf_flags |= FLAG_EYE;
+        @if(NVF_SKIN_SSS || NVF_GBUF_SKIN) nvf_flags |= FLAG_SKIN;
+        @if(NVF_HAIR || NVF_GBUF_HAIR) nvf_flags |= FLAG_HAIR;
+        @if(NVF_EYE || NVF_GBUF_EYE) nvf_flags |= FLAG_EYE;
         @if(FIRST_PERSON_DEPTH) nvf_flags |= FLAG_FIRST_PERSON;
         if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u || any(e.rgb > vec3(0.0)) {
             nvf_flags |= FLAG_EMISSIVE;

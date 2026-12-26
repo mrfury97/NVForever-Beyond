@@ -107,6 +107,7 @@ pub(super) fn build_render(render_app: &mut SubApp) {
                 .after(super::resolve::first_sample_resolve)
                 .after(super::wetness::WetnessPassSet)
                 .after(crate::sss::screen::ScreenSssPass)
+                .after(super::skin_sss::SkinSssPassSet)
                 .before(bevy::pbr::main_transmissive_pass_3d)
                 .before(crate::fsr::capture_opaque),
         );

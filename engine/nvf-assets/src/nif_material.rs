@@ -1587,6 +1587,23 @@ impl MaterialExtension for NifSurface {
         } else {
             &[]
         };
+        // G-buffer material classification (Phase G4a): when the surface buffer is active on this
+        // view, always tag skin/hair/eye in `nvf_surface_1.a` (`FLAG_SKIN`/`FLAG_HAIR`/`FLAG_EYE`)
+        // even if Physical lighting or legacy `NVF_SKIN_SSS` is off, keeping off-path shaders
+        // byte-identical.
+        let gbuf_class_def: &[&str] = if key.mesh_key.contains(MeshPipelineKey::NVF_SURFACE_BUFFER) {
+            if key.bind_group_data.eye {
+                &["NVF_GBUF_EYE"]
+            } else if key.bind_group_data.skin {
+                &["NVF_GBUF_SKIN"]
+            } else if key.bind_group_data.hair {
+                &["NVF_GBUF_HAIR"]
+            } else {
+                &[]
+            }
+        } else {
+            &[]
+        };
         // Outfits and armour without an authored set, by material class, under Physical lighting.
         let outfit_def: &[&str] = if crate::authored::physical_pbr()
             && key.bind_group_data.outfit
@@ -1609,9 +1626,9 @@ impl MaterialExtension for NifSurface {
             &[]
         };
         let view_defs = crate::authored::view().shader_defs();
-        if !(view_defs.is_empty() && metallic_def.is_empty() && mask_def.is_empty() && reflect_def.is_empty() && metal_def.is_empty() && physical_def.is_empty() && sss_def.is_empty() && outfit_def.is_empty() && terrain_macro_def.is_empty()) && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
+        if !(view_defs.is_empty() && metallic_def.is_empty() && mask_def.is_empty() && reflect_def.is_empty() && metal_def.is_empty() && physical_def.is_empty() && sss_def.is_empty() && gbuf_class_def.is_empty() && outfit_def.is_empty() && terrain_macro_def.is_empty()) && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
-                fragment.shader_defs.extend(view_defs.iter().chain(metallic_def).chain(mask_def).chain(reflect_def).chain(metal_def).chain(physical_def).chain(sss_def).chain(outfit_def).chain(terrain_macro_def).map(|d| ShaderDefVal::from(*d)));
+                fragment.shader_defs.extend(view_defs.iter().chain(metallic_def).chain(mask_def).chain(reflect_def).chain(metal_def).chain(physical_def).chain(sss_def).chain(gbuf_class_def).chain(outfit_def).chain(terrain_macro_def).map(|d| ShaderDefVal::from(*d)));
             }
         }
         if skin_split_applies(crate::authored::screen_sss_enabled(), descriptor, key.mesh_key, &key.bind_group_data, view_defs.is_empty()) {

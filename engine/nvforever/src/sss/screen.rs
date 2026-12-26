@@ -186,13 +186,23 @@ struct SsssPipelines {
 }
 
 #[derive(Component)]
-struct SsssView {
+pub(crate) struct SsssView {
     format: TextureFormat,
     blurred_x: CachedTexture,
     albedo: CachedTexture,
     spec: CachedTexture,
     blur_v: CachedRenderPipelineId,
     uniform: Buffer,
+}
+
+impl SsssView {
+    pub(crate) fn spec_view(&self) -> &TextureView {
+        &self.spec.default_view
+    }
+
+    pub(crate) fn spec_size(&self) -> Extent3d {
+        self.spec.texture.size()
+    }
 }
 
 /// 1x1 placeholder storage textures bound at bindings 51-52 until [`prepare`] points the
@@ -203,6 +213,11 @@ struct AlbedoPlaceholder {
     albedo: TextureView,
     spec: TextureView,
 }
+
+/// The set of `prepare` in `RenderSystems::PrepareResources` so G4a `prepare_skin_sss` can
+/// inspect this frame's `SsssView` without a race.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ScreenSssPrepareSet;
 
 /// The set of the pass that draws the blurred skin over the main texture, for the passes that read
 /// the picture after it (the screen-space reflections, surface_buffer/reflect.rs).
@@ -225,6 +240,7 @@ impl Plugin for ScreenSssPlugin {
             .add_systems(
                 Render,
                 prepare
+                    .in_set(ScreenSssPrepareSet)
                     .in_set(RenderSystems::PrepareResources)
                     .after(bevy::core_pipeline::core_3d::prepare_prepass_textures),
             )
@@ -442,8 +458,9 @@ fn prepare(
         // The focal length in pixels of the rectangle drawn (the projection maps y in
         // [-1, 1] onto its height).
         let focal_px = proj_y.abs() * render.y as f32 * 0.5;
+        let max_step = if crate::surface_buffer::skin_sss::overrides_legacy_sss() { 0.0 } else { MAX_STEP_PX };
         let value = SsssUniform {
-            params: Vec4::new(focal_px / MM_PER_UNIT, near, MAX_STEP_PX, REACH_MM),
+            params: Vec4::new(focal_px / MM_PER_UNIT, near, max_step, REACH_MM),
             rect: Vec4::new(0.0, 0.0, render.x as f32, render.y as f32),
             kernel: kernel(),
         };

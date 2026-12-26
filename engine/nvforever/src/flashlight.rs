@@ -489,7 +489,16 @@ struct FlashlightContext<'w> {
 
 type FlashlightLights<'w, 's> = Query<'w, 's, (Entity, &'static mut Transform, &'static mut MadeWith, Option<&'static mut SpotLight>, Option<&'static mut PointLight>), With<PlayerFlashlight>>;
 
-fn sync(mut commands: Commands, mut flashlight: ResMut<Flashlight>, mut runtime: ResMut<FlashlightRuntime>, look: Option<Res<FlashlightLook>>, ctx: FlashlightContext, mut lights: FlashlightLights) {
+fn sync(
+    mut commands: Commands,
+    mut flashlight: ResMut<Flashlight>,
+    mut runtime: ResMut<FlashlightRuntime>,
+    look: Option<Res<FlashlightLook>>,
+    ctx: FlashlightContext,
+    mut lights: FlashlightLights,
+    mut snapshot: Option<ResMut<crate::surface_buffer::flashlight_deferred::PlayerFlashlightSnapshot>>,
+    mut was_suppressed: Local<bool>,
+) {
     let look = look.map_or_else(FlashlightLook::default, |l| *l);
     let pipboy = nvf_play::interface::pipboy_rgb();
     let active = ctx.config.as_deref().filter(|c| c.is_active());
@@ -522,6 +531,9 @@ fn sync(mut commands: Commands, mut flashlight: ResMut<Flashlight>, mut runtime:
         }
     }
     let Some(player) = ctx.player.as_deref().filter(|_| flashlight.on) else {
+        if let Some(snap) = snapshot.as_deref_mut() {
+            snap.on = false;
+        }
         for (e, ..) in &lights {
             commands.entity(e).despawn();
         }
@@ -539,7 +551,27 @@ fn sync(mut commands: Commands, mut flashlight: ResMut<Flashlight>, mut runtime:
         }
     };
     let color = crate::lights::display_color(beam.colour);
-    let intensity = crate::lights::lumens(beam.brightness, crate::sky::light_unit());
+    let lin = color.to_linear();
+    let is_spot = beam.kind == LightKind::Spot;
+    if let Some(snap) = snapshot.as_deref_mut() {
+        *snap = crate::surface_buffer::flashlight_deferred::PlayerFlashlightSnapshot {
+            on: true,
+            is_spot,
+            position: place.translation,
+            direction: place.forward().as_vec3(),
+            color_linear: Vec3::new(lin.red, lin.green, lin.blue),
+            brightness_scale: (beam.brightness / BRIGHTNESS).max(0.0),
+        };
+    }
+    let suppressed = is_spot && crate::surface_buffer::flashlight_deferred::replaces_forward_spot();
+    let suppress_changed = *was_suppressed != suppressed;
+    *was_suppressed = suppressed;
+    let forward_beam = if suppressed {
+        Beam { brightness: 0.0, shadows: false, ..beam }
+    } else {
+        beam
+    };
+    let intensity = crate::lights::lumens(forward_beam.brightness, crate::sky::light_unit());
     let mut current = false;
     for (e, mut t, mut made_with, spot, point) in &mut lights {
         if !current && made_with.0.kind == beam.kind && made_with.0.shadows == beam.shadows {
@@ -547,14 +579,14 @@ fn sync(mut commands: Commands, mut flashlight: ResMut<Flashlight>, mut runtime:
             current = true;
             // The same type and shadows: its values change in place (the INI's flicker and
             // warm-up change the brightness every frame).
-            if made_with.0 != beam {
+            if made_with.0 != beam || suppress_changed {
                 // Logged but for the INI's flicker and warm-up, which change only the
                 // brightness, every frame.
-                if active.is_none() || (Beam { brightness: beam.brightness, ..made_with.0 }) != beam {
+                if made_with.0 != beam && (active.is_none() || (Beam { brightness: beam.brightness, ..made_with.0 }) != beam) {
                     log_beam(&beam);
                 }
                 made_with.0 = beam;
-                match (made(&beam, color, intensity), spot, point) {
+                match (made(&forward_beam, color, intensity), spot, point) {
                     (Made::Spot(l), Some(mut s), _) => *s = l,
                     (Made::Point(l), _, Some(mut p)) => *p = l,
                     _ => {}
@@ -572,7 +604,7 @@ fn sync(mut commands: Commands, mut flashlight: ResMut<Flashlight>, mut runtime:
     // On the current seamless doors place's slot, as the world's layer it lights and casts
     // from is (place_layers.rs).
     let mut e = commands.spawn((Name::new("Flashlight"), PlayerFlashlight, MadeWith(beam), place, crate::place_layers::SlotAware));
-    match made(&beam, color, intensity) {
+    match made(&forward_beam, color, intensity) {
         Made::Spot(l) => e.insert(l),
         Made::Point(l) => e.insert(l),
     };
