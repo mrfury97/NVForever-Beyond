@@ -2,13 +2,13 @@
 //!
 //! Runs a compute pass between `Core3dSystems::Prepass` and `Core3dSystems::MainPass` reading
 //! the view's reverse-Z depth prepass (single-sampled or MSAA sample 0) and writing a
-//! full-resolution `Rgba8Unorm` shadow mask bound at mesh view binding 53
+//! full-resolution `Rgba8Unorm` shadow mask bound at mesh view binding 57
 //! (`NvfBendShadowsBindings`). The patched `apply_pbr_lighting` multiplies the outdoor sun's
 //! shadow factor by `.r` (skipping squeezed first-person shapes).
 //!
 //! Algorithm: Bend Studio Screen Space Shadows (Copyright 2023 Sony Interactive Entertainment,
-//! Apache-2.0). Defaults match Vegas Shaders' Bottled Shaders port (`sample_count_multiplier = 1`,
-//! `surface_thickness = 0.02`, `bilinear_threshold = 0.02`, `shadow_contrast = 1.0`).
+//! Apache-2.0). Defaults tuned for NVForever's reverse-Z depth (`sample_count_multiplier = 1`,
+//! `surface_thickness = 0.02`, `bilinear_threshold = 0.12`, `shadow_contrast = 3.0`).
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -52,11 +52,11 @@ const MASK_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const UNIFORM_STRIDE: usize = 256;
 const UNIFORM_BUFFER_SIZE: u64 = (UNIFORM_STRIDE * dispatch::MAX_DISPATCHES) as u64;
 
-/// Default tuning matching Vegas Shaders' Bottled Shaders defaults.
+/// Default tuning for NVForever's reverse-Z Bend SSS compute pass.
 pub const DEFAULT_SAMPLE_MULTIPLIER: u32 = 1;
 pub const DEFAULT_SURFACE_THICKNESS: f32 = 0.02;
-pub const DEFAULT_BILINEAR_THRESHOLD: f32 = 0.02;
-pub const DEFAULT_SHADOW_CONTRAST: f32 = 1.0;
+pub const DEFAULT_BILINEAR_THRESHOLD: f32 = 0.12;
+pub const DEFAULT_SHADOW_CONTRAST: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HookState {

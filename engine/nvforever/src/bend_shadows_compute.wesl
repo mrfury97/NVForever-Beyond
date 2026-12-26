@@ -5,7 +5,7 @@
 //
 // Runs between `Core3dSystems::Prepass` and `Core3dSystems::MainPass` on the view's reverse-Z
 // depth prepass (near = 1.0, far = 0.0), writing an `Rgba8Unorm` shadow mask (`.r` = 1 lit ..
-// 0 shadowed, `.g` = debug view flag) read by `bend_shadows_lighting.wesl` at binding 53.
+// 0 shadowed, `.g` = debug view flag) read by `bend_shadows_lighting.wesl` at binding 57.
 
 import nvf_assets::first_person_depth::FIRST_PERSON_DEPTH_SHARE;
 
@@ -13,6 +13,8 @@ const WAVE_SIZE: u32 = 64u;
 const MAX_SAMPLES: u32 = 512u;
 const MAX_READS: u32 = 10u; // MAX_SAMPLES / WAVE_SIZE + 2
 const SHARED_SIZE: u32 = 640u; // MAX_READS * WAVE_SIZE
+const HARD_SHADOW_SAMPLES: u32 = 4u;
+const FADE_OUT_SAMPLES: u32 = 8u;
 
 // Reverse-Z threshold above which depth holds squeezed first-person arms/weapons.
 const FIRST_PERSON_THRESHOLD: f32 = 1.0 - FIRST_PERSON_DEPTH_SHARE;
@@ -69,7 +71,7 @@ fn raymarch(
     let shadow_contrast = params.shadow_params.x;
     let debug_flag = params.shadow_params.y;
     let horizon_fade = params.shadow_params.z;
-    let sample_count = params.counts.x;
+    let sample_count = min(params.counts.x, MAX_SAMPLES) & ~3u;
     let reads = min(params.counts.y, MAX_READS);
 
     // ComputeWavefrontExtents (Bend Studio algorithm)
@@ -131,19 +133,22 @@ fn raymarch(
 
         let thickness_scale = max(abs(far_depth - d0), 1e-4);
         depth_thickness_scale[i] = thickness_scale;
+        // True minor-axis bilinear interpolation between pixel center `d0` and its adjacent
+        // neighbor `d1`, falling back to point sample `d0` whenever `|d0 - d1|` crosses a
+        // silhouette discontinuity (regardless of `abs(bilinear)` weight) so silhouettes stay
+        // sharp while sloped surfaces stay free of staircases and thin occluders are preserved.
+        let d_bil = mix(d0, d1, abs(bilinear));
         let use_point_filter = abs(d0 - d1) > thickness_scale * bilinear_threshold;
         sampling_depth[i] = d0;
-        let shadow_d = d0 + abs(d0 - d1) * z_sign;
-        shadowing_depth[i] = select(shadow_d, d0, use_point_filter);
+        shadowing_depth[i] = select(d_bil, d0, use_point_filter);
         sample_distance[i] = pixel_distance + f32(WAVE_SIZE * i) * direction;
         pixel_xy += xy_delta * direction;
     }
 
     for (var i = 0u; i < reads; i++) {
-        var stored = (shadowing_depth[i] - params.light_coordinate.z) / sample_distance[i];
-        if i != 0u {
-            stored = select(1e10, stored, sample_distance[i] > 0.0);
-        }
+        let valid_dist = sample_distance[i] > 0.0;
+        let safe_dist = select(1.0, sample_distance[i], valid_dist);
+        let stored = select(1e10, (shadowing_depth[i] - params.light_coordinate.z) / safe_dist, valid_dist);
         depth_data[i * WAVE_SIZE + local_id.x] = stored;
     }
 
@@ -154,39 +159,86 @@ fn raymarch(
     if start_depth == 0.0 || start_depth == 1.0 {
         return;
     }
+    // Guard pixels right on top of an on-screen light where `sample_distance[0] + direction <= 0`
+    // would otherwise flip `depth_scale` negative and invert the shadow comparison.
+    let next_dist = sample_distance[0] + direction;
+    if sample_distance[0] <= 0.0 || next_dist <= 0.0 {
+        return;
+    }
 
     // Sub-LSB reverse-Z precision offset to prevent flat-surface self-shadowing.
     start_depth = mix(start_depth, far_depth, -1.0 / 65535.0);
     start_depth = (start_depth - params.light_coordinate.z) / sample_distance[0];
 
     let sample_index = local_id.x + 1u;
-    let depth_scale = min(sample_distance[0] + direction, 1.0 / surface_thickness)
+    let depth_scale = min(next_dist, 1.0 / surface_thickness)
         * sample_distance[0]
         / depth_thickness_scale[0];
     start_depth = start_depth * depth_scale - z_sign;
+
+    let fade_start = select(0u, sample_count - FADE_OUT_SAMPLES, sample_count > FADE_OUT_SAMPLES);
 
     var s0 = 1.0;
     var s1 = 1.0;
     var s2 = 1.0;
     var s3 = 1.0;
+    var hard_shadow = 1.0;
     var i = 0u;
+    loop {
+        if i >= fade_start {
+            break;
+        }
+        let d0 = abs(start_depth - depth_data[sample_index + i] * depth_scale);
+        let d1 = abs(start_depth - depth_data[sample_index + i + 1u] * depth_scale);
+        let d2 = abs(start_depth - depth_data[sample_index + i + 2u] * depth_scale);
+        let d3 = abs(start_depth - depth_data[sample_index + i + 3u] * depth_scale);
+        s0 = min(s0, d0);
+        s1 = min(s1, d1);
+        s2 = min(s2, d2);
+        s3 = min(s3, d3);
+        if i < HARD_SHADOW_SAMPLES {
+            hard_shadow = min(hard_shadow, min(min(d0, d1), min(d2, d3)));
+        }
+        i += 4u;
+    }
+
+    let inv_contrast = 1.0 - shadow_contrast;
+    var sv = clamp(
+        vec4<f32>(s0, s1, s2, s3) * shadow_contrast + vec4<f32>(inv_contrast),
+        vec4<f32>(0.0),
+        vec4<f32>(1.0),
+    );
+    var hs = clamp(hard_shadow * shadow_contrast + inv_contrast, 0.0, 1.0);
+
+    // Smooth distance fade over the final `FADE_OUT_SAMPLES` steps (post-contrast so high
+    // `shadow_contrast` never crushes the fade back into a hard cutoff line).
     loop {
         if i >= sample_count {
             break;
         }
-        s0 = min(s0, abs(start_depth - depth_data[sample_index + i] * depth_scale));
-        s1 = min(s1, abs(start_depth - depth_data[sample_index + i + 1u] * depth_scale));
-        s2 = min(s2, abs(start_depth - depth_data[sample_index + i + 2u] * depth_scale));
-        s3 = min(s3, abs(start_depth - depth_data[sample_index + i + 3u] * depth_scale));
+        let dv = vec4<f32>(
+            abs(start_depth - depth_data[sample_index + i] * depth_scale),
+            abs(start_depth - depth_data[sample_index + i + 1u] * depth_scale),
+            abs(start_depth - depth_data[sample_index + i + 2u] * depth_scale),
+            abs(start_depth - depth_data[sample_index + i + 3u] * depth_scale),
+        );
+        let cv = clamp(dv * shadow_contrast + vec4<f32>(inv_contrast), vec4<f32>(0.0), vec4<f32>(1.0));
+        let rem = vec4<f32>(
+            f32(sample_count - i),
+            f32(sample_count - (i + 1u)),
+            f32(sample_count - (i + 2u)),
+            f32(sample_count - (i + 3u)),
+        );
+        let fade = clamp(rem / f32(FADE_OUT_SAMPLES), vec4<f32>(0.0), vec4<f32>(1.0));
+        let faded = mix(vec4<f32>(1.0), cv, fade);
+        sv = min(sv, faded);
+        if i < HARD_SHADOW_SAMPLES {
+            hs = min(hs, min(min(faded.x, faded.y), min(faded.z, faded.w)));
+        }
         i += 4u;
     }
 
-    let sv = clamp(
-        vec4<f32>(s0, s1, s2, s3) * shadow_contrast + vec4<f32>(1.0 - shadow_contrast),
-        vec4<f32>(0.0),
-        vec4<f32>(1.0),
-    );
-    let raw_shadow = dot(sv, vec4<f32>(0.25));
+    let raw_shadow = min(dot(sv, vec4<f32>(0.25)), hs);
     let result = mix(1.0, raw_shadow, horizon_fade);
 
     let write_p = vec2<i32>(write_xy);

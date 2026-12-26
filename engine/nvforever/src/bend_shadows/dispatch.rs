@@ -74,7 +74,11 @@ pub fn build_dispatch_list(
     let wave_size = WAVE_SIZE as i32;
 
     let mut xy_light_w = light_projection[3];
-    let fp_limit = 0.000002 * (wave_size as f32);
+    // Keep projected pixel coordinates within exact f32 integer precision and safe i32 bounds
+    // even under extreme narrow ADS/sniper FOVs at 4K when the light is perpendicular (`w == 0`).
+    let max_proj_xy = light_projection[0].abs().max(light_projection[1].abs());
+    let max_viewport = viewport_size[0].max(viewport_size[1]).max(1) as f32;
+    let fp_limit = (0.000002 * (wave_size as f32)).max(max_proj_xy * max_viewport * 1.0e-7);
     if xy_light_w >= 0.0 && xy_light_w < fp_limit {
         xy_light_w = fp_limit;
     } else if xy_light_w < 0.0 && xy_light_w > -fp_limit {
@@ -90,8 +94,8 @@ pub fn build_dispatch_list(
     }
 
     let light_xy = [
-        (result.light_coordinate[0] + 0.5) as i32,
-        (result.light_coordinate[1] + 0.5) as i32,
+        (result.light_coordinate[0] + 0.5).floor() as i32,
+        (result.light_coordinate[1] + 0.5).floor() as i32,
     ];
 
     let biased_bounds = [
@@ -224,5 +228,29 @@ mod tests {
             }
             assert!(list.light_coordinate.iter().all(|v| v.is_finite()));
         }
+    }
+
+    #[test]
+    fn negative_offscreen_light_uses_floor_rounding_and_covers_screen() {
+        // Overhead/left off-screen sun projects to negative screen X and Y; `floor(x + 0.5)`
+        // avoids Rust's toward-zero truncation skew on negative coordinates.
+        let size = [1920, 1080];
+        let list = build_dispatch_list([-1.25, 2.15, 0.0, 1.0], size, [0, 0], size, false);
+        assert!(list.light_coordinate[0] < 0.0);
+        assert!(list.light_coordinate[1] < 0.0);
+        assert!(list.count > 0 && list.count <= MAX_DISPATCHES);
+        for d in list.slice() {
+            assert_eq!(d.wave_count[0], WAVE_SIZE);
+            assert!(d.wave_count[1] > 0 && d.wave_count[2] > 0);
+        }
+    }
+
+    #[test]
+    fn extreme_narrow_fov_perpendicular_light_stays_in_safe_precision_bounds() {
+        let size = [3840, 2160];
+        let list = build_dispatch_list([25.0, 12.0, 0.0, 0.0], size, [0, 0], size, false);
+        assert!(list.count > 0 && list.count <= MAX_DISPATCHES);
+        assert!(list.light_coordinate[0].abs() < 1.0e7);
+        assert!(list.light_coordinate[1].abs() < 1.0e7);
     }
 }
