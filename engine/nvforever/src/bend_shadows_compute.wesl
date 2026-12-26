@@ -134,13 +134,16 @@ fn raymarch(
         let thickness_scale = max(abs(far_depth - d0), 1e-4);
         depth_thickness_scale[i] = thickness_scale;
         // True minor-axis bilinear interpolation between pixel center `d0` and its adjacent
-        // neighbor `d1`, falling back to point sample `d0` whenever `|d0 - d1|` crosses a
-        // silhouette discontinuity (regardless of `abs(bilinear)` weight) so silhouettes stay
-        // sharp while sloped surfaces stay free of staircases and thin occluders are preserved.
+        // neighbor `d1`, falling back to point sample `d0` across sky edges or silhouette
+        // discontinuities (`|d0 - d1| > thickness_scale * bilinear_threshold`). Both
+        // `sampling_depth` and `shadowing_depth` MUST use the same `filtered_d` so the ray
+        // origin and ray samples lie on the same fractional minor-axis coordinate (otherwise
+        // sloped surfaces self-shadow in curved stripes whenever `fract(minor_axis) -> 1`).
         let d_bil = mix(d0, d1, abs(bilinear));
-        let use_point_filter = abs(d0 - d1) > thickness_scale * bilinear_threshold;
-        sampling_depth[i] = d0;
-        shadowing_depth[i] = select(d_bil, d0, use_point_filter);
+        let use_point_filter = d0 == far_depth || d1 == far_depth || abs(d0 - d1) > thickness_scale * bilinear_threshold;
+        let filtered_d = select(d_bil, d0, use_point_filter);
+        sampling_depth[i] = filtered_d;
+        shadowing_depth[i] = filtered_d;
         sample_distance[i] = pixel_distance + f32(WAVE_SIZE * i) * direction;
         pixel_xy += xy_delta * direction;
     }
