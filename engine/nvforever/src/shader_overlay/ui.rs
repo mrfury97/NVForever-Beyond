@@ -41,17 +41,26 @@ use super::{
     ShaderOverlayState,
 };
 use crate::bend_shadows::{hook_state, HookState};
+use crate::cloud_height::{CloudHeightSetting, CHOICES as CLOUD_HEIGHT_CHOICES};
 use crate::distant_objects::DistantObjects;
 use crate::full_detail::FullDetail;
-use crate::graphics::{Graphics, MsaaSetting, ScreenAa, AA_CHOICES, SHADOW_FILTERS, SHADOW_RESOLUTIONS};
+use crate::graphics::{
+    Graphics, MsaaSetting, Reflections, ScreenAa, AA_CHOICES, SHADOW_FILTERS, SHADOW_RESOLUTIONS,
+};
 use crate::light_shadows::{LightShadows, CHOICES as LIGHT_SHADOW_CHOICES};
-use crate::shadow_rate::{PerformanceShadows, SUN_SHADOW_CHOICES};
 use crate::lights::linear_tonemap_active;
 use crate::medium_air_demand::{AirStrengthSetting, STRENGTH_MOST};
 use crate::perf_overlay::ProfilerSnapshot;
+use crate::rt_settings::Look as RtBounceLook;
 use crate::settings::KeptQuality;
+use crate::shadow_rate::{PerformanceShadows, SUN_SHADOW_CHOICES};
 use crate::sky::SkyState;
 use crate::ssao::AoLevel;
+use crate::surface_buffer::reflect::{
+    ReflectionReach, REACH_DEFAULT, REACH_LEAST, REACH_MOST, REACH_STEP,
+};
+use crate::surface_buffer::{live_vram_snapshot, SurfaceBufferLiveConsumers};
+use crate::terrain::{TerrainParallaxContrast, TerrainParallaxDepth, PARALLAX_DEPTH_MOST};
 use bevy::light::ShadowFilteringMethod;
 use crate::tone_presets::{
     PresetCurve, TonePresets, ADAPT_EV_BIAS_RANGE, ADAPT_SPEED_RANGE, AO_SCALE_RANGE,
@@ -179,14 +188,11 @@ pub(super) struct PageSelect(PageId);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum ToggleKey {
     Gfx(GfxBoolKey),
+    NoInteriorSunShadows,
     PresetBypass,
     TonemapEnable,
-    BendDebug,
     AoMultibounce,
-    AoDebug,
-    SsgiDebug,
     HeatHazeForce,
-    HeatHazeMask,
     PbrDofEnable,
     PbrDofScatter,
     PbrDofDistantBlur,
@@ -205,16 +211,12 @@ pub(super) enum ToggleKey {
     PostPhysicalHalation,
     TerrainPomSelfShadow,
     SsrPbrEnable,
-    SsrPbrDebug,
     WetnessEnable,
     WetnessForce,
-    WetnessDebug,
     SkinSssEnable,
-    SkinSssDebug,
     FlDeferredEnable,
     FlDeferredPreview,
     FlDeferredReplaceForward,
-    FlDeferredDebug,
     PhysSunEnable,
     PhysSunArc,
     PhysSunSeasonalDecl,
@@ -231,12 +233,15 @@ pub(super) struct ToggleButton(ToggleKey);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ChoiceKey {
     CloudLevel,
+    CloudHeight,
     CloudForcedType,
     AoLevel,
     SunShadows,
     ShadowResolution,
     ShadowFilter,
     LightShadows,
+    AuthoredReflections,
+    RtBounceLook,
     ScreenAa,
     Upscaler,
     UpscaleQuality,
@@ -440,6 +445,9 @@ pub(super) enum SliderKey {
     PcssSunSoftness,
     AirLocalStrength,
     TerrainPomShadowStrength,
+    TerrainParallaxDepth,
+    TerrainParallaxContrast,
+    AuthoredSsrReach,
     SunNoonElevation,
     SunAzimuthOffset,
     PhysSunStrength,
@@ -602,6 +610,9 @@ impl SliderKey {
             Self::PcssSunSoftness => (PCSS_SOFTNESS_RANGE.0, PCSS_SOFTNESS_RANGE.1, 0.05, false),
             Self::AirLocalStrength => (AIR_LOCAL_STRENGTH_RANGE.0, AIR_LOCAL_STRENGTH_RANGE.1, 0.05, false),
             Self::TerrainPomShadowStrength => (POM_SHADOW_STRENGTH_RANGE.0, POM_SHADOW_STRENGTH_RANGE.1, 0.05, false),
+            Self::TerrainParallaxDepth => (0.0, PARALLAX_DEPTH_MOST, 0.1, false),
+            Self::TerrainParallaxContrast => (0.0, 1.0, 0.1, false),
+            Self::AuthoredSsrReach => (REACH_LEAST, REACH_MOST, REACH_STEP, false),
             Self::SsrPbrStrength => (SSR_PBR_STRENGTH_RANGE.0, SSR_PBR_STRENGTH_RANGE.1, 0.05, false),
             Self::SsrPbrMaxRoughness => (SSR_PBR_MAX_ROUGHNESS_RANGE.0, SSR_PBR_MAX_ROUGHNESS_RANGE.1, 0.05, false),
             Self::SsrPbrThickness => (SSR_PBR_THICKNESS_RANGE.0, SSR_PBR_THICKNESS_RANGE.1, 0.1, false),
@@ -810,6 +821,9 @@ impl SliderKey {
             Self::PcssSunSoftness => cfg.light_shadows.pcss_softness,
             Self::AirLocalStrength => cfg.air_local.strength_scale,
             Self::TerrainPomShadowStrength => cfg.terrain.pom_shadow_strength,
+            Self::TerrainParallaxDepth => 1.0,
+            Self::TerrainParallaxContrast => 0.0,
+            Self::AuthoredSsrReach => REACH_DEFAULT,
             Self::SunNoonElevation => cfg.physical_celestial.sun_noon_elevation_deg,
             Self::SunAzimuthOffset => cfg.physical_celestial.sun_azimuth_offset_deg,
             Self::PhysSunStrength => cfg.physical_celestial.physical_sun_strength,
@@ -1092,6 +1106,7 @@ impl SliderKey {
             Self::PcssSunSoftness => cfg.light_shadows.pcss_softness = clamped,
             Self::AirLocalStrength => cfg.air_local.strength_scale = clamped,
             Self::TerrainPomShadowStrength => cfg.terrain.pom_shadow_strength = clamped,
+            Self::TerrainParallaxDepth | Self::TerrainParallaxContrast | Self::AuthoredSsrReach => {}
             Self::SunNoonElevation => cfg.physical_celestial.sun_noon_elevation_deg = clamped,
             Self::SunAzimuthOffset => cfg.physical_celestial.sun_azimuth_offset_deg = clamped,
             Self::PhysSunStrength => cfg.physical_celestial.physical_sun_strength = clamped,
@@ -1153,14 +1168,28 @@ impl SliderKey {
     }
 
     fn is_dirty(self, cfg: &config::ShaderConfig, snap: &config::ShaderConfig) -> bool {
-        if matches!(self, Self::AirStrength | Self::EnvGameHour) {
+        if matches!(
+            self,
+            Self::AirStrength
+                | Self::EnvGameHour
+                | Self::TerrainParallaxDepth
+                | Self::TerrainParallaxContrast
+                | Self::AuthoredSsrReach
+        ) {
             return false;
         }
         (self.read(cfg, None) - self.read(snap, None)).abs() > 1e-4
     }
 
     fn revert_from(self, cfg: &mut config::ShaderConfig, snap: &config::ShaderConfig) {
-        if matches!(self, Self::AirStrength | Self::EnvGameHour) {
+        if matches!(
+            self,
+            Self::AirStrength
+                | Self::EnvGameHour
+                | Self::TerrainParallaxDepth
+                | Self::TerrainParallaxContrast
+                | Self::AuthoredSsrReach
+        ) {
             return;
         }
         let prev = self.read(snap, None);
@@ -1186,7 +1215,10 @@ impl SliderKey {
             | Self::TonemapTemperature
             | Self::TonemapTint
             | Self::Section(_, SectionField::Lift) => format!("{v:+.3}"),
-            Self::AirStrength => format!("{:.0}%", v * 100.0),
+            Self::AirStrength | Self::TerrainParallaxDepth | Self::TerrainParallaxContrast => {
+                format!("{:.0}%", v * 100.0)
+            }
+            Self::AuthoredSsrReach => format!("{v:.2}"),
             Self::TonemapExposure | Self::AdaptEvBias => format!("{v:+.2} EV"),
             Self::LutStrength => format!("{:.0}%", v * 100.0),
             Self::BloomThreshold | Self::PostWarmth => format!("{v:+.2}"),
@@ -1223,18 +1255,27 @@ pub(super) struct SliderStep {
 #[derive(Component, Clone, Copy)]
 pub(super) struct SliderRevert(SliderKey);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GbufferStatusSnapshot {
+    vram: (u64, u32, u32, u32),
+    live: Option<SurfaceBufferLiveConsumers>,
+    reflect_running: bool,
+}
+
 #[derive(Default)]
 pub(super) struct UiStructure {
     spawned: bool,
     last_page: Option<PageId>,
     last_search: String,
-    last_collapsed: [bool; 4],
+    last_collapsed: [bool; 5],
     last_open: bool,
     last_skin: String,
     last_scale: f32,
     last_dropdown: Option<MenuDrop>,
     last_dirty_mask: u32,
+    last_debug_view_active: bool,
     last_grass_status: Option<(bool, usize, usize, usize, usize)>,
+    last_gbuffer_status: Option<GbufferStatusSnapshot>,
 }
 
 #[derive(Clone, Copy)]
@@ -1284,12 +1325,19 @@ pub(super) fn update_overlay_ui(
         Option<Res<crate::grass_gpu::GrassGpuState>>,
         Option<Res<bevy::light::DirectionalLightShadowMap>>,
     ),
+    mut extra_res: (
+        Option<ResMut<CloudHeightSetting>>,
+        Option<ResMut<ReflectionReach>>,
+        Option<ResMut<TerrainParallaxDepth>>,
+        Option<ResMut<TerrainParallaxContrast>>,
+        Option<Res<SurfaceBufferLiveConsumers>>,
+    ),
     mut wheel: MessageReader<MouseWheel>,
     hosts: (
         Query<Entity, With<OverlayRoot>>,
         Query<Entity, With<SidebarHost>>,
         Query<Entity, With<ContentHost>>,
-        Query<Entity, With<DropdownHost>>,
+        Query<(Entity, Option<&RelativeCursorPosition>), With<DropdownHost>>,
         Query<&Children>,
     ),
     interactions: (
@@ -1416,6 +1464,8 @@ pub(super) fn update_overlay_ui(
         if *p == PointerState::Pressed && state.drag == DragMode::None {
             if let Some(cp) = cursor_pos {
                 state.open_dropdown = None;
+                state.search_focused = false;
+                state.export_name_focused = false;
                 state.drag = match kind {
                     DragKind::TitleBar => DragMode::MoveWindow {
                         grab_dx: cp.x - state.win_x,
@@ -1456,6 +1506,17 @@ pub(super) fn update_overlay_ui(
         }
     }
 
+    // Clamp window & sidebar dimensions against the current viewport every frame so
+    // shrinking the game window never pushes the overlay or resize grip off-screen.
+    let max_win_w = (viewport_w - 24.0).max(500.0);
+    let max_win_h = (viewport_h - 24.0).max(300.0);
+    state.win_w = state.win_w.clamp(500.0, max_win_w);
+    state.win_h = state.win_h.clamp(300.0, max_win_h);
+    state.win_x = state.win_x.clamp(0.0, (viewport_w - state.win_w).max(0.0));
+    state.win_y = state.win_y.clamp(0.0, (viewport_h - state.win_h).max(0.0));
+    let max_sb_w = (state.win_w - 240.0).min(SIDEBAR_WIDTH_RANGE.1).max(SIDEBAR_WIDTH_RANGE.0);
+    state.config.style.sidebar_width = state.config.style.sidebar_width.clamp(SIDEBAR_WIDTH_RANGE.0, max_sb_w);
+
     // 2. Menu / top bar / dropdown actions.
     let mut clicked_menu_tab = false;
     for (p, TopButton(act)) in &interactions.0 {
@@ -1463,28 +1524,34 @@ pub(super) fn update_overlay_ui(
             continue;
         }
         match act {
-            TopAction::Save => match config::save_to_disk(&state.config) {
-                Ok(_) => {
-                    state.saved_config = state.config.clone();
-                    if state.ini_dirty {
-                        commands.queue(|w: &mut World| nvf_play::settings::save_if_present(w));
-                        state.ini_dirty = false;
-                        state.status_line = "Saved ShaderSettings.toml & NVForever.ini".into();
-                    } else {
-                        state.status_line = "Saved ShaderSettings.toml".into();
+            TopAction::Save => {
+                let save_cfg = state.config_for_save();
+                match config::save_to_disk(&save_cfg) {
+                    Ok(_) => {
+                        state.saved_config = save_cfg;
+                        if state.ini_dirty {
+                            commands.queue(|w: &mut World| nvf_play::settings::save_if_present(w));
+                            state.ini_dirty = false;
+                            state.status_line = "Saved ShaderSettings.toml & NVForever.ini".into();
+                        } else {
+                            state.status_line = "Saved ShaderSettings.toml".into();
+                        }
+                        state.open_dropdown = None;
                     }
-                    state.open_dropdown = None;
+                    Err(e) => state.status_line = format!("Save failed: {e}"),
                 }
-                Err(e) => state.status_line = format!("Save failed: {e}"),
-            },
+            }
             TopAction::Reload => {
                 let (cfg, found, err) = config::load_from_disk();
                 if let Some(e) = err {
                     state.status_line = e;
                 } else {
                     state.config = cfg.clone();
-                    state.saved_config = cfg;
+                    state.saved_config = cfg.clone();
+                    state.session_snapshot = cfg;
+                    state.snapshot_taken = state.open;
                     state.synced_initial_preset = false;
+                    state.env_bend_debug_override = false;
                     state.status_line = if found {
                         "Reloaded ShaderSettings.toml".into()
                     } else {
@@ -1508,9 +1575,10 @@ pub(super) fn update_overlay_ui(
                             state.config.tonemapping.enabled = false;
                             commands.queue(|w: &mut World| nvf_play::settings::save_if_present(w));
                             state.ini_dirty = false;
-                            match config::save_to_disk(&state.config) {
+                            let save_cfg = state.config_for_save();
+                            match config::save_to_disk(&save_cfg) {
                                 Ok(_) => {
-                                    state.saved_config = state.config.clone();
+                                    state.saved_config = save_cfg;
                                     state.status_line = format!(
                                         "Exported {} (saved ShaderSettings.toml & NVForever.ini)",
                                         path.display()
@@ -1566,6 +1634,7 @@ pub(super) fn update_overlay_ui(
                 state.search_focused = false;
                 state.export_name_focused = false;
                 apply_debug_view_index(&mut state.config, 0);
+                state.env_bend_debug_override = false;
                 state.status_line = "Cleared active shader debug view".into();
                 state.open_dropdown = None;
             }
@@ -1655,14 +1724,21 @@ pub(super) fn update_overlay_ui(
     }
 
     if left_just_pressed && !clicked_menu_tab && state.open_dropdown.is_some() {
-        let mut inside_dropdown = false;
-        for (p, _) in &interactions.1 {
-            if *p != PointerState::None {
-                inside_dropdown = true;
-            }
-        }
-        if !inside_dropdown {
-            // Leave open only if clicking an action inside dropdown (TopAction::ScaleText already set clicked_menu_tab).
+        let inside_dropdown = hosts
+            .3
+            .single()
+            .ok()
+            .and_then(|(_, rel)| rel)
+            .is_some_and(|rel| {
+                rel.cursor_over()
+                    || rel
+                        .normalized
+                        .is_some_and(|n| (-0.5..=0.5).contains(&n.x) && (-0.5..=0.5).contains(&n.y))
+            });
+        if inside_dropdown {
+            state.search_focused = false;
+            state.export_name_focused = false;
+        } else {
             state.open_dropdown = None;
         }
     }
@@ -1688,12 +1764,28 @@ pub(super) fn update_overlay_ui(
                         GfxBoolKey::PhysicalPbr
                             | GfxBoolKey::SubsurfaceScattering
                             | GfxBoolKey::AuthoredMaterials
-                            | GfxBoolKey::AuthoredReflections
+                            | GfxBoolKey::ScreenSpaceReflections
+                            | GfxBoolKey::RtBounceLight
+                            | GfxBoolKey::RtBounceOutdoors
+                            | GfxBoolKey::RtLampShadows
                     ) {
                         format!("Toggled {:?} -> {} (click Save & restart to apply)", gk, if next { "ON" } else { "OFF" })
                     } else {
                         format!("Toggled {:?} -> {}", gk, if next { "ON" } else { "OFF" })
                     };
+                }
+            }
+            ToggleKey::NoInteriorSunShadows => {
+                if let Some(ref mut sky) = game_res.3 {
+                    let next = !sky.no_interior_sun_shadows;
+                    sky.no_interior_sun_shadows = next;
+                    let shadows = sky.shadows;
+                    commands.queue(move |w: &mut World| crate::sky::set_shadows(w, shadows));
+                    state.ini_dirty = true;
+                    state.status_line = format!(
+                        "No sun shadows indoors {} (applies on cell exit/reload)",
+                        if next { "ON" } else { "OFF" }
+                    );
                 }
             }
             ToggleKey::PresetBypass => {
@@ -1721,23 +1813,11 @@ pub(super) fn update_overlay_ui(
                     }
                 }
             }
-            ToggleKey::BendDebug => {
-                state.config.bend_sss.debug_view = !state.config.bend_sss.debug_view;
-            }
             ToggleKey::AoMultibounce => {
                 state.config.ao.multibounce = !state.config.ao.multibounce;
             }
-            ToggleKey::AoDebug => {
-                state.config.ao.debug_view = !state.config.ao.debug_view;
-            }
-            ToggleKey::SsgiDebug => {
-                state.config.ssgi.debug_view = !state.config.ssgi.debug_view;
-            }
             ToggleKey::HeatHazeForce => {
                 state.config.heat_haze.force_strength = !state.config.heat_haze.force_strength;
-            }
-            ToggleKey::HeatHazeMask => {
-                state.config.heat_haze.mask_view = !state.config.heat_haze.mask_view;
             }
             ToggleKey::PbrDofEnable => {
                 let next = !state.config.depth_of_field.enabled;
@@ -1832,9 +1912,6 @@ pub(super) fn update_overlay_ui(
                 state.config.ssr_pbr.enabled = next;
                 state.status_line = format!("Universal PBR SSR {}", if next { "ON" } else { "OFF" });
             }
-            ToggleKey::SsrPbrDebug => {
-                state.config.ssr_pbr.debug_view = !state.config.ssr_pbr.debug_view;
-            }
             ToggleKey::WetnessEnable => {
                 let next = !state.config.wetness.enabled;
                 state.config.wetness.enabled = next;
@@ -1848,16 +1925,10 @@ pub(super) fn update_overlay_ui(
                 }
                 state.status_line = format!("Force wet streets preview {}", if next { "ON" } else { "OFF" });
             }
-            ToggleKey::WetnessDebug => {
-                state.config.wetness.debug_view = !state.config.wetness.debug_view;
-            }
             ToggleKey::SkinSssEnable => {
                 let next = !state.config.skin_sss.enabled;
                 state.config.skin_sss.enabled = next;
                 state.status_line = format!("G-Buffer Burley Skin SSS {}", if next { "ON" } else { "OFF" });
-            }
-            ToggleKey::SkinSssDebug => {
-                state.config.skin_sss.debug_view = !state.config.skin_sss.debug_view;
             }
             ToggleKey::FlDeferredEnable => {
                 let next = !state.config.flashlight_deferred.enabled;
@@ -1876,9 +1947,6 @@ pub(super) fn update_overlay_ui(
                 let next = !state.config.flashlight_deferred.replace_forward_spot;
                 state.config.flashlight_deferred.replace_forward_spot = next;
                 state.status_line = format!("Replace legacy forward spot {}", if next { "ON" } else { "OFF" });
-            }
-            ToggleKey::FlDeferredDebug => {
-                state.config.flashlight_deferred.debug_view = !state.config.flashlight_deferred.debug_view;
             }
             ToggleKey::PhysSunEnable => {
                 let next = !state.config.physical_celestial.physical_sun;
@@ -1947,6 +2015,16 @@ pub(super) fn update_overlay_ui(
                     state.ini_dirty = true;
                 }
             }
+            ChoiceKey::CloudHeight => {
+                if let Some(ref mut ch) = extra_res.0 {
+                    let len = CLOUD_HEIGHT_CHOICES.len() as isize;
+                    let cur = ch.0.min(CLOUD_HEIGHT_CHOICES.len() - 1) as isize;
+                    let next = (cur + (*dir as isize)).rem_euclid(len) as usize;
+                    ch.0 = next;
+                    state.ini_dirty = true;
+                    state.status_line = format!("Cloud height: {} ({}x)", ch.name(), ch.factor());
+                }
+            }
             ChoiceKey::CloudForcedType => {
                 let next = (state.config.clouds.forced_type.min(3) as isize + (*dir as isize)).rem_euclid(4) as u32;
                 state.config.clouds.forced_type = next;
@@ -1986,11 +2064,63 @@ pub(super) fn update_overlay_ui(
                     state.status_line = format!("Lamp shadows: {}", LIGHT_SHADOW_CHOICES[next]);
                 }
             }
+            ChoiceKey::AuthoredReflections => {
+                if let Some(ref mut g) = game_res.0 {
+                    let cur = Reflections::ALL
+                        .iter()
+                        .position(|&r| r == g.reflections())
+                        .unwrap_or(1);
+                    let next = (cur as isize + (*dir as isize)).rem_euclid(Reflections::ALL.len() as isize) as usize;
+                    let picked = Reflections::ALL[next];
+                    g.set_reflections(picked);
+                    state.ini_dirty = true;
+                    state.status_line = format!(
+                        "Authored reflections: {} (click Save & restart to apply)",
+                        picked.name()
+                    );
+                }
+            }
+            ChoiceKey::RtBounceLook => {
+                if let Some(ref mut g) = game_res.0 {
+                    let cur = RtBounceLook::ALL
+                        .iter()
+                        .position(|&l| l == g.rt_bounce_look)
+                        .unwrap_or(0);
+                    let next = (cur as isize + (*dir as isize)).rem_euclid(RtBounceLook::ALL.len() as isize) as usize;
+                    let picked = RtBounceLook::ALL[next];
+                    g.rt_bounce_look = picked;
+                    state.ini_dirty = true;
+                    state.status_line = format!(
+                        "RT bounce look: {} (click Save & restart to apply)",
+                        picked.name()
+                    );
+                }
+            }
             ChoiceKey::ScreenAa => {
                 if let Some(ref mut g) = game_res.0 {
-                    if g.upscaler.upscaler() != Upscaler::Off {
+                    if g.upscaler.is_temporal() {
                         state.status_line =
-                            "Anti-aliasing disabled while Upscaler is active (set Upscaler -> Off first)".into();
+                            "Anti-aliasing disabled while temporal upscaler is active (set Upscaler -> Off or Bilinear first)".into();
+                    } else if g.upscaler.upscaler() == Upscaler::Bilinear {
+                        const BILINEAR_AA: [(&str, ScreenAa); 3] = [
+                            ("Off", ScreenAa::Off),
+                            ("FXAA", ScreenAa::Fxaa),
+                            ("SMAA", ScreenAa::Smaa),
+                        ];
+                        let cur = BILINEAR_AA
+                            .iter()
+                            .position(|&(_, a)| a == g.screen_aa)
+                            .unwrap_or(0);
+                        let next = (cur as isize + (*dir as isize)).rem_euclid(BILINEAR_AA.len() as isize) as usize;
+                        let (label, aa) = BILINEAR_AA[next];
+                        g.screen_aa = aa;
+                        if aa == ScreenAa::Off {
+                            if let Some(ref mut msaa) = game_res.4 {
+                                msaa.0 = Msaa::Off;
+                            }
+                        }
+                        state.ini_dirty = true;
+                        state.status_line = format!("Anti-aliasing (Bilinear): {label}");
                     } else {
                         let cur = aa_choice_index(Some(g), game_res.4.as_deref());
                         let next = (cur as isize + (*dir as isize)).rem_euclid(AA_CHOICES.len() as isize) as usize;
@@ -2107,13 +2237,16 @@ pub(super) fn update_overlay_ui(
             ChoiceKey::PbrDofDebugView => {
                 let cur = state.config.depth_of_field.debug_view.min(12) as isize;
                 let next = (cur + (*dir as isize)).rem_euclid(13) as u32;
-                state.config.depth_of_field.debug_view = next;
+                let idx = if next == 0 { 0 } else { (next + 4) as usize };
+                apply_debug_view_index(&mut state.config, idx);
+                state.env_bend_debug_override = false;
                 state.status_line = format!("DoF debug: {}", dof_debug_name(next));
             }
             ChoiceKey::DebugViewExclusive => {
                 let cur = debug_view_index(&state.config) as isize;
                 let next = (cur + (*dir as isize)).rem_euclid(DEBUG_VIEW_COUNT as isize) as usize;
                 apply_debug_view_index(&mut state.config, next);
+                state.env_bend_debug_override = false;
                 state.status_line = format!("Debug view: {}", debug_view_name(next));
             }
             ChoiceKey::EnvWeather => {
@@ -2154,20 +2287,36 @@ pub(super) fn update_overlay_ui(
         let cur = read_slider_val(
             *key,
             &state.config,
-            game_res.1.as_deref(),
-            game_res.7.as_deref(),
-            game_res.3.as_deref(),
+            SliderReadRes {
+                air: game_res.1.as_deref(),
+                env_ctrl: game_res.7.as_deref(),
+                sky: game_res.3.as_deref(),
+                ssr_reach: extra_res.1.as_deref(),
+                parallax_depth: extra_res.2.as_deref(),
+                parallax_contrast: extra_res.3.as_deref(),
+            },
         );
         let next = key.step_value(cur, *dir);
         write_slider_val(
             *key,
             &mut state.config,
-            game_res.1.as_deref_mut(),
-            game_res.7.as_deref_mut(),
-            game_res.3.as_deref_mut(),
+            SliderWriteRes {
+                air: game_res.1.as_deref_mut(),
+                env_ctrl: game_res.7.as_deref_mut(),
+                sky: game_res.3.as_deref_mut(),
+                ssr_reach: extra_res.1.as_deref_mut(),
+                parallax_depth: extra_res.2.as_deref_mut(),
+                parallax_contrast: extra_res.3.as_deref_mut(),
+            },
             next,
         );
-        if *key == SliderKey::AirStrength {
+        if matches!(
+            *key,
+            SliderKey::AirStrength
+                | SliderKey::AuthoredSsrReach
+                | SliderKey::TerrainParallaxDepth
+                | SliderKey::TerrainParallaxContrast
+        ) {
             state.ini_dirty = true;
         }
         if key.is_visual_preset() {
@@ -2198,12 +2347,23 @@ pub(super) fn update_overlay_ui(
             write_slider_val(
                 *key,
                 &mut state.config,
-                game_res.1.as_deref_mut(),
-                game_res.7.as_deref_mut(),
-                game_res.3.as_deref_mut(),
+                SliderWriteRes {
+                    air: game_res.1.as_deref_mut(),
+                    env_ctrl: game_res.7.as_deref_mut(),
+                    sky: game_res.3.as_deref_mut(),
+                    ssr_reach: extra_res.1.as_deref_mut(),
+                    parallax_depth: extra_res.2.as_deref_mut(),
+                    parallax_contrast: extra_res.3.as_deref_mut(),
+                },
                 v,
             );
-            if *key == SliderKey::AirStrength {
+            if matches!(
+                *key,
+                SliderKey::AirStrength
+                    | SliderKey::AuthoredSsrReach
+                    | SliderKey::TerrainParallaxDepth
+                    | SliderKey::TerrainParallaxContrast
+            ) {
                 state.ini_dirty = true;
             }
             if key.is_visual_preset() {
@@ -2242,14 +2402,11 @@ pub(super) fn update_overlay_ui(
     // 6. Advance smooth toggle knob slides (MenuWidgets.cpp: DeltaTime * 10.0).
     let is_on = |tk: ToggleKey, cfg: &config::ShaderConfig| match tk {
         ToggleKey::Gfx(gk) => game_res.0.as_deref().is_some_and(|g| gk.get(g)),
+        ToggleKey::NoInteriorSunShadows => game_res.3.as_deref().is_some_and(|s| s.no_interior_sun_shadows),
         ToggleKey::PresetBypass => game_res.2.as_deref().is_some_and(TonePresets::is_bypassed),
         ToggleKey::TonemapEnable => cfg.visual_preset.enabled,
-        ToggleKey::BendDebug => cfg.bend_sss.debug_view,
         ToggleKey::AoMultibounce => cfg.ao.multibounce,
-        ToggleKey::AoDebug => cfg.ao.debug_view,
-        ToggleKey::SsgiDebug => cfg.ssgi.debug_view,
         ToggleKey::HeatHazeForce => cfg.heat_haze.force_strength,
-        ToggleKey::HeatHazeMask => cfg.heat_haze.mask_view,
         ToggleKey::PbrDofEnable => cfg.depth_of_field.enabled,
         ToggleKey::PbrDofScatter => cfg.depth_of_field.scatter_enabled,
         ToggleKey::PbrDofDistantBlur => cfg.depth_of_field.distant_blur,
@@ -2268,16 +2425,12 @@ pub(super) fn update_overlay_ui(
         ToggleKey::PostPhysicalHalation => cfg.post_extra.physical_halation,
         ToggleKey::TerrainPomSelfShadow => cfg.terrain.pom_self_shadow,
         ToggleKey::SsrPbrEnable => cfg.ssr_pbr.enabled,
-        ToggleKey::SsrPbrDebug => cfg.ssr_pbr.debug_view,
         ToggleKey::WetnessEnable => cfg.wetness.enabled,
         ToggleKey::WetnessForce => cfg.wetness.force_wetness,
-        ToggleKey::WetnessDebug => cfg.wetness.debug_view,
         ToggleKey::SkinSssEnable => cfg.skin_sss.enabled,
-        ToggleKey::SkinSssDebug => cfg.skin_sss.debug_view,
         ToggleKey::FlDeferredEnable => cfg.flashlight_deferred.enabled,
         ToggleKey::FlDeferredPreview => cfg.flashlight_deferred.always_on_preview,
         ToggleKey::FlDeferredReplaceForward => cfg.flashlight_deferred.replace_forward_spot,
-        ToggleKey::FlDeferredDebug => cfg.flashlight_deferred.debug_view,
         ToggleKey::PhysSunEnable => cfg.physical_celestial.physical_sun,
         ToggleKey::PhysSunArc => cfg.physical_celestial.physical_sun_arc,
         ToggleKey::PhysSunSeasonalDecl => cfg.physical_celestial.seasonal_declination,
@@ -2312,21 +2465,21 @@ pub(super) fn update_overlay_ui(
         ToggleKey::Gfx(GfxBoolKey::Sharpen),
         ToggleKey::Gfx(GfxBoolKey::Anisotropic),
         ToggleKey::Gfx(GfxBoolKey::AuthoredMaterials),
-        ToggleKey::Gfx(GfxBoolKey::AuthoredReflections),
+        ToggleKey::Gfx(GfxBoolKey::ScreenSpaceReflections),
+        ToggleKey::Gfx(GfxBoolKey::RtBounceLight),
+        ToggleKey::Gfx(GfxBoolKey::RtBounceOutdoors),
+        ToggleKey::Gfx(GfxBoolKey::RtLampShadows),
         ToggleKey::Gfx(GfxBoolKey::WaterMirror),
         ToggleKey::Gfx(GfxBoolKey::WaterReflections),
         ToggleKey::Gfx(GfxBoolKey::WaterEffects),
         ToggleKey::Gfx(GfxBoolKey::TerrainHeightBlend),
         ToggleKey::Gfx(GfxBoolKey::TerrainAntiTiling),
         ToggleKey::Gfx(GfxBoolKey::TerrainParallax),
+        ToggleKey::NoInteriorSunShadows,
         ToggleKey::PresetBypass,
         ToggleKey::TonemapEnable,
-        ToggleKey::BendDebug,
         ToggleKey::AoMultibounce,
-        ToggleKey::AoDebug,
-        ToggleKey::SsgiDebug,
         ToggleKey::HeatHazeForce,
-        ToggleKey::HeatHazeMask,
         ToggleKey::PbrDofEnable,
         ToggleKey::PbrDofScatter,
         ToggleKey::PbrDofDistantBlur,
@@ -2345,16 +2498,12 @@ pub(super) fn update_overlay_ui(
         ToggleKey::PostPhysicalHalation,
         ToggleKey::TerrainPomSelfShadow,
         ToggleKey::SsrPbrEnable,
-        ToggleKey::SsrPbrDebug,
         ToggleKey::WetnessEnable,
         ToggleKey::WetnessForce,
-        ToggleKey::WetnessDebug,
         ToggleKey::SkinSssEnable,
-        ToggleKey::SkinSssDebug,
         ToggleKey::FlDeferredEnable,
         ToggleKey::FlDeferredPreview,
         ToggleKey::FlDeferredReplaceForward,
-        ToggleKey::FlDeferredDebug,
         ToggleKey::PhysSunEnable,
         ToggleKey::PhysSunArc,
         ToggleKey::PhysSunSeasonalDecl,
@@ -2372,19 +2521,23 @@ pub(super) fn update_overlay_ui(
         *slide = if goal > *slide { (*slide + step).min(goal) } else { (*slide - step).max(goal) };
     }
 
-    // Compute coarse dirty bitmask for sidebar folder/page ` *` marks.
+    // Compute coarse dirty bitmask for sidebar folder/page ` *` marks (bits 0..=15).
     let dirty_mask = (state.page_dirty(PageId::Sky) as u32)
         | ((state.page_dirty(PageId::Clouds) as u32) << 1)
         | ((state.page_dirty(PageId::Fog) as u32) << 2)
-        | ((state.page_dirty(PageId::Shadows) as u32) << 3)
-        | ((state.page_dirty(PageId::Indirect) as u32) << 4)
-        | ((state.page_dirty(PageId::TimeOfDay) as u32) << 5)
-        | ((state.page_dirty(PageId::VolumetricLight) as u32) << 6)
-        | ((state.page_dirty(PageId::Tonemapping) as u32) << 7)
-        | ((state.page_dirty(PageId::GlowBloom) as u32) << 8)
-        | ((state.page_dirty(PageId::DepthOfField) as u32) << 9)
-        | ((state.page_dirty(PageId::WaterMisc) as u32) << 10)
-        | ((state.page_dirty(PageId::Grass) as u32) << 11);
+        | ((state.page_dirty(PageId::VolumetricLight) as u32) << 3)
+        | ((state.page_dirty(PageId::Shadows) as u32) << 4)
+        | ((state.page_dirty(PageId::Indirect) as u32) << 5)
+        | ((state.page_dirty(PageId::FlashlightSkin) as u32) << 6)
+        | ((state.page_dirty(PageId::TimeOfDay) as u32) << 7)
+        | ((state.page_dirty(PageId::WaterMisc) as u32) << 8)
+        | ((state.page_dirty(PageId::Terrain) as u32) << 9)
+        | ((state.page_dirty(PageId::Grass) as u32) << 10)
+        | ((state.page_dirty(PageId::Tonemapping) as u32) << 11)
+        | ((state.page_dirty(PageId::GlowBloom) as u32) << 12)
+        | ((state.page_dirty(PageId::DepthOfField) as u32) << 13)
+        | ((state.page_dirty(PageId::Display) as u32) << 14)
+        | ((state.page_dirty(PageId::DebugViews) as u32) << 15);
 
     // 7. Structural rebuild ONLY when hosts exist and page/search/folders/dirty/open changed.
     let grass_status_key = game_res.11.as_deref().map(|g| {
@@ -2396,12 +2549,30 @@ pub(super) fn update_overlay_ui(
             shadow_resolution_index(game_res.12.as_deref()),
         )
     });
+    let gbuffer_status_key = GbufferStatusSnapshot {
+        vram: live_vram_snapshot(),
+        live: extra_res.4.as_deref().copied(),
+        reflect_running: crate::surface_buffer::reflect::running(),
+    };
+    let debug_view_active = debug_view_index(&state.config) > 0;
+    let page_or_search_changed =
+        cache.last_page != Some(state.active_page) || cache.last_search != state.search;
+    if page_or_search_changed {
+        for (kind, mut sp, _) in &mut visual.4 {
+            if *kind == OverlayScroll::Content {
+                sp.x = 0.0;
+                sp.y = 0.0;
+            }
+        }
+    }
     let structure_dirty = !cache.last_open
-        || cache.last_page != Some(state.active_page)
-        || cache.last_search != state.search
+        || page_or_search_changed
         || cache.last_collapsed != state.collapsed_folders
         || cache.last_dirty_mask != dirty_mask
-        || (state.active_page == PageId::Status && cache.last_grass_status != grass_status_key);
+        || (state.active_page == PageId::DebugViews && cache.last_debug_view_active != debug_view_active)
+        || (state.active_page == PageId::Status
+            && (cache.last_grass_status != grass_status_key
+                || cache.last_gbuffer_status.as_ref() != Some(&gbuffer_status_key)));
 
     if structure_dirty {
         if let (Ok(sb), Ok(ct)) = (hosts.1.single(), hosts.2.single()) {
@@ -2437,19 +2608,26 @@ pub(super) fn update_overlay_ui(
                 game_res.10.as_deref(),
                 game_res.11.as_deref(),
                 game_res.12.as_deref(),
+                extra_res.0.as_deref(),
+                extra_res.1.as_deref(),
+                extra_res.2.as_deref(),
+                extra_res.3.as_deref(),
+                extra_res.4.as_deref(),
             );
             cache.last_open = true;
             cache.last_page = Some(state.active_page);
             cache.last_search = state.search.clone();
             cache.last_collapsed = state.collapsed_folders;
             cache.last_dirty_mask = dirty_mask;
+            cache.last_debug_view_active = debug_view_active;
             cache.last_grass_status = grass_status_key;
+            cache.last_gbuffer_status = Some(gbuffer_status_key);
         }
     }
 
     // Rebuild dropdown contents when open_dropdown changes.
     if cache.last_dropdown != state.open_dropdown {
-        if let Ok(dd) = hosts.3.single() {
+        if let Ok((dd, _)) = hosts.3.single() {
             clear_children(&mut commands, dd, &hosts.4);
             if let Some(menu) = state.open_dropdown {
                 build_dropdown(&mut commands, dd, menu, &state, &pal, &metrics, font_handle.as_ref());
@@ -2476,15 +2654,21 @@ pub(super) fn update_overlay_ui(
                     Some(MenuDrop::Help) => 88.0 * metrics.scale,
                     _ => 8.0,
                 });
+                node.max_height = Val::Px((state.win_h - 80.0).max(160.0));
             }
             OverlayNode::SliderThumb(skey) => {
                 let (lo, hi, _, _) = skey.bounds();
                 let v = read_slider_val(
                     skey,
                     &state.config,
-                    game_res.1.as_deref(),
-                    game_res.7.as_deref(),
-                    game_res.3.as_deref(),
+                    SliderReadRes {
+                        air: game_res.1.as_deref(),
+                        env_ctrl: game_res.7.as_deref(),
+                        sky: game_res.3.as_deref(),
+                        ssr_reach: extra_res.1.as_deref(),
+                        parallax_depth: extra_res.2.as_deref(),
+                        parallax_contrast: extra_res.3.as_deref(),
+                    },
                 );
                 let frac = ((v - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0);
                 // Keep 10 px grab thumb inside the track from edge to edge (~93% span).
@@ -2529,7 +2713,24 @@ pub(super) fn update_overlay_ui(
                     (state.export_name.clone(), pal.text)
                 }
             }
-            OverlayText::StatusLeft => (format!("Vegas Shaders // NVForever | {}", state.status_line), pal.text_disabled),
+            OverlayText::StatusLeft => {
+                let dbg_idx = debug_view_index(&state.config);
+                if dbg_idx > 0 {
+                    (
+                        format!(
+                            "Vegas Shaders // NVForever | [DEBUG VIEW: {}] | {}",
+                            debug_view_name(dbg_idx),
+                            state.status_line
+                        ),
+                        pal.restart_orange,
+                    )
+                } else {
+                    (
+                        format!("Vegas Shaders // NVForever | {}", state.status_line),
+                        pal.text_disabled,
+                    )
+                }
+            }
             OverlayText::RowLabelSlider(skey) => {
                 let base = slider_label(skey);
                 let dirty = skey.is_dirty(&state.config, &state.saved_config);
@@ -2541,23 +2742,11 @@ pub(super) fn update_overlay_ui(
                     ToggleKey::TonemapEnable => {
                         state.config.visual_preset.enabled != state.saved_config.visual_preset.enabled
                     }
-                    ToggleKey::BendDebug => {
-                        state.config.bend_sss.debug_view != state.saved_config.bend_sss.debug_view
-                    }
                     ToggleKey::AoMultibounce => {
                         state.config.ao.multibounce != state.saved_config.ao.multibounce
                     }
-                    ToggleKey::AoDebug => {
-                        state.config.ao.debug_view != state.saved_config.ao.debug_view
-                    }
-                    ToggleKey::SsgiDebug => {
-                        state.config.ssgi.debug_view != state.saved_config.ssgi.debug_view
-                    }
                     ToggleKey::HeatHazeForce => {
                         state.config.heat_haze.force_strength != state.saved_config.heat_haze.force_strength
-                    }
-                    ToggleKey::HeatHazeMask => {
-                        state.config.heat_haze.mask_view != state.saved_config.heat_haze.mask_view
                     }
                     ToggleKey::PbrDofEnable => {
                         state.config.depth_of_field.enabled != state.saved_config.depth_of_field.enabled
@@ -2610,23 +2799,14 @@ pub(super) fn update_overlay_ui(
                     ToggleKey::SsrPbrEnable => {
                         state.config.ssr_pbr.enabled != state.saved_config.ssr_pbr.enabled
                     }
-                    ToggleKey::SsrPbrDebug => {
-                        state.config.ssr_pbr.debug_view != state.saved_config.ssr_pbr.debug_view
-                    }
                     ToggleKey::WetnessEnable => {
                         state.config.wetness.enabled != state.saved_config.wetness.enabled
                     }
                     ToggleKey::WetnessForce => {
                         state.config.wetness.force_wetness != state.saved_config.wetness.force_wetness
                     }
-                    ToggleKey::WetnessDebug => {
-                        state.config.wetness.debug_view != state.saved_config.wetness.debug_view
-                    }
                     ToggleKey::SkinSssEnable => {
                         state.config.skin_sss.enabled != state.saved_config.skin_sss.enabled
-                    }
-                    ToggleKey::SkinSssDebug => {
-                        state.config.skin_sss.debug_view != state.saved_config.skin_sss.debug_view
                     }
                     ToggleKey::FlDeferredEnable => {
                         state.config.flashlight_deferred.enabled != state.saved_config.flashlight_deferred.enabled
@@ -2636,9 +2816,6 @@ pub(super) fn update_overlay_ui(
                     }
                     ToggleKey::FlDeferredReplaceForward => {
                         state.config.flashlight_deferred.replace_forward_spot != state.saved_config.flashlight_deferred.replace_forward_spot
-                    }
-                    ToggleKey::FlDeferredDebug => {
-                        state.config.flashlight_deferred.debug_view != state.saved_config.flashlight_deferred.debug_view
                     }
                     ToggleKey::PhysSunEnable => {
                         state.config.physical_celestial.physical_sun != state.saved_config.physical_celestial.physical_sun
@@ -2663,6 +2840,7 @@ pub(super) fn update_overlay_ui(
                     }
                     ToggleKey::PresetBypass
                     | ToggleKey::Gfx(_)
+                    | ToggleKey::NoInteriorSunShadows
                     | ToggleKey::GrassEnabled
                     | ToggleKey::EnvFreezeClock => false,
                 };
@@ -2672,9 +2850,14 @@ pub(super) fn update_overlay_ui(
                 skey.format(read_slider_val(
                     skey,
                     &state.config,
-                    game_res.1.as_deref(),
-                    game_res.7.as_deref(),
-                    game_res.3.as_deref(),
+                    SliderReadRes {
+                        air: game_res.1.as_deref(),
+                        env_ctrl: game_res.7.as_deref(),
+                        sky: game_res.3.as_deref(),
+                        ssr_reach: extra_res.1.as_deref(),
+                        parallax_depth: extra_res.2.as_deref(),
+                        parallax_contrast: extra_res.3.as_deref(),
+                    },
                 )),
                 pal.text,
             ),
@@ -2691,6 +2874,7 @@ pub(super) fn update_overlay_ui(
                     game_res.7.as_deref(),
                     game_res.10.as_deref(),
                     game_res.12.as_deref(),
+                    extra_res.0.as_deref(),
                 ),
                 pal.text,
             ),
@@ -3227,6 +3411,7 @@ fn spawn_overlay_shell(
                 DropdownHost,
                 OverlayNode::Dropdown,
                 OverlayVis::Dropdown,
+                RelativeCursorPosition::default(),
                 GlobalZIndex(Z_POPUP),
                 FocusPolicy::Block,
                 Node {
@@ -3234,13 +3419,16 @@ fn spawn_overlay_shell(
                     left: Val::Px(10.0),
                     top: Val::Px(52.0 * metrics.scale),
                     min_width: Val::Px(210.0),
+                    max_height: Val::Px((state.win_h - 80.0).max(160.0)),
                     flex_direction: FlexDirection::Column,
                     padding: UiRect::all(Val::Px(6.0)),
                     row_gap: Val::Px(2.0),
+                    overflow: Overflow::scroll_y(),
                     border: UiRect::all(Val::Px(1.0)),
                     border_radius: BorderRadius::all(Val::Px(r)),
                     ..default()
                 },
+                ScrollPosition::default(),
                 BackgroundColor(pal.popup_bg),
                 BorderColor::all(pal.border),
                 Visibility::Hidden,
@@ -3460,7 +3648,7 @@ fn build_sidebar(
 enum RowSpec {
     Toggle { label: &'static str, key: ToggleKey, restart: bool },
     Slider { label: &'static str, key: SliderKey, revertable: bool },
-    Choice { label: &'static str, key: ChoiceKey },
+    Choice { label: &'static str, key: ChoiceKey, restart: bool },
     Action { label: &'static str, button: &'static str, action: TopAction },
     TextInput { label: &'static str, action: TopAction, text: OverlayText, paint: OverlayPaint },
     SubHeader(&'static str),
@@ -3644,6 +3832,9 @@ fn slider_label(skey: SliderKey) -> &'static str {
         SliderKey::FlCookieStrength => "Flashlight lens cookie",
         SliderKey::FlContactShadows => "Flashlight contact shadows",
         SliderKey::FlVolumetric => "Flashlight volumetric shaft",
+        SliderKey::TerrainParallaxDepth => "Terrain parallax depth",
+        SliderKey::TerrainParallaxContrast => "Terrain parallax contrast",
+        SliderKey::AuthoredSsrReach => "Authored SSR roughness reach",
         SliderKey::SunNoonElevation => "Sun noon elevation",
         SliderKey::SunAzimuthOffset => "Sun azimuth offset",
         SliderKey::PhysSunStrength => "Physical sun strength",
@@ -3670,7 +3861,8 @@ fn toggle_label(tk: ToggleKey) -> &'static str {
         ToggleKey::Gfx(GfxBoolKey::ScreenSpaceShadows) => "Screen-space shadows (Bend)",
         ToggleKey::Gfx(GfxBoolKey::TerrainShadows) => "Terrain shadows",
         ToggleKey::Gfx(GfxBoolKey::FineShadows) => "Longer shadows (Fine)",
-        ToggleKey::Gfx(GfxBoolKey::SubsurfaceScattering) => "Subsurface scattering",
+        ToggleKey::NoInteriorSunShadows => "No sun shadows indoors",
+        ToggleKey::Gfx(GfxBoolKey::SubsurfaceScattering) => "Legacy forward SSS",
         ToggleKey::Gfx(GfxBoolKey::AmbientOcclusion) => "Ambient occlusion",
         ToggleKey::Gfx(GfxBoolKey::Ssgi) => "SSGI bounce light",
         ToggleKey::Gfx(GfxBoolKey::MeshTerrainBlend) => "Mesh-terrain blend",
@@ -3684,7 +3876,10 @@ fn toggle_label(tk: ToggleKey) -> &'static str {
         ToggleKey::Gfx(GfxBoolKey::Sharpen) => "Sharpening (CAS)",
         ToggleKey::Gfx(GfxBoolKey::Anisotropic) => "Anisotropic filtering 16x",
         ToggleKey::Gfx(GfxBoolKey::AuthoredMaterials) => "Authored PBR materials",
-        ToggleKey::Gfx(GfxBoolKey::AuthoredReflections) => "Reflections on authored mats",
+        ToggleKey::Gfx(GfxBoolKey::ScreenSpaceReflections) => "Screen-space reflections (authored)",
+        ToggleKey::Gfx(GfxBoolKey::RtBounceLight) => "Ray-traced bounce light",
+        ToggleKey::Gfx(GfxBoolKey::RtBounceOutdoors) => "Bounce light outdoors",
+        ToggleKey::Gfx(GfxBoolKey::RtLampShadows) => "Ray-traced lamp shadows",
         ToggleKey::Gfx(GfxBoolKey::WaterMirror) => "Water mirror reflections",
         ToggleKey::Gfx(GfxBoolKey::WaterReflections) => "SSR water reflections",
         ToggleKey::Gfx(GfxBoolKey::WaterEffects) => "Water effects / caustics",
@@ -3693,12 +3888,8 @@ fn toggle_label(tk: ToggleKey) -> &'static str {
         ToggleKey::Gfx(GfxBoolKey::TerrainParallax) => "Terrain parallax",
         ToggleKey::PresetBypass => "A/B bypass (compare Default)",
         ToggleKey::TonemapEnable => "Live preset override",
-        ToggleKey::BendDebug => "Bend mask debug view",
         ToggleKey::AoMultibounce => "AO colored multibounce",
-        ToggleKey::AoDebug => "AO greyscale debug view",
-        ToggleKey::SsgiDebug => "SSGI isolate debug view",
         ToggleKey::HeatHazeForce => "Force full heat haze strength",
-        ToggleKey::HeatHazeMask => "Heat haze mask debug view",
         ToggleKey::PbrDofEnable => "Enable Modern PBR DoF",
         ToggleKey::PbrDofScatter => "GPU HDR bokeh scatter",
         ToggleKey::PbrDofDistantBlur => "Distant terrain blur",
@@ -3717,16 +3908,12 @@ fn toggle_label(tk: ToggleKey) -> &'static str {
         ToggleKey::PostPhysicalHalation => "Physical solar halation",
         ToggleKey::TerrainPomSelfShadow => "Terrain POM self-shadow",
         ToggleKey::SsrPbrEnable => "Universal PBR SSR (G-Buffer)",
-        ToggleKey::SsrPbrDebug => "SSR PBR hits debug view",
         ToggleKey::WetnessEnable => "Screen-space wetness & puddles",
         ToggleKey::WetnessForce => "Force wet preview (dry weather)",
-        ToggleKey::WetnessDebug => "Wetness & puddles debug view",
         ToggleKey::SkinSssEnable => "Burley Skin SSS (G-Buffer, MSAA-safe)",
-        ToggleKey::SkinSssDebug => "Skin SSS mask & radius debug view",
         ToggleKey::FlDeferredEnable => "Deferred PBR tactical flashlight",
         ToggleKey::FlDeferredPreview => "Flashlight always-on preview",
         ToggleKey::FlDeferredReplaceForward => "Replace legacy forward spot light",
-        ToggleKey::FlDeferredDebug => "Flashlight PBR & shadow debug view",
         ToggleKey::PhysSunEnable => "Physical Sun optics (live)",
         ToggleKey::PhysSunArc => "Physical east-south-west sun arc",
         ToggleKey::PhysSunSeasonalDecl => "Seasonal Mojave declination",
@@ -3789,7 +3976,8 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
         PageId::Clouds => vec![
             RowSpec::SubHeader("Clouds"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::VolumetricClouds)), key: ToggleKey::Gfx(GfxBoolKey::VolumetricClouds), restart: false },
-            RowSpec::Choice { label: "Cloud quality level", key: ChoiceKey::CloudLevel },
+            RowSpec::Choice { label: "Cloud quality level", key: ChoiceKey::CloudLevel, restart: false },
+            RowSpec::Choice { label: "Cloud height", key: ChoiceKey::CloudHeight, restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::CloudShadows)), key: ToggleKey::Gfx(GfxBoolKey::CloudShadows), restart: false },
             RowSpec::SubHeader("Physical Cloud Suite"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::CloudPhysicalArchetypes), key: ToggleKey::CloudPhysicalArchetypes, restart: false },
@@ -3797,7 +3985,7 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             slider_row(SliderKey::CloudCirrusScale),
             RowSpec::Note("Turning Physical cloud archetypes OFF falls back live to the classic refined cloud march."),
             RowSpec::SubHeader("Cloud Shape & Coverage"),
-            RowSpec::Choice { label: "Force cloud type", key: ChoiceKey::CloudForcedType },
+            RowSpec::Choice { label: "Force cloud type", key: ChoiceKey::CloudForcedType, restart: false },
             slider_row(SliderKey::CloudDensity),
             slider_row(SliderKey::CloudSteps),
             slider_row(SliderKey::CloudShape),
@@ -3819,11 +4007,13 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             slider_row(SliderKey::PresetFogDensity),
             slider_row(SliderKey::DesertHazeScale),
             RowSpec::Note("Fog density scale thins fade alpha (<1); Preset fog density pulls/pushes fog distance."),
+            RowSpec::SubHeader("Aerial Perspective"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::AerialPerspective)), key: ToggleKey::Gfx(GfxBoolKey::AerialPerspective), restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::AerialPhysicalLut), key: ToggleKey::AerialPhysicalLut, restart: false },
             slider_row(SliderKey::AerialStrength),
             slider_row(SliderKey::AerialDomeMix),
             slider_row(SliderKey::AerialLobe),
+            RowSpec::SubHeader("Desert Haze"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::DesertHaze)), key: ToggleKey::Gfx(GfxBoolKey::DesertHaze), restart: false },
             slider_row(SliderKey::HazeDensity),
             slider_row(SliderKey::HazeSunMix),
@@ -3834,96 +4024,68 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             slider_row(SliderKey::HeatFarStart),
             slider_row(SliderKey::HeatFarFull),
             RowSpec::Toggle { label: toggle_label(ToggleKey::HeatHazeForce), key: ToggleKey::HeatHazeForce, restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::HeatHazeMask), key: ToggleKey::HeatHazeMask, restart: false },
+        ],
+        PageId::VolumetricLight => vec![
+            RowSpec::SubHeader("Volumetric Air & Dust"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::VolumetricLight)), key: ToggleKey::Gfx(GfxBoolKey::VolumetricLight), restart: false },
+            RowSpec::Slider { label: slider_label(SliderKey::AirStrength), key: SliderKey::AirStrength, revertable: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::AirLocalLights), key: ToggleKey::AirLocalLights, restart: false },
+            slider_row(SliderKey::AirLocalStrength),
+            RowSpec::SubHeader("Sun Shafts"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::LightShafts)), key: ToggleKey::Gfx(GfxBoolKey::LightShafts), restart: false },
+            slider_row(SliderKey::ShaftsScale),
+            slider_row(SliderKey::ShaftsLength),
+            slider_row(SliderKey::ShaftsSourceRadius),
         ],
         PageId::Shadows => vec![
-            RowSpec::SubHeader("Bend Studio Contact Shadows"),
+            RowSpec::SubHeader("Bend Contact Shadows"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::ScreenSpaceShadows)), key: ToggleKey::Gfx(GfxBoolKey::ScreenSpaceShadows), restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::BendDebug), key: ToggleKey::BendDebug, restart: false },
             slider_row(SliderKey::BendSamples),
             slider_row(SliderKey::BendThickness),
             slider_row(SliderKey::BendBilinear),
             slider_row(SliderKey::BendContrast),
-            RowSpec::SubHeader("Sun Cascades, PCSS & Skin"),
-            RowSpec::Choice { label: "Sun shadows", key: ChoiceKey::SunShadows },
-            RowSpec::Choice { label: "Shadow resolution", key: ChoiceKey::ShadowResolution },
-            RowSpec::Choice { label: "Shadow filtering", key: ChoiceKey::ShadowFilter },
+            RowSpec::SubHeader("Sun Cascades & PCSS"),
+            RowSpec::Choice { label: "Sun shadows", key: ChoiceKey::SunShadows, restart: false },
+            RowSpec::Choice { label: "Shadow resolution", key: ChoiceKey::ShadowResolution, restart: false },
+            RowSpec::Choice { label: "Shadow filtering", key: ChoiceKey::ShadowFilter, restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::PcssSunShadows), key: ToggleKey::PcssSunShadows, restart: false },
             slider_row(SliderKey::PcssSunSoftness),
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::TerrainShadows)), key: ToggleKey::Gfx(GfxBoolKey::TerrainShadows), restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::FineShadows)), key: ToggleKey::Gfx(GfxBoolKey::FineShadows), restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::SubsurfaceScattering)), key: ToggleKey::Gfx(GfxBoolKey::SubsurfaceScattering), restart: true },
-            RowSpec::SubHeader("G-Buffer Burley Skin SSS (MSAA-Safe)"),
-            RowSpec::Toggle { label: toggle_label(ToggleKey::SkinSssEnable), key: ToggleKey::SkinSssEnable, restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::SkinSssDebug), key: ToggleKey::SkinSssDebug, restart: false },
-            slider_row(SliderKey::SkinSssStrength),
-            slider_row(SliderKey::SkinSssRadiusMm),
-            slider_row(SliderKey::SkinSssAlbedoDetail),
-            slider_row(SliderKey::SkinSssDepthFollow),
-            slider_row(SliderKey::SkinSssNormalFollow),
-            slider_row(SliderKey::SkinSssSpecProtect),
-            slider_row(SliderKey::SkinSssWarmth),
-            RowSpec::SubHeader("ALCS Point/Spot Lamp Shadows"),
-            RowSpec::Choice { label: "Lamp shadows mode", key: ChoiceKey::LightShadows },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::NoInteriorSunShadows), key: ToggleKey::NoInteriorSunShadows, restart: false },
+            RowSpec::SubHeader("ALCS Lamp Shadows"),
+            RowSpec::Choice { label: "Lamp shadows mode", key: ChoiceKey::LightShadows, restart: false },
             slider_row(SliderKey::LightShadowMaxLights),
             slider_row(SliderKey::LightShadowDraws),
         ],
         PageId::Indirect => vec![
-            RowSpec::SubHeader("Ambient Occlusion & Bounce"),
+            RowSpec::SubHeader("Ambient Occlusion (GTAO)"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::AmbientOcclusion)), key: ToggleKey::Gfx(GfxBoolKey::AmbientOcclusion), restart: false },
-            RowSpec::Choice { label: "AO quality", key: ChoiceKey::AoLevel },
+            RowSpec::Choice { label: "AO quality", key: ChoiceKey::AoLevel, restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::AoBentNormals), key: ToggleKey::AoBentNormals, restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::Ssgi)), key: ToggleKey::Gfx(GfxBoolKey::Ssgi), restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::MeshTerrainBlend)), key: ToggleKey::Gfx(GfxBoolKey::MeshTerrainBlend), restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::DistantLights)), key: ToggleKey::Gfx(GfxBoolKey::DistantLights), restart: false },
-            RowSpec::SubHeader("AO Parameters"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::AoMultibounce), key: ToggleKey::AoMultibounce, restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::AoDebug), key: ToggleKey::AoDebug, restart: false },
+            RowSpec::SubHeader("AO Parameters"),
             slider_row(SliderKey::AoStrength),
             slider_row(SliderKey::AoRadius),
             slider_row(SliderKey::AoLamps),
             slider_row(SliderKey::AoExponent),
             slider_row(SliderKey::AoFadeStart),
             slider_row(SliderKey::AoFadeEnd),
-            RowSpec::SubHeader("SSGI Bounce Parameters"),
-            RowSpec::Toggle { label: toggle_label(ToggleKey::SsgiDebug), key: ToggleKey::SsgiDebug, restart: false },
+            RowSpec::SubHeader("Screen-Space GI (SSGI)"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::Ssgi)), key: ToggleKey::Gfx(GfxBoolKey::Ssgi), restart: false },
             slider_row(SliderKey::SsgiStrength),
             slider_row(SliderKey::SsgiRadius),
-            RowSpec::SubHeader("Universal PBR Screen-Space Reflections"),
-            RowSpec::Toggle { label: toggle_label(ToggleKey::SsrPbrEnable), key: ToggleKey::SsrPbrEnable, restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::SsrPbrDebug), key: ToggleKey::SsrPbrDebug, restart: false },
-            slider_row(SliderKey::SsrPbrStrength),
-            slider_row(SliderKey::SsrPbrMaxRoughness),
-            slider_row(SliderKey::SsrPbrThickness),
-            slider_row(SliderKey::SsrPbrEdgeFade),
-            RowSpec::SubHeader("Distant Lights (Night Glows)"),
-            slider_row(SliderKey::DistantLightsBrightness),
-            slider_row(SliderKey::DistantLightsShimmer),
-            slider_row(SliderKey::DistantLightsHalo),
+            RowSpec::SubHeader("Ray-Traced Lighting (RTGI)"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::RtBounceLight)), key: ToggleKey::Gfx(GfxBoolKey::RtBounceLight), restart: true },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::RtBounceOutdoors)), key: ToggleKey::Gfx(GfxBoolKey::RtBounceOutdoors), restart: true },
+            RowSpec::Choice { label: "Bounce light look", key: ChoiceKey::RtBounceLook, restart: true },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::RtLampShadows)), key: ToggleKey::Gfx(GfxBoolKey::RtLampShadows), restart: true },
         ],
-        PageId::TimeOfDay => {
-            let mut rows = Vec::new();
-            lighting_period_rows("Day", LightingPeriod::Day, &mut rows);
-            lighting_period_rows("Sunrise / Sunset", LightingPeriod::Sunset, &mut rows);
-            lighting_period_rows("Night", LightingPeriod::Night, &mut rows);
-            lighting_period_rows("Interiors", LightingPeriod::Interior, &mut rows);
-            rows
-        }
-        PageId::VolumetricLight => vec![
-            RowSpec::SubHeader("Volumetric Scattering"),
-            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::VolumetricLight)), key: ToggleKey::Gfx(GfxBoolKey::VolumetricLight), restart: false },
-            RowSpec::Slider { label: slider_label(SliderKey::AirStrength), key: SliderKey::AirStrength, revertable: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::AirLocalLights), key: ToggleKey::AirLocalLights, restart: false },
-            slider_row(SliderKey::AirLocalStrength),
-            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::LightShafts)), key: ToggleKey::Gfx(GfxBoolKey::LightShafts), restart: false },
-            slider_row(SliderKey::ShaftsScale),
-            slider_row(SliderKey::ShaftsLength),
-            slider_row(SliderKey::ShaftsSourceRadius),
-            RowSpec::SubHeader("Deferred PBR Tactical Flashlight (G-Buffer)"),
+        PageId::FlashlightSkin => vec![
+            RowSpec::SubHeader("Deferred Tactical Flashlight"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::FlDeferredEnable), key: ToggleKey::FlDeferredEnable, restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::FlDeferredPreview), key: ToggleKey::FlDeferredPreview, restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::FlDeferredReplaceForward), key: ToggleKey::FlDeferredReplaceForward, restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::FlDeferredDebug), key: ToggleKey::FlDeferredDebug, restart: false },
             slider_row(SliderKey::FlIntensity),
             slider_row(SliderKey::FlRange),
             slider_row(SliderKey::FlOuterAngle),
@@ -3933,14 +4095,34 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             slider_row(SliderKey::FlCookieStrength),
             slider_row(SliderKey::FlContactShadows),
             slider_row(SliderKey::FlVolumetric),
+            RowSpec::SubHeader("G-Buffer Burley Skin SSS"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::SkinSssEnable), key: ToggleKey::SkinSssEnable, restart: false },
+            slider_row(SliderKey::SkinSssStrength),
+            slider_row(SliderKey::SkinSssRadiusMm),
+            slider_row(SliderKey::SkinSssAlbedoDetail),
+            slider_row(SliderKey::SkinSssDepthFollow),
+            slider_row(SliderKey::SkinSssNormalFollow),
+            slider_row(SliderKey::SkinSssSpecProtect),
+            slider_row(SliderKey::SkinSssWarmth),
+            RowSpec::Note("Live G-Buffer Burley Skin SSS is MSAA-safe and overrides the legacy forward single-sample SubsurfaceScattering blur below when active."),
+            RowSpec::SubHeader("Legacy Forward SSS"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::SubsurfaceScattering)), key: ToggleKey::Gfx(GfxBoolKey::SubsurfaceScattering), restart: true },
         ],
+        PageId::TimeOfDay => {
+            let mut rows = Vec::new();
+            lighting_period_rows("Day", LightingPeriod::Day, &mut rows);
+            lighting_period_rows("Sunrise / Sunset", LightingPeriod::Sunset, &mut rows);
+            lighting_period_rows("Night", LightingPeriod::Night, &mut rows);
+            lighting_period_rows("Interiors", LightingPeriod::Interior, &mut rows);
+            rows
+        }
         PageId::Tonemapping => {
             let mut rows = vec![
                 RowSpec::SubHeader("Preset & Curve"),
-                RowSpec::Choice { label: "Visual preset", key: ChoiceKey::TonemapPreset },
+                RowSpec::Choice { label: "Visual preset", key: ChoiceKey::TonemapPreset, restart: false },
                 RowSpec::Toggle { label: toggle_label(ToggleKey::PresetBypass), key: ToggleKey::PresetBypass, restart: false },
                 RowSpec::Toggle { label: toggle_label(ToggleKey::TonemapEnable), key: ToggleKey::TonemapEnable, restart: false },
-                RowSpec::Choice { label: "Tonemapper curve", key: ChoiceKey::TonemapCurve },
+                RowSpec::Choice { label: "Tonemapper curve", key: ChoiceKey::TonemapCurve, restart: false },
                 RowSpec::TextInput {
                     label: "Export preset name",
                     action: TopAction::FocusExportName,
@@ -3951,7 +4133,7 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
                 RowSpec::Action { label: "Reload disk files", button: "Reload Presets & LUTs", action: TopAction::ReloadPresetsAndLuts },
                 RowSpec::Note("Adjusting any preset slider or curve enables Live preset override."),
                 RowSpec::SubHeader("3D LUT (.cube)"),
-                RowSpec::Choice { label: "LUT file", key: ChoiceKey::LutFile },
+                RowSpec::Choice { label: "LUT file", key: ChoiceKey::LutFile, restart: false },
                 slider_row(SliderKey::LutStrength),
                 RowSpec::Note("Place .cube files under <NVForever home>\\Tonemapping\\."),
                 RowSpec::SubHeader("Global Color Grading"),
@@ -3994,8 +4176,8 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
         PageId::DepthOfField => vec![
             RowSpec::SubHeader("Modern PBR Depth of Field"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::PbrDofEnable), key: ToggleKey::PbrDofEnable, restart: false },
-            RowSpec::Choice { label: "Quality preset", key: ChoiceKey::PbrDofQuality },
-            RowSpec::Choice { label: "Diagnostic view", key: ChoiceKey::PbrDofDebugView },
+            RowSpec::Choice { label: "Quality preset", key: ChoiceKey::PbrDofQuality, restart: false },
+            RowSpec::Choice { label: "Diagnostic view", key: ChoiceKey::PbrDofDebugView, restart: false },
             slider_row(SliderKey::DofTemporalStability),
             RowSpec::SubHeader("Lens & Focus"),
             slider_row(SliderKey::DofAperture),
@@ -4063,42 +4245,64 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             RowSpec::Toggle { label: toggle_label(ToggleKey::GrassHizCull), key: ToggleKey::GrassHizCull, restart: false },
         ],
         PageId::WaterMisc => vec![
-            RowSpec::SubHeader("Water & Terrain Surfaces"),
+            RowSpec::SubHeader("Universal PBR SSR"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::SsrPbrEnable), key: ToggleKey::SsrPbrEnable, restart: false },
+            slider_row(SliderKey::SsrPbrStrength),
+            slider_row(SliderKey::SsrPbrMaxRoughness),
+            slider_row(SliderKey::SsrPbrThickness),
+            slider_row(SliderKey::SsrPbrEdgeFade),
+            RowSpec::SubHeader("Authored Reflections & SSR"),
+            RowSpec::Choice { label: "Reflections on authored mats", key: ChoiceKey::AuthoredReflections, restart: true },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::ScreenSpaceReflections)), key: ToggleKey::Gfx(GfxBoolKey::ScreenSpaceReflections), restart: true },
+            RowSpec::Slider { label: slider_label(SliderKey::AuthoredSsrReach), key: SliderKey::AuthoredSsrReach, revertable: false },
+            RowSpec::SubHeader("Water Surfaces"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::WaterMirror)), key: ToggleKey::Gfx(GfxBoolKey::WaterMirror), restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::WaterReflections)), key: ToggleKey::Gfx(GfxBoolKey::WaterReflections), restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::WaterEffects)), key: ToggleKey::Gfx(GfxBoolKey::WaterEffects), restart: false },
             slider_row(SliderKey::WaterCausticStrength),
             slider_row(SliderKey::WaterSkyReflect),
-            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::TerrainHeightBlend)), key: ToggleKey::Gfx(GfxBoolKey::TerrainHeightBlend), restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::TerrainAntiTiling)), key: ToggleKey::Gfx(GfxBoolKey::TerrainAntiTiling), restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::TerrainParallax)), key: ToggleKey::Gfx(GfxBoolKey::TerrainParallax), restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::TerrainPomSelfShadow), key: ToggleKey::TerrainPomSelfShadow, restart: false },
-            slider_row(SliderKey::TerrainPomShadowStrength),
-            RowSpec::SubHeader("Screen-Space Wetness & Puddles (G-Buffer)"),
+            RowSpec::SubHeader("Wetness & Puddles"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::WetnessEnable), key: ToggleKey::WetnessEnable, restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::WetnessForce), key: ToggleKey::WetnessForce, restart: false },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::WetnessDebug), key: ToggleKey::WetnessDebug, restart: false },
             slider_row(SliderKey::WetnessAmount),
             slider_row(SliderKey::WetnessPuddleCoverage),
             slider_row(SliderKey::WetnessRainRipples),
             slider_row(SliderKey::WetnessPorosity),
             slider_row(SliderKey::WetnessPuddleRoughness),
             slider_row(SliderKey::WetnessWaterlineHeight),
+        ],
+        PageId::Terrain => vec![
+            RowSpec::SubHeader("Terrain Blending & Detail"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::TerrainHeightBlend)), key: ToggleKey::Gfx(GfxBoolKey::TerrainHeightBlend), restart: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::TerrainAntiTiling)), key: ToggleKey::Gfx(GfxBoolKey::TerrainAntiTiling), restart: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::MeshTerrainBlend)), key: ToggleKey::Gfx(GfxBoolKey::MeshTerrainBlend), restart: false },
+            RowSpec::SubHeader("Terrain Parallax & POM"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::TerrainParallax)), key: ToggleKey::Gfx(GfxBoolKey::TerrainParallax), restart: false },
+            RowSpec::Slider { label: slider_label(SliderKey::TerrainParallaxDepth), key: SliderKey::TerrainParallaxDepth, revertable: false },
+            RowSpec::Slider { label: slider_label(SliderKey::TerrainParallaxContrast), key: SliderKey::TerrainParallaxContrast, revertable: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::TerrainPomSelfShadow), key: ToggleKey::TerrainPomSelfShadow, restart: false },
+            slider_row(SliderKey::TerrainPomShadowStrength),
+        ],
+        PageId::Display => vec![
             RowSpec::SubHeader("Anti-Aliasing & Upscaling"),
-            RowSpec::Choice { label: "Anti-aliasing", key: ChoiceKey::ScreenAa },
-            RowSpec::Choice { label: "Upscaler", key: ChoiceKey::Upscaler },
-            RowSpec::Choice { label: "Upscaling mode", key: ChoiceKey::UpscaleQuality },
-            RowSpec::Choice { label: "DLSS model", key: ChoiceKey::DlssModel },
+            RowSpec::Choice { label: "Anti-aliasing", key: ChoiceKey::ScreenAa, restart: false },
+            RowSpec::Choice { label: "Upscaler", key: ChoiceKey::Upscaler, restart: false },
+            RowSpec::Choice { label: "Upscaling mode", key: ChoiceKey::UpscaleQuality, restart: false },
+            RowSpec::Choice { label: "DLSS model", key: ChoiceKey::DlssModel, restart: false },
             RowSpec::SubHeader("Textures & World Detail"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::Anisotropic)), key: ToggleKey::Gfx(GfxBoolKey::Anisotropic), restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::AuthoredMaterials)), key: ToggleKey::Gfx(GfxBoolKey::AuthoredMaterials), restart: true },
-            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::AuthoredReflections)), key: ToggleKey::Gfx(GfxBoolKey::AuthoredReflections), restart: true },
-            RowSpec::Choice { label: "Full-detail scenery", key: ChoiceKey::FullDetail },
-            RowSpec::Choice { label: "Distant objects", key: ChoiceKey::DistantObjects },
+            RowSpec::Choice { label: "Full-detail scenery", key: ChoiceKey::FullDetail, restart: false },
+            RowSpec::Choice { label: "Distant objects", key: ChoiceKey::DistantObjects, restart: false },
+            RowSpec::SubHeader("Distant Night Glows"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::DistantLights)), key: ToggleKey::Gfx(GfxBoolKey::DistantLights), restart: false },
+            slider_row(SliderKey::DistantLightsBrightness),
+            slider_row(SliderKey::DistantLightsShimmer),
+            slider_row(SliderKey::DistantLightsHalo),
         ],
         PageId::DebugViews => vec![
             RowSpec::SubHeader("Unified Render Debug Switcher"),
-            RowSpec::Choice { label: "Active debug view", key: ChoiceKey::DebugViewExclusive },
+            RowSpec::Choice { label: "Active debug view", key: ChoiceKey::DebugViewExclusive, restart: false },
             RowSpec::Action { label: "Restore normal image", button: "Clear Debug View", action: TopAction::ClearDebugView },
             RowSpec::Note("Selecting a mode automatically turns off all other shader debug flags."),
         ],
@@ -4107,7 +4311,7 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             RowSpec::Toggle { label: toggle_label(ToggleKey::EnvFreezeClock), key: ToggleKey::EnvFreezeClock, restart: false },
             RowSpec::Slider { label: slider_label(SliderKey::EnvGameHour), key: SliderKey::EnvGameHour, revertable: false },
             RowSpec::SubHeader("Weather Override (Session Only)"),
-            RowSpec::Choice { label: "Active weather", key: ChoiceKey::EnvWeather },
+            RowSpec::Choice { label: "Active weather", key: ChoiceKey::EnvWeather, restart: false },
             RowSpec::Action { label: "Restore live world", button: "Reset Environment", action: TopAction::ResetEnvironment },
             RowSpec::Note("Session-only controls: never written to ShaderSettings.toml or NVForever.ini."),
         ],
@@ -4134,6 +4338,10 @@ fn spawn_row(
     grass_cfg: Option<&crate::grass::GrassConfig>,
     perf_shadows: Option<&PerformanceShadows>,
     shadow_map: Option<&bevy::light::DirectionalLightShadowMap>,
+    cloud_height: Option<&CloudHeightSetting>,
+    ssr_reach: Option<&ReflectionReach>,
+    parallax_depth: Option<&TerrainParallaxDepth>,
+    parallax_contrast: Option<&TerrainParallaxContrast>,
 ) {
     let label_col_w = Val::Px((185.0 * metrics.scale).min(230.0));
     let row_h = Val::Px(24.0 * metrics.scale);
@@ -4239,14 +4447,11 @@ fn spawn_row(
         RowSpec::Toggle { label, key, restart } => {
             let on = match key {
                 ToggleKey::Gfx(gk) => graphics.is_some_and(|g| gk.get(g)),
+                ToggleKey::NoInteriorSunShadows => sky.is_some_and(|s| s.no_interior_sun_shadows),
                 ToggleKey::PresetBypass => presets.is_some_and(TonePresets::is_bypassed),
                 ToggleKey::TonemapEnable => state.config.visual_preset.enabled,
-                ToggleKey::BendDebug => state.config.bend_sss.debug_view,
                 ToggleKey::AoMultibounce => state.config.ao.multibounce,
-                ToggleKey::AoDebug => state.config.ao.debug_view,
-                ToggleKey::SsgiDebug => state.config.ssgi.debug_view,
                 ToggleKey::HeatHazeForce => state.config.heat_haze.force_strength,
-                ToggleKey::HeatHazeMask => state.config.heat_haze.mask_view,
                 ToggleKey::PbrDofEnable => state.config.depth_of_field.enabled,
                 ToggleKey::PbrDofScatter => state.config.depth_of_field.scatter_enabled,
                 ToggleKey::PbrDofDistantBlur => state.config.depth_of_field.distant_blur,
@@ -4265,23 +4470,19 @@ fn spawn_row(
                 ToggleKey::PostPhysicalHalation => state.config.post_extra.physical_halation,
                 ToggleKey::TerrainPomSelfShadow => state.config.terrain.pom_self_shadow,
                 ToggleKey::SsrPbrEnable => state.config.ssr_pbr.enabled,
-                ToggleKey::SsrPbrDebug => state.config.ssr_pbr.debug_view,
                 ToggleKey::WetnessEnable => state.config.wetness.enabled,
                 ToggleKey::WetnessForce => state.config.wetness.force_wetness,
-                ToggleKey::WetnessDebug => state.config.wetness.debug_view,
-        ToggleKey::SkinSssEnable => state.config.skin_sss.enabled,
-        ToggleKey::SkinSssDebug => state.config.skin_sss.debug_view,
-        ToggleKey::FlDeferredEnable => state.config.flashlight_deferred.enabled,
-        ToggleKey::FlDeferredPreview => state.config.flashlight_deferred.always_on_preview,
-        ToggleKey::FlDeferredReplaceForward => state.config.flashlight_deferred.replace_forward_spot,
-        ToggleKey::FlDeferredDebug => state.config.flashlight_deferred.debug_view,
-        ToggleKey::PhysSunEnable => state.config.physical_celestial.physical_sun,
-        ToggleKey::PhysSunArc => state.config.physical_celestial.physical_sun_arc,
-        ToggleKey::PhysSunSeasonalDecl => state.config.physical_celestial.seasonal_declination,
-        ToggleKey::PhysSunWeatherCoupling => state.config.physical_celestial.weather_coupling,
-        ToggleKey::PhysSunTwilight => state.config.physical_celestial.physical_twilight,
-        ToggleKey::PhysMoonEnable => state.config.physical_celestial.physical_moon,
-        ToggleKey::PhysMoonStarOcclusion => state.config.physical_celestial.star_moon_occlusion,
+                ToggleKey::SkinSssEnable => state.config.skin_sss.enabled,
+                ToggleKey::FlDeferredEnable => state.config.flashlight_deferred.enabled,
+                ToggleKey::FlDeferredPreview => state.config.flashlight_deferred.always_on_preview,
+                ToggleKey::FlDeferredReplaceForward => state.config.flashlight_deferred.replace_forward_spot,
+                ToggleKey::PhysSunEnable => state.config.physical_celestial.physical_sun,
+                ToggleKey::PhysSunArc => state.config.physical_celestial.physical_sun_arc,
+                ToggleKey::PhysSunSeasonalDecl => state.config.physical_celestial.seasonal_declination,
+                ToggleKey::PhysSunWeatherCoupling => state.config.physical_celestial.weather_coupling,
+                ToggleKey::PhysSunTwilight => state.config.physical_celestial.physical_twilight,
+                ToggleKey::PhysMoonEnable => state.config.physical_celestial.physical_moon,
+                ToggleKey::PhysMoonStarOcclusion => state.config.physical_celestial.star_moon_occlusion,
                 ToggleKey::EnvFreezeClock => env_ctrl.is_some_and(|e| e.freeze_clock),
             };
             p.spawn(Node {
@@ -4317,7 +4518,7 @@ fn spawn_row(
                 r.spawn(Node { width: Val::Px(22.0), ..default() });
             });
         }
-        RowSpec::Choice { label, key } => {
+        RowSpec::Choice { label, key, restart } => {
             let val = choice_display_value(
                 *key,
                 &state.config,
@@ -4330,6 +4531,7 @@ fn spawn_row(
                 env_ctrl,
                 perf_shadows,
                 shadow_map,
+                cloud_height,
             );
             p.spawn(Node {
                 width: Val::Percent(100.0),
@@ -4340,8 +4542,19 @@ fn spawn_row(
                 ..default()
             })
             .with_children(|r| {
-                r.spawn(Node { width: label_col_w, ..default() })
-                    .with_children(|l| { l.spawn(txt(*label, metrics.font_px, pal.text, font)); });
+                r.spawn(Node {
+                    width: label_col_w,
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(6.0),
+                    ..default()
+                })
+                .with_children(|left| {
+                    left.spawn(txt(*label, metrics.font_px, pal.text, font));
+                    if *restart {
+                        left.spawn(txt("[Restart]", metrics.font_px * 0.85, pal.restart_orange, font));
+                    }
+                });
                 r.spawn(Node {
                     flex_grow: 1.0,
                     flex_direction: FlexDirection::Row,
@@ -4370,7 +4583,18 @@ fn spawn_row(
         }
         RowSpec::Slider { label, key, revertable } => {
             let (lo, hi, _, _) = key.bounds();
-            let v = read_slider_val(*key, &state.config, air, env_ctrl, sky);
+            let v = read_slider_val(
+                *key,
+                &state.config,
+                SliderReadRes {
+                    air,
+                    env_ctrl,
+                    sky,
+                    ssr_reach,
+                    parallax_depth,
+                    parallax_contrast,
+                },
+            );
             let frac = ((v - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0);
             let dirty_snap = *revertable && key.is_dirty(&state.config, &state.session_snapshot);
             p.spawn(Node {
@@ -4471,6 +4695,32 @@ fn spawn_row(
     }
 }
 
+fn matching_search_rows(pid: PageId, q_lower: &str) -> Vec<RowSpec> {
+    if matches!(pid, PageId::Status | PageId::Profiler) {
+        return Vec::new();
+    }
+    let mut section_matches = false;
+    let mut out = Vec::new();
+    for r in page_rows(pid) {
+        match &r {
+            RowSpec::SubHeader(heading) => {
+                section_matches = heading.to_ascii_lowercase().contains(q_lower);
+            }
+            RowSpec::Note(_) => {}
+            RowSpec::Toggle { label, .. }
+            | RowSpec::Slider { label, .. }
+            | RowSpec::Choice { label, .. }
+            | RowSpec::Action { label, .. }
+            | RowSpec::TextInput { label, .. } => {
+                if section_matches || label.to_ascii_lowercase().contains(q_lower) {
+                    out.push(r);
+                }
+            }
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_content(
     commands: &mut Commands,
@@ -4492,6 +4742,11 @@ fn build_content(
     perf_shadows: Option<&PerformanceShadows>,
     grass_gpu: Option<&crate::grass_gpu::GrassGpuState>,
     shadow_map: Option<&bevy::light::DirectionalLightShadowMap>,
+    cloud_height: Option<&CloudHeightSetting>,
+    ssr_reach: Option<&ReflectionReach>,
+    parallax_depth: Option<&TerrainParallaxDepth>,
+    parallax_contrast: Option<&TerrainParallaxContrast>,
+    gbuffer_live: Option<&SurfaceBufferLiveConsumers>,
 ) {
     let q = state.search.trim().to_ascii_lowercase();
     commands.entity(host).with_children(|ct| {
@@ -4500,23 +4755,13 @@ fn build_content(
             let mut hits = 0usize;
             for folder in FolderId::ALL {
                 for &pid in folder.pages() {
-                    let rows: Vec<RowSpec> = page_rows(pid)
-                        .into_iter()
-                        .filter(|r| match r {
-                            RowSpec::Toggle { label, .. }
-                            | RowSpec::Slider { label, .. }
-                            | RowSpec::Choice { label, .. }
-                            | RowSpec::Action { label, .. }
-                            | RowSpec::TextInput { label, .. } => label.to_ascii_lowercase().contains(&q),
-                            RowSpec::SubHeader(_) | RowSpec::Note(_) => false,
-                        })
-                        .collect();
+                    let rows = matching_search_rows(pid, &q);
                     if rows.is_empty() {
                         continue;
                     }
                     ct.spawn(txt(format!("{} > {}", folder.label(), pid.label()), metrics.font_px * 0.92, pal.text_disabled, font));
                     for r in &rows {
-                        spawn_row(ct, r, state, pal, metrics, font, graphics, air, presets, sky, msaa, kept_q, light_shadows, env_ctrl, grass_cfg, perf_shadows, shadow_map);
+                        spawn_row(ct, r, state, pal, metrics, font, graphics, air, presets, sky, msaa, kept_q, light_shadows, env_ctrl, grass_cfg, perf_shadows, shadow_map, cloud_height, ssr_reach, parallax_depth, parallax_contrast);
                         hits += 1;
                     }
                 }
@@ -4590,12 +4835,18 @@ fn build_content(
                 ),
                 None => "Unavailable".to_string(),
             };
+            let gbuffer_diag = format_gbuffer_status(
+                live_vram_snapshot(),
+                gbuffer_live.copied(),
+                crate::surface_buffer::reflect::running(),
+            );
             let cfg_loc = config::config_path()
                 .map_or_else(|| "Unavailable".into(), |p| p.display().to_string());
             for (k, v) in [
                 ("Active Skin", state.active_skin().name.to_string()),
                 ("Physical PBR", pbr.to_string()),
                 ("Subsurface Scattering", sss.to_string()),
+                ("G-Buffer (Live)", gbuffer_diag),
                 ("Sun Shadows", sun_sh_diag),
                 ("Bend SSS Shader Hook", bend_hook.to_string()),
                 ("GPU Grass Scatter", grass_gpu_diag),
@@ -4669,6 +4920,10 @@ fn build_content(
                 grass_cfg,
                 perf_shadows,
                 shadow_map,
+                cloud_height,
+                ssr_reach,
+                parallax_depth,
+                parallax_contrast,
             );
             for i in 0..PROFILER_PASS_SLOTS {
                 let (pname, pms) = if let Some((n, ms)) = profiler.and_then(|s| s.passes.get(i)) {
@@ -4709,6 +4964,10 @@ fn build_content(
                 grass_cfg,
                 perf_shadows,
                 shadow_map,
+                cloud_height,
+                ssr_reach,
+                parallax_depth,
+                parallax_contrast,
             );
             return;
         }
@@ -4729,48 +4988,151 @@ fn build_content(
             });
         }
 
+        if state.active_page == PageId::DebugViews {
+            let dbg_idx = debug_view_index(&state.config);
+            if dbg_idx > 0 {
+                ct.spawn(Node {
+                    width: Val::Percent(100.0),
+                    padding: UiRect::vertical(Val::Px(2.0)),
+                    ..default()
+                })
+                .with_children(|n| {
+                    n.spawn(txt(
+                        format!(
+                            "Warning: Debug view active ({}) — click Clear Debug View to restore normal rendering.",
+                            debug_view_name(dbg_idx)
+                        ),
+                        metrics.font_px * 0.92,
+                        pal.restart_orange,
+                        font,
+                    ));
+                });
+            }
+        }
+
         for r in page_rows(state.active_page) {
-            spawn_row(ct, &r, state, pal, metrics, font, graphics, air, presets, sky, msaa, kept_q, light_shadows, env_ctrl, grass_cfg, perf_shadows, shadow_map);
+            spawn_row(ct, &r, state, pal, metrics, font, graphics, air, presets, sky, msaa, kept_q, light_shadows, env_ctrl, grass_cfg, perf_shadows, shadow_map, cloud_height, ssr_reach, parallax_depth, parallax_contrast);
         }
     });
 }
 
-fn read_slider_val(
-    key: SliderKey,
-    cfg: &config::ShaderConfig,
-    air: Option<&AirStrengthSetting>,
-    env_ctrl: Option<&EnvironmentControl>,
-    sky: Option<&SkyState>,
-) -> f32 {
-    if key == SliderKey::EnvGameHour {
-        if let Some(ec) = env_ctrl.filter(|e| e.freeze_clock) {
-            return ec.frozen_hour;
-        }
-        return sky.map_or(12.0, |s| s.hour);
+fn format_gbuffer_status(
+    (bytes, w, h, samples): (u64, u32, u32, u32),
+    live: Option<SurfaceBufferLiveConsumers>,
+    reflect_running: bool,
+) -> String {
+    let mut consumers: Vec<&'static str> = Vec::new();
+    if reflect_running {
+        consumers.push("Authored SSR");
     }
-    key.read(cfg, air)
+    if let Some(l) = live {
+        if l.ssr_universal {
+            consumers.push("Universal SSR");
+        }
+        if l.ssgi {
+            consumers.push("SSGI");
+        }
+        if l.wetness {
+            consumers.push("Wetness");
+        }
+        if l.sss {
+            consumers.push("Skin SSS");
+        }
+        if l.flashlight {
+            consumers.push("Flashlight");
+        }
+        if l.debug_view.is_some() {
+            consumers.push("Debug View");
+        }
+    }
+    let who = if consumers.is_empty() {
+        "none".to_string()
+    } else {
+        consumers.join(", ")
+    };
+    if bytes > 0 {
+        format!(
+            "{:.1} MB ({w}x{h}, {}x; {who})",
+            bytes as f64 / 1e6,
+            samples.max(1)
+        )
+    } else if !consumers.is_empty() {
+        format!("Pending ({who})")
+    } else {
+        "Off (0.0 MB, no active consumer)".to_string()
+    }
+}
+
+struct SliderReadRes<'a> {
+    air: Option<&'a AirStrengthSetting>,
+    env_ctrl: Option<&'a EnvironmentControl>,
+    sky: Option<&'a SkyState>,
+    ssr_reach: Option<&'a ReflectionReach>,
+    parallax_depth: Option<&'a TerrainParallaxDepth>,
+    parallax_contrast: Option<&'a TerrainParallaxContrast>,
+}
+
+struct SliderWriteRes<'a> {
+    air: Option<&'a mut AirStrengthSetting>,
+    env_ctrl: Option<&'a mut EnvironmentControl>,
+    sky: Option<&'a mut SkyState>,
+    ssr_reach: Option<&'a mut ReflectionReach>,
+    parallax_depth: Option<&'a mut TerrainParallaxDepth>,
+    parallax_contrast: Option<&'a mut TerrainParallaxContrast>,
+}
+
+fn read_slider_val(key: SliderKey, cfg: &config::ShaderConfig, res: SliderReadRes<'_>) -> f32 {
+    match key {
+        SliderKey::EnvGameHour => {
+            if let Some(ec) = res.env_ctrl.filter(|e| e.freeze_clock) {
+                return ec.frozen_hour;
+            }
+            res.sky.map_or(12.0, |s| s.hour)
+        }
+        SliderKey::AuthoredSsrReach => res.ssr_reach.map_or(REACH_DEFAULT, |r| r.0),
+        SliderKey::TerrainParallaxDepth => res.parallax_depth.map_or(1.0, |d| d.factor()),
+        SliderKey::TerrainParallaxContrast => res.parallax_contrast.map_or(0.0, |c| c.strength()),
+        _ => key.read(cfg, res.air),
+    }
 }
 
 fn write_slider_val(
     key: SliderKey,
     cfg: &mut config::ShaderConfig,
-    air: Option<&mut AirStrengthSetting>,
-    env_ctrl: Option<&mut EnvironmentControl>,
-    sky: Option<&mut SkyState>,
+    res: SliderWriteRes<'_>,
     val: f32,
 ) {
-    if key == SliderKey::EnvGameHour {
-        let clamped = val.clamp(0.0, 23.95);
-        if let Some(ec) = env_ctrl {
-            ec.freeze_clock = true;
-            ec.frozen_hour = clamped;
+    match key {
+        SliderKey::EnvGameHour => {
+            let clamped = val.clamp(0.0, 23.95);
+            if let Some(ec) = res.env_ctrl {
+                ec.freeze_clock = true;
+                ec.frozen_hour = clamped;
+            }
+            if let Some(s) = res.sky {
+                s.set_hour(clamped, false);
+            }
         }
-        if let Some(s) = sky {
-            s.set_hour(clamped, false);
+        SliderKey::AuthoredSsrReach => {
+            if let Some(r) = res.ssr_reach {
+                let part = ((val.clamp(REACH_LEAST, REACH_MOST) - REACH_LEAST)
+                    / (REACH_MOST - REACH_LEAST))
+                    .clamp(0.0, 1.0);
+                *r = ReflectionReach::from_part(part);
+            }
         }
-        return;
+        SliderKey::TerrainParallaxDepth => {
+            if let Some(d) = res.parallax_depth {
+                d.0 = val.clamp(0.0, PARALLAX_DEPTH_MOST);
+            }
+        }
+        SliderKey::TerrainParallaxContrast => {
+            if let Some(c) = res.parallax_contrast {
+                *c = TerrainParallaxContrast::from_part(val.clamp(0.0, 1.0));
+            }
+        }
+        _ => key.write(cfg, res.air, val),
     }
-    key.write(cfg, air, val);
 }
 
 const DEBUG_VIEW_COUNT: usize = 29;
@@ -4952,9 +5314,14 @@ fn choice_display_value(
     env_ctrl: Option<&EnvironmentControl>,
     perf_shadows: Option<&PerformanceShadows>,
     shadow_map: Option<&bevy::light::DirectionalLightShadowMap>,
+    cloud_height: Option<&CloudHeightSetting>,
 ) -> String {
     match ck {
         ChoiceKey::CloudLevel => graphics.map_or("Normal", |g| g.volumetric_clouds_level.name()).to_string(),
+        ChoiceKey::CloudHeight => {
+            let ch = cloud_height.copied().unwrap_or_default();
+            format!("{} ({}x)", ch.name(), ch.factor())
+        }
         ChoiceKey::CloudForcedType => cloud_forced_type_name(cfg.clouds.forced_type).to_string(),
         ChoiceKey::AoLevel => graphics.map_or("Quality", |g| g.ambient_occlusion_level.name()).to_string(),
         ChoiceKey::SunShadows => SUN_SHADOW_CHOICES[sun_shadows_index(sky, perf_shadows)].to_string(),
@@ -4971,9 +5338,31 @@ fn choice_display_value(
             let c = light_shadows.map_or(0, |l| l.choice.min(2));
             LIGHT_SHADOW_CHOICES[c].to_string()
         }
+        ChoiceKey::AuthoredReflections => graphics
+            .map_or(Reflections::SkyAndRoom, |g| g.reflections())
+            .name()
+            .to_string(),
+        ChoiceKey::RtBounceLook => graphics
+            .map_or(RtBounceLook::Faithful, |g| g.rt_bounce_look)
+            .name()
+            .to_string(),
         ChoiceKey::ScreenAa => {
-            if graphics.is_some_and(|g| g.upscaler.upscaler() != Upscaler::Off) {
+            if graphics.is_some_and(|g| g.upscaler.is_temporal()) {
                 "Off (upscaler active)".to_string()
+            } else if graphics.is_some_and(|g| g.upscaler.upscaler() == Upscaler::Bilinear) {
+                let g = graphics.unwrap();
+                match g.screen_aa {
+                    ScreenAa::Fxaa => "FXAA".to_string(),
+                    ScreenAa::Smaa => "SMAA".to_string(),
+                    ScreenAa::Taa => "Off (MSAA/TAA off under Bilinear)".to_string(),
+                    ScreenAa::Off => {
+                        if msaa.is_some_and(|m| m.0 != Msaa::Off) {
+                            "Off (MSAA/TAA off under Bilinear)".to_string()
+                        } else {
+                            "Off".to_string()
+                        }
+                    }
+                }
             } else {
                 AA_CHOICES[aa_choice_index(graphics, msaa)].0.to_string()
             }
@@ -5024,7 +5413,7 @@ fn cloud_forced_type_name(v: u32) -> &'static str {
 }
 
 fn sun_shadows_index(sky: Option<&SkyState>, perf: Option<&PerformanceShadows>) -> usize {
-    if !sky.map_or(true, |s| s.shadows) {
+    if sky.is_some_and(|s| !s.shadows) {
         0
     } else if perf.is_some_and(|p| p.0) {
         1
@@ -5057,7 +5446,23 @@ fn cycle_shadow_filter(cur: ShadowFilteringMethod, dir: i8) -> ShadowFilteringMe
 }
 
 fn cycle_upscaler(cur: Upscaler, dir: i8) -> Upscaler {
-    const ALL: [Upscaler; 4] = [Upscaler::Off, Upscaler::Fsr, Upscaler::Dlss, Upscaler::Sgsr2];
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    const ALL: [Upscaler; 6] = [
+        Upscaler::Off,
+        Upscaler::Fsr,
+        Upscaler::Dlss,
+        Upscaler::Sgsr2,
+        Upscaler::Bilinear,
+        Upscaler::MetalFx,
+    ];
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    const ALL: [Upscaler; 5] = [
+        Upscaler::Off,
+        Upscaler::Fsr,
+        Upscaler::Dlss,
+        Upscaler::Sgsr2,
+        Upscaler::Bilinear,
+    ];
     let idx = ALL.iter().position(|&x| x == cur).unwrap_or(0);
     let next = (idx as isize + (dir as isize)).rem_euclid(ALL.len() as isize) as usize;
     ALL[next]
@@ -5218,10 +5623,23 @@ mod tests {
         assert!(!SliderKey::BendSamples.is_visual_preset());
         assert!(!SliderKey::AirStrength.is_visual_preset());
         assert!(!SliderKey::DofAperture.is_visual_preset());
+
+        // 4. INI-backed sliders are non-revertable and never mark ShaderSettings.toml dirty.
+        let snap = config::ShaderConfig::default();
+        for sk in [
+            SliderKey::AuthoredSsrReach,
+            SliderKey::TerrainParallaxDepth,
+            SliderKey::TerrainParallaxContrast,
+        ] {
+            assert!(!sk.is_dirty(&cfg, &snap));
+        }
+        assert_eq!(SliderKey::AuthoredSsrReach.format(0.60), "0.60");
+        assert_eq!(SliderKey::TerrainParallaxDepth.format(1.5), "150%");
+        assert_eq!(SliderKey::TerrainParallaxContrast.format(0.4), "40%");
     }
 
     #[test]
-    fn all_15_pages_render_without_ecs_conflicts() {
+    fn all_19_pages_render_without_ecs_conflicts() {
         let mut app = App::new();
         app.init_resource::<ShaderOverlayState>()
             .init_resource::<EnvironmentControl>()
@@ -5232,6 +5650,11 @@ mod tests {
             .insert_resource(MsaaSetting(Msaa::Sample4))
             .init_resource::<KeptQuality>()
             .insert_resource(LightShadows { choice: 0 })
+            .init_resource::<CloudHeightSetting>()
+            .init_resource::<ReflectionReach>()
+            .init_resource::<TerrainParallaxDepth>()
+            .init_resource::<TerrainParallaxContrast>()
+            .init_resource::<SurfaceBufferLiveConsumers>()
             .init_resource::<Messages<MouseWheel>>()
             .add_systems(Update, update_overlay_ui);
 
@@ -5239,11 +5662,12 @@ mod tests {
         app.update();
         app.update();
 
+        assert_eq!(FolderId::ALL.len(), 5);
         let all_pages: Vec<PageId> = FolderId::ALL
             .iter()
             .flat_map(|f| f.pages().iter().copied())
             .collect();
-        assert_eq!(all_pages.len(), 16);
+        assert_eq!(all_pages.len(), 19);
         for pid in all_pages {
             app.world_mut().resource_mut::<ShaderOverlayState>().active_page = pid;
             app.update();
@@ -5255,10 +5679,28 @@ mod tests {
                 .expect("content host populated");
             assert!(!children.is_empty(), "{pid:?} should render non-empty content");
         }
+
+        // Verify Reflections Choice row carries the [Restart] badge and G-Buffer status renders.
+        assert!(page_rows(PageId::WaterMisc).iter().any(|r| matches!(
+            r,
+            RowSpec::Choice { key: ChoiceKey::AuthoredReflections, restart: true, .. }
+        )));
+        assert!(page_rows(PageId::Indirect).iter().any(|r| matches!(
+            r,
+            RowSpec::Choice { key: ChoiceKey::RtBounceLook, restart: true, .. }
+        )));
+        app.world_mut().resource_mut::<ShaderOverlayState>().active_page = PageId::Status;
+        app.update();
+        let has_gbuffer_row = app
+            .world_mut()
+            .query::<&Text>()
+            .iter(app.world())
+            .any(|t| t.0 == "G-Buffer (Live)");
+        assert!(has_gbuffer_row, "PageId::Status must render G-Buffer (Live) diagnostic");
     }
 
     #[test]
-    fn debug_view_exclusive_clears_conflicting_flags() {
+    fn debug_view_exclusive_clears_conflicting_flags_incl_pbr_dof() {
         let mut cfg = config::ShaderConfig::default();
         for idx in 0..DEBUG_VIEW_COUNT {
             // Dirty multiple flags first so mutual exclusion is truly tested.
@@ -5292,6 +5734,35 @@ mod tests {
                 assert_eq!(active_count, 1, "mode {idx} left conflicting flags active");
             }
         }
+
+        // Verify PbrDofDebugView ChoiceStep routes through apply_debug_view_index and clears conflicts.
+        let mut app = App::new();
+        let mut st = ShaderOverlayState::default();
+        st.set_open(true);
+        st.active_page = PageId::DepthOfField;
+        st.config.ao.debug_view = true;
+        st.env_bend_debug_override = true;
+        app.insert_resource(st)
+            .init_resource::<Messages<MouseWheel>>()
+            .add_systems(Update, update_overlay_ui);
+        app.update();
+        app.update();
+
+        let dof_step = app
+            .world_mut()
+            .query::<(Entity, &ChoiceStep)>()
+            .iter(app.world())
+            .find(|(_, cs)| cs.key == ChoiceKey::PbrDofDebugView && cs.dir == 1)
+            .map(|(e, _)| e)
+            .expect("PbrDofDebugView > button");
+        *app.world_mut().get_mut::<PointerState>(dof_step).unwrap() = PointerState::Pressed;
+        app.update();
+
+        let st = app.world().resource::<ShaderOverlayState>();
+        assert_eq!(st.config.depth_of_field.debug_view, 1);
+        assert!(!st.config.ao.debug_view, "PbrDofDebugView must clear conflicting debug flags");
+        assert!(!st.env_bend_debug_override);
+        assert_eq!(debug_view_index(&st.config), 5);
     }
 
     #[test]
@@ -5303,30 +5774,567 @@ mod tests {
         g.upscaler = UpscalerChoice::new(Upscaler::Off, UpscaleQuality::default());
         g.screen_aa = ScreenAa::Off;
         assert_eq!(
-            choice_display_value(ChoiceKey::ScreenAa, &cfg, Some(&g), None, None, Some(&msaa), None, None, None, None, None),
+            choice_display_value(ChoiceKey::ScreenAa, &cfg, Some(&g), None, None, Some(&msaa), None, None, None, None, None, None),
             "4x"
         );
 
         g.upscaler = UpscalerChoice::new(Upscaler::Dlss, UpscaleQuality::NativeAa);
         assert_eq!(
-            choice_display_value(ChoiceKey::ScreenAa, &cfg, Some(&g), None, None, Some(&msaa), None, None, None, None, None),
+            choice_display_value(ChoiceKey::ScreenAa, &cfg, Some(&g), None, None, Some(&msaa), None, None, None, None, None, None),
             "Off (upscaler active)"
         );
+
+        // Bilinear is not temporal: allows Off/FXAA/SMAA and clarifies MSAA/TAA off when loaded from INI.
+        g.upscaler = UpscalerChoice::new(Upscaler::Bilinear, UpscaleQuality::Quality);
+        g.screen_aa = ScreenAa::Off;
+        assert_eq!(
+            choice_display_value(ChoiceKey::ScreenAa, &cfg, Some(&g), None, None, Some(&msaa), None, None, None, None, None, None),
+            "Off (MSAA/TAA off under Bilinear)"
+        );
+        g.screen_aa = ScreenAa::Taa;
+        assert_eq!(
+            choice_display_value(ChoiceKey::ScreenAa, &cfg, Some(&g), None, None, Some(&MsaaSetting(Msaa::Off)), None, None, None, None, None, None),
+            "Off (MSAA/TAA off under Bilinear)"
+        );
+        g.screen_aa = ScreenAa::Fxaa;
+        assert_eq!(
+            choice_display_value(ChoiceKey::ScreenAa, &cfg, Some(&g), None, None, Some(&msaa), None, None, None, None, None, None),
+            "FXAA"
+        );
+        g.screen_aa = ScreenAa::Smaa;
+        assert_eq!(
+            choice_display_value(ChoiceKey::ScreenAa, &cfg, Some(&g), None, None, Some(&msaa), None, None, None, None, None, None),
+            "SMAA"
+        );
+
+        // cycle_upscaler includes Bilinear and gates MetalFx to macOS/iOS.
+        let mut seen = Vec::new();
+        let mut u = Upscaler::Off;
+        for _ in 0..8 {
+            u = cycle_upscaler(u, 1);
+            if !seen.contains(&u) {
+                seen.push(u);
+            }
+        }
+        assert!(seen.contains(&Upscaler::Bilinear));
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        assert!(!seen.contains(&Upscaler::MetalFx));
 
         let perf_on = PerformanceShadows(true);
         let perf_off = PerformanceShadows(false);
         let map_4k = bevy::light::DirectionalLightShadowMap { size: 4096 };
         assert_eq!(
-            choice_display_value(ChoiceKey::SunShadows, &cfg, Some(&g), None, None, None, None, None, None, Some(&perf_on), None),
+            choice_display_value(ChoiceKey::SunShadows, &cfg, Some(&g), None, None, None, None, None, None, Some(&perf_on), None, None),
             "Performance"
         );
         assert_eq!(
-            choice_display_value(ChoiceKey::SunShadows, &cfg, Some(&g), None, None, None, None, None, None, Some(&perf_off), None),
+            choice_display_value(ChoiceKey::SunShadows, &cfg, Some(&g), None, None, None, None, None, None, Some(&perf_off), None, None),
             "Quality"
         );
         assert_eq!(
-            choice_display_value(ChoiceKey::ShadowResolution, &cfg, Some(&g), None, None, None, None, None, None, None, Some(&map_4k)),
+            choice_display_value(ChoiceKey::ShadowResolution, &cfg, Some(&g), None, None, None, None, None, None, None, Some(&map_4k), None),
             "4096"
+        );
+        let ch = CloudHeightSetting(2);
+        assert_eq!(
+            choice_display_value(ChoiceKey::CloudHeight, &cfg, Some(&g), None, None, None, None, None, None, None, None, Some(&ch)),
+            "Higher (2.5x)"
+        );
+    }
+
+    #[test]
+    fn scroll_resets_on_page_switch_and_search_change() {
+        let mut app = App::new();
+        let mut st = ShaderOverlayState::default();
+        st.set_open(true);
+        st.active_page = PageId::DepthOfField;
+        app.insert_resource(st)
+            .init_resource::<Messages<MouseWheel>>()
+            .add_systems(Update, update_overlay_ui);
+        app.update();
+        app.update();
+
+        // Simulate scrolled down on a long page.
+        for (kind, mut sp) in app.world_mut().query::<(&OverlayScroll, &mut ScrollPosition)>().iter_mut(app.world_mut()) {
+            if *kind == OverlayScroll::Content {
+                sp.y = 320.0;
+            }
+        }
+        app.world_mut().resource_mut::<ShaderOverlayState>().active_page = PageId::Status;
+        app.update();
+
+        let sp_y = app
+            .world_mut()
+            .query::<(&OverlayScroll, &ScrollPosition)>()
+            .iter(app.world())
+            .find(|(k, _)| **k == OverlayScroll::Content)
+            .map(|(_, sp)| sp.y)
+            .unwrap();
+        assert_eq!(sp_y, 0.0, "switching page must reset content scroll to top");
+
+        // Scroll again and trigger search filter change.
+        for (kind, mut sp) in app.world_mut().query::<(&OverlayScroll, &mut ScrollPosition)>().iter_mut(app.world_mut()) {
+            if *kind == OverlayScroll::Content {
+                sp.y = 180.0;
+            }
+        }
+        app.world_mut().resource_mut::<ShaderOverlayState>().search = "flashlight".into();
+        app.update();
+
+        let sp_y = app
+            .world_mut()
+            .query::<(&OverlayScroll, &ScrollPosition)>()
+            .iter(app.world())
+            .find(|(k, _)| **k == OverlayScroll::Content)
+            .map(|(_, sp)| sp.y)
+            .unwrap();
+        assert_eq!(sp_y, 0.0, "changing search query must reset content scroll to top");
+    }
+
+    #[test]
+    fn reload_syncs_session_snapshot_and_viewport_clamps_window() {
+        let mut app = App::new();
+        let mut st = ShaderOverlayState::default();
+        st.set_open(true);
+        st.win_x = 700.0;
+        st.win_y = 400.0;
+        st.win_w = 960.0;
+        st.win_h = 620.0;
+        st.env_bend_debug_override = true;
+        st.synced_initial_preset = true;
+        st.session_snapshot.fog.density_scale = 0.25;
+        app.insert_resource(st)
+            .init_resource::<Messages<MouseWheel>>()
+            .add_systems(Update, update_overlay_ui);
+        app.world_mut().spawn((
+            Window {
+                resolution: (800u32, 480u32).into(),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app.update();
+        app.update();
+
+        let st = app.world().resource::<ShaderOverlayState>();
+        assert!(st.win_w <= 776.0, "win_w {} should clamp to viewport", st.win_w);
+        assert!(st.win_h <= 456.0, "win_h {} should clamp to viewport", st.win_h);
+        assert!(st.win_x + st.win_w <= 800.0, "overlay right edge must stay inside viewport");
+        assert!(st.win_y + st.win_h <= 480.0, "overlay bottom edge must stay inside viewport");
+
+        // Open File dropdown so TopAction::Reload button exists and press it.
+        app.world_mut().resource_mut::<ShaderOverlayState>().open_dropdown = Some(MenuDrop::File);
+        app.update();
+        let reload_btn = app
+            .world_mut()
+            .query::<(Entity, &TopButton)>()
+            .iter(app.world())
+            .find(|(_, tb)| tb.0 == TopAction::Reload)
+            .map(|(e, _)| e)
+            .expect("Reload dropdown button");
+        *app.world_mut().get_mut::<PointerState>(reload_btn).unwrap() = PointerState::Pressed;
+        app.update();
+
+        let st = app.world().resource::<ShaderOverlayState>();
+        assert_eq!(st.session_snapshot, st.config);
+        assert!(st.snapshot_taken);
+        assert!(!st.synced_initial_preset);
+        assert!(!st.env_bend_debug_override);
+    }
+
+    #[test]
+    fn subheader_search_matches_sections_and_skips_status_profiler() {
+        assert!(matching_search_rows(PageId::Status, "skin").is_empty());
+        assert!(matching_search_rows(PageId::Profiler, "gpu").is_empty());
+
+        for (pid, query) in [
+            (PageId::FlashlightSkin, "flashlight"),
+            (PageId::FlashlightSkin, "skin"),
+            (PageId::WaterMisc, "puddle"),
+            (PageId::WaterMisc, "wetness"),
+            (PageId::Shadows, "bend"),
+            (PageId::Sky, "physical sun"),
+            (PageId::Sky, "moon"),
+            (PageId::DepthOfField, "bokeh"),
+            (PageId::Indirect, "rtgi"),
+        ] {
+            let rows = matching_search_rows(pid, query);
+            assert!(!rows.is_empty(), "SubHeader search {query:?} should match rows on {pid:?}");
+        }
+    }
+
+    #[test]
+    fn r1_live_resources_update_via_ui_interactions() {
+        let mut app = App::new();
+        let mut st = ShaderOverlayState::default();
+        st.set_open(true);
+        st.active_page = PageId::Clouds;
+        app.insert_resource(st)
+            .insert_resource(Graphics::preset(crate::graphics::Preset::Enhanced))
+            .insert_resource(MsaaSetting(Msaa::Sample4))
+            .insert_resource(SkyState::default())
+            .init_resource::<CloudHeightSetting>()
+            .init_resource::<ReflectionReach>()
+            .init_resource::<TerrainParallaxDepth>()
+            .init_resource::<TerrainParallaxContrast>()
+            .init_resource::<Messages<MouseWheel>>()
+            .add_systems(Update, update_overlay_ui);
+        app.update();
+        app.update();
+
+        // 1. CloudHeight ChoiceStep
+        let ch_btn = app
+            .world_mut()
+            .query::<(Entity, &ChoiceStep)>()
+            .iter(app.world())
+            .find(|(_, cs)| cs.key == ChoiceKey::CloudHeight && cs.dir == 1)
+            .map(|(e, _)| e)
+            .unwrap();
+        *app.world_mut().get_mut::<PointerState>(ch_btn).unwrap() = PointerState::Pressed;
+        app.update();
+        assert_eq!(app.world().resource::<CloudHeightSetting>().0, 1);
+        assert!(app.world().resource::<ShaderOverlayState>().ini_dirty);
+
+        // 2. WaterMisc: AuthoredReflections 3-way cycling + AuthoredSsrReach slider
+        app.world_mut().resource_mut::<ShaderOverlayState>().active_page = PageId::WaterMisc;
+        app.update();
+        let refl_btn = app
+            .world_mut()
+            .query::<(Entity, &ChoiceStep)>()
+            .iter(app.world())
+            .find(|(_, cs)| cs.key == ChoiceKey::AuthoredReflections && cs.dir == 1)
+            .map(|(e, _)| e)
+            .unwrap();
+        *app.world_mut().get_mut::<PointerState>(refl_btn).unwrap() = PointerState::Pressed;
+        app.update();
+        assert_eq!(app.world().resource::<Graphics>().reflections(), Reflections::Scene);
+
+        let reach_btn = app
+            .world_mut()
+            .query::<(Entity, &SliderStep)>()
+            .iter(app.world())
+            .find(|(_, ss)| ss.key == SliderKey::AuthoredSsrReach && ss.dir == 1)
+            .map(|(e, _)| e)
+            .unwrap();
+        *app.world_mut().get_mut::<PointerState>(reach_btn).unwrap() = PointerState::Pressed;
+        app.update();
+        assert!((app.world().resource::<ReflectionReach>().0 - 0.65).abs() < 1e-4);
+
+        // 3. Terrain: TerrainParallaxDepth & TerrainParallaxContrast sliders
+        app.world_mut().resource_mut::<ShaderOverlayState>().active_page = PageId::Terrain;
+        app.update();
+        let depth_btn = app
+            .world_mut()
+            .query::<(Entity, &SliderStep)>()
+            .iter(app.world())
+            .find(|(_, ss)| ss.key == SliderKey::TerrainParallaxDepth && ss.dir == 1)
+            .map(|(e, _)| e)
+            .unwrap();
+        *app.world_mut().get_mut::<PointerState>(depth_btn).unwrap() = PointerState::Pressed;
+        let contrast_btn = app
+            .world_mut()
+            .query::<(Entity, &SliderStep)>()
+            .iter(app.world())
+            .find(|(_, ss)| ss.key == SliderKey::TerrainParallaxContrast && ss.dir == 1)
+            .map(|(e, _)| e)
+            .unwrap();
+        *app.world_mut().get_mut::<PointerState>(contrast_btn).unwrap() = PointerState::Pressed;
+        app.update();
+        assert!((app.world().resource::<TerrainParallaxDepth>().0 - 1.1).abs() < 1e-4);
+        assert!((app.world().resource::<TerrainParallaxContrast>().0 - 0.1).abs() < 1e-4);
+
+        // 4. Shadows: NoInteriorSunShadows toggle
+        app.world_mut().resource_mut::<ShaderOverlayState>().active_page = PageId::Shadows;
+        app.update();
+        let no_int_btn = app
+            .world_mut()
+            .query::<(Entity, &ToggleButton)>()
+            .iter(app.world())
+            .find(|(_, tb)| tb.0 == ToggleKey::NoInteriorSunShadows)
+            .map(|(e, _)| e)
+            .unwrap();
+        *app.world_mut().get_mut::<PointerState>(no_int_btn).unwrap() = PointerState::Pressed;
+        app.update();
+        assert!(app.world().resource::<SkyState>().no_interior_sun_shadows);
+
+        // 5. Display: Bilinear ScreenAa cycling only visits Off, FXAA, SMAA
+        app.world_mut().resource_mut::<Graphics>().upscaler =
+            UpscalerChoice::new(Upscaler::Bilinear, UpscaleQuality::Quality);
+        app.world_mut().resource_mut::<Graphics>().screen_aa = ScreenAa::Off;
+        app.world_mut().resource_mut::<ShaderOverlayState>().active_page = PageId::Display;
+        app.update();
+        let aa_btn = app
+            .world_mut()
+            .query::<(Entity, &ChoiceStep)>()
+            .iter(app.world())
+            .find(|(_, cs)| cs.key == ChoiceKey::ScreenAa && cs.dir == 1)
+            .map(|(e, _)| e)
+            .unwrap();
+        *app.world_mut().get_mut::<PointerState>(aa_btn).unwrap() = PointerState::Pressed;
+        app.update();
+        assert_eq!(app.world().resource::<Graphics>().screen_aa, ScreenAa::Fxaa);
+        *app.world_mut().get_mut::<PointerState>(aa_btn).unwrap() = PointerState::Pressed;
+        app.update();
+        assert_eq!(app.world().resource::<Graphics>().screen_aa, ScreenAa::Smaa);
+        *app.world_mut().get_mut::<PointerState>(aa_btn).unwrap() = PointerState::Pressed;
+        app.update();
+        assert_eq!(app.world().resource::<Graphics>().screen_aa, ScreenAa::Off);
+        assert_eq!(app.world().resource::<MsaaSetting>().0, Msaa::Off);
+    }
+
+    fn count_active_debug_flags(cfg: &config::ShaderConfig) -> usize {
+        usize::from(cfg.bend_sss.debug_view)
+            + usize::from(cfg.ao.debug_view)
+            + usize::from(cfg.ssgi.debug_view)
+            + usize::from(cfg.heat_haze.mask_view)
+            + usize::from(cfg.depth_of_field.debug_view > 0)
+            + usize::from(cfg.ssr_pbr.debug_view)
+            + usize::from(cfg.wetness.debug_view)
+            + usize::from(cfg.surface_debug.channel > 0)
+            + usize::from(cfg.skin_sss.debug_view)
+            + usize::from(cfg.flashlight_deferred.debug_view)
+    }
+
+    #[test]
+    fn debug_view_ui_cycle_dof_clear_reset_reload_mutual_exclusion() {
+        let mut app = App::new();
+        let mut st = ShaderOverlayState::default();
+        st.set_open(true);
+        st.active_page = PageId::DebugViews;
+        st.config.bend_sss.debug_view = true;
+        st.env_bend_debug_override = true;
+        app.insert_resource(st)
+            .init_resource::<Messages<MouseWheel>>()
+            .add_systems(Update, update_overlay_ui);
+        app.update();
+        app.update();
+
+        // Under NVF_PLAY_DEBUG_BEND_SHADOWS=1, Shadows and DebugViews stay clean and config_for_save omits debug_view.
+        {
+            let st = app.world().resource::<ShaderOverlayState>();
+            assert!(!st.page_dirty(PageId::Shadows));
+            assert!(!st.page_dirty(PageId::DebugViews));
+            assert!(!st.config_for_save().bend_sss.debug_view);
+            assert_eq!(count_active_debug_flags(&st.config), 1);
+        }
+
+        // Cycle DebugViewExclusive (1 -> 2 = AO Greyscale).
+        let dbg_next = app
+            .world_mut()
+            .query::<(Entity, &ChoiceStep)>()
+            .iter(app.world())
+            .find(|(_, cs)| cs.key == ChoiceKey::DebugViewExclusive && cs.dir == 1)
+            .map(|(e, _)| e)
+            .expect("DebugViewExclusive >");
+        *app.world_mut().get_mut::<PointerState>(dbg_next).unwrap() = PointerState::Pressed;
+        app.update();
+        {
+            let st = app.world().resource::<ShaderOverlayState>();
+            assert_eq!(debug_view_index(&st.config), 2);
+            assert_eq!(count_active_debug_flags(&st.config), 1);
+            assert!(!st.env_bend_debug_override);
+            assert!(!st.page_dirty(PageId::Shadows));
+            assert!(st.page_dirty(PageId::DebugViews));
+        }
+
+        // Switch to DepthOfField and step PbrDofDebugView (0 -> 1, index 5) -> clears AO flag.
+        app.world_mut().resource_mut::<ShaderOverlayState>().active_page = PageId::DepthOfField;
+        app.update();
+        let dof_next = app
+            .world_mut()
+            .query::<(Entity, &ChoiceStep)>()
+            .iter(app.world())
+            .find(|(_, cs)| cs.key == ChoiceKey::PbrDofDebugView && cs.dir == 1)
+            .map(|(e, _)| e)
+            .expect("PbrDofDebugView >");
+        *app.world_mut().get_mut::<PointerState>(dof_next).unwrap() = PointerState::Pressed;
+        app.update();
+        {
+            let st = app.world().resource::<ShaderOverlayState>();
+            assert_eq!(debug_view_index(&st.config), 5);
+            assert_eq!(count_active_debug_flags(&st.config), 1);
+            assert!(!st.config.ao.debug_view);
+        }
+
+        // Switch back to DebugViews and click ClearDebugView -> clears all debug flags.
+        app.world_mut().resource_mut::<ShaderOverlayState>().active_page = PageId::DebugViews;
+        app.update();
+        let clear_btn = app
+            .world_mut()
+            .query::<(Entity, &TopButton)>()
+            .iter(app.world())
+            .find(|(_, tb)| tb.0 == TopAction::ClearDebugView)
+            .map(|(e, _)| e)
+            .expect("ClearDebugView");
+        *app.world_mut().get_mut::<PointerState>(clear_btn).unwrap() = PointerState::Pressed;
+        app.update();
+        {
+            let st = app.world().resource::<ShaderOverlayState>();
+            assert_eq!(debug_view_index(&st.config), 0);
+            assert_eq!(count_active_debug_flags(&st.config), 0);
+        }
+
+        // Step backward on DebugViewExclusive (0 -> 28 = Flashlight) then ResetPage(DebugViews) clears to 0.
+        let dbg_prev = app
+            .world_mut()
+            .query::<(Entity, &ChoiceStep)>()
+            .iter(app.world())
+            .find(|(_, cs)| cs.key == ChoiceKey::DebugViewExclusive && cs.dir == -1)
+            .map(|(e, _)| e)
+            .expect("DebugViewExclusive <");
+        *app.world_mut().get_mut::<PointerState>(dbg_prev).unwrap() = PointerState::Pressed;
+        app.update();
+        assert_eq!(debug_view_index(&app.world().resource::<ShaderOverlayState>().config), 28);
+        assert_eq!(count_active_debug_flags(&app.world().resource::<ShaderOverlayState>().config), 1);
+
+        app.world_mut().resource_mut::<ShaderOverlayState>().open_dropdown = Some(MenuDrop::File);
+        app.update();
+        let reset_page_btn = app
+            .world_mut()
+            .query::<(Entity, &TopButton)>()
+            .iter(app.world())
+            .find(|(_, tb)| tb.0 == TopAction::ResetPage)
+            .map(|(e, _)| e)
+            .expect("ResetPage");
+        *app.world_mut().get_mut::<PointerState>(reset_page_btn).unwrap() = PointerState::Pressed;
+        app.update();
+        {
+            let st = app.world().resource::<ShaderOverlayState>();
+            assert_eq!(debug_view_index(&st.config), 0);
+            assert_eq!(count_active_debug_flags(&st.config), 0);
+        }
+    }
+
+    #[test]
+    fn upscaler_bilinear_temporal_lock_and_tiny_viewport_clamping() {
+        let mut app = App::new();
+        let mut st = ShaderOverlayState::default();
+        st.set_open(true);
+        st.active_page = PageId::Display;
+        st.win_x = 900.0;
+        st.win_y = 700.0;
+        st.win_w = 1200.0;
+        st.win_h = 800.0;
+        st.config.style.sidebar_width = 400.0;
+
+        let mut g = Graphics::preset(crate::graphics::Preset::Enhanced);
+        g.upscaler = UpscalerChoice::new(Upscaler::Bilinear, UpscaleQuality::Quality);
+        g.screen_aa = ScreenAa::Taa;
+
+        app.insert_resource(st)
+            .insert_resource(g)
+            .insert_resource(MsaaSetting(Msaa::Sample4))
+            .init_resource::<Messages<MouseWheel>>()
+            .add_systems(Update, update_overlay_ui);
+        app.world_mut().spawn((
+            Window {
+                resolution: (320u32, 240u32).into(),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app.update();
+        app.update();
+
+        // Tiny viewport 320x240 clamping keeps all window geometry finite, non-negative, and bounded.
+        {
+            let st = app.world().resource::<ShaderOverlayState>();
+            assert!(st.win_w.is_finite() && st.win_w >= 500.0 && st.win_w <= 616.0);
+            assert!(st.win_h.is_finite() && st.win_h >= 300.0 && st.win_h <= 376.0);
+            assert!(st.win_x.is_finite() && st.win_x >= 0.0);
+            assert!(st.win_y.is_finite() && st.win_y >= 0.0);
+            assert!(
+                st.config.style.sidebar_width.is_finite()
+                    && st.config.style.sidebar_width >= SIDEBAR_WIDTH_RANGE.0
+                    && st.config.style.sidebar_width <= (st.win_w - 240.0).max(SIDEBAR_WIDTH_RANGE.0)
+            );
+        }
+
+        // Initial ScreenAa::Taa + Msaa::Sample4 under Bilinear displays clarification and cycles Fxaa -> Smaa -> Off.
+        let disp = choice_display_value(
+            ChoiceKey::ScreenAa,
+            &app.world().resource::<ShaderOverlayState>().config,
+            Some(app.world().resource::<Graphics>()),
+            None,
+            None,
+            Some(app.world().resource::<MsaaSetting>()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(disp, "Off (MSAA/TAA off under Bilinear)");
+
+        let aa_next = app
+            .world_mut()
+            .query::<(Entity, &ChoiceStep)>()
+            .iter(app.world())
+            .find(|(_, cs)| cs.key == ChoiceKey::ScreenAa && cs.dir == 1)
+            .map(|(e, _)| e)
+            .expect("ScreenAa >");
+        *app.world_mut().get_mut::<PointerState>(aa_next).unwrap() = PointerState::Pressed;
+        app.update();
+        assert_eq!(app.world().resource::<Graphics>().screen_aa, ScreenAa::Fxaa);
+
+        // Temporal upscalers (FSR, DLSS, SGSR2) lock ScreenAa against cycling.
+        for temporal in [Upscaler::Fsr, Upscaler::Dlss, Upscaler::Sgsr2] {
+            app.world_mut().resource_mut::<Graphics>().upscaler =
+                UpscalerChoice::new(temporal, UpscaleQuality::Quality);
+            let before_aa = app.world().resource::<Graphics>().screen_aa;
+            let before_msaa = app.world().resource::<MsaaSetting>().0;
+            let disp_t = choice_display_value(
+                ChoiceKey::ScreenAa,
+                &app.world().resource::<ShaderOverlayState>().config,
+                Some(app.world().resource::<Graphics>()),
+                None,
+                None,
+                Some(app.world().resource::<MsaaSetting>()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            );
+            assert_eq!(disp_t, "Off (upscaler active)");
+            *app.world_mut().get_mut::<PointerState>(aa_next).unwrap() = PointerState::Pressed;
+            app.update();
+            assert_eq!(app.world().resource::<Graphics>().screen_aa, before_aa);
+            assert_eq!(app.world().resource::<MsaaSetting>().0, before_msaa);
+        }
+    }
+
+    #[test]
+    fn live_vram_snapshot_and_gbuffer_status_formatting() {
+        let (bytes, w, h, samples) = live_vram_snapshot();
+        assert!((bytes as f64 / 1e6).is_finite());
+        let _ = (w, h, samples);
+
+        assert_eq!(
+            format_gbuffer_status((0, 0, 0, 0), None, false),
+            "Off (0.0 MB, no active consumer)"
+        );
+        assert_eq!(
+            format_gbuffer_status(
+                (0, 0, 0, 0),
+                Some(SurfaceBufferLiveConsumers { ssgi: true, ..default() }),
+                true,
+            ),
+            "Pending (Authored SSR, SSGI)"
+        );
+        assert_eq!(
+            format_gbuffer_status(
+                (62_208_000, 1920, 1080, 4),
+                Some(SurfaceBufferLiveConsumers {
+                    ssr_universal: true,
+                    wetness: true,
+                    ..default()
+                }),
+                false,
+            ),
+            "62.2 MB (1920x1080, 4x; Universal SSR, Wetness)"
         );
     }
 }

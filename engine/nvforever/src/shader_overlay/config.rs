@@ -2067,6 +2067,487 @@ fn sanitize_f32(v: f32, default: f32, (lo, hi): (f32, f32)) -> f32 {
     if v.is_finite() { v.clamp(lo, hi) } else { default }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StyleToml {
+    skin: Option<String>,
+    text_scale: Option<f32>,
+    sidebar_width: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TonemappingToml {
+    enabled: Option<bool>,
+    exposure: Option<f32>,
+    contrast: Option<f32>,
+    highlights: Option<f32>,
+    saturation: Option<f32>,
+    gamma: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SectionGradeToml {
+    saturation: Option<f32>,
+    gamma: Option<f32>,
+    gain: Option<f32>,
+    lift: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LightingSlotToml {
+    sun: Option<f32>,
+    sky: Option<f32>,
+    ambient: Option<f32>,
+    ao: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LightingPresetToml {
+    day: Option<LightingSlotToml>,
+    sunset: Option<LightingSlotToml>,
+    night: Option<LightingSlotToml>,
+    interior: Option<LightingSlotToml>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct VisualPresetToml {
+    enabled: Option<bool>,
+    curve: Option<String>,
+    exposure: Option<f32>,
+    contrast: Option<f32>,
+    highlights: Option<f32>,
+    temperature: Option<f32>,
+    tint: Option<f32>,
+    post_saturation: Option<f32>,
+    shadows: Option<SectionGradeToml>,
+    midtones: Option<SectionGradeToml>,
+    highlights_section: Option<SectionGradeToml>,
+    bloom_intensity: Option<f32>,
+    bloom_threshold: Option<f32>,
+    bloom_halation: Option<f32>,
+    sharpening: Option<f32>,
+    warmth: Option<f32>,
+    vignette: Option<f32>,
+    film_grain: Option<f32>,
+    adapt_ev_bias: Option<f32>,
+    adapt_speed: Option<f32>,
+    lighting: Option<LightingPresetToml>,
+    fog_density: Option<f32>,
+    haze_density: Option<f32>,
+    sky_saturation: Option<f32>,
+    shafts_strength: Option<f32>,
+    lut_file: Option<String>,
+    lut_strength: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct BendShadowsToml {
+    sample_multiplier: Option<u32>,
+    surface_thickness: Option<f32>,
+    bilinear_threshold: Option<f32>,
+    shadow_contrast: Option<f32>,
+    debug_view: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FogToml {
+    density_scale: Option<f32>,
+    power_scale: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SkyToml {
+    brightness: Option<f32>,
+    ibl_scale: Option<f32>,
+    night_detail_scale: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PhysicalIblToml {
+    intensity_scale: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct NightSkyToml {
+    detail_scale: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PhysicalCelestialToml {
+    physical_sun: Option<bool>,
+    physical_sun_arc: Option<bool>,
+    sun_noon_elevation_deg: Option<f32>,
+    sun_azimuth_offset_deg: Option<f32>,
+    seasonal_declination: Option<bool>,
+    physical_sun_strength: Option<f32>,
+    physical_sun_ambient_balance: Option<f32>,
+    weather_coupling: Option<bool>,
+    physical_twilight: Option<bool>,
+    physical_moon: Option<bool>,
+    physical_moon_strength: Option<f32>,
+    physical_moon_ambient_balance: Option<f32>,
+    physical_moon_sky_glow: Option<f32>,
+    moon_brightness: Option<f32>,
+    star_strength: Option<f32>,
+    star_twinkle_scale: Option<f32>,
+    star_moon_occlusion: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CloudToml {
+    density: Option<f32>,
+    steps: Option<u32>,
+    shape: Option<f32>,
+    erosion: Option<f32>,
+    wisp: Option<f32>,
+    sun_colour: Option<f32>,
+    night_pull: Option<f32>,
+    forward: Option<f32>,
+    backscatter: Option<f32>,
+    sun_gain: Option<f32>,
+    level_weight: Option<f32>,
+    powder: Option<f32>,
+    forced_type: Option<u32>,
+    debug_view: Option<u32>,
+    physical_archetypes: Option<bool>,
+    cloud_ibl: Option<bool>,
+    cirrus_scale: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AerialToml {
+    strength_scale: Option<f32>,
+    dome_mix_scale: Option<f32>,
+    lobe_scale: Option<f32>,
+    physical_lut: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct HazeToml {
+    density_scale: Option<f32>,
+    sun_mix: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct HeatHazeToml {
+    amplitude_scale: Option<f32>,
+    horizontal_share: Option<f32>,
+    far_start: Option<f32>,
+    far_full: Option<f32>,
+    force_strength: Option<bool>,
+    mask_view: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct VolumetricLightToml {
+    air_local_enabled: Option<bool>,
+    air_local_strength: Option<f32>,
+    shafts_strength_scale: Option<f32>,
+    shafts_length: Option<f32>,
+    shafts_source_radius: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AirLocalToml {
+    enabled: Option<bool>,
+    strength_scale: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ShaftsToml {
+    strength_scale: Option<f32>,
+    length: Option<f32>,
+    source_radius: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LightShadowToml {
+    max_lights: Option<u32>,
+    draws_per_frame: Option<u32>,
+    pcss_sun_shadows: Option<bool>,
+    pcss_softness: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AoToml {
+    radius: Option<f32>,
+    strength_scale: Option<f32>,
+    fade_start: Option<f32>,
+    fade_end: Option<f32>,
+    lamps: Option<f32>,
+    exponent: Option<f32>,
+    multibounce: Option<bool>,
+    debug_view: Option<bool>,
+    bent_normals: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SsgiToml {
+    strength_scale: Option<f32>,
+    radius_scale: Option<f32>,
+    debug_view: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SsrPbrToml {
+    enabled: Option<bool>,
+    strength: Option<f32>,
+    max_roughness: Option<f32>,
+    thickness: Option<f32>,
+    edge_fade: Option<f32>,
+    debug_view: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct WetnessToml {
+    enabled: Option<bool>,
+    force_wetness: Option<bool>,
+    wetness_amount: Option<f32>,
+    puddle_coverage: Option<f32>,
+    rain_ripples: Option<f32>,
+    porosity_darkening: Option<f32>,
+    puddle_roughness: Option<f32>,
+    waterline_height: Option<f32>,
+    debug_view: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct WaterToml {
+    caustic_strength: Option<f32>,
+    sky_reflect_scale: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GrassToml {
+    density_scale: Option<f32>,
+    min_size: Option<f32>,
+    wind_scale: Option<f32>,
+    fade_start_scale: Option<f32>,
+    fade_range_scale: Option<f32>,
+    cast_shadows: Option<bool>,
+    scrub_translucency: Option<bool>,
+    lod_enabled: Option<bool>,
+    lod_distance: Option<f32>,
+    distance_thinning: Option<bool>,
+    thin_start: Option<f32>,
+    thin_strength: Option<f32>,
+    hiz_cull: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TerrainToml {
+    pom_self_shadow: Option<bool>,
+    pom_shadow_strength: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SkinSssToml {
+    enabled: Option<bool>,
+    strength: Option<f32>,
+    radius_mm: Option<f32>,
+    albedo_detail: Option<f32>,
+    depth_follow: Option<f32>,
+    normal_follow: Option<f32>,
+    spec_protect: Option<f32>,
+    warmth: Option<f32>,
+    debug_view: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FlashlightToml {
+    enabled: Option<bool>,
+    always_on_preview: Option<bool>,
+    replace_forward_spot: Option<bool>,
+    intensity: Option<f32>,
+    range: Option<f32>,
+    outer_angle_deg: Option<f32>,
+    inner_ratio: Option<f32>,
+    falloff: Option<f32>,
+    hotspot_limit: Option<f32>,
+    cookie_strength: Option<f32>,
+    contact_shadows: Option<f32>,
+    volumetric_intensity: Option<f32>,
+    debug_view: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DistantLightsToml {
+    brightness_scale: Option<f32>,
+    shimmer_scale: Option<f32>,
+    halo_scale: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PostToml {
+    bloom_knee_scale: Option<f32>,
+    bright_pass_scale: Option<f32>,
+    physical_halation: Option<bool>,
+    taa_camera_locked: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PostExtraToml {
+    bloom_knee_scale: Option<f32>,
+    bright_pass_scale: Option<f32>,
+    physical_halation: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TaaToml {
+    camera_locked: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PbrDofToml {
+    enabled: Option<bool>,
+    quality: Option<u32>,
+    aperture: Option<f32>,
+    focal_length: Option<f32>,
+    sensor_size: Option<f32>,
+    crop_factor: Option<f32>,
+    lens_breathing: Option<f32>,
+    max_blur: Option<f32>,
+    near_blur: Option<f32>,
+    far_blur: Option<f32>,
+    manual_focus: Option<f32>,
+    focus_speed: Option<f32>,
+    focus_deadband: Option<f32>,
+    bokeh_blades: Option<u32>,
+    blade_curvature: Option<f32>,
+    aperture_rotation: Option<f32>,
+    anamorphic_squeeze: Option<f32>,
+    cat_eye: Option<f32>,
+    pupil_clipping: Option<f32>,
+    optical_vignetting: Option<f32>,
+    bokeh_distortion: Option<f32>,
+    spherical_aberration: Option<f32>,
+    chromatic_aberration: Option<f32>,
+    onion_ring: Option<f32>,
+    bokeh_highlight: Option<f32>,
+    scatter_enabled: Option<bool>,
+    scatter_threshold: Option<f32>,
+    scatter_intensity: Option<f32>,
+    scatter_max_sprites: Option<u32>,
+    diffraction: Option<f32>,
+    temporal_stability: Option<f32>,
+    weapon_blur: Option<f32>,
+    ads_aperture_scale: Option<f32>,
+    ads_weapon_blur: Option<f32>,
+    ads_clear_radius: Option<f32>,
+    pipboy_blur: Option<f32>,
+    pipboy_focus: Option<f32>,
+    dialogue_aperture: Option<f32>,
+    distant_blur: Option<bool>,
+    distant_blur_start: Option<f32>,
+    distant_blur_end: Option<f32>,
+    distant_blur_strength: Option<f32>,
+    debug_view: Option<u32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DebugToml {
+    surface_channel: Option<u32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SurfaceDebugToml {
+    channel: Option<u32>,
+}
+
+/// Raw intermediate TOML schema where every section and every sub-struct field is `Option<T>`
+/// (with no concrete scalar defaults), ensuring partial streamlined tables never clobber
+/// fallback to legacy sections.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ShaderConfigToml {
+    style: Option<StyleToml>,
+    tonemapping: Option<TonemappingToml>,
+    visual_preset: Option<VisualPresetToml>,
+    sky: Option<SkyToml>,
+    physical_celestial: Option<PhysicalCelestialToml>,
+    clouds: Option<CloudToml>,
+    fog: Option<FogToml>,
+    aerial: Option<AerialToml>,
+    haze: Option<HazeToml>,
+    heat_haze: Option<HeatHazeToml>,
+    volumetric_light: Option<VolumetricLightToml>,
+    bend_shadows: Option<BendShadowsToml>,
+    light_shadows: Option<LightShadowToml>,
+    ao: Option<AoToml>,
+    ssgi: Option<SsgiToml>,
+    ssr_pbr: Option<SsrPbrToml>,
+    wetness: Option<WetnessToml>,
+    water: Option<WaterToml>,
+    grass: Option<GrassToml>,
+    terrain: Option<TerrainToml>,
+    skin_sss: Option<SkinSssToml>,
+    flashlight: Option<FlashlightToml>,
+    distant_lights: Option<DistantLightsToml>,
+    post: Option<PostToml>,
+    depth_of_field: Option<PbrDofToml>,
+    debug: Option<DebugToml>,
+
+    // Legacy sections retained for lossless migration.
+    bend_sss: Option<BendShadowsToml>,
+    physical_ibl: Option<PhysicalIblToml>,
+    night_sky: Option<NightSkyToml>,
+    air_local: Option<AirLocalToml>,
+    shafts: Option<ShaftsToml>,
+    post_extra: Option<PostExtraToml>,
+    taa: Option<TaaToml>,
+    flashlight_deferred: Option<FlashlightToml>,
+    surface_debug: Option<SurfaceDebugToml>,
+}
+
+macro_rules! apply_opt {
+    ($src:expr => $dst:expr, $($field:ident),+ $(,)?) => {
+        if let Some(s) = $src {
+            $(if let Some(v) = s.$field { $dst.$field = v; })+
+        }
+    };
+}
+
+fn pick_opt<T>(new_val: Option<T>, legacy_val: Option<T>, dst: &mut T) {
+    if let Some(v) = new_val.or(legacy_val) {
+        *dst = v;
+    }
+}
+
 impl ShaderConfig {
     pub fn clamp_all(&mut self) {
         let dt = TonemappingConfig::default();
@@ -2122,7 +2603,248 @@ impl ShaderConfig {
     }
 
     pub fn from_toml(text: &str) -> Result<Self, String> {
-        let mut cfg: Self = toml::from_str(text).map_err(|e| e.message().to_string())?;
+        let raw: ShaderConfigToml = toml::from_str(text).map_err(|e| e.message().to_string())?;
+        let mut cfg = Self::default();
+
+        apply_opt!(raw.style => cfg.style, skin, text_scale, sidebar_width);
+        apply_opt!(
+            raw.tonemapping => cfg.tonemapping,
+            enabled, exposure, contrast, highlights, saturation, gamma
+        );
+
+        if let Some(vp) = raw.visual_preset {
+            let shadows = vp.shadows;
+            let midtones = vp.midtones;
+            let highlights_section = vp.highlights_section;
+            let lighting = vp.lighting;
+            apply_opt!(
+                Some(VisualPresetToml {
+                    shadows: None,
+                    midtones: None,
+                    highlights_section: None,
+                    lighting: None,
+                    ..vp
+                }) => cfg.visual_preset,
+                enabled, curve, exposure, contrast, highlights, temperature, tint, post_saturation,
+                bloom_intensity, bloom_threshold, bloom_halation, sharpening, warmth, vignette,
+                film_grain, adapt_ev_bias, adapt_speed, fog_density, haze_density,
+                sky_saturation, shafts_strength, lut_file, lut_strength
+            );
+            apply_opt!(shadows => cfg.visual_preset.shadows, saturation, gamma, gain, lift);
+            apply_opt!(midtones => cfg.visual_preset.midtones, saturation, gamma, gain, lift);
+            apply_opt!(highlights_section => cfg.visual_preset.highlights_section, saturation, gamma, gain, lift);
+            if let Some(l) = lighting {
+                apply_opt!(l.day => cfg.visual_preset.lighting.day, sun, sky, ambient, ao);
+                apply_opt!(l.sunset => cfg.visual_preset.lighting.sunset, sun, sky, ambient, ao);
+                apply_opt!(l.night => cfg.visual_preset.lighting.night, sun, sky, ambient, ao);
+                apply_opt!(l.interior => cfg.visual_preset.lighting.interior, sun, sky, ambient, ao);
+            }
+        }
+
+        // [sky] consolidated with legacy [physical_ibl] and [night_sky]
+        let sky_new = raw.sky;
+        let ibl_leg = raw.physical_ibl;
+        let night_leg = raw.night_sky;
+        if let Some(v) = sky_new.as_ref().and_then(|s| s.brightness) {
+            cfg.sky.brightness = v;
+        }
+        pick_opt(
+            sky_new.as_ref().and_then(|s| s.ibl_scale),
+            ibl_leg.as_ref().and_then(|l| l.intensity_scale),
+            &mut cfg.physical_ibl.intensity_scale,
+        );
+        pick_opt(
+            sky_new.as_ref().and_then(|s| s.night_detail_scale),
+            night_leg.as_ref().and_then(|l| l.detail_scale),
+            &mut cfg.night_sky.detail_scale,
+        );
+
+        apply_opt!(
+            raw.physical_celestial => cfg.physical_celestial,
+            physical_sun, physical_sun_arc, sun_noon_elevation_deg, sun_azimuth_offset_deg,
+            seasonal_declination, physical_sun_strength, physical_sun_ambient_balance,
+            weather_coupling, physical_twilight, physical_moon, physical_moon_strength,
+            physical_moon_ambient_balance, physical_moon_sky_glow, moon_brightness,
+            star_strength, star_twinkle_scale, star_moon_occlusion
+        );
+
+        apply_opt!(
+            raw.clouds => cfg.clouds,
+            density, steps, shape, erosion, wisp, sun_colour, night_pull,
+            forward, backscatter, sun_gain, level_weight, powder,
+            forced_type, debug_view, physical_archetypes, cloud_ibl, cirrus_scale
+        );
+
+        apply_opt!(raw.fog => cfg.fog, density_scale, power_scale);
+        apply_opt!(
+            raw.aerial => cfg.aerial,
+            strength_scale, dome_mix_scale, lobe_scale, physical_lut
+        );
+        apply_opt!(raw.haze => cfg.haze, density_scale, sun_mix);
+        apply_opt!(
+            raw.heat_haze => cfg.heat_haze,
+            amplitude_scale, horizontal_share, far_start, far_full, force_strength, mask_view
+        );
+
+        // [volumetric_light] consolidated with legacy [air_local] and [shafts]
+        let vl_new = raw.volumetric_light;
+        let air_leg = raw.air_local;
+        let shafts_leg = raw.shafts;
+        pick_opt(
+            vl_new.as_ref().and_then(|v| v.air_local_enabled),
+            air_leg.as_ref().and_then(|l| l.enabled),
+            &mut cfg.air_local.enabled,
+        );
+        pick_opt(
+            vl_new.as_ref().and_then(|v| v.air_local_strength),
+            air_leg.as_ref().and_then(|l| l.strength_scale),
+            &mut cfg.air_local.strength_scale,
+        );
+        pick_opt(
+            vl_new.as_ref().and_then(|v| v.shafts_strength_scale),
+            shafts_leg.as_ref().and_then(|l| l.strength_scale),
+            &mut cfg.shafts.strength_scale,
+        );
+        pick_opt(
+            vl_new.as_ref().and_then(|v| v.shafts_length),
+            shafts_leg.as_ref().and_then(|l| l.length),
+            &mut cfg.shafts.length,
+        );
+        pick_opt(
+            vl_new.as_ref().and_then(|v| v.shafts_source_radius),
+            shafts_leg.as_ref().and_then(|l| l.source_radius),
+            &mut cfg.shafts.source_radius,
+        );
+
+        // [bend_shadows] renamed from legacy [bend_sss]
+        let bs_new = raw.bend_shadows;
+        let bs_leg = raw.bend_sss;
+        pick_opt(
+            bs_new.as_ref().and_then(|b| b.sample_multiplier),
+            bs_leg.as_ref().and_then(|l| l.sample_multiplier),
+            &mut cfg.bend_sss.sample_multiplier,
+        );
+        pick_opt(
+            bs_new.as_ref().and_then(|b| b.surface_thickness),
+            bs_leg.as_ref().and_then(|l| l.surface_thickness),
+            &mut cfg.bend_sss.surface_thickness,
+        );
+        pick_opt(
+            bs_new.as_ref().and_then(|b| b.bilinear_threshold),
+            bs_leg.as_ref().and_then(|l| l.bilinear_threshold),
+            &mut cfg.bend_sss.bilinear_threshold,
+        );
+        pick_opt(
+            bs_new.as_ref().and_then(|b| b.shadow_contrast),
+            bs_leg.as_ref().and_then(|l| l.shadow_contrast),
+            &mut cfg.bend_sss.shadow_contrast,
+        );
+        pick_opt(
+            bs_new.as_ref().and_then(|b| b.debug_view),
+            bs_leg.as_ref().and_then(|l| l.debug_view),
+            &mut cfg.bend_sss.debug_view,
+        );
+
+        apply_opt!(
+            raw.light_shadows => cfg.light_shadows,
+            max_lights, draws_per_frame, pcss_sun_shadows, pcss_softness
+        );
+        apply_opt!(
+            raw.ao => cfg.ao,
+            radius, strength_scale, fade_start, fade_end, lamps, exponent,
+            multibounce, debug_view, bent_normals
+        );
+        apply_opt!(raw.ssgi => cfg.ssgi, strength_scale, radius_scale, debug_view);
+        apply_opt!(
+            raw.ssr_pbr => cfg.ssr_pbr,
+            enabled, strength, max_roughness, thickness, edge_fade, debug_view
+        );
+        apply_opt!(
+            raw.wetness => cfg.wetness,
+            enabled, force_wetness, wetness_amount, puddle_coverage, rain_ripples,
+            porosity_darkening, puddle_roughness, waterline_height, debug_view
+        );
+        apply_opt!(raw.water => cfg.water, caustic_strength, sky_reflect_scale);
+        apply_opt!(
+            raw.grass => cfg.grass,
+            density_scale, min_size, wind_scale, fade_start_scale, fade_range_scale,
+            cast_shadows, scrub_translucency, lod_enabled, lod_distance,
+            distance_thinning, thin_start, thin_strength, hiz_cull
+        );
+        apply_opt!(raw.terrain => cfg.terrain, pom_self_shadow, pom_shadow_strength);
+        apply_opt!(
+            raw.skin_sss => cfg.skin_sss,
+            enabled, strength, radius_mm, albedo_detail, depth_follow,
+            normal_follow, spec_protect, warmth, debug_view
+        );
+
+        // [flashlight] renamed from legacy [flashlight_deferred]
+        let fl_new = raw.flashlight;
+        let fl_leg = raw.flashlight_deferred;
+        pick_opt(fl_new.as_ref().and_then(|f| f.enabled), fl_leg.as_ref().and_then(|l| l.enabled), &mut cfg.flashlight_deferred.enabled);
+        pick_opt(fl_new.as_ref().and_then(|f| f.always_on_preview), fl_leg.as_ref().and_then(|l| l.always_on_preview), &mut cfg.flashlight_deferred.always_on_preview);
+        pick_opt(fl_new.as_ref().and_then(|f| f.replace_forward_spot), fl_leg.as_ref().and_then(|l| l.replace_forward_spot), &mut cfg.flashlight_deferred.replace_forward_spot);
+        pick_opt(fl_new.as_ref().and_then(|f| f.intensity), fl_leg.as_ref().and_then(|l| l.intensity), &mut cfg.flashlight_deferred.intensity);
+        pick_opt(fl_new.as_ref().and_then(|f| f.range), fl_leg.as_ref().and_then(|l| l.range), &mut cfg.flashlight_deferred.range);
+        pick_opt(fl_new.as_ref().and_then(|f| f.outer_angle_deg), fl_leg.as_ref().and_then(|l| l.outer_angle_deg), &mut cfg.flashlight_deferred.outer_angle_deg);
+        pick_opt(fl_new.as_ref().and_then(|f| f.inner_ratio), fl_leg.as_ref().and_then(|l| l.inner_ratio), &mut cfg.flashlight_deferred.inner_ratio);
+        pick_opt(fl_new.as_ref().and_then(|f| f.falloff), fl_leg.as_ref().and_then(|l| l.falloff), &mut cfg.flashlight_deferred.falloff);
+        pick_opt(fl_new.as_ref().and_then(|f| f.hotspot_limit), fl_leg.as_ref().and_then(|l| l.hotspot_limit), &mut cfg.flashlight_deferred.hotspot_limit);
+        pick_opt(fl_new.as_ref().and_then(|f| f.cookie_strength), fl_leg.as_ref().and_then(|l| l.cookie_strength), &mut cfg.flashlight_deferred.cookie_strength);
+        pick_opt(fl_new.as_ref().and_then(|f| f.contact_shadows), fl_leg.as_ref().and_then(|l| l.contact_shadows), &mut cfg.flashlight_deferred.contact_shadows);
+        pick_opt(fl_new.as_ref().and_then(|f| f.volumetric_intensity), fl_leg.as_ref().and_then(|l| l.volumetric_intensity), &mut cfg.flashlight_deferred.volumetric_intensity);
+        pick_opt(fl_new.as_ref().and_then(|f| f.debug_view), fl_leg.as_ref().and_then(|l| l.debug_view), &mut cfg.flashlight_deferred.debug_view);
+
+        apply_opt!(
+            raw.distant_lights => cfg.distant_lights,
+            brightness_scale, shimmer_scale, halo_scale
+        );
+
+        // [post] consolidated with legacy [post_extra] and [taa]
+        let post_new = raw.post;
+        let post_leg = raw.post_extra;
+        let taa_leg = raw.taa;
+        pick_opt(
+            post_new.as_ref().and_then(|p| p.bloom_knee_scale),
+            post_leg.as_ref().and_then(|l| l.bloom_knee_scale),
+            &mut cfg.post_extra.bloom_knee_scale,
+        );
+        pick_opt(
+            post_new.as_ref().and_then(|p| p.bright_pass_scale),
+            post_leg.as_ref().and_then(|l| l.bright_pass_scale),
+            &mut cfg.post_extra.bright_pass_scale,
+        );
+        pick_opt(
+            post_new.as_ref().and_then(|p| p.physical_halation),
+            post_leg.as_ref().and_then(|l| l.physical_halation),
+            &mut cfg.post_extra.physical_halation,
+        );
+        pick_opt(
+            post_new.as_ref().and_then(|p| p.taa_camera_locked),
+            taa_leg.as_ref().and_then(|l| l.camera_locked),
+            &mut cfg.taa.camera_locked,
+        );
+
+        apply_opt!(
+            raw.depth_of_field => cfg.depth_of_field,
+            enabled, quality, aperture, focal_length, sensor_size, crop_factor, lens_breathing,
+            max_blur, near_blur, far_blur, manual_focus, focus_speed, focus_deadband,
+            bokeh_blades, blade_curvature, aperture_rotation, anamorphic_squeeze, cat_eye,
+            pupil_clipping, optical_vignetting, bokeh_distortion, spherical_aberration,
+            chromatic_aberration, onion_ring, bokeh_highlight, scatter_enabled, scatter_threshold,
+            scatter_intensity, scatter_max_sprites, diffraction, temporal_stability, weapon_blur,
+            ads_aperture_scale, ads_weapon_blur, ads_clear_radius, pipboy_blur, pipboy_focus,
+            dialogue_aperture, distant_blur, distant_blur_start, distant_blur_end,
+            distant_blur_strength, debug_view
+        );
+
+        // [debug].surface_channel renamed from legacy [surface_debug].channel
+        pick_opt(
+            raw.debug.as_ref().and_then(|d| d.surface_channel),
+            raw.surface_debug.as_ref().and_then(|l| l.channel),
+            &mut cfg.surface_debug.channel,
+        );
+
         // Migrate legacy [tonemapping] overrides from pre-stage2 ShaderSettings.toml files
         // when [visual_preset] was not explicitly enabled yet, then clear the legacy block
         // so disabling `visual_preset.enabled` and saving later stays disabled on reload.
@@ -2165,144 +2887,82 @@ impl ShaderConfig {
                 s.saturation, s.gamma, s.gain, s.lift
             )
         };
+        let skin_toml = toml::Value::String(c.style.skin.clone());
+        let curve_toml = toml::Value::String(vp.curve.clone());
         let lut_file_toml = toml::Value::String(vp.lut_file.clone());
-        let tail_toml = format!(
-            "\n[clouds]\n\
-             density = {:.4}\n\
-             steps = {}\n\
-             shape = {:.4}\n\
-             erosion = {:.4}\n\
-             wisp = {:.4}\n\
-             sun_colour = {:.4}\n\
-             night_pull = {:.4}\n\
-             forward = {:.4}\n\
-             backscatter = {:.4}\n\
-             sun_gain = {:.4}\n\
-             level_weight = {:.4}\n\
-             powder = {:.4}\n\
-             forced_type = {}\n\
-             debug_view = {}\n\
-             physical_archetypes = {}\n\
-             cloud_ibl = {}\n\
-             cirrus_scale = {:.4}\n\n\
-             [ssgi]\n\
-             strength_scale = {:.4}\n\
-             radius_scale = {:.4}\n\
-             debug_view = {}\n\n\
-             [ao]\n\
-             radius = {:.2}\n\
-             strength_scale = {:.4}\n\
-             fade_start = {:.1}\n\
-             fade_end = {:.1}\n\
-             lamps = {:.4}\n\
-             exponent = {:.4}\n\
-             multibounce = {}\n\
-             debug_view = {}\n\
-             bent_normals = {}\n\n\
-             [aerial]\n\
-             strength_scale = {:.4}\n\
-             dome_mix_scale = {:.4}\n\
-             lobe_scale = {:.4}\n\
-             physical_lut = {}\n\n\
-             [haze]\n\
-             density_scale = {:.4}\n\
-             sun_mix = {:.4}\n\n\
-             [heat_haze]\n\
-             amplitude_scale = {:.4}\n\
-             horizontal_share = {:.4}\n\
-             far_start = {:.1}\n\
-             far_full = {:.1}\n\
-             force_strength = {}\n\
-             mask_view = {}\n\n\
-             [shafts]\n\
-             strength_scale = {:.4}\n\
-             length = {:.4}\n\
-             source_radius = {:.4}\n\n\
-             [physical_ibl]\n\
-             intensity_scale = {:.4}\n\n\
-             [night_sky]\n\
-             detail_scale = {:.4}\n\n\
-             [light_shadows]\n\
-             max_lights = {}\n\
-             draws_per_frame = {}\n\
-             pcss_sun_shadows = {}\n\
-             pcss_softness = {:.4}\n\n\
-             [distant_lights]\n\
-             brightness_scale = {:.4}\n\
-             shimmer_scale = {:.4}\n\
-             halo_scale = {:.4}\n\n\
-             [post_extra]\n\
-             bloom_knee_scale = {:.4}\n\
-             bright_pass_scale = {:.4}\n\
-             physical_halation = {}\n\n\
-             [taa]\n\
-             camera_locked = {:.2}\n\n\
-             [water]\n\
-             caustic_strength = {:.4}\n\
-             sky_reflect_scale = {:.4}\n\n\
-             [grass]\n\
-             density_scale = {:.4}\n\
-             min_size = {:.2}\n\
-             wind_scale = {:.4}\n\
-             fade_start_scale = {:.4}\n\
-             fade_range_scale = {:.4}\n\
-             cast_shadows = {}\n\
-             scrub_translucency = {}\n\
-             lod_enabled = {}\n\
-             lod_distance = {:.1}\n\
-             distance_thinning = {}\n\
-             thin_start = {:.1}\n\
-             thin_strength = {:.4}\n\
-             hiz_cull = {}\n\n\
-             [air_local]\n\
+
+        let header_and_preset = format!(
+            "# NVForever live shader overlay settings (toggle overlay with O in game)\n\
+             # Safe to edit or delete; missing keys fall back to defaults.\n\n\
+             # === Overlay UI ===\n\
+             [style]\n\
+             skin = {skin_toml}\n\
+             text_scale = {:.2}\n\
+             sidebar_width = {:.1}\n\n\
+             # === Tonemapping & Visual Preset ===\n\
+             [visual_preset]\n\
              enabled = {}\n\
-             strength_scale = {:.4}\n\n\
-             [terrain]\n\
-             pom_self_shadow = {}\n\
-             pom_shadow_strength = {:.4}\n\n\
-             [ssr_pbr]\n\
-             enabled = {}\n\
-             strength = {:.4}\n\
-             max_roughness = {:.4}\n\
-             thickness = {:.4}\n\
-             edge_fade = {:.4}\n\
-             debug_view = {}\n\n\
-             [wetness]\n\
-             enabled = {}\n\
-             force_wetness = {}\n\
-             wetness_amount = {:.4}\n\
-             puddle_coverage = {:.4}\n\
-             rain_ripples = {:.4}\n\
-             porosity_darkening = {:.4}\n\
-             puddle_roughness = {:.4}\n\
-             waterline_height = {:.1}\n\
-             debug_view = {}\n\n\
-             [surface_debug]\n\
-             channel = {}\n\n\
-             [skin_sss]\n\
-             enabled = {}\n\
-             strength = {:.4}\n\
-             radius_mm = {:.2}\n\
-             albedo_detail = {:.4}\n\
-             depth_follow = {:.4}\n\
-             normal_follow = {:.4}\n\
-             spec_protect = {:.4}\n\
+             curve = {curve_toml}\n\
+             exposure = {:.4}\n\
+             contrast = {:.4}\n\
+             highlights = {:.4}\n\
+             temperature = {:.4}\n\
+             tint = {:.4}\n\
+             post_saturation = {:.4}\n\
+             bloom_intensity = {:.4}\n\
+             bloom_threshold = {:.4}\n\
+             bloom_halation = {:.4}\n\
+             sharpening = {:.4}\n\
              warmth = {:.4}\n\
-             debug_view = {}\n\n\
-             [flashlight_deferred]\n\
-             enabled = {}\n\
-             always_on_preview = {}\n\
-             replace_forward_spot = {}\n\
-             intensity = {:.4}\n\
-             range = {:.1}\n\
-             outer_angle_deg = {:.2}\n\
-             inner_ratio = {:.4}\n\
-             falloff = {:.4}\n\
-             hotspot_limit = {:.4}\n\
-             cookie_strength = {:.4}\n\
-             contact_shadows = {:.4}\n\
-             volumetric_intensity = {:.4}\n\
-             debug_view = {}\n\n\
+             vignette = {:.4}\n\
+             film_grain = {:.4}\n\
+             adapt_ev_bias = {:.4}\n\
+             adapt_speed = {:.4}\n\
+             fog_density = {:.4}\n\
+             haze_density = {:.4}\n\
+             sky_saturation = {:.4}\n\
+             shafts_strength = {:.4}\n\
+             lut_file = {lut_file_toml}\n\
+             lut_strength = {:.4}\n\n\
+             {}{}{}{}{}{}{}",
+            c.style.text_scale,
+            c.style.sidebar_width,
+            vp.enabled,
+            vp.exposure,
+            vp.contrast,
+            vp.highlights,
+            vp.temperature,
+            vp.tint,
+            vp.post_saturation,
+            vp.bloom_intensity,
+            vp.bloom_threshold,
+            vp.bloom_halation,
+            vp.sharpening,
+            vp.warmth,
+            vp.vignette,
+            vp.film_grain,
+            vp.adapt_ev_bias,
+            vp.adapt_speed,
+            vp.fog_density,
+            vp.haze_density,
+            vp.sky_saturation,
+            vp.shafts_strength,
+            vp.lut_strength,
+            sec_toml("shadows", &vp.shadows),
+            sec_toml("midtones", &vp.midtones),
+            sec_toml("highlights_section", &vp.highlights_section),
+            slot_toml("day", &vp.lighting.day),
+            slot_toml("sunset", &vp.lighting.sunset),
+            slot_toml("night", &vp.lighting.night),
+            slot_toml("interior", &vp.lighting.interior),
+        );
+
+        let atmosphere_toml = format!(
+            "# === Atmosphere ===\n\
+             [sky]\n\
+             brightness = {:.4}\n\
+             ibl_scale = {:.4}\n\
+             night_detail_scale = {:.4}\n\n\
              [physical_celestial]\n\
              physical_sun = {}\n\
              physical_sun_arc = {}\n\
@@ -2320,121 +2980,52 @@ impl ShaderConfig {
              moon_brightness = {:.4}\n\
              star_strength = {:.4}\n\
              star_twinkle_scale = {:.4}\n\
-             star_moon_occlusion = {}\n",
-            c.clouds.density,
-            c.clouds.steps,
-            c.clouds.shape,
-            c.clouds.erosion,
-            c.clouds.wisp,
-            c.clouds.sun_colour,
-            c.clouds.night_pull,
-            c.clouds.forward,
-            c.clouds.backscatter,
-            c.clouds.sun_gain,
-            c.clouds.level_weight,
-            c.clouds.powder,
-            c.clouds.forced_type,
-            c.clouds.debug_view,
-            c.clouds.physical_archetypes,
-            c.clouds.cloud_ibl,
-            c.clouds.cirrus_scale,
-            c.ssgi.strength_scale,
-            c.ssgi.radius_scale,
-            c.ssgi.debug_view,
-            c.ao.radius,
-            c.ao.strength_scale,
-            c.ao.fade_start,
-            c.ao.fade_end,
-            c.ao.lamps,
-            c.ao.exponent,
-            c.ao.multibounce,
-            c.ao.debug_view,
-            c.ao.bent_normals,
-            c.aerial.strength_scale,
-            c.aerial.dome_mix_scale,
-            c.aerial.lobe_scale,
-            c.aerial.physical_lut,
-            c.haze.density_scale,
-            c.haze.sun_mix,
-            c.heat_haze.amplitude_scale,
-            c.heat_haze.horizontal_share,
-            c.heat_haze.far_start,
-            c.heat_haze.far_full,
-            c.heat_haze.force_strength,
-            c.heat_haze.mask_view,
-            c.shafts.strength_scale,
-            c.shafts.length,
-            c.shafts.source_radius,
+             star_moon_occlusion = {}\n\n\
+             [clouds]\n\
+             density = {:.4}\n\
+             steps = {}\n\
+             shape = {:.4}\n\
+             erosion = {:.4}\n\
+             wisp = {:.4}\n\
+             sun_colour = {:.4}\n\
+             night_pull = {:.4}\n\
+             forward = {:.4}\n\
+             backscatter = {:.4}\n\
+             sun_gain = {:.4}\n\
+             level_weight = {:.4}\n\
+             powder = {:.4}\n\
+             forced_type = {}\n\
+             debug_view = {}\n\
+             physical_archetypes = {}\n\
+             cloud_ibl = {}\n\
+             cirrus_scale = {:.4}\n\n\
+             [fog]\n\
+             density_scale = {:.4}\n\
+             power_scale = {:.4}\n\n\
+             [aerial]\n\
+             strength_scale = {:.4}\n\
+             dome_mix_scale = {:.4}\n\
+             lobe_scale = {:.4}\n\
+             physical_lut = {}\n\n\
+             [haze]\n\
+             density_scale = {:.4}\n\
+             sun_mix = {:.4}\n\n\
+             [heat_haze]\n\
+             amplitude_scale = {:.4}\n\
+             horizontal_share = {:.4}\n\
+             far_start = {:.1}\n\
+             far_full = {:.1}\n\
+             force_strength = {}\n\
+             mask_view = {}\n\n\
+             [volumetric_light]\n\
+             air_local_enabled = {}\n\
+             air_local_strength = {:.4}\n\
+             shafts_strength_scale = {:.4}\n\
+             shafts_length = {:.4}\n\
+             shafts_source_radius = {:.4}\n\n",
+            c.sky.brightness,
             c.physical_ibl.intensity_scale,
             c.night_sky.detail_scale,
-            c.light_shadows.max_lights,
-            c.light_shadows.draws_per_frame,
-            c.light_shadows.pcss_sun_shadows,
-            c.light_shadows.pcss_softness,
-            c.distant_lights.brightness_scale,
-            c.distant_lights.shimmer_scale,
-            c.distant_lights.halo_scale,
-            c.post_extra.bloom_knee_scale,
-            c.post_extra.bright_pass_scale,
-            c.post_extra.physical_halation,
-            c.taa.camera_locked,
-            c.water.caustic_strength,
-            c.water.sky_reflect_scale,
-            c.grass.density_scale,
-            c.grass.min_size,
-            c.grass.wind_scale,
-            c.grass.fade_start_scale,
-            c.grass.fade_range_scale,
-            c.grass.cast_shadows,
-            c.grass.scrub_translucency,
-            c.grass.lod_enabled,
-            c.grass.lod_distance,
-            c.grass.distance_thinning,
-            c.grass.thin_start,
-            c.grass.thin_strength,
-            c.grass.hiz_cull,
-            c.air_local.enabled,
-            c.air_local.strength_scale,
-            c.terrain.pom_self_shadow,
-            c.terrain.pom_shadow_strength,
-            c.ssr_pbr.enabled,
-            c.ssr_pbr.strength,
-            c.ssr_pbr.max_roughness,
-            c.ssr_pbr.thickness,
-            c.ssr_pbr.edge_fade,
-            c.ssr_pbr.debug_view,
-            c.wetness.enabled,
-            c.wetness.force_wetness,
-            c.wetness.wetness_amount,
-            c.wetness.puddle_coverage,
-            c.wetness.rain_ripples,
-            c.wetness.porosity_darkening,
-            c.wetness.puddle_roughness,
-            c.wetness.waterline_height,
-            c.wetness.debug_view,
-            c.surface_debug.channel,
-            c.skin_sss.enabled,
-            c.skin_sss.strength,
-            c.skin_sss.radius_mm,
-            c.skin_sss.albedo_detail,
-            c.skin_sss.depth_follow,
-            c.skin_sss.normal_follow,
-            c.skin_sss.spec_protect,
-            c.skin_sss.warmth,
-            c.skin_sss.debug_view,
-            c.flashlight_deferred.enabled,
-            c.flashlight_deferred.always_on_preview,
-            c.flashlight_deferred.replace_forward_spot,
-            c.flashlight_deferred.intensity,
-            c.flashlight_deferred.range,
-            c.flashlight_deferred.outer_angle_deg,
-            c.flashlight_deferred.inner_ratio,
-            c.flashlight_deferred.falloff,
-            c.flashlight_deferred.hotspot_limit,
-            c.flashlight_deferred.cookie_strength,
-            c.flashlight_deferred.contact_shadows,
-            c.flashlight_deferred.volumetric_intensity,
-            c.flashlight_deferred.debug_view,
             c.physical_celestial.physical_sun,
             c.physical_celestial.physical_sun_arc,
             c.physical_celestial.sun_noon_elevation_deg,
@@ -2452,10 +3043,202 @@ impl ShaderConfig {
             c.physical_celestial.star_strength,
             c.physical_celestial.star_twinkle_scale,
             c.physical_celestial.star_moon_occlusion,
+            c.clouds.density,
+            c.clouds.steps,
+            c.clouds.shape,
+            c.clouds.erosion,
+            c.clouds.wisp,
+            c.clouds.sun_colour,
+            c.clouds.night_pull,
+            c.clouds.forward,
+            c.clouds.backscatter,
+            c.clouds.sun_gain,
+            c.clouds.level_weight,
+            c.clouds.powder,
+            c.clouds.forced_type,
+            c.clouds.debug_view,
+            c.clouds.physical_archetypes,
+            c.clouds.cloud_ibl,
+            c.clouds.cirrus_scale,
+            c.fog.density_scale,
+            c.fog.power_scale,
+            c.aerial.strength_scale,
+            c.aerial.dome_mix_scale,
+            c.aerial.lobe_scale,
+            c.aerial.physical_lut,
+            c.haze.density_scale,
+            c.haze.sun_mix,
+            c.heat_haze.amplitude_scale,
+            c.heat_haze.horizontal_share,
+            c.heat_haze.far_start,
+            c.heat_haze.far_full,
+            c.heat_haze.force_strength,
+            c.heat_haze.mask_view,
+            c.air_local.enabled,
+            c.air_local.strength_scale,
+            c.shafts.strength_scale,
+            c.shafts.length,
+            c.shafts.source_radius,
         );
+
+        let lighting_surfaces_toml = format!(
+            "# === Lighting & Shadows ===\n\
+             [bend_shadows]\n\
+             sample_multiplier = {}\n\
+             surface_thickness = {:.4}\n\
+             bilinear_threshold = {:.4}\n\
+             shadow_contrast = {:.4}\n\
+             debug_view = {}\n\n\
+             [light_shadows]\n\
+             max_lights = {}\n\
+             draws_per_frame = {}\n\
+             pcss_sun_shadows = {}\n\
+             pcss_softness = {:.4}\n\n\
+             [ao]\n\
+             radius = {:.2}\n\
+             strength_scale = {:.4}\n\
+             fade_start = {:.1}\n\
+             fade_end = {:.1}\n\
+             lamps = {:.4}\n\
+             exponent = {:.4}\n\
+             multibounce = {}\n\
+             debug_view = {}\n\
+             bent_normals = {}\n\n\
+             [ssgi]\n\
+             strength_scale = {:.4}\n\
+             radius_scale = {:.4}\n\
+             debug_view = {}\n\n\
+             # === Surfaces & Foliage ===\n\
+             [ssr_pbr]\n\
+             enabled = {}\n\
+             strength = {:.4}\n\
+             max_roughness = {:.4}\n\
+             thickness = {:.4}\n\
+             edge_fade = {:.4}\n\
+             debug_view = {}\n\n\
+             [wetness]\n\
+             enabled = {}\n\
+             force_wetness = {}\n\
+             wetness_amount = {:.4}\n\
+             puddle_coverage = {:.4}\n\
+             rain_ripples = {:.4}\n\
+             porosity_darkening = {:.4}\n\
+             puddle_roughness = {:.4}\n\
+             waterline_height = {:.1}\n\
+             debug_view = {}\n\n\
+             [water]\n\
+             caustic_strength = {:.4}\n\
+             sky_reflect_scale = {:.4}\n\n\
+             [grass]\n\
+             density_scale = {:.4}\n\
+             min_size = {:.2}\n\
+             wind_scale = {:.4}\n\
+             fade_start_scale = {:.4}\n\
+             fade_range_scale = {:.4}\n\
+             cast_shadows = {}\n\
+             scrub_translucency = {}\n\
+             lod_enabled = {}\n\
+             lod_distance = {:.1}\n\
+             distance_thinning = {}\n\
+             thin_start = {:.1}\n\
+             thin_strength = {:.4}\n\
+             hiz_cull = {}\n\n\
+             [terrain]\n\
+             pom_self_shadow = {}\n\
+             pom_shadow_strength = {:.4}\n\n",
+            c.bend_sss.sample_multiplier,
+            c.bend_sss.surface_thickness,
+            c.bend_sss.bilinear_threshold,
+            c.bend_sss.shadow_contrast,
+            c.bend_sss.debug_view,
+            c.light_shadows.max_lights,
+            c.light_shadows.draws_per_frame,
+            c.light_shadows.pcss_sun_shadows,
+            c.light_shadows.pcss_softness,
+            c.ao.radius,
+            c.ao.strength_scale,
+            c.ao.fade_start,
+            c.ao.fade_end,
+            c.ao.lamps,
+            c.ao.exponent,
+            c.ao.multibounce,
+            c.ao.debug_view,
+            c.ao.bent_normals,
+            c.ssgi.strength_scale,
+            c.ssgi.radius_scale,
+            c.ssgi.debug_view,
+            c.ssr_pbr.enabled,
+            c.ssr_pbr.strength,
+            c.ssr_pbr.max_roughness,
+            c.ssr_pbr.thickness,
+            c.ssr_pbr.edge_fade,
+            c.ssr_pbr.debug_view,
+            c.wetness.enabled,
+            c.wetness.force_wetness,
+            c.wetness.wetness_amount,
+            c.wetness.puddle_coverage,
+            c.wetness.rain_ripples,
+            c.wetness.porosity_darkening,
+            c.wetness.puddle_roughness,
+            c.wetness.waterline_height,
+            c.wetness.debug_view,
+            c.water.caustic_strength,
+            c.water.sky_reflect_scale,
+            c.grass.density_scale,
+            c.grass.min_size,
+            c.grass.wind_scale,
+            c.grass.fade_start_scale,
+            c.grass.fade_range_scale,
+            c.grass.cast_shadows,
+            c.grass.scrub_translucency,
+            c.grass.lod_enabled,
+            c.grass.lod_distance,
+            c.grass.distance_thinning,
+            c.grass.thin_start,
+            c.grass.thin_strength,
+            c.grass.hiz_cull,
+            c.terrain.pom_self_shadow,
+            c.terrain.pom_shadow_strength,
+        );
+
         let d = &c.depth_of_field;
-        let dof_toml = format!(
-            "\n[depth_of_field]\n\
+        let tail_toml = format!(
+            "# === Skin, Flashlight & Distant Lights ===\n\
+             [skin_sss]\n\
+             enabled = {}\n\
+             strength = {:.4}\n\
+             radius_mm = {:.2}\n\
+             albedo_detail = {:.4}\n\
+             depth_follow = {:.4}\n\
+             normal_follow = {:.4}\n\
+             spec_protect = {:.4}\n\
+             warmth = {:.4}\n\
+             debug_view = {}\n\n\
+             [flashlight]\n\
+             enabled = {}\n\
+             always_on_preview = {}\n\
+             replace_forward_spot = {}\n\
+             intensity = {:.4}\n\
+             range = {:.1}\n\
+             outer_angle_deg = {:.2}\n\
+             inner_ratio = {:.4}\n\
+             falloff = {:.4}\n\
+             hotspot_limit = {:.4}\n\
+             cookie_strength = {:.4}\n\
+             contact_shadows = {:.4}\n\
+             volumetric_intensity = {:.4}\n\
+             debug_view = {}\n\n\
+             [distant_lights]\n\
+             brightness_scale = {:.4}\n\
+             shimmer_scale = {:.4}\n\
+             halo_scale = {:.4}\n\n\
+             # === Post-Processing & Depth of Field ===\n\
+             [post]\n\
+             bloom_knee_scale = {:.4}\n\
+             bright_pass_scale = {:.4}\n\
+             physical_halation = {}\n\
+             taa_camera_locked = {:.2}\n\n\
+             [depth_of_field]\n\
              enabled = {}\n\
              quality = {}\n\
              aperture = {:.4}\n\
@@ -2498,7 +3281,39 @@ impl ShaderConfig {
              distant_blur_start = {:.1}\n\
              distant_blur_end = {:.1}\n\
              distant_blur_strength = {:.4}\n\
-             debug_view = {}\n",
+             debug_view = {}\n\n\
+             # === Diagnostics ===\n\
+             [debug]\n\
+             surface_channel = {}\n",
+            c.skin_sss.enabled,
+            c.skin_sss.strength,
+            c.skin_sss.radius_mm,
+            c.skin_sss.albedo_detail,
+            c.skin_sss.depth_follow,
+            c.skin_sss.normal_follow,
+            c.skin_sss.spec_protect,
+            c.skin_sss.warmth,
+            c.skin_sss.debug_view,
+            c.flashlight_deferred.enabled,
+            c.flashlight_deferred.always_on_preview,
+            c.flashlight_deferred.replace_forward_spot,
+            c.flashlight_deferred.intensity,
+            c.flashlight_deferred.range,
+            c.flashlight_deferred.outer_angle_deg,
+            c.flashlight_deferred.inner_ratio,
+            c.flashlight_deferred.falloff,
+            c.flashlight_deferred.hotspot_limit,
+            c.flashlight_deferred.cookie_strength,
+            c.flashlight_deferred.contact_shadows,
+            c.flashlight_deferred.volumetric_intensity,
+            c.flashlight_deferred.debug_view,
+            c.distant_lights.brightness_scale,
+            c.distant_lights.shimmer_scale,
+            c.distant_lights.halo_scale,
+            c.post_extra.bloom_knee_scale,
+            c.post_extra.bright_pass_scale,
+            c.post_extra.physical_halation,
+            c.taa.camera_locked,
             d.enabled, d.quality, d.aperture, d.focal_length, d.sensor_size, d.crop_factor,
             d.lens_breathing, d.max_blur, d.near_blur, d.far_blur, d.manual_focus, d.focus_speed,
             d.focus_deadband, d.bokeh_blades, d.blade_curvature, d.aperture_rotation,
@@ -2509,106 +3324,10 @@ impl ShaderConfig {
             d.ads_aperture_scale, d.ads_weapon_blur, d.ads_clear_radius, d.pipboy_blur,
             d.pipboy_focus, d.dialogue_aperture, d.distant_blur, d.distant_blur_start,
             d.distant_blur_end, d.distant_blur_strength, d.debug_view,
+            c.surface_debug.channel,
         );
-        format!(
-            "# NVForever live shader overlay settings (toggle overlay with O in game)\n\
-             # Safe to edit or delete; missing keys fall back to defaults.\n\n\
-             [style]\n\
-             skin = \"{}\"\n\
-             text_scale = {:.2}\n\
-             sidebar_width = {:.1}\n\n\
-             [tonemapping]\n\
-             enabled = {}\n\
-             exposure = {:.4}\n\
-             contrast = {:.4}\n\
-             highlights = {:.4}\n\
-             saturation = {:.4}\n\
-             gamma = {:.4}\n\n\
-             [visual_preset]\n\
-             enabled = {}\n\
-             curve = \"{}\"\n\
-             exposure = {:.4}\n\
-             contrast = {:.4}\n\
-             highlights = {:.4}\n\
-             temperature = {:.4}\n\
-             tint = {:.4}\n\
-             post_saturation = {:.4}\n\
-             bloom_intensity = {:.4}\n\
-             bloom_threshold = {:.4}\n\
-             bloom_halation = {:.4}\n\
-             sharpening = {:.4}\n\
-             warmth = {:.4}\n\
-             vignette = {:.4}\n\
-             film_grain = {:.4}\n\
-             adapt_ev_bias = {:.4}\n\
-             adapt_speed = {:.4}\n\
-             fog_density = {:.4}\n\
-             haze_density = {:.4}\n\
-             sky_saturation = {:.4}\n\
-             shafts_strength = {:.4}\n\
-             lut_file = {lut_file_toml}\n\
-             lut_strength = {:.4}\n\n\
-             {}{}{}{}{}{}{}\
-             [bend_sss]\n\
-             sample_multiplier = {}\n\
-             surface_thickness = {:.4}\n\
-             bilinear_threshold = {:.4}\n\
-             shadow_contrast = {:.4}\n\
-             debug_view = {}\n\n\
-             [fog]\n\
-             density_scale = {:.4}\n\
-             power_scale = {:.4}\n\n\
-             [sky]\n\
-             brightness = {:.4}\n{}{}",
-            c.style.skin,
-            c.style.text_scale,
-            c.style.sidebar_width,
-            c.tonemapping.enabled,
-            c.tonemapping.exposure,
-            c.tonemapping.contrast,
-            c.tonemapping.highlights,
-            c.tonemapping.saturation,
-            c.tonemapping.gamma,
-            vp.enabled,
-            vp.curve,
-            vp.exposure,
-            vp.contrast,
-            vp.highlights,
-            vp.temperature,
-            vp.tint,
-            vp.post_saturation,
-            vp.bloom_intensity,
-            vp.bloom_threshold,
-            vp.bloom_halation,
-            vp.sharpening,
-            vp.warmth,
-            vp.vignette,
-            vp.film_grain,
-            vp.adapt_ev_bias,
-            vp.adapt_speed,
-            vp.fog_density,
-            vp.haze_density,
-            vp.sky_saturation,
-            vp.shafts_strength,
-            vp.lut_strength,
-            sec_toml("shadows", &vp.shadows),
-            sec_toml("midtones", &vp.midtones),
-            sec_toml("highlights_section", &vp.highlights_section),
-            slot_toml("day", &vp.lighting.day),
-            slot_toml("sunset", &vp.lighting.sunset),
-            slot_toml("night", &vp.lighting.night),
-            slot_toml("interior", &vp.lighting.interior),
-            c.bend_sss.sample_multiplier,
-            c.bend_sss.surface_thickness,
-            c.bend_sss.bilinear_threshold,
-            c.bend_sss.shadow_contrast,
-            c.bend_sss.debug_view,
-            c.fog.density_scale,
-            c.fog.power_scale,
-            c.sky.brightness,
-            dof_toml,
-            tail_toml,
-        )
+
+        format!("{header_and_preset}{atmosphere_toml}{lighting_surfaces_toml}{tail_toml}")
     }
 }
 
@@ -2651,12 +3370,6 @@ mod tests {
         cfg.style.skin = "Pip-Boy".to_string();
         cfg.style.text_scale = 1.1;
         cfg.style.sidebar_width = 280.0;
-        cfg.tonemapping.enabled = true;
-        cfg.tonemapping.exposure = 0.75;
-        cfg.tonemapping.contrast = 1.15;
-        cfg.tonemapping.highlights = 0.4;
-        cfg.tonemapping.saturation = 1.25;
-        cfg.tonemapping.gamma = 0.9;
         cfg.bend_sss.sample_multiplier = 2;
         cfg.bend_sss.surface_thickness = 0.035;
         cfg.bend_sss.bilinear_threshold = 0.12;
@@ -2666,18 +3379,39 @@ mod tests {
         cfg.fog.power_scale = 1.25;
         cfg.sky.brightness = 1.35;
 
-        let reparsed = ShaderConfig::from_toml(&cfg.to_toml()).expect("valid toml");
+        let toml_out = cfg.to_toml();
+        assert!(!toml_out.contains("[tonemapping]"));
+        assert!(toml_out.contains("[bend_shadows]"));
+        assert!(!toml_out.contains("[bend_sss]"));
+
+        let reparsed = ShaderConfig::from_toml(&toml_out).expect("valid toml");
         assert_eq!(reparsed.style.skin, "Pip-Boy");
         assert!((reparsed.style.text_scale - 1.1).abs() < 1e-3);
         assert!((reparsed.style.sidebar_width - 280.0).abs() < 1e-2);
-        // Legacy enabled [tonemapping] migrates into [visual_preset] and clears the legacy flag.
-        assert!((reparsed.visual_preset.exposure - cfg.tonemapping.exposure).abs() < 1e-4);
-        assert!(reparsed.visual_preset.enabled);
-        assert!(!reparsed.tonemapping.enabled);
         assert_eq!(reparsed.bend_sss.sample_multiplier, 2);
         assert!(reparsed.bend_sss.debug_view);
         assert!((reparsed.fog.density_scale - 0.85).abs() < 1e-4);
         assert!((reparsed.sky.brightness - 1.35).abs() < 1e-4);
+
+        // Legacy enabled [tonemapping] migrates into [visual_preset] directly via from_toml()
+        // and clears the legacy flag.
+        let legacy_str = "
+[tonemapping]
+enabled = true
+exposure = 0.75
+contrast = 1.15
+highlights = 0.4
+saturation = 1.25
+gamma = 0.9
+";
+        let migrated = ShaderConfig::from_toml(legacy_str).expect("legacy tonemapping");
+        assert!((migrated.visual_preset.exposure - 0.75).abs() < 1e-4);
+        assert!((migrated.visual_preset.contrast - 1.15).abs() < 1e-4);
+        assert!((migrated.visual_preset.highlights - 0.4).abs() < 1e-4);
+        assert!((migrated.visual_preset.post_saturation - 1.25).abs() < 1e-4);
+        assert!((migrated.visual_preset.midtones.gamma - 0.9).abs() < 1e-4);
+        assert!(migrated.visual_preset.enabled);
+        assert!(!migrated.tonemapping.enabled);
     }
 
     #[test]
@@ -3051,5 +3785,1016 @@ gamma = 0.92
         assert_eq!(bad.physical_celestial.physical_moon_ambient_balance, PHYS_MOON_AMBIENT_RANGE.0);
         assert_eq!(bad.physical_celestial.moon_brightness, MOON_BRIGHTNESS_RANGE.1);
         assert_eq!(bad.physical_celestial.star_strength, STAR_STRENGTH_RANGE.0);
+    }
+
+    #[test]
+    fn default_config_roundtrips_exactly_and_emits_streamlined_sections() {
+        let def = ShaderConfig::default();
+        let toml_text = def.to_toml();
+
+        // Streamlined sections present.
+        for expected in [
+            "[style]",
+            "[visual_preset]",
+            "[sky]",
+            "[physical_celestial]",
+            "[clouds]",
+            "[fog]",
+            "[aerial]",
+            "[haze]",
+            "[heat_haze]",
+            "[volumetric_light]",
+            "[bend_shadows]",
+            "[light_shadows]",
+            "[ao]",
+            "[ssgi]",
+            "[ssr_pbr]",
+            "[wetness]",
+            "[water]",
+            "[grass]",
+            "[terrain]",
+            "[skin_sss]",
+            "[flashlight]",
+            "[distant_lights]",
+            "[post]",
+            "[depth_of_field]",
+            "[debug]",
+        ] {
+            assert!(toml_text.contains(expected), "missing streamlined section {expected}");
+        }
+
+        // Legacy/dead sections omitted.
+        for forbidden in [
+            "[tonemapping]",
+            "[bend_sss]",
+            "[physical_ibl]",
+            "[night_sky]",
+            "[air_local]",
+            "[shafts]",
+            "[post_extra]",
+            "[taa]",
+            "[flashlight_deferred]",
+            "[surface_debug]",
+        ] {
+            assert!(!toml_text.contains(forbidden), "unexpected legacy section {forbidden}");
+        }
+
+        let reparsed = ShaderConfig::from_toml(&toml_text).expect("default roundtrip");
+        assert_eq!(reparsed, def);
+    }
+
+    #[test]
+    fn full_legacy_shader_settings_migrates_losslessly_and_resaves_cleanly() {
+        let legacy_toml = r#"
+[style]
+skin = "Amber Terminal"
+text_scale = 1.25
+sidebar_width = 300.0
+
+[tonemapping]
+enabled = true
+exposure = 0.45
+contrast = 1.12
+highlights = 0.30
+saturation = 1.18
+gamma = 0.94
+
+[bend_sss]
+sample_multiplier = 3
+surface_thickness = 0.0300
+bilinear_threshold = 0.2500
+shadow_contrast = 2.2500
+debug_view = true
+
+[sky]
+brightness = 1.1500
+
+[physical_ibl]
+intensity_scale = 1.4500
+
+[night_sky]
+detail_scale = 1.8500
+
+[air_local]
+enabled = false
+strength_scale = 1.7500
+
+[shafts]
+strength_scale = 1.3500
+length = 0.8500
+source_radius = 0.4500
+
+[post_extra]
+bloom_knee_scale = 1.4000
+bright_pass_scale = 0.7500
+physical_halation = false
+
+[taa]
+camera_locked = 24.50
+
+[flashlight_deferred]
+enabled = true
+always_on_preview = true
+replace_forward_spot = false
+intensity = 4.2500
+range = 2800.0
+outer_angle_deg = 38.50
+inner_ratio = 0.6200
+falloff = 3.5000
+hotspot_limit = 2.4000
+cookie_strength = 0.8500
+contact_shadows = 0.7500
+volumetric_intensity = 0.9500
+debug_view = true
+
+[surface_debug]
+channel = 6
+"#;
+
+        let mut migrated = ShaderConfig::from_toml(legacy_toml).expect("legacy settings parse");
+        assert_eq!(migrated.style.skin, "Amber Terminal");
+        assert!((migrated.style.text_scale - 1.25).abs() < 1e-4);
+        assert!((migrated.style.sidebar_width - 300.0).abs() < 1e-3);
+
+        assert!(migrated.visual_preset.enabled);
+        assert!(!migrated.tonemapping.enabled);
+        assert!((migrated.visual_preset.exposure - 0.45).abs() < 1e-4);
+        assert!((migrated.visual_preset.contrast - 1.12).abs() < 1e-4);
+        assert!((migrated.visual_preset.highlights - 0.30).abs() < 1e-4);
+        assert!((migrated.visual_preset.post_saturation - 1.18).abs() < 1e-4);
+        assert!((migrated.visual_preset.shadows.gamma - 0.94).abs() < 1e-4);
+        assert!((migrated.visual_preset.midtones.gamma - 0.94).abs() < 1e-4);
+        assert!((migrated.visual_preset.highlights_section.gamma - 0.94).abs() < 1e-4);
+
+        assert_eq!(migrated.bend_sss.sample_multiplier, 3);
+        assert!((migrated.bend_sss.surface_thickness - 0.03).abs() < 1e-4);
+        assert!((migrated.bend_sss.bilinear_threshold - 0.25).abs() < 1e-4);
+        assert!((migrated.bend_sss.shadow_contrast - 2.25).abs() < 1e-4);
+        assert!(migrated.bend_sss.debug_view);
+
+        assert!((migrated.sky.brightness - 1.15).abs() < 1e-4);
+        assert!((migrated.physical_ibl.intensity_scale - 1.45).abs() < 1e-4);
+        assert!((migrated.night_sky.detail_scale - 1.85).abs() < 1e-4);
+
+        assert!(!migrated.air_local.enabled);
+        assert!((migrated.air_local.strength_scale - 1.75).abs() < 1e-4);
+        assert!((migrated.shafts.strength_scale - 1.35).abs() < 1e-4);
+        assert!((migrated.shafts.length - 0.85).abs() < 1e-4);
+        assert!((migrated.shafts.source_radius - 0.45).abs() < 1e-4);
+
+        assert!((migrated.post_extra.bloom_knee_scale - 1.40).abs() < 1e-4);
+        assert!((migrated.post_extra.bright_pass_scale - 0.75).abs() < 1e-4);
+        assert!(!migrated.post_extra.physical_halation);
+        assert!((migrated.taa.camera_locked - 24.50).abs() < 1e-4);
+
+        assert!(migrated.flashlight_deferred.enabled);
+        assert!(migrated.flashlight_deferred.always_on_preview);
+        assert!(!migrated.flashlight_deferred.replace_forward_spot);
+        assert!((migrated.flashlight_deferred.intensity - 4.25).abs() < 1e-4);
+        assert!((migrated.flashlight_deferred.range - 2800.0).abs() < 1e-2);
+        assert!((migrated.flashlight_deferred.outer_angle_deg - 38.50).abs() < 1e-3);
+        assert!((migrated.flashlight_deferred.inner_ratio - 0.62).abs() < 1e-4);
+        assert!((migrated.flashlight_deferred.falloff - 3.5).abs() < 1e-4);
+        assert!((migrated.flashlight_deferred.hotspot_limit - 2.4).abs() < 1e-4);
+        assert!((migrated.flashlight_deferred.cookie_strength - 0.85).abs() < 1e-4);
+        assert!((migrated.flashlight_deferred.contact_shadows - 0.75).abs() < 1e-4);
+        assert!((migrated.flashlight_deferred.volumetric_intensity - 0.95).abs() < 1e-4);
+        assert!(migrated.flashlight_deferred.debug_view);
+
+        assert_eq!(migrated.surface_debug.channel, 6);
+
+        // Re-saving omits [tonemapping] and all legacy section names, and preserves all values.
+        let resaved = migrated.to_toml();
+        for legacy_hdr in [
+            "[tonemapping]",
+            "[bend_sss]",
+            "[physical_ibl]",
+            "[night_sky]",
+            "[air_local]",
+            "[shafts]",
+            "[post_extra]",
+            "[taa]",
+            "[flashlight_deferred]",
+            "[surface_debug]",
+        ] {
+            assert!(!resaved.contains(legacy_hdr), "resaved TOML must omit {legacy_hdr}");
+        }
+        let reloaded = ShaderConfig::from_toml(&resaved).expect("resaved reloads");
+        assert_eq!(reloaded, migrated);
+
+        // Disabling visual_preset and re-saving stays disabled (does not re-trigger legacy [tonemapping]).
+        migrated.visual_preset.enabled = false;
+        let disabled_resaved = migrated.to_toml();
+        let disabled_reloaded = ShaderConfig::from_toml(&disabled_resaved).expect("disabled resaved reloads");
+        assert!(!disabled_reloaded.visual_preset.enabled);
+        assert!(!disabled_reloaded.tonemapping.enabled);
+    }
+
+    #[test]
+    fn partial_new_table_falls_back_to_legacy_per_field_and_new_wins() {
+        let mixed_toml = r#"
+[sky]
+brightness = 1.1
+ibl_scale = 0.8
+
+[physical_ibl]
+intensity_scale = 1.7
+
+[night_sky]
+detail_scale = 2.2
+
+[volumetric_light]
+air_local_enabled = false
+shafts_length = 0.9
+
+[air_local]
+enabled = true
+strength_scale = 1.8
+
+[shafts]
+strength_scale = 1.4
+length = 0.3
+source_radius = 0.55
+
+[post]
+bloom_knee_scale = 1.25
+
+[post_extra]
+bloom_knee_scale = 0.5
+bright_pass_scale = 1.65
+physical_halation = false
+
+[taa]
+camera_locked = 32.0
+
+[bend_shadows]
+shadow_contrast = 1.5
+
+[bend_sss]
+sample_multiplier = 4
+surface_thickness = 0.04
+bilinear_threshold = 0.5
+shadow_contrast = 0.8
+debug_view = true
+
+[flashlight]
+intensity = 5.0
+
+[flashlight_deferred]
+intensity = 1.0
+range = 1500.0
+debug_view = true
+
+[debug]
+surface_channel = 3
+
+[surface_debug]
+channel = 7
+"#;
+
+        let cfg = ShaderConfig::from_toml(mixed_toml).expect("mixed new+legacy toml");
+        // [sky] new keys win; omitted night_detail_scale falls back to [night_sky].detail_scale.
+        assert!((cfg.sky.brightness - 1.1).abs() < 1e-4);
+        assert!((cfg.physical_ibl.intensity_scale - 0.8).abs() < 1e-4);
+        assert!((cfg.night_sky.detail_scale - 2.2).abs() < 1e-4);
+
+        // [volumetric_light] new keys win; omitted fields fall back to [air_local] & [shafts].
+        assert!(!cfg.air_local.enabled);
+        assert!((cfg.air_local.strength_scale - 1.8).abs() < 1e-4);
+        assert!((cfg.shafts.strength_scale - 1.4).abs() < 1e-4);
+        assert!((cfg.shafts.length - 0.9).abs() < 1e-4);
+        assert!((cfg.shafts.source_radius - 0.55).abs() < 1e-4);
+
+        // [post] new key wins; omitted fields fall back to [post_extra] & [taa].
+        assert!((cfg.post_extra.bloom_knee_scale - 1.25).abs() < 1e-4);
+        assert!((cfg.post_extra.bright_pass_scale - 1.65).abs() < 1e-4);
+        assert!(!cfg.post_extra.physical_halation);
+        assert!((cfg.taa.camera_locked - 32.0).abs() < 1e-4);
+
+        // [bend_shadows] new key wins; omitted fields fall back to [bend_sss].
+        assert_eq!(cfg.bend_sss.sample_multiplier, 4);
+        assert!((cfg.bend_sss.surface_thickness - 0.04).abs() < 1e-4);
+        assert!((cfg.bend_sss.bilinear_threshold - 0.5).abs() < 1e-4);
+        assert!((cfg.bend_sss.shadow_contrast - 1.5).abs() < 1e-4);
+        assert!(cfg.bend_sss.debug_view);
+
+        // [flashlight] new key wins; omitted fields fall back to [flashlight_deferred].
+        assert!((cfg.flashlight_deferred.intensity - 5.0).abs() < 1e-4);
+        assert!((cfg.flashlight_deferred.range - 1500.0).abs() < 1e-2);
+        assert!(cfg.flashlight_deferred.debug_view);
+
+        // [debug] new key wins over [surface_debug].
+        assert_eq!(cfg.surface_debug.channel, 3);
+    }
+
+    #[test]
+    fn unknown_keys_nan_inf_clamping_and_paired_invariants() {
+        let dirty_toml = r#"
+future_top_level_key = 123
+
+[unknown_future_section]
+foo = "bar"
+
+[sky]
+brightness = nan
+ibl_scale = inf
+night_detail_scale = -inf
+unknown_sky_key = true
+
+[ao]
+fade_start = 18000.0
+fade_end = 1000.0
+
+[heat_haze]
+far_start = 19500.0
+far_full = 4000.0
+
+[depth_of_field]
+bokeh_blades = 3
+distant_blur_start = 75000.0
+distant_blur_end = 10000.0
+
+[visual_preset]
+lut_file = "../outside.cube"
+lut_strength = 5.0
+"#;
+        let cfg = ShaderConfig::from_toml(dirty_toml).expect("unknown keys & nan/inf must load");
+        assert_eq!(cfg.sky.brightness, SkyConfig::default().brightness);
+        assert_eq!(cfg.physical_ibl.intensity_scale, PhysicalIblConfig::default().intensity_scale);
+        assert_eq!(cfg.night_sky.detail_scale, NightSkyConfig::default().detail_scale);
+        assert!(cfg.ao.fade_end >= cfg.ao.fade_start + 500.0);
+        assert!(cfg.heat_haze.far_full >= cfg.heat_haze.far_start + 1000.0);
+        assert_eq!(cfg.depth_of_field.bokeh_blades, 0);
+        assert!(cfg.depth_of_field.distant_blur_end >= cfg.depth_of_field.distant_blur_start + 1000.0);
+        assert!(cfg.visual_preset.lut_file.is_empty());
+        assert_eq!(cfg.visual_preset.lut_strength, 1.0);
+
+        let mut blades_hi = ShaderConfig::default();
+        blades_hi.depth_of_field.bokeh_blades = 15;
+        blades_hi.clamp_all();
+        assert_eq!(blades_hi.depth_of_field.bokeh_blades, 9);
+    }
+
+    #[test]
+    fn real_world_shader_settings_schema_migrates_losslessly_and_roundtrips() {
+        let live_schema_toml = r#"
+[style]
+skin = "Amber Terminal"
+text_scale = 1.00
+sidebar_width = 260.0
+
+[tonemapping]
+enabled = false
+exposure = 0.0000
+contrast = 1.0000
+highlights = 0.0000
+saturation = 1.0000
+gamma = 1.0000
+
+[visual_preset]
+enabled = true
+curve = "agx"
+exposure = 0.0000
+contrast = 1.0000
+highlights = 0.0000
+temperature = 0.0000
+tint = 0.0000
+post_saturation = 1.0000
+bloom_intensity = 0.9777
+bloom_threshold = 0.0000
+bloom_halation = 0.0000
+sharpening = 1.0000
+warmth = 0.0000
+vignette = 0.0000
+film_grain = 0.0000
+adapt_ev_bias = 0.0000
+adapt_speed = 1.0000
+fog_density = 1.0000
+haze_density = 1.0000
+sky_saturation = 1.0000
+shafts_strength = 0.9944
+lut_file = ""
+lut_strength = 1.0000
+
+[visual_preset.shadows]
+saturation = 1.0084
+gamma = 1.0000
+gain = 1.0000
+lift = 0.0000
+
+[visual_preset.midtones]
+saturation = 1.0000
+gamma = 1.0000
+gain = 1.0000
+lift = 0.0000
+
+[visual_preset.highlights_section]
+saturation = 1.0000
+gamma = 1.0000
+gain = 1.0000
+lift = 0.0000
+
+[visual_preset.lighting.day]
+sun = 1.7632
+sky = 1.4708
+ambient = 0.4930
+ao = 1.0028
+
+[visual_preset.lighting.sunset]
+sun = 2.1894
+sky = 0.9276
+ambient = 1.2117
+ao = 1.0000
+
+[visual_preset.lighting.night]
+sun = 1.0000
+sky = 1.0000
+ambient = 1.0000
+ao = 1.0000
+
+[visual_preset.lighting.interior]
+sun = 0.9359
+sky = 1.0195
+ambient = 1.2702
+ao = 1.0000
+
+[bend_sss]
+sample_multiplier = 2
+surface_thickness = 0.0061
+bilinear_threshold = 0.2084
+shadow_contrast = 4.0000
+debug_view = false
+
+[fog]
+density_scale = 0.9861
+power_scale = 2.0362
+
+[sky]
+brightness = 1.3404
+
+[depth_of_field]
+enabled = true
+quality = 1
+aperture = 6.9293
+focal_length = 64.69
+sensor_size = 24.88
+crop_factor = 1.2592
+lens_breathing = 0.1728
+max_blur = 12.01
+near_blur = 0.0000
+far_blur = 1.1309
+manual_focus = 0.00
+focus_speed = 0.3500
+focus_deadband = 0.0200
+bokeh_blades = 6
+blade_curvature = 0.1859
+aperture_rotation = 0.94
+anamorphic_squeeze = 1.0000
+cat_eye = 0.3953
+pupil_clipping = 0.4791
+optical_vignetting = 0.1545
+bokeh_distortion = 0.0288
+spherical_aberration = 0.2000
+chromatic_aberration = 0.4241
+onion_ring = 0.2801
+bokeh_highlight = 1.0942
+scatter_enabled = true
+scatter_threshold = 0.7958
+scatter_intensity = 1.2958
+scatter_max_sprites = 7602
+diffraction = 0.2592
+temporal_stability = 0.8200
+weapon_blur = 0.8717
+ads_aperture_scale = 0.7992
+ads_weapon_blur = 0.5500
+ads_clear_radius = 0.1400
+pipboy_blur = 1.0000
+pipboy_focus = 0.5500
+dialogue_aperture = 2.0000
+distant_blur = false
+distant_blur_start = 24664.9
+distant_blur_end = 129371.7
+distant_blur_strength = 1.2013
+debug_view = 0
+
+[clouds]
+density = 0.2451
+steps = 26
+shape = 1.1588
+erosion = 0.6908
+wisp = 0.4234
+sun_colour = 0.6017
+night_pull = 0.3955
+forward = 1.0251
+backscatter = 1.6379
+sun_gain = 1.7827
+level_weight = 1.7716
+powder = 0.7354
+forced_type = 0
+debug_view = 0
+physical_archetypes = true
+cloud_ibl = true
+cirrus_scale = 0.8969
+
+[ssgi]
+strength_scale = 1.4123
+radius_scale = 1.1274
+debug_view = false
+
+[ao]
+radius = 186.23
+strength_scale = 2.5000
+fade_start = 16903.9
+fade_end = 27334.3
+lamps = 0.6462
+exponent = 1.5131
+multibounce = false
+debug_view = false
+bent_normals = true
+
+[aerial]
+strength_scale = 1.4540
+dome_mix_scale = 1.4123
+lobe_scale = 1.2368
+physical_lut = true
+
+[haze]
+density_scale = 1.2201
+sun_mix = 0.4150
+
+[heat_haze]
+amplitude_scale = 1.2591
+horizontal_share = 0.2730
+far_start = 7721.4
+far_full = 23186.6
+force_strength = true
+mask_view = false
+
+[shafts]
+strength_scale = 1.0000
+length = 0.8500
+source_radius = 0.3000
+
+[physical_ibl]
+intensity_scale = 1.3370
+
+[night_sky]
+detail_scale = 1.0000
+
+[light_shadows]
+max_lights = 64
+draws_per_frame = 0
+pcss_sun_shadows = true
+pcss_softness = 0.9958
+
+[distant_lights]
+brightness_scale = 1.0000
+shimmer_scale = 1.0000
+halo_scale = 1.0000
+
+[post_extra]
+bloom_knee_scale = 1.0000
+bright_pass_scale = 1.0000
+physical_halation = true
+
+[taa]
+camera_locked = 48.00
+
+[water]
+caustic_strength = 1.0000
+sky_reflect_scale = 1.0000
+
+[grass]
+density_scale = 1.0000
+min_size = 60.00
+wind_scale = 2.0083
+fade_start_scale = 2.5000
+fade_range_scale = 2.0625
+cast_shadows = false
+scrub_translucency = true
+lod_enabled = true
+lod_distance = 1001.0
+distance_thinning = true
+thin_start = 1270.0
+thin_strength = 0.4581
+hiz_cull = true
+
+[air_local]
+enabled = true
+strength_scale = 1.0000
+
+[terrain]
+pom_self_shadow = true
+pom_shadow_strength = 1.0000
+
+[ssr_pbr]
+enabled = true
+strength = 0.9582
+max_roughness = 0.8344
+thickness = 1.5000
+edge_fade = 0.1000
+debug_view = false
+
+[wetness]
+enabled = false
+force_wetness = false
+wetness_amount = 0.7500
+puddle_coverage = 0.5500
+rain_ripples = 0.8500
+porosity_darkening = 0.5500
+puddle_roughness = 0.0600
+waterline_height = 48.0
+debug_view = false
+
+[surface_debug]
+channel = 0
+
+[skin_sss]
+enabled = true
+strength = 0.8440
+radius_mm = 8.50
+albedo_detail = 0.8500
+depth_follow = 1.2000
+normal_follow = 0.5500
+spec_protect = 0.8500
+warmth = 1.0000
+debug_view = false
+
+[flashlight_deferred]
+enabled = false
+always_on_preview = false
+replace_forward_spot = true
+intensity = 2.2000
+range = 2400.0
+outer_angle_deg = 28.00
+inner_ratio = 0.4800
+falloff = 4.0000
+hotspot_limit = 1.6000
+cookie_strength = 0.7000
+contact_shadows = 0.8500
+volumetric_intensity = 0.3500
+debug_view = false
+
+[physical_celestial]
+physical_sun = true
+physical_sun_arc = true
+sun_noon_elevation_deg = 48.96
+sun_azimuth_offset_deg = 0.00
+seasonal_declination = true
+physical_sun_strength = 1.8802
+physical_sun_ambient_balance = 0.5884
+weather_coupling = true
+physical_twilight = true
+physical_moon = true
+physical_moon_strength = 1.0000
+physical_moon_ambient_balance = 0.7500
+physical_moon_sky_glow = 0.6500
+moon_brightness = 1.0000
+star_strength = 1.0000
+star_twinkle_scale = 1.0000
+star_moon_occlusion = true
+"#;
+
+        let migrated = ShaderConfig::from_toml(live_schema_toml).expect("live schema parses");
+        assert_eq!(migrated.style.skin, "Amber Terminal");
+        assert!(migrated.visual_preset.enabled);
+        assert_eq!(migrated.visual_preset.curve, "agx");
+        assert!((migrated.visual_preset.bloom_intensity - 0.9777).abs() < 1e-4);
+        assert!((migrated.visual_preset.lighting.day.sun - 1.7632).abs() < 1e-4);
+        assert_eq!(migrated.bend_sss.sample_multiplier, 2);
+        assert!((migrated.bend_sss.surface_thickness - 0.0061).abs() < 1e-4);
+        assert!((migrated.sky.brightness - 1.3404).abs() < 1e-4);
+        assert!((migrated.physical_ibl.intensity_scale - 1.3370).abs() < 1e-4);
+        assert!((migrated.shafts.length - 0.85).abs() < 1e-4);
+        assert!((migrated.taa.camera_locked - 48.0).abs() < 1e-4);
+        assert!((migrated.depth_of_field.aperture - 6.9293).abs() < 1e-4);
+        assert_eq!(migrated.depth_of_field.bokeh_blades, 6);
+        assert_eq!(migrated.depth_of_field.scatter_max_sprites, 7602);
+        assert!((migrated.physical_celestial.sun_noon_elevation_deg - 48.96).abs() < 1e-2);
+        assert!((migrated.physical_celestial.physical_sun_strength - 1.8802).abs() < 1e-4);
+        assert!(!migrated.grass.cast_shadows);
+        assert!((migrated.ssr_pbr.strength - 0.9582).abs() < 1e-4);
+        assert!((migrated.skin_sss.strength - 0.8440).abs() < 1e-4);
+        assert!((migrated.flashlight_deferred.intensity - 2.2).abs() < 1e-4);
+
+        let resaved = migrated.to_toml();
+        for omitted in [
+            "[tonemapping]",
+            "[bend_sss]",
+            "[physical_ibl]",
+            "[night_sky]",
+            "[air_local]",
+            "[shafts]",
+            "[post_extra]",
+            "[taa]",
+            "[flashlight_deferred]",
+            "[surface_debug]",
+        ] {
+            assert!(!resaved.contains(omitted), "re-saved TOML must omit {omitted}");
+        }
+        let reloaded = ShaderConfig::from_toml(&resaved).expect("resaved parses");
+        assert_eq!(reloaded, migrated);
+        assert_eq!(reloaded.to_toml(), resaved);
+    }
+
+    #[test]
+    fn adversarial_inputs_nan_inf_traversal_bokeh_inverted_bounds_and_explicit_default_override() {
+        let adversarial = r#"
+[style]
+skin = "  \"Bad\\Skin\nName  "
+text_scale = nan
+sidebar_width = inf
+
+[tonemapping]
+exposure = -inf
+contrast = nan
+highlights = inf
+saturation = -inf
+gamma = nan
+
+[visual_preset]
+exposure = nan
+contrast = inf
+highlights = -inf
+temperature = nan
+tint = inf
+post_saturation = -inf
+bloom_intensity = nan
+bloom_threshold = inf
+bloom_halation = -inf
+sharpening = nan
+warmth = inf
+vignette = -inf
+film_grain = nan
+adapt_ev_bias = inf
+adapt_speed = -inf
+fog_density = nan
+haze_density = inf
+sky_saturation = -inf
+shafts_strength = nan
+lut_file = "../../secret.cube"
+lut_strength = nan
+
+[visual_preset.shadows]
+saturation = nan
+gamma = inf
+gain = -inf
+lift = nan
+
+[visual_preset.lighting.day]
+sun = nan
+sky = inf
+ambient = -inf
+ao = nan
+
+[sky]
+brightness = nan
+ibl_scale = inf
+night_detail_scale = -inf
+
+[physical_celestial]
+sun_noon_elevation_deg = nan
+sun_azimuth_offset_deg = inf
+physical_sun_strength = -inf
+physical_sun_ambient_balance = nan
+physical_moon_strength = inf
+physical_moon_ambient_balance = -inf
+physical_moon_sky_glow = nan
+moon_brightness = inf
+star_strength = -inf
+star_twinkle_scale = nan
+
+[clouds]
+density = nan
+shape = inf
+erosion = -inf
+wisp = nan
+sun_colour = inf
+night_pull = -inf
+forward = nan
+backscatter = inf
+sun_gain = -inf
+level_weight = nan
+powder = inf
+cirrus_scale = -inf
+
+[fog]
+density_scale = nan
+power_scale = inf
+
+[aerial]
+strength_scale = nan
+dome_mix_scale = inf
+lobe_scale = -inf
+
+[haze]
+density_scale = nan
+sun_mix = inf
+
+[heat_haze]
+amplitude_scale = nan
+horizontal_share = -inf
+far_start = 19800.0
+far_full = 4000.0
+
+[volumetric_light]
+air_local_strength = nan
+shafts_strength_scale = inf
+shafts_length = -inf
+shafts_source_radius = nan
+
+[bend_shadows]
+surface_thickness = nan
+bilinear_threshold = inf
+shadow_contrast = -inf
+
+[light_shadows]
+pcss_softness = nan
+
+[ao]
+radius = nan
+strength_scale = inf
+fade_start = 19500.0
+fade_end = 1000.0
+lamps = -inf
+exponent = nan
+
+[ssgi]
+strength_scale = nan
+radius_scale = inf
+
+[ssr_pbr]
+strength = nan
+max_roughness = inf
+thickness = -inf
+edge_fade = nan
+
+[wetness]
+wetness_amount = nan
+puddle_coverage = inf
+rain_ripples = -inf
+porosity_darkening = nan
+puddle_roughness = inf
+waterline_height = -inf
+
+[water]
+caustic_strength = nan
+sky_reflect_scale = inf
+
+[grass]
+density_scale = nan
+min_size = inf
+wind_scale = -inf
+fade_start_scale = nan
+fade_range_scale = inf
+lod_distance = -inf
+thin_start = nan
+thin_strength = inf
+
+[terrain]
+pom_shadow_strength = nan
+
+[skin_sss]
+strength = nan
+radius_mm = inf
+albedo_detail = -inf
+depth_follow = nan
+normal_follow = inf
+spec_protect = -inf
+warmth = nan
+
+[flashlight]
+intensity = nan
+range = inf
+outer_angle_deg = -inf
+inner_ratio = nan
+falloff = inf
+hotspot_limit = -inf
+cookie_strength = nan
+contact_shadows = inf
+volumetric_intensity = -inf
+
+[distant_lights]
+brightness_scale = nan
+shimmer_scale = inf
+halo_scale = -inf
+
+[post]
+bloom_knee_scale = nan
+bright_pass_scale = inf
+taa_camera_locked = -inf
+
+[depth_of_field]
+aperture = nan
+focal_length = inf
+sensor_size = -inf
+crop_factor = nan
+lens_breathing = inf
+max_blur = -inf
+near_blur = nan
+far_blur = inf
+manual_focus = -inf
+focus_speed = nan
+focus_deadband = inf
+bokeh_blades = 4
+blade_curvature = nan
+aperture_rotation = inf
+anamorphic_squeeze = -inf
+cat_eye = nan
+pupil_clipping = inf
+optical_vignetting = -inf
+bokeh_distortion = nan
+spherical_aberration = inf
+chromatic_aberration = -inf
+onion_ring = nan
+bokeh_highlight = inf
+scatter_threshold = -inf
+scatter_intensity = nan
+diffraction = inf
+temporal_stability = -inf
+weapon_blur = nan
+ads_aperture_scale = inf
+ads_weapon_blur = -inf
+ads_clear_radius = nan
+pipboy_blur = inf
+pipboy_focus = -inf
+dialogue_aperture = nan
+distant_blur_start = 79000.0
+distant_blur_end = 10000.0
+distant_blur_strength = inf
+"#;
+
+        let cfg = ShaderConfig::from_toml(adversarial).expect("adversarial TOML must sanitize cleanly");
+        let serialized = cfg.to_toml();
+        assert!(!serialized.to_ascii_lowercase().contains("nan"));
+        assert!(!serialized.to_ascii_lowercase().contains("inf"));
+        assert!(cfg.visual_preset.lut_file.is_empty());
+        assert!(cfg.ao.fade_end >= cfg.ao.fade_start + 500.0);
+        assert!(cfg.heat_haze.far_full >= cfg.heat_haze.far_start + 1000.0);
+        assert!(cfg.depth_of_field.distant_blur_end >= cfg.depth_of_field.distant_blur_start + 1000.0);
+        assert_eq!(cfg.depth_of_field.bokeh_blades, 0);
+
+        for (raw_blades, expected) in [(0, 0), (1, 0), (4, 0), (5, 5), (9, 9), (99, 9)] {
+            let mut bcfg = ShaderConfig::default();
+            bcfg.depth_of_field.bokeh_blades = raw_blades;
+            bcfg.clamp_all();
+            assert_eq!(bcfg.depth_of_field.bokeh_blades, expected);
+        }
+
+        for bad_lut in ["../../secret.cube", "..\\..\\secret.cube", "/etc/passwd.cube"] {
+            let mut lcfg = ShaderConfig::default();
+            lcfg.visual_preset.lut_file = bad_lut.into();
+            lcfg.clamp_all();
+            assert!(lcfg.visual_preset.lut_file.is_empty(), "must reject {bad_lut}");
+        }
+
+        // Explicit default in new section wins over non-default in legacy section, while omitted keys fall back.
+        let explicit_default_vs_legacy = r#"
+[sky]
+ibl_scale = 1.0
+
+[physical_ibl]
+intensity_scale = 2.5
+
+[night_sky]
+detail_scale = 2.1
+
+[volumetric_light]
+air_local_enabled = true
+
+[air_local]
+enabled = false
+strength_scale = 2.2
+
+[post]
+physical_halation = true
+
+[post_extra]
+physical_halation = false
+bright_pass_scale = 1.9
+
+[bend_shadows]
+debug_view = false
+
+[bend_sss]
+debug_view = true
+shadow_contrast = 1.75
+
+[debug]
+surface_channel = 0
+
+[surface_debug]
+channel = 5
+"#;
+        let mixed = ShaderConfig::from_toml(explicit_default_vs_legacy).expect("mixed explicit default");
+        assert!((mixed.physical_ibl.intensity_scale - 1.0).abs() < 1e-4);
+        assert!((mixed.night_sky.detail_scale - 2.1).abs() < 1e-4);
+        assert!(mixed.air_local.enabled);
+        assert!((mixed.air_local.strength_scale - 2.2).abs() < 1e-4);
+        assert!(mixed.post_extra.physical_halation);
+        assert!((mixed.post_extra.bright_pass_scale - 1.9).abs() < 1e-4);
+        assert!(!mixed.bend_sss.debug_view);
+        assert!((mixed.bend_sss.shadow_contrast - 1.75).abs() < 1e-4);
+        assert_eq!(mixed.surface_debug.channel, 0);
     }
 }

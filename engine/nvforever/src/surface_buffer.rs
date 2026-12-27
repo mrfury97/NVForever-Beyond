@@ -52,7 +52,7 @@ use bevy::render::sync_world::RenderEntity;
 use bevy::render::texture::TextureCache;
 use bevy::render::view::ViewTarget;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::fly::FlyCam;
 
@@ -258,9 +258,22 @@ impl SurfaceBufferLiveConsumers {
 /// Fast atomic mirror of [`SurfaceBufferLiveConsumers::any_live`] read by `graphics::apply`
 /// (which sits at Bevy's 16-parameter limit) so live G-buffer consumers always ensure `Hdr` is on.
 static LIVE_HDR_WANTED: AtomicBool = AtomicBool::new(false);
+static LIVE_VRAM_BYTES: AtomicU64 = AtomicU64::new(0);
+static LIVE_VRAM_WIDTH: AtomicU32 = AtomicU32::new(0);
+static LIVE_VRAM_HEIGHT: AtomicU32 = AtomicU32::new(0);
+static LIVE_VRAM_SAMPLES: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) fn live_hdr_wanted() -> bool {
     LIVE_HDR_WANTED.load(Ordering::Relaxed)
+}
+
+pub(crate) fn live_vram_snapshot() -> (u64, u32, u32, u32) {
+    (
+        LIVE_VRAM_BYTES.load(Ordering::Relaxed),
+        LIVE_VRAM_WIDTH.load(Ordering::Relaxed),
+        LIVE_VRAM_HEIGHT.load(Ordering::Relaxed),
+        LIVE_VRAM_SAMPLES.load(Ordering::Relaxed),
+    )
 }
 
 fn sync_live_hdr_flag(live: Res<SurfaceBufferLiveConsumers>) {
@@ -561,6 +574,10 @@ pub(crate) fn prepare(
     vram.width = last_dims.0;
     vram.height = last_dims.1;
     vram.samples = last_dims.2;
+    LIVE_VRAM_BYTES.store(total_bytes, Ordering::Relaxed);
+    LIVE_VRAM_WIDTH.store(last_dims.0, Ordering::Relaxed);
+    LIVE_VRAM_HEIGHT.store(last_dims.1, Ordering::Relaxed);
+    LIVE_VRAM_SAMPLES.store(last_dims.2, Ordering::Relaxed);
 }
 
 #[cfg(test)]

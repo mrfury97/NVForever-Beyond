@@ -55,12 +55,13 @@ pub struct ShaderOverlayFont(pub Option<Handle<Font>>);
 pub enum FolderId {
     Atmosphere,
     Lighting,
+    Surfaces,
     Post,
     Tools,
 }
 
 impl FolderId {
-    pub const ALL: [Self; 4] = [Self::Atmosphere, Self::Lighting, Self::Post, Self::Tools];
+    pub const ALL: [Self; 5] = [Self::Atmosphere, Self::Lighting, Self::Surfaces, Self::Post, Self::Tools];
 
     pub fn index(self) -> usize {
         self as usize
@@ -70,6 +71,7 @@ impl FolderId {
         match self {
             Self::Atmosphere => "Atmosphere",
             Self::Lighting => "Lighting",
+            Self::Surfaces => "Surfaces",
             Self::Post => "Post",
             Self::Tools => "Tools",
         }
@@ -77,9 +79,10 @@ impl FolderId {
 
     pub fn pages(self) -> &'static [PageId] {
         match self {
-            Self::Atmosphere => &[PageId::Sky, PageId::Clouds, PageId::Fog, PageId::Grass],
-            Self::Lighting => &[PageId::Shadows, PageId::Indirect, PageId::TimeOfDay, PageId::VolumetricLight],
-            Self::Post => &[PageId::Tonemapping, PageId::GlowBloom, PageId::DepthOfField, PageId::WaterMisc],
+            Self::Atmosphere => &[PageId::Sky, PageId::Clouds, PageId::Fog, PageId::VolumetricLight],
+            Self::Lighting => &[PageId::Shadows, PageId::Indirect, PageId::FlashlightSkin, PageId::TimeOfDay],
+            Self::Surfaces => &[PageId::WaterMisc, PageId::Terrain, PageId::Grass],
+            Self::Post => &[PageId::Tonemapping, PageId::GlowBloom, PageId::DepthOfField, PageId::Display],
             Self::Tools => &[PageId::Status, PageId::Profiler, PageId::DebugViews, PageId::Environment],
         }
     }
@@ -90,15 +93,18 @@ pub enum PageId {
     Sky,
     Clouds,
     Fog,
-    Grass,
+    VolumetricLight,
     Shadows,
     Indirect,
+    FlashlightSkin,
     TimeOfDay,
-    VolumetricLight,
+    WaterMisc,
+    Terrain,
+    Grass,
     Tonemapping,
     GlowBloom,
     DepthOfField,
-    WaterMisc,
+    Display,
     Status,
     Profiler,
     DebugViews,
@@ -108,18 +114,21 @@ pub enum PageId {
 impl PageId {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Sky => "Sky",
+            Self::Sky => "Sky & Celestial",
             Self::Clouds => "Volumetric Clouds",
             Self::Fog => "Fog & Haze",
-            Self::Grass => "Grass",
-            Self::Shadows => "Shadows & SSS",
-            Self::Indirect => "Indirect & AO",
-            Self::TimeOfDay => "Time of Day",
             Self::VolumetricLight => "Volumetric Light",
+            Self::Shadows => "Shadows",
+            Self::Indirect => "Indirect & RTGI",
+            Self::FlashlightSkin => "Flashlight & Skin",
+            Self::TimeOfDay => "Time of Day",
+            Self::WaterMisc => "Reflections & Water",
+            Self::Terrain => "Terrain",
+            Self::Grass => "Grass",
             Self::Tonemapping => "Tonemapping",
             Self::GlowBloom => "Bloom & Post",
             Self::DepthOfField => "Depth of Field",
-            Self::WaterMisc => "Water & Misc",
+            Self::Display => "Display & Detail",
             Self::Status => "Status / Overview",
             Self::Profiler => "GPU / CPU Profiler",
             Self::DebugViews => "Debug Views",
@@ -129,19 +138,22 @@ impl PageId {
 
     pub fn help(self) -> &'static str {
         match self {
-            Self::Sky => "Controls outdoor sky brightness, sky saturation, night star detail, and physical PBR lighting mode.",
-            Self::Clouds => "Controls procedural volumetric clouds, quality level, and terrain/world cloud shadows.",
+            Self::Sky => "Controls sky brightness/saturation, physical IBL, Physical Sun & Moon optics, night stars, and physical PBR mode.",
+            Self::Clouds => "Controls procedural volumetric clouds, quality level, cloud height, and terrain/world cloud shadows.",
             Self::Fog => "Tunes outdoor fog density/power scaling, preset fog density, aerial perspective, desert haze, and heat shimmer.",
-            Self::Grass => "Controls live grass density, grid spacing (iMinGrassSize), wind sway, and fade distance.",
-            Self::Shadows => "Configures Bend wave-parallel screen-space contact shadows, terrain shadows, and skin SSS.",
-            Self::Indirect => "Controls ambient occlusion, SSGI bounce lighting, mesh-terrain blending, and distant lights.",
+            Self::VolumetricLight => "Adjusts atmospheric air scattering strength, volumetric local lights, and sun shafts.",
+            Self::Shadows => "Configures Bend wave-parallel screen-space contact shadows, sun cascades, PCSS, interior sun suppression, and ALCS lamp shadows.",
+            Self::Indirect => "Controls GTAO ambient occlusion, SSGI bounce lighting, and upstream ray-traced bounce light & lamp shadows.",
+            Self::FlashlightSkin => "Configures deferred PBR tactical flashlight, live G-Buffer Burley Skin SSS, and legacy forward SSS.",
             Self::TimeOfDay => "Day, sunrise/sunset, night, and interior multipliers for direct light, sky IBL, ambient, and AO.",
-            Self::VolumetricLight => "Adjusts atmospheric air scattering strength, volumetric light, and sun shafts.",
+            Self::WaterMisc => "Controls universal PBR SSR, authored reflections & SSR reach, planar/SSR water, caustics, and screen-space wetness/puddles.",
+            Self::Terrain => "Configures terrain height blending, anti-tiling, mesh-terrain blend, and parallax occlusion mapping depth/contrast/shadows.",
+            Self::Grass => "Controls live grass density, grid spacing (iMinGrassSize), wind sway, and fade distance.",
             Self::Tonemapping => "Selects visual presets, A/B compare, live tonemapper curve, global grading, and Shadows/Midtones/Highlights.",
             Self::GlowBloom => "Configures HDR bloom, halation, warmth, vignette, film grain, eye adaptation, and CAS sharpening.",
             Self::DepthOfField => "AAA physically based thin-lens Depth of Field: autofocus, polygonal/anamorphic bokeh, HDR scatter, temporal stability, and gameplay masks.",
-            Self::WaterMisc => "Controls planar/SSR water reflections, caustics, terrain surface blending, AA/upscaling, and world detail.",
-            Self::Status => "Live runtime diagnostics for authored PBR, Bend SSS hook state, weather, and config path.",
+            Self::Display => "Configures anti-aliasing, upscalers (FSR, DLSS, SGSR 2, Bilinear), textures, world detail, and distant night glows.",
+            Self::Status => "Live runtime diagnostics for Physical PBR, G-Buffer VRAM & consumers, Bend SSS hook, GPU Grass, weather, and config path.",
             Self::Profiler => "Live CPU Main/Render/Wait frame split and GPU pass timestamps (zero overhead while closed).",
             Self::DebugViews => "Exclusive switcher for all shader diagnostic visualizers; picking one clears all others.",
             Self::Environment => "Session-only game clock scrubber, freeze-clock toggle, and live weather selector (never saved).",
@@ -162,15 +174,18 @@ impl PageId {
             "sky" => Some(Self::Sky),
             "clouds" | "volumetric_clouds" => Some(Self::Clouds),
             "fog" => Some(Self::Fog),
-            "grass" | "foliage" => Some(Self::Grass),
-            "shadows" | "bend" | "bend_sss" => Some(Self::Shadows),
-            "indirect" | "ao" => Some(Self::Indirect),
-            "tod" | "time_of_day" | "lighting" => Some(Self::TimeOfDay),
             "volumetric" | "volumetric_light" | "air" => Some(Self::VolumetricLight),
+            "shadows" | "bend" | "bend_sss" | "bend_shadows" => Some(Self::Shadows),
+            "indirect" | "ao" | "rtgi" => Some(Self::Indirect),
+            "flashlight" | "skin" | "skin_sss" | "sss" | "flashlight_skin" => Some(Self::FlashlightSkin),
+            "tod" | "time_of_day" | "lighting" => Some(Self::TimeOfDay),
+            "water" | "water_misc" | "reflections" | "wetness" | "ssr" => Some(Self::WaterMisc),
+            "terrain" => Some(Self::Terrain),
+            "grass" | "foliage" => Some(Self::Grass),
             "tonemap" | "tonemapping" => Some(Self::Tonemapping),
             "bloom" | "glow" | "glow_bloom" | "post" => Some(Self::GlowBloom),
             "dof" | "depth_of_field" | "pbr_dof" => Some(Self::DepthOfField),
-            "water" | "water_misc" => Some(Self::WaterMisc),
+            "display" | "upscaling" | "aa" | "detail" => Some(Self::Display),
             "status" | "overview" => Some(Self::Status),
             "profiler" | "perf" => Some(Self::Profiler),
             "debug" | "debug_views" | "debugviews" => Some(Self::DebugViews),
@@ -211,7 +226,7 @@ pub struct ShaderOverlayState {
     /// without opening the pause menu on the same frame.
     pub closed_this_frame: bool,
     pub active_page: PageId,
-    pub collapsed_folders: [bool; 4],
+    pub collapsed_folders: [bool; 5],
     pub search: String,
     pub search_focused: bool,
     pub export_name: String,
@@ -221,6 +236,7 @@ pub struct ShaderOverlayState {
     pub session_snapshot: ShaderConfig,
     pub snapshot_taken: bool,
     pub ini_dirty: bool,
+    pub env_bend_debug_override: bool,
     pub synced_initial_preset: bool,
     pub status_line: String,
     pub fps: f32,
@@ -242,7 +258,7 @@ impl Default for ShaderOverlayState {
             open: false,
             closed_this_frame: false,
             active_page: PageId::Shadows,
-            collapsed_folders: [false; 4],
+            collapsed_folders: [false; 5],
             search: String::new(),
             search_focused: false,
             export_name: "Overlay Custom".into(),
@@ -252,6 +268,7 @@ impl Default for ShaderOverlayState {
             session_snapshot: ShaderConfig::default(),
             snapshot_taken: false,
             ini_dirty: false,
+            env_bend_debug_override: false,
             synced_initial_preset: false,
             status_line: "Ready - O toggle | Esc close | ShaderSettings.toml".into(),
             fps: 0.0,
@@ -270,8 +287,23 @@ impl Default for ShaderOverlayState {
 }
 
 impl ShaderOverlayState {
+    pub(crate) fn config_for_save(&self) -> ShaderConfig {
+        let mut cfg = self.config.clone();
+        if self.env_bend_debug_override {
+            cfg.bend_sss.debug_view = self.saved_config.bend_sss.debug_view;
+        }
+        cfg
+    }
+
     pub fn dirty(&self) -> bool {
-        self.config != self.saved_config || self.ini_dirty
+        if self.ini_dirty {
+            return true;
+        }
+        if !self.env_bend_debug_override {
+            self.config != self.saved_config
+        } else {
+            self.config_for_save() != self.saved_config
+        }
     }
 
     pub fn active_skin(&self) -> &'static skin::SkinDef {
@@ -302,24 +334,33 @@ impl ShaderOverlayState {
                     || self.config.haze != self.saved_config.haze
                     || self.config.heat_haze != self.saved_config.heat_haze
             }
-            PageId::Shadows => {
-                self.config.bend_sss != self.saved_config.bend_sss
-                    || self.config.light_shadows != self.saved_config.light_shadows
-                    || self.config.skin_sss != self.saved_config.skin_sss
-            }
-            PageId::Indirect => {
-                self.config.ao != self.saved_config.ao
-                    || self.config.ssgi != self.saved_config.ssgi
-                    || self.config.ssr_pbr != self.saved_config.ssr_pbr
-                    || self.config.distant_lights != self.saved_config.distant_lights
-            }
-            PageId::TimeOfDay => vp.lighting != svp.lighting,
             PageId::VolumetricLight => {
                 (vp.shafts_strength - svp.shafts_strength).abs() > 1e-4
                     || self.config.shafts != self.saved_config.shafts
                     || self.config.air_local != self.saved_config.air_local
-                    || self.config.flashlight_deferred != self.saved_config.flashlight_deferred
             }
+            PageId::Shadows => {
+                let mut bend = self.config.bend_sss;
+                bend.debug_view = self.saved_config.bend_sss.debug_view;
+                bend != self.saved_config.bend_sss
+                    || self.config.light_shadows != self.saved_config.light_shadows
+            }
+            PageId::Indirect => {
+                self.config.ao != self.saved_config.ao
+                    || self.config.ssgi != self.saved_config.ssgi
+            }
+            PageId::FlashlightSkin => {
+                self.config.flashlight_deferred != self.saved_config.flashlight_deferred
+                    || self.config.skin_sss != self.saved_config.skin_sss
+            }
+            PageId::TimeOfDay => vp.lighting != svp.lighting,
+            PageId::WaterMisc => {
+                self.config.ssr_pbr != self.saved_config.ssr_pbr
+                    || self.config.water != self.saved_config.water
+                    || self.config.wetness != self.saved_config.wetness
+            }
+            PageId::Terrain => self.config.terrain != self.saved_config.terrain,
+            PageId::Grass => self.config.grass != self.saved_config.grass,
             PageId::Tonemapping => vp.is_tonemapping_dirty(svp),
             PageId::GlowBloom => {
                 vp.is_stage2_post_dirty(svp)
@@ -327,13 +368,12 @@ impl ShaderOverlayState {
                     || self.config.taa != self.saved_config.taa
             }
             PageId::DepthOfField => self.config.depth_of_field != self.saved_config.depth_of_field,
-            PageId::WaterMisc => {
-                self.config.water != self.saved_config.water
-                    || self.config.wetness != self.saved_config.wetness
-                    || self.config.terrain != self.saved_config.terrain
+            PageId::Display => self.config.distant_lights != self.saved_config.distant_lights,
+            PageId::DebugViews => {
+                !self.env_bend_debug_override
+                    && ui::debug_view_index(&self.config) != ui::debug_view_index(&self.saved_config)
             }
-            PageId::Grass => self.config.grass != self.saved_config.grass,
-            _ => false,
+            PageId::Status | PageId::Profiler | PageId::Environment => false,
         }
     }
 
@@ -375,18 +415,39 @@ impl ShaderOverlayState {
                 self.config.haze = def.haze;
                 self.config.heat_haze = def.heat_haze;
             }
+            PageId::VolumetricLight => {
+                if let Some(air) = air_strength {
+                    if *air != AirStrengthSetting::default() {
+                        self.ini_dirty = true;
+                    }
+                    *air = AirStrengthSetting::default();
+                }
+                self.config.visual_preset.shafts_strength = def.visual_preset.shafts_strength;
+                self.config.shafts = def.shafts;
+                self.config.air_local = def.air_local;
+            }
             PageId::Shadows => {
+                let keep_debug = self.config.bend_sss.debug_view;
                 self.config.bend_sss = def.bend_sss;
+                self.config.bend_sss.debug_view = keep_debug;
                 self.config.light_shadows = def.light_shadows;
-                self.config.skin_sss = def.skin_sss;
             }
             PageId::Indirect => {
                 self.config.ao = def.ao;
                 self.config.ssgi = def.ssgi;
-                self.config.ssr_pbr = def.ssr_pbr;
-                self.config.distant_lights = def.distant_lights;
+            }
+            PageId::FlashlightSkin => {
+                self.config.flashlight_deferred = def.flashlight_deferred;
+                self.config.skin_sss = def.skin_sss;
             }
             PageId::TimeOfDay => self.config.visual_preset.lighting = def.visual_preset.lighting,
+            PageId::WaterMisc => {
+                self.config.ssr_pbr = def.ssr_pbr;
+                self.config.water = def.water;
+                self.config.wetness = def.wetness;
+            }
+            PageId::Terrain => self.config.terrain = def.terrain,
+            PageId::Grass => self.config.grass = def.grass,
             PageId::Tonemapping => {
                 self.config.tonemapping = def.tonemapping;
                 let vp = &mut self.config.visual_preset;
@@ -420,26 +481,13 @@ impl ShaderOverlayState {
                 self.config.post_extra = def.post_extra;
                 self.config.taa = def.taa;
             }
-            PageId::VolumetricLight => {
-                if let Some(air) = air_strength {
-                    if *air != AirStrengthSetting::default() {
-                        self.ini_dirty = true;
-                    }
-                    *air = AirStrengthSetting::default();
-                }
-                self.config.visual_preset.shafts_strength = def.visual_preset.shafts_strength;
-                self.config.shafts = def.shafts;
-                self.config.air_local = def.air_local;
-                self.config.flashlight_deferred = def.flashlight_deferred;
-            }
             PageId::DepthOfField => self.config.depth_of_field = def.depth_of_field,
-            PageId::WaterMisc => {
-                self.config.water = def.water;
-                self.config.wetness = def.wetness;
-                self.config.terrain = def.terrain;
+            PageId::Display => self.config.distant_lights = def.distant_lights,
+            PageId::DebugViews => {
+                ui::apply_debug_view_index(&mut self.config, 0);
+                self.env_bend_debug_override = false;
             }
-            PageId::Grass => self.config.grass = def.grass,
-            _ => {}
+            PageId::Status | PageId::Profiler | PageId::Environment => return,
         }
         self.status_line = format!("Reset {} values to defaults", self.active_page.label());
     }
@@ -475,6 +523,7 @@ impl ShaderOverlayState {
         self.config.tonemapping = def.tonemapping;
         self.config.visual_preset = def.visual_preset;
         self.config.depth_of_field = def.depth_of_field;
+        self.env_bend_debug_override = false;
         if let Some(air) = air_strength {
             if *air != AirStrengthSetting::default() {
                 self.ini_dirty = true;
@@ -485,27 +534,83 @@ impl ShaderOverlayState {
     }
 }
 
+pub(crate) fn apply_bend_env_overrides_with(
+    cfg: &mut ShaderConfig,
+    saved_cfg: &mut ShaderConfig,
+    found_file: bool,
+    world_bend: Option<BendTuning>,
+    var: impl Fn(&str) -> Option<String>,
+) -> bool {
+    if !found_file {
+        if let Some(bend) = world_bend {
+            let b: config::BendSssConfig = bend.into();
+            cfg.bend_sss = b;
+            saved_cfg.bend_sss = b;
+            saved_cfg.bend_sss.debug_view = false;
+        }
+    }
+    if let Some(v) = var("NVF_PLAY_DEBUG_BEND_SAMPLES").and_then(|s| s.trim().parse::<u32>().ok()) {
+        cfg.bend_sss.sample_multiplier = v;
+        saved_cfg.bend_sss.sample_multiplier = v;
+    }
+    if let Some(v) = var("NVF_PLAY_DEBUG_BEND_THICKNESS").and_then(|s| s.trim().parse::<f32>().ok()) {
+        cfg.bend_sss.surface_thickness = v;
+        saved_cfg.bend_sss.surface_thickness = v;
+    }
+    if let Some(v) = var("NVF_PLAY_DEBUG_BEND_BILINEAR").and_then(|s| s.trim().parse::<f32>().ok()) {
+        cfg.bend_sss.bilinear_threshold = v;
+        saved_cfg.bend_sss.bilinear_threshold = v;
+    }
+    if let Some(v) = var("NVF_PLAY_DEBUG_BEND_CONTRAST").and_then(|s| s.trim().parse::<f32>().ok()) {
+        cfg.bend_sss.shadow_contrast = v;
+        saved_cfg.bend_sss.shadow_contrast = v;
+    }
+    let env_debug = var("NVF_PLAY_DEBUG_BEND_SHADOWS")
+        .is_some_and(|v| v.trim() == "1" || v.trim().eq_ignore_ascii_case("true"));
+    if env_debug {
+        cfg.bend_sss.debug_view = true;
+    } else if !found_file && world_bend.is_some_and(|b| b.debug_view) {
+        saved_cfg.bend_sss.debug_view = cfg.bend_sss.debug_view;
+    }
+    cfg.clamp_all();
+    saved_cfg.clamp_all();
+    env_debug
+}
+
 pub struct ShaderOverlayPlugin;
 
 impl Plugin for ShaderOverlayPlugin {
     fn build(&self, app: &mut App) {
         let (mut cfg, found_file, load_err) = config::load_from_disk();
-        // If no ShaderSettings.toml exists yet, preserve any NVF_PLAY_DEBUG_BEND_* env overrides.
-        if !found_file {
-            let bend = app
-                .world()
-                .get_resource::<BendTuning>()
-                .copied()
-                .unwrap_or_else(BendTuning::from_env);
-            cfg.bend_sss = bend.into();
-        }
+        let mut saved_cfg = cfg.clone();
+        // Preserve any NVF_PLAY_DEBUG_BEND_* env overrides even when ShaderSettings.toml exists.
+        let world_bend = if !found_file {
+            Some(
+                app.world()
+                    .get_resource::<BendTuning>()
+                    .copied()
+                    .unwrap_or_else(BendTuning::from_env),
+            )
+        } else {
+            None
+        };
+        let env_bend_debug_override = apply_bend_env_overrides_with(
+            &mut cfg,
+            &mut saved_cfg,
+            found_file,
+            world_bend,
+            |k| std::env::var(k).ok(),
+        );
         if let Ok(skin_env) = std::env::var("NVF_SHADER_OVERLAY_SKIN") {
             let trimmed = skin_env.trim();
             if !trimmed.is_empty() {
-                cfg.style.skin = skin::skin_by_name(trimmed).name.to_string();
+                let norm = skin::skin_by_name(trimmed).name.to_string();
+                cfg.style.skin = norm.clone();
+                saved_cfg.style.skin = norm;
             }
         }
         cfg.clamp_all();
+        saved_cfg.clamp_all();
 
         let open_at_start = std::env::var("NVF_SHADER_OVERLAY_OPEN")
             .ok()
@@ -572,17 +677,19 @@ impl Plugin for ShaderOverlayPlugin {
             }
         }
         cfg.grass.clamp_all();
+        saved_cfg.grass = cfg.grass;
         if let Some(mut gc) = app.world_mut().get_resource_mut::<crate::grass::GrassConfig>() {
             gc.generate.density_scale = cfg.grass.density_scale;
             gc.generate.min_size = cfg.grass.min_size;
         }
         let mut state = ShaderOverlayState {
             config: cfg.clone(),
-            saved_config: cfg.clone(),
+            saved_config: saved_cfg,
             session_snapshot: cfg,
             snapshot_taken: open_at_start,
             open: open_at_start,
             active_page: start_page,
+            env_bend_debug_override,
             ..default()
         };
         if let Some(err) = load_err {
@@ -971,7 +1078,10 @@ pub enum GfxBoolKey {
     Sharpen,
     Anisotropic,
     AuthoredMaterials,
-    AuthoredReflections,
+    ScreenSpaceReflections,
+    RtBounceLight,
+    RtBounceOutdoors,
+    RtLampShadows,
     WaterMirror,
     WaterReflections,
     WaterEffects,
@@ -1007,7 +1117,10 @@ impl GfxBoolKey {
             Self::Sharpen => g.sharpen,
             Self::Anisotropic => g.anisotropic,
             Self::AuthoredMaterials => g.authored_materials,
-            Self::AuthoredReflections => g.authored_reflections,
+            Self::ScreenSpaceReflections => g.screen_space_reflections,
+            Self::RtBounceLight => g.rt_bounce_light,
+            Self::RtBounceOutdoors => g.rt_bounce_outdoors,
+            Self::RtLampShadows => g.rt_lamp_shadows,
             Self::WaterMirror => g.water_mirror,
             Self::WaterReflections => g.water_reflections,
             Self::WaterEffects => g.water_effects,
@@ -1044,7 +1157,10 @@ impl GfxBoolKey {
             Self::Sharpen => g.sharpen = next,
             Self::Anisotropic => g.anisotropic = next,
             Self::AuthoredMaterials => g.authored_materials = next,
-            Self::AuthoredReflections => g.authored_reflections = next,
+            Self::ScreenSpaceReflections => g.screen_space_reflections = next,
+            Self::RtBounceLight => g.rt_bounce_light = next,
+            Self::RtBounceOutdoors => g.rt_bounce_outdoors = next,
+            Self::RtLampShadows => g.rt_lamp_shadows = next,
             Self::WaterMirror => g.water_mirror = next,
             Self::WaterReflections => g.water_reflections = next,
             Self::WaterEffects => g.water_effects = next,
@@ -1058,7 +1174,10 @@ impl GfxBoolKey {
 
 #[cfg(test)]
 mod tests {
-    use super::config::{AoConfig, CloudConfig, DistantLightsConfig, SsgiConfig, WaterConfig};
+    use super::config::{
+        AoConfig, CloudConfig, DistantLightsConfig, FlashlightDeferredConfig, SkinSssConfig,
+        SsgiConfig, SsrPbrConfig, TerrainConfig, WaterConfig, WetnessConfig,
+    };
     use super::*;
 
     #[test]
@@ -1079,29 +1198,90 @@ mod tests {
         st.config.post_extra.bloom_knee_scale = 1.5;
         st.config.taa.camera_locked = 12.0;
         st.config.water.caustic_strength = 1.7;
+        st.config.wetness.wetness_amount = 0.8;
+        st.config.ssr_pbr.strength = 1.4;
+        st.config.terrain.pom_shadow_strength = 1.3;
+        st.config.skin_sss.strength = 1.1;
+        st.config.flashlight_deferred.intensity = 3.5;
         st.config.grass.density_scale = 1.8;
         st.config.grass.min_size = 40.0;
         st.config.grass.wind_scale = 2.1;
+        st.config.bend_sss.shadow_contrast = 2.1;
+        st.config.bend_sss.debug_view = true;
+        st.env_bend_debug_override = true;
+
+        let mut air = AirStrengthSetting(1.5);
 
         st.active_page = PageId::Clouds;
-        st.reset_page(None);
+        st.reset_page(Some(&mut air));
         assert_eq!(st.config.clouds, CloudConfig::default());
         assert_ne!(st.config.ssgi, SsgiConfig::default());
+        assert_eq!(air, AirStrengthSetting(1.5));
 
         st.active_page = PageId::Grass;
         assert!(st.page_dirty(PageId::Grass));
-        st.reset_page(None);
+        st.reset_page(Some(&mut air));
         assert_eq!(st.config.grass, config::GrassConfigOverlay::default());
         assert_ne!(st.config.water, WaterConfig::default());
 
         st.active_page = PageId::Indirect;
-        st.reset_page(None);
+        st.reset_page(Some(&mut air));
         assert_eq!(st.config.ssgi, SsgiConfig::default());
         assert_eq!(st.config.ao, AoConfig::default());
+        // DistantLights belongs to Display, not Indirect.
+        assert_ne!(st.config.distant_lights, DistantLightsConfig::default());
+
+        st.active_page = PageId::Display;
+        assert!(st.page_dirty(PageId::Display));
+        st.reset_page(Some(&mut air));
         assert_eq!(st.config.distant_lights, DistantLightsConfig::default());
+
+        st.active_page = PageId::Terrain;
+        assert!(st.page_dirty(PageId::Terrain));
+        st.reset_page(Some(&mut air));
+        assert_eq!(st.config.terrain, TerrainConfig::default());
         assert_ne!(st.config.water, WaterConfig::default());
 
-        st.reset_all(None);
+        st.active_page = PageId::WaterMisc;
+        assert!(st.page_dirty(PageId::WaterMisc));
+        st.reset_page(Some(&mut air));
+        assert_eq!(st.config.water, WaterConfig::default());
+        assert_eq!(st.config.wetness, WetnessConfig::default());
+        assert_eq!(st.config.ssr_pbr, SsrPbrConfig::default());
+
+        st.active_page = PageId::FlashlightSkin;
+        assert!(st.page_dirty(PageId::FlashlightSkin));
+        st.reset_page(Some(&mut air));
+        assert_eq!(st.config.flashlight_deferred, FlashlightDeferredConfig::default());
+        assert_eq!(st.config.skin_sss, SkinSssConfig::default());
+
+        // Resetting Shadows resets Bend tuning + light_shadows while preserving DebugViews state.
+        st.active_page = PageId::Shadows;
+        assert!(st.page_dirty(PageId::Shadows));
+        st.reset_page(Some(&mut air));
+        assert_eq!(st.config.light_shadows, config::LightShadowConfig::default());
+        assert_eq!(st.config.bend_sss.shadow_contrast, config::BendSssConfig::default().shadow_contrast);
+        assert!(st.config.bend_sss.debug_view);
+        assert!(st.env_bend_debug_override);
+
+        // Resetting VolumetricLight resets air_strength and marks ini_dirty.
+        st.active_page = PageId::VolumetricLight;
+        assert!(st.page_dirty(PageId::VolumetricLight));
+        st.reset_page(Some(&mut air));
+        assert_eq!(air, AirStrengthSetting::default());
+        assert!(st.ini_dirty);
+
+        // Resetting DebugViews clears active debug views and env_bend_debug_override.
+        st.active_page = PageId::DebugViews;
+        st.reset_page(Some(&mut air));
+        assert!(!st.config.bend_sss.debug_view);
+        assert!(!st.env_bend_debug_override);
+
+        st.config.bend_sss.debug_view = true;
+        st.env_bend_debug_override = true;
+        air = AirStrengthSetting(1.75);
+        st.ini_dirty = false;
+        st.reset_all(Some(&mut air));
         let def = ShaderConfig::default();
         assert_eq!(st.config.sky, def.sky);
         assert_eq!(st.config.aerial, def.aerial);
@@ -1117,11 +1297,15 @@ mod tests {
         assert_eq!(st.config.grass, def.grass);
         assert_eq!(st.config.air_local, def.air_local);
         assert_eq!(st.config.terrain, def.terrain);
+        assert_eq!(st.config.bend_sss, def.bend_sss);
+        assert!(!st.env_bend_debug_override);
+        assert_eq!(air, AirStrengthSetting::default());
+        assert!(st.ini_dirty);
         assert_eq!(st.config.style.skin, "Pip-Boy");
     }
 
     #[test]
-    fn all_old_gfx_bool_keys_toggle_independently_without_collision() {
+    fn all_gfx_bool_keys_and_reflections_toggle_independently_without_collision() {
         let all = [
             GfxBoolKey::NightSkyDetail,
             GfxBoolKey::PhysicalPbr,
@@ -1147,7 +1331,10 @@ mod tests {
             GfxBoolKey::Sharpen,
             GfxBoolKey::Anisotropic,
             GfxBoolKey::AuthoredMaterials,
-            GfxBoolKey::AuthoredReflections,
+            GfxBoolKey::ScreenSpaceReflections,
+            GfxBoolKey::RtBounceLight,
+            GfxBoolKey::RtBounceOutdoors,
+            GfxBoolKey::RtLampShadows,
             GfxBoolKey::WaterMirror,
             GfxBoolKey::WaterReflections,
             GfxBoolKey::WaterEffects,
@@ -1169,6 +1356,187 @@ mod tests {
             let back = key.toggle(&mut g);
             assert_eq!(back, initial[i], "{key:?} restore");
         }
+
+        // Verify 3-state Reflections::ALL cycling via Graphics::reflections/set_reflections.
+        for r in crate::graphics::Reflections::ALL {
+            g.set_reflections(r);
+            assert_eq!(g.reflections(), r);
+            assert_eq!(g.authored_reflections, r != crate::graphics::Reflections::Off);
+            assert_eq!(g.scene_reflections, r == crate::graphics::Reflections::Scene);
+            for (j, &other) in all.iter().enumerate() {
+                assert_eq!(other.get(&g), initial[j], "set_reflections({r:?}) mutated {other:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn page_id_from_env_preserves_legacy_and_new_aliases() {
+        let cases = [
+            ("sky", PageId::Sky),
+            ("clouds", PageId::Clouds),
+            ("volumetric_clouds", PageId::Clouds),
+            ("fog", PageId::Fog),
+            ("volumetric", PageId::VolumetricLight),
+            ("volumetric_light", PageId::VolumetricLight),
+            ("air", PageId::VolumetricLight),
+            ("shadows", PageId::Shadows),
+            ("bend", PageId::Shadows),
+            ("bend_sss", PageId::Shadows),
+            ("bend_shadows", PageId::Shadows),
+            ("indirect", PageId::Indirect),
+            ("ao", PageId::Indirect),
+            ("rtgi", PageId::Indirect),
+            ("flashlight", PageId::FlashlightSkin),
+            ("skin", PageId::FlashlightSkin),
+            ("skin_sss", PageId::FlashlightSkin),
+            ("sss", PageId::FlashlightSkin),
+            ("flashlight_skin", PageId::FlashlightSkin),
+            ("tod", PageId::TimeOfDay),
+            ("time_of_day", PageId::TimeOfDay),
+            ("lighting", PageId::TimeOfDay),
+            ("water", PageId::WaterMisc),
+            ("water_misc", PageId::WaterMisc),
+            ("reflections", PageId::WaterMisc),
+            ("wetness", PageId::WaterMisc),
+            ("ssr", PageId::WaterMisc),
+            ("terrain", PageId::Terrain),
+            ("grass", PageId::Grass),
+            ("foliage", PageId::Grass),
+            ("tonemap", PageId::Tonemapping),
+            ("tonemapping", PageId::Tonemapping),
+            ("bloom", PageId::GlowBloom),
+            ("glow", PageId::GlowBloom),
+            ("glow_bloom", PageId::GlowBloom),
+            ("post", PageId::GlowBloom),
+            ("dof", PageId::DepthOfField),
+            ("depth_of_field", PageId::DepthOfField),
+            ("pbr_dof", PageId::DepthOfField),
+            ("display", PageId::Display),
+            ("upscaling", PageId::Display),
+            ("aa", PageId::Display),
+            ("detail", PageId::Display),
+            ("status", PageId::Status),
+            ("overview", PageId::Status),
+            ("profiler", PageId::Profiler),
+            ("perf", PageId::Profiler),
+            ("debug", PageId::DebugViews),
+            ("debug_views", PageId::DebugViews),
+            ("debugviews", PageId::DebugViews),
+            ("env", PageId::Environment),
+            ("environment", PageId::Environment),
+            ("weather", PageId::Environment),
+        ];
+        for (alias, expected) in cases {
+            assert_eq!(PageId::from_env(alias), Some(expected), "alias {alias:?}");
+        }
+        assert_eq!(PageId::from_env("nonexistent_page"), None);
+    }
+
+    #[test]
+    fn nvf_play_debug_bend_env_overrides_and_save_isolation() {
+        let mut cfg = ShaderConfig::default();
+        cfg.bend_sss.sample_multiplier = 1;
+        cfg.bend_sss.shadow_contrast = 3.0;
+        cfg.bend_sss.debug_view = false;
+        let mut saved_cfg = cfg.clone();
+
+        let env_map: HashMap<&str, &str> = [
+            ("NVF_PLAY_DEBUG_BEND_SAMPLES", "3"),
+            ("NVF_PLAY_DEBUG_BEND_THICKNESS", "0.035"),
+            ("NVF_PLAY_DEBUG_BEND_BILINEAR", "0.25"),
+            ("NVF_PLAY_DEBUG_BEND_CONTRAST", "2.4"),
+            ("NVF_PLAY_DEBUG_BEND_SHADOWS", "1"),
+        ]
+        .into_iter()
+        .collect();
+
+        let env_override = apply_bend_env_overrides_with(
+            &mut cfg,
+            &mut saved_cfg,
+            true,
+            None,
+            |k| env_map.get(k).map(|s| (*s).to_string()),
+        );
+        assert!(env_override);
+        let st = ShaderOverlayState {
+            config: cfg.clone(),
+            saved_config: saved_cfg,
+            session_snapshot: cfg,
+            env_bend_debug_override: env_override,
+            ..default()
+        };
+
+        // Launch state must stay clean despite active debug view and tuning overrides.
+        assert!(!st.dirty());
+        assert!(!st.page_dirty(PageId::DebugViews));
+        assert!(!st.page_dirty(PageId::Shadows));
+        assert_eq!(st.config.bend_sss.sample_multiplier, 3);
+        assert!((st.config.bend_sss.surface_thickness - 0.035).abs() < 1e-5);
+        assert!((st.config.bend_sss.bilinear_threshold - 0.25).abs() < 1e-5);
+        assert!((st.config.bend_sss.shadow_contrast - 2.4).abs() < 1e-5);
+        assert!(st.config.bend_sss.debug_view);
+        assert!(!st.saved_config.bend_sss.debug_view);
+
+        // Live BendTuning sync gets both the tuning overrides and debug_view = true.
+        let live: BendTuning = st.config.bend_sss.into();
+        assert_eq!(live.sample_multiplier, 3);
+        assert!(live.debug_view);
+
+        // Saving unrelated edits preserves saved_config.bend_sss.debug_view = false on disk.
+        let mut st_edit = st;
+        st_edit.config.fog.density_scale = 0.75;
+        assert!(st_edit.dirty());
+        assert!(st_edit.page_dirty(PageId::Fog));
+        assert!(!st_edit.page_dirty(PageId::DebugViews));
+        let for_save = st_edit.config_for_save();
+        assert!(!for_save.bend_sss.debug_view);
+        assert_eq!(for_save.bend_sss.sample_multiplier, 3);
+        assert!((for_save.fog.density_scale - 0.75).abs() < 1e-5);
+    }
+
+    #[test]
+    fn page_dirty_tracks_all_16_config_pages_independently() {
+        let mut st = ShaderOverlayState::default();
+        for folder in FolderId::ALL {
+            for &pid in folder.pages() {
+                assert!(!st.page_dirty(pid), "clean default {pid:?} should not be dirty");
+            }
+        }
+        st.config.sky.brightness = 1.5;
+        assert!(st.page_dirty(PageId::Sky));
+        st.config.clouds.density = 1.5;
+        assert!(st.page_dirty(PageId::Clouds));
+        st.config.fog.density_scale = 0.5;
+        assert!(st.page_dirty(PageId::Fog));
+        st.config.shafts.length = 0.4;
+        assert!(st.page_dirty(PageId::VolumetricLight));
+        st.config.bend_sss.shadow_contrast = 2.0;
+        assert!(st.page_dirty(PageId::Shadows));
+        st.config.ao.radius = 96.0;
+        assert!(st.page_dirty(PageId::Indirect));
+        st.config.flashlight_deferred.intensity = 2.0;
+        assert!(st.page_dirty(PageId::FlashlightSkin));
+        st.config.visual_preset.lighting.day.sun = 1.4;
+        assert!(st.page_dirty(PageId::TimeOfDay));
+        st.config.water.caustic_strength = 1.4;
+        assert!(st.page_dirty(PageId::WaterMisc));
+        st.config.terrain.pom_shadow_strength = 1.4;
+        assert!(st.page_dirty(PageId::Terrain));
+        st.config.grass.wind_scale = 1.4;
+        assert!(st.page_dirty(PageId::Grass));
+        st.config.visual_preset.enabled = true;
+        assert!(st.page_dirty(PageId::Tonemapping));
+        st.config.post_extra.bloom_knee_scale = 1.4;
+        assert!(st.page_dirty(PageId::GlowBloom));
+        st.config.depth_of_field.enabled = true;
+        assert!(st.page_dirty(PageId::DepthOfField));
+        st.config.distant_lights.halo_scale = 1.4;
+        assert!(st.page_dirty(PageId::Display));
+        st.config.ao.debug_view = true;
+        assert!(st.page_dirty(PageId::DebugViews));
+        assert!(!st.page_dirty(PageId::Status));
+        assert!(!st.page_dirty(PageId::Profiler));
+        assert!(!st.page_dirty(PageId::Environment));
     }
 
     #[test]
@@ -1246,5 +1614,51 @@ mod tests {
         assert!(w.resource::<PhysicalCelestialTuning>().physical_moon);
         assert_eq!(w.resource::<PhysicalCelestialTuning>().sun_noon_elevation_deg, 46.0);
         assert_eq!(w.resource::<PhysicalCelestialTuning>().moon_brightness, 1.6);
+    }
+
+    #[test]
+    fn page_id_from_env_handles_case_whitespace_and_unknowns() {
+        assert_eq!(PageId::from_env("  SKY  "), Some(PageId::Sky));
+        assert_eq!(PageId::from_env("\tFlashlight_Skin\n"), Some(PageId::FlashlightSkin));
+        assert_eq!(PageId::from_env("DebugViews"), Some(PageId::DebugViews));
+        assert_eq!(PageId::from_env("WATER_MISC"), Some(PageId::WaterMisc));
+        assert_eq!(PageId::from_env(""), None);
+        assert_eq!(PageId::from_env("   "), None);
+        assert_eq!(PageId::from_env("unknown_page_xyz"), None);
+    }
+
+    #[test]
+    fn env_bend_debug_override_save_reload_and_reset_page_isolation() {
+        let mut cfg = ShaderConfig::default();
+        let mut saved_cfg = cfg.clone();
+        let env_map: HashMap<&str, &str> = [("NVF_PLAY_DEBUG_BEND_SHADOWS", "1")].into_iter().collect();
+        let env_override = apply_bend_env_overrides_with(
+            &mut cfg,
+            &mut saved_cfg,
+            true,
+            None,
+            |k| env_map.get(k).map(|s| (*s).to_string()),
+        );
+        assert!(env_override);
+        let mut st = ShaderOverlayState {
+            config: cfg.clone(),
+            saved_config: saved_cfg,
+            session_snapshot: cfg,
+            env_bend_debug_override: env_override,
+            ..default()
+        };
+        assert!(st.config.bend_sss.debug_view);
+        assert!(!st.page_dirty(PageId::Shadows));
+        assert!(!st.page_dirty(PageId::DebugViews));
+        assert!(!st.dirty());
+
+        // Saving while env override is active never writes debug_view=true.
+        assert!(!st.config_for_save().bend_sss.debug_view);
+
+        // Resetting DebugViews clears debug_view and env_bend_debug_override.
+        st.active_page = PageId::DebugViews;
+        st.reset_page(None);
+        assert!(!st.config.bend_sss.debug_view);
+        assert!(!st.env_bend_debug_override);
     }
 }
