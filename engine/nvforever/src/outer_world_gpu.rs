@@ -1009,6 +1009,41 @@ enum MatAcquireErr {
     TexFull,
 }
 
+/// Read-only snapshot of an entity-less GPU-offloaded static instance for inspection tools
+/// (e.g. Live Studio scene queries and pixel raycasting).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OuterGpuInstanceInfo {
+    pub ref_id: u32,
+    pub aabb_min: Vec3,
+    pub aabb_max: Vec3,
+}
+
+/// Slab ray-AABB intersection returning nearest hit distance `t` in `[0.0, max_t]`.
+fn slab_ray_aabb(origin: Vec3, inv_dir: Vec3, mn: Vec3, mx: Vec3, max_t: f32) -> Option<f32> {
+    let mut tmin = 0.0f32;
+    let mut tmax = max_t;
+    for axis in 0..3 {
+        let inv = inv_dir[axis];
+        if inv.is_infinite() {
+            if origin[axis] < mn[axis] || origin[axis] > mx[axis] {
+                return None;
+            }
+        } else {
+            let mut t0 = (mn[axis] - origin[axis]) * inv;
+            let mut t1 = (mx[axis] - origin[axis]) * inv;
+            if t0 > t1 {
+                std::mem::swap(&mut t0, &mut t1);
+            }
+            tmin = tmin.max(t0);
+            tmax = tmax.min(t1);
+            if tmax < tmin {
+                return None;
+            }
+        }
+    }
+    (tmin > 1e-3 && tmin <= max_t).then_some(tmin)
+}
+
 /// Main-world owner of the persistent GPU outer-world arenas, ref-counted bindless texture
 /// heap, material table, instance table, and cell table.
 #[derive(Resource)]
@@ -1131,6 +1166,89 @@ impl OuterWorldGpuState {
     #[inline]
     pub fn static_shadows_enabled(&self) -> bool {
         self.static_shadows_enabled
+    }
+
+    /// Return up to `max_results` nearest live visible GPU-offloaded instances within `max_radius`
+    /// of `origin_bevy` (Bevy world space).
+    pub(crate) fn query_instances_near(&self, origin_bevy: Vec3, max_radius: f32, max_results: usize) -> Vec<(f32, OuterGpuInstanceInfo)> {
+        if !self.enabled || max_results == 0 || max_radius <= 0.0 {
+            return Vec::new();
+        }
+        let r2 = max_radius * max_radius;
+        let mut hits: Vec<(f32, OuterGpuInstanceInfo)> = Vec::new();
+        for cell in self.cells.iter().flatten() {
+            let faded_out = (cell.gpu.fade_mode == FADE_MODE_OWN && cell.gpu.fade_step == 0)
+                || (cell.gpu.fade_mode != FADE_MODE_OWN && cell.gpu.fade_step >= 16);
+            if (cell.gpu.flags & CELL_FLAG_ACTIVE) == 0 || (cell.gpu.flags & CELL_FLAG_HIDDEN) != 0 || faded_out {
+                continue;
+            }
+            for rec in &cell.instances {
+                let flags = rec.gpu.world_aabb_max[3].to_bits();
+                if (flags & INST_FLAG_ACTIVE) == 0 || (flags & INST_FLAG_SHADOW_ONLY) != 0 {
+                    continue;
+                }
+                let mn = Vec3::new(rec.gpu.world_aabb_min[0], rec.gpu.world_aabb_min[1], rec.gpu.world_aabb_min[2]);
+                let mx = Vec3::new(rec.gpu.world_aabb_max[0], rec.gpu.world_aabb_max[1], rec.gpu.world_aabb_max[2]);
+                let center = 0.5 * (mn + mx);
+                let d2 = center.distance_squared(origin_bevy);
+                if d2 <= r2 {
+                    hits.push((
+                        d2.sqrt(),
+                        OuterGpuInstanceInfo {
+                            ref_id: rec.ref_id,
+                            aabb_min: mn,
+                            aabb_max: mx,
+                        },
+                    ));
+                }
+            }
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        hits.truncate(max_results);
+        hits
+    }
+
+    /// Intersect a Bevy-space ray `(origin_bevy, dir_bevy)` against all live visible GPU-offloaded
+    /// instance world AABBs up to `max_dist`, returning the nearest hit `(t, info)`.
+    pub(crate) fn raycast_aabb(&self, origin_bevy: Vec3, dir_bevy: Vec3, max_dist: f32) -> Option<(f32, OuterGpuInstanceInfo)> {
+        if !self.enabled || max_dist <= 0.0 {
+            return None;
+        }
+        let dir = dir_bevy.normalize_or_zero();
+        if dir == Vec3::ZERO {
+            return None;
+        }
+        let inv = Vec3::new(
+            if dir.x.abs() > 1e-8 { 1.0 / dir.x } else { f32::INFINITY },
+            if dir.y.abs() > 1e-8 { 1.0 / dir.y } else { f32::INFINITY },
+            if dir.z.abs() > 1e-8 { 1.0 / dir.z } else { f32::INFINITY },
+        );
+        let mut best_t = max_dist;
+        let mut best: Option<OuterGpuInstanceInfo> = None;
+        for cell in self.cells.iter().flatten() {
+            let faded_out = (cell.gpu.fade_mode == FADE_MODE_OWN && cell.gpu.fade_step == 0)
+                || (cell.gpu.fade_mode != FADE_MODE_OWN && cell.gpu.fade_step >= 16);
+            if (cell.gpu.flags & CELL_FLAG_ACTIVE) == 0 || (cell.gpu.flags & CELL_FLAG_HIDDEN) != 0 || faded_out {
+                continue;
+            }
+            for rec in &cell.instances {
+                let flags = rec.gpu.world_aabb_max[3].to_bits();
+                if (flags & INST_FLAG_ACTIVE) == 0 || (flags & INST_FLAG_SHADOW_ONLY) != 0 {
+                    continue;
+                }
+                let mn = Vec3::new(rec.gpu.world_aabb_min[0], rec.gpu.world_aabb_min[1], rec.gpu.world_aabb_min[2]);
+                let mx = Vec3::new(rec.gpu.world_aabb_max[0], rec.gpu.world_aabb_max[1], rec.gpu.world_aabb_max[2]);
+                if let Some(t) = slab_ray_aabb(origin_bevy, inv, mn, mx, best_t) {
+                    best_t = t;
+                    best = Some(OuterGpuInstanceInfo {
+                        ref_id: rec.ref_id,
+                        aabb_min: mn,
+                        aabb_max: mx,
+                    });
+                }
+            }
+        }
+        best.map(|info| (best_t, info))
     }
 
     /// Configure enable flags and bindless capacity once `GpuOffloadCaps` is detected.

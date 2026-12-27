@@ -387,6 +387,7 @@ mod terrain_parallax_ab;
 mod terrain_shadows;
 mod bend_shadows;
 mod deep_probe;
+mod live_studio;
 mod shader_overlay;
 mod terrain_wireframe;
 mod texture_swap;
@@ -1373,6 +1374,15 @@ struct Args {
     /// (#6623, docs/design/dialogue-play.md §8.9).
     #[arg(long)]
     dialogue_free_camera: bool,
+    /// Enable the interactive Live Engine Studio loopback IPC server, writing its bound port
+    /// and per-session auth token JSON atomically to this file path (or set NVF_LIVE_STUDIO_READY).
+    /// Completely inactive when unset.
+    #[arg(long, hide = true)]
+    live_studio: Option<PathBuf>,
+    /// Source `engine/` root used by Live Studio's `reload_shaders` command to hot-reload
+    /// `.wesl`/`.wgsl` files from disk (or set NVF_LIVE_STUDIO_SHADER_DIR).
+    #[arg(long, hide = true)]
+    live_studio_shader_dir: Option<PathBuf>,
 }
 
 impl Args {
@@ -3084,6 +3094,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .add_plugins(bend_shadows::BendShadowsPlugin)
     .add_plugins(shader_overlay::ShaderOverlayPlugin)
     .add_plugins(deep_probe::DeepProbePlugin)
+    .add_plugins(live_studio::LiveStudioPlugin)
     .add_systems(Update, (cell_buffer::remember, cell_buffer::tell_game).chain().after(world::stream))
     .add_systems(Update, world::script_markers.before(world::stream))
     // The start's cells read ahead under its picture hold, before `stream` may run.

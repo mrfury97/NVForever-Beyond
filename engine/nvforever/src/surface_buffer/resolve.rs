@@ -27,7 +27,7 @@ use bevy::render::RenderStartup;
 /// The resolve's layout (the multisampled texture) and one pipeline a format of the targets
 /// that keep sample 0.
 #[derive(Resource)]
-pub(super) struct ResolvePipelines {
+pub(crate) struct ResolvePipelines {
     layout: BindGroupLayoutDescriptor,
     pipelines: Vec<(TextureFormat, CachedRenderPipelineId)>,
 }
@@ -88,7 +88,7 @@ fn init(mut commands: Commands, cache: Res<PipelineCache>, assets: Res<AssetServ
 /// nothing on a frame whose opaque pass left the buffer out because its textures did not fit
 /// the view (the same test as the pass's, `NvfSurfaceBuffer::attachments`: the samples were not
 /// drawn this frame, and the readers keep the texture as it was).
-pub(super) fn first_sample_resolve(
+pub(crate) fn first_sample_resolve(
     view: ViewQuery<(&NvfSurfaceBuffer, &ViewTarget)>,
     pipelines: Res<ResolvePipelines>,
     cache: Res<PipelineCache>,

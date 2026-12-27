@@ -211,6 +211,205 @@ pub enum DragMode {
     SplitSidebar { start_w: f32, start_cursor_x: f32 },
 }
 
+/// Programmatic UI command queue used by `live_studio` (Phase L3) to inspect and drive the
+/// Vegas Shader (`O`) overlay without fragile hardware mouse/keyboard injection.
+#[derive(Debug, Clone)]
+pub(crate) enum StudioUiAction {
+    Open { page: Option<String> },
+    Close,
+    Tree,
+    Search { text: String },
+    Click { label: Option<String>, x: Option<f32>, y: Option<f32>, dir: i8 },
+    Set { label: String, value: serde_json::Value },
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct StudioUiBridge {
+    pub request: Option<StudioUiAction>,
+    pub response: Option<Result<serde_json::Value, String>>,
+}
+
+pub(crate) fn debug_view_index(cfg: &ShaderConfig) -> usize {
+    ui::debug_view_index(cfg)
+}
+
+pub(crate) fn apply_debug_view_index(cfg: &mut ShaderConfig, idx: usize) {
+    ui::apply_debug_view_index(cfg, idx);
+}
+
+pub(crate) fn debug_view_name(idx: usize) -> String {
+    ui::debug_view_name(idx)
+}
+
+pub(crate) fn debug_view_by_name(name: &str) -> Option<usize> {
+    let raw = name.trim();
+    if let Ok(idx) = raw.parse::<usize>() {
+        return (idx < ui::DEBUG_VIEW_COUNT).then_some(idx);
+    }
+    let norm = raw.to_ascii_lowercase().replace(['-', ' '], "_");
+    if let Some(rest) = norm.strip_prefix("debug:") {
+        if let Ok(idx) = rest.parse::<usize>() {
+            return (idx < ui::DEBUG_VIEW_COUNT).then_some(idx);
+        }
+    }
+    match norm.as_str() {
+        "final" | "off" | "none" | "default" => Some(0),
+        "bend" | "bend_sss" | "bend_shadows" | "sss_sun" => Some(1),
+        "ao" | "gtao" | "ssao" => Some(2),
+        "ssgi" => Some(3),
+        "heat_haze" | "heat" => Some(4),
+        "dof_signed_coc" | "dof_coc" | "dof_1" => Some(5),
+        "dof_near_coc" | "dof_2" => Some(6),
+        "dof_far_coc" | "dof_3" => Some(7),
+        "dof_focus" | "dof_4" => Some(8),
+        "dof_depth" | "dof_5" => Some(9),
+        "dof_tile" | "dof_6" => Some(10),
+        "dof_blur" | "dof_7" => Some(11),
+        "dof_aperture" | "dof_8" => Some(12),
+        "dof_temporal" | "dof_9" => Some(13),
+        "dof_disocclusion" | "dof_10" => Some(14),
+        "dof_hdr" | "dof_11" => Some(15),
+        "dof_split" | "dof_12" => Some(16),
+        "ssr" | "ssr_pbr" | "reflections" => Some(17),
+        "wetness" | "puddles" => Some(18),
+        "normal" | "normals" | "gbuf_normal" => Some(19),
+        "roughness" | "gbuf_roughness" => Some(20),
+        "albedo" | "base_color" | "gbuf_albedo" => Some(21),
+        "metallic" | "metal" | "gbuf_metallic" => Some(22),
+        "flags" | "material_flags" | "gbuf_flags" => Some(23),
+        "bounce" | "bounce_kind" | "gbuf_bounce" => Some(24),
+        "mark" | "reflection_mark" | "gbuf_mark" => Some(25),
+        "weight" | "reflection_weight" | "gbuf_weight" => Some(26),
+        "skin_sss" | "skin" => Some(27),
+        "flashlight" | "flashlight_deferred" => Some(28),
+        _ => None,
+    }
+}
+
+/// Update any `[section] key = value` (including dotted nested sections like
+/// `visual_preset.lighting.day`) inside `ShaderConfig` via its canonical TOML round-trip,
+/// ensuring identical clamping, schema validation, and legacy key migration as disk loads.
+/// Rejects unknown section/key typos that neither exist in canonical TOML nor match a legacy alias.
+pub(crate) fn set_setting_toml(
+    cfg: &mut ShaderConfig,
+    section: &str,
+    key: &str,
+    value: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let sec = section.trim();
+    let k = key.trim();
+    if sec.is_empty() || k.is_empty() {
+        return Err("section and key must be non-empty".to_string());
+    }
+    let sec_parts: Vec<&str> = sec.split('.').map(str::trim).filter(|s| !s.is_empty()).collect();
+    if sec_parts.is_empty() {
+        return Err("section must contain at least one path segment".to_string());
+    }
+    let mut doc: toml::Value = toml::Value::Table(
+        toml::from_str::<toml::Table>(&cfg.to_toml())
+            .map_err(|e| format!("serialize ShaderConfig TOML failed: {e}"))?,
+    );
+    let toml_val = json_to_toml_value(value)?;
+
+    // Check whether (sec_parts, k) exists in the canonical serialized TOML before mutating.
+    let mut cursor: Option<&toml::Value> = Some(&doc);
+    for seg in &sec_parts {
+        cursor = cursor.and_then(|v| v.get(*seg));
+    }
+    let exists_in_canonical = cursor.and_then(|v| v.get(k)).is_some();
+
+    // Navigate / create nested tables for mutation (allows legacy aliases to migrate too).
+    let mut mut_tbl = doc
+        .as_table_mut()
+        .ok_or_else(|| "ShaderConfig root is not a TOML table".to_string())?;
+    for seg in &sec_parts {
+        mut_tbl = mut_tbl
+            .entry((*seg).to_string())
+            .or_insert_with(|| toml::Value::Table(toml::map::Map::new()))
+            .as_table_mut()
+            .ok_or_else(|| format!("section [{sec}] segment `{seg}` is not a TOML table"))?;
+    }
+    mut_tbl.insert(k.to_string(), toml_val);
+
+    let updated_toml = toml::to_string(&doc)
+        .map_err(|e| format!("encode updated TOML failed: {e}"))?;
+    let parsed = ShaderConfig::from_toml(&updated_toml)?;
+    if !exists_in_canonical && parsed == *cfg {
+        return Err(format!("unknown setting [{sec}].{k}"));
+    }
+    *cfg = parsed;
+    // Re-read normalized value after clamping.
+    let norm_doc = toml::Value::Table(
+        toml::from_str::<toml::Table>(&cfg.to_toml())
+            .map_err(|e| format!("re-serialize normalized TOML failed: {e}"))?,
+    );
+    let mut norm_cur: Option<&toml::Value> = Some(&norm_doc);
+    for seg in &sec_parts {
+        norm_cur = norm_cur.and_then(|v| v.get(*seg));
+    }
+    let norm = norm_cur
+        .and_then(|s| s.get(k))
+        .map(toml_to_json_value)
+        .unwrap_or_else(|| value.clone());
+    Ok(norm)
+}
+
+fn json_to_toml_value(v: &serde_json::Value) -> Result<toml::Value, String> {
+    match v {
+        serde_json::Value::Bool(b) => Ok(toml::Value::Boolean(*b)),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(toml::Value::Integer(i))
+            } else if let Some(f) = n.as_f64() {
+                if !f.is_finite() {
+                    return Err("non-finite float value".to_string());
+                }
+                Ok(toml::Value::Float(f))
+            } else {
+                Err(format!("unsupported numeric value: {n}"))
+            }
+        }
+        serde_json::Value::String(s) => {
+            // Allow stringified bools/numbers for convenient CLI/tool callers.
+            let t = s.trim();
+            if t.eq_ignore_ascii_case("true") {
+                return Ok(toml::Value::Boolean(true));
+            }
+            if t.eq_ignore_ascii_case("false") {
+                return Ok(toml::Value::Boolean(false));
+            }
+            if let Ok(i) = t.parse::<i64>() {
+                return Ok(toml::Value::Integer(i));
+            }
+            if let Ok(f) = t.parse::<f64>() {
+                if f.is_finite() {
+                    return Ok(toml::Value::Float(f));
+                }
+            }
+            Ok(toml::Value::String(s.clone()))
+        }
+        _ => Err(format!("unsupported setting value type: {v}")),
+    }
+}
+
+pub(crate) fn toml_to_json_value(v: &toml::Value) -> serde_json::Value {
+    match v {
+        toml::Value::String(s) => serde_json::Value::String(s.clone()),
+        toml::Value::Integer(i) => serde_json::json!(i),
+        toml::Value::Float(f) => serde_json::json!(f),
+        toml::Value::Boolean(b) => serde_json::Value::Bool(*b),
+        toml::Value::Datetime(d) => serde_json::Value::String(d.to_string()),
+        toml::Value::Array(arr) => serde_json::Value::Array(arr.iter().map(toml_to_json_value).collect()),
+        toml::Value::Table(tbl) => {
+            let mut m = serde_json::Map::new();
+            for (k, val) in tbl {
+                m.insert(k.clone(), toml_to_json_value(val));
+            }
+            serde_json::Value::Object(m)
+        }
+    }
+}
+
 /// Session-only environment overrides (never written to `ShaderSettings.toml` or `NVForever.ini`).
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
 pub struct EnvironmentControl {
@@ -749,6 +948,7 @@ impl Plugin for ShaderOverlayPlugin {
             .insert_resource(air_local_tuning)
             .insert_resource(terrain_tuning)
             .insert_resource(dof_tuning)
+            .init_resource::<StudioUiBridge>()
             .add_systems(Startup, load_overlay_font)
             .add_systems(
                 PreUpdate,
@@ -758,7 +958,7 @@ impl Plugin for ShaderOverlayPlugin {
             )
             .add_systems(
                 Update,
-                (update_fps_stats, ui::update_overlay_ui, sync_live_tuning_a, sync_live_tuning_b)
+                (update_fps_stats, ui::update_overlay_ui, ui::process_studio_ui, sync_live_tuning_a, sync_live_tuning_b)
                     .chain()
                     .before(crate::imagespace::update_grade)
                     .before(crate::sky::update_sky),
@@ -1128,6 +1328,97 @@ impl GfxBoolKey {
             Self::TerrainAntiTiling => g.terrain_anti_tiling,
             Self::TerrainParallax => g.terrain_parallax,
         }
+    }
+
+    pub fn set(self, g: &mut Graphics, val: bool) {
+        if self.get(g) != val {
+            let _ = self.toggle(g);
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        let norm = name.trim().to_ascii_lowercase().replace('-', "_");
+        match norm.as_str() {
+            "night_sky_detail" => Some(Self::NightSkyDetail),
+            "physical_pbr" => Some(Self::PhysicalPbr),
+            "volumetric_clouds" => Some(Self::VolumetricClouds),
+            "cloud_shadows" => Some(Self::CloudShadows),
+            "aerial_perspective" => Some(Self::AerialPerspective),
+            "desert_haze" => Some(Self::DesertHaze),
+            "heat_haze" => Some(Self::HeatHaze),
+            "screen_space_shadows" | "bend_shadows" => Some(Self::ScreenSpaceShadows),
+            "terrain_shadows" => Some(Self::TerrainShadows),
+            "fine_shadows" => Some(Self::FineShadows),
+            "subsurface_scattering" | "sss" => Some(Self::SubsurfaceScattering),
+            "ambient_occlusion" | "ao" | "gtao" => Some(Self::AmbientOcclusion),
+            "ssgi" => Some(Self::Ssgi),
+            "mesh_terrain_blend" => Some(Self::MeshTerrainBlend),
+            "distant_lights" => Some(Self::DistantLights),
+            "volumetric_light" => Some(Self::VolumetricLight),
+            "light_shafts" => Some(Self::LightShafts),
+            "bloom" => Some(Self::Bloom),
+            "glow" => Some(Self::Glow),
+            "eye_adaptation" => Some(Self::EyeAdaptation),
+            "neon_glow" => Some(Self::NeonGlow),
+            "sharpen" => Some(Self::Sharpen),
+            "anisotropic" => Some(Self::Anisotropic),
+            "authored_materials" => Some(Self::AuthoredMaterials),
+            "screen_space_reflections" | "ssr" => Some(Self::ScreenSpaceReflections),
+            "rt_bounce_light" => Some(Self::RtBounceLight),
+            "rt_bounce_outdoors" => Some(Self::RtBounceOutdoors),
+            "rt_lamp_shadows" => Some(Self::RtLampShadows),
+            "water_mirror" => Some(Self::WaterMirror),
+            "water_reflections" => Some(Self::WaterReflections),
+            "water_effects" => Some(Self::WaterEffects),
+            "terrain_height_blend" => Some(Self::TerrainHeightBlend),
+            "terrain_anti_tiling" => Some(Self::TerrainAntiTiling),
+            "terrain_parallax" => Some(Self::TerrainParallax),
+            _ => None,
+        }
+    }
+
+    pub fn all_map(g: &Graphics) -> serde_json::Map<String, serde_json::Value> {
+        let pairs: [(&str, Self); 34] = [
+            ("night_sky_detail", Self::NightSkyDetail),
+            ("physical_pbr", Self::PhysicalPbr),
+            ("volumetric_clouds", Self::VolumetricClouds),
+            ("cloud_shadows", Self::CloudShadows),
+            ("aerial_perspective", Self::AerialPerspective),
+            ("desert_haze", Self::DesertHaze),
+            ("heat_haze", Self::HeatHaze),
+            ("screen_space_shadows", Self::ScreenSpaceShadows),
+            ("terrain_shadows", Self::TerrainShadows),
+            ("fine_shadows", Self::FineShadows),
+            ("subsurface_scattering", Self::SubsurfaceScattering),
+            ("ambient_occlusion", Self::AmbientOcclusion),
+            ("ssgi", Self::Ssgi),
+            ("mesh_terrain_blend", Self::MeshTerrainBlend),
+            ("distant_lights", Self::DistantLights),
+            ("volumetric_light", Self::VolumetricLight),
+            ("light_shafts", Self::LightShafts),
+            ("bloom", Self::Bloom),
+            ("glow", Self::Glow),
+            ("eye_adaptation", Self::EyeAdaptation),
+            ("neon_glow", Self::NeonGlow),
+            ("sharpen", Self::Sharpen),
+            ("anisotropic", Self::Anisotropic),
+            ("authored_materials", Self::AuthoredMaterials),
+            ("screen_space_reflections", Self::ScreenSpaceReflections),
+            ("rt_bounce_light", Self::RtBounceLight),
+            ("rt_bounce_outdoors", Self::RtBounceOutdoors),
+            ("rt_lamp_shadows", Self::RtLampShadows),
+            ("water_mirror", Self::WaterMirror),
+            ("water_reflections", Self::WaterReflections),
+            ("water_effects", Self::WaterEffects),
+            ("terrain_height_blend", Self::TerrainHeightBlend),
+            ("terrain_anti_tiling", Self::TerrainAntiTiling),
+            ("terrain_parallax", Self::TerrainParallax),
+        ];
+        let mut out = serde_json::Map::new();
+        for (name, key) in pairs {
+            out.insert(name.to_string(), serde_json::Value::Bool(key.get(g)));
+        }
+        out
     }
 
     pub fn toggle(self, g: &mut Graphics) -> bool {

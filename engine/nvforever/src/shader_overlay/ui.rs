@@ -230,7 +230,7 @@ pub(super) enum ToggleKey {
 #[derive(Component, Clone, Copy)]
 pub(super) struct ToggleButton(ToggleKey);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum ChoiceKey {
     CloudLevel,
     CloudHeight,
@@ -263,14 +263,14 @@ pub(super) struct ChoiceStep {
     dir: i8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum SectionSlot {
     Shadows,
     Midtones,
     Highlights,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum SectionField {
     Saturation,
     Gamma,
@@ -278,7 +278,7 @@ pub(super) enum SectionField {
     Lift,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum LightingPeriod {
     Day,
     Sunset,
@@ -286,7 +286,7 @@ pub(super) enum LightingPeriod {
     Interior,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum LightingField {
     Sun,
     Sky,
@@ -294,7 +294,7 @@ pub(super) enum LightingField {
     Ao,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum SliderKey {
     SkyBrightness,
     SkySaturation,
@@ -5135,7 +5135,7 @@ fn write_slider_val(
     }
 }
 
-const DEBUG_VIEW_COUNT: usize = 29;
+pub(super) const DEBUG_VIEW_COUNT: usize = 29;
 
 pub(super) fn debug_view_index(cfg: &config::ShaderConfig) -> usize {
     if cfg.bend_sss.debug_view {
@@ -5189,7 +5189,7 @@ pub(super) fn apply_debug_view_index(cfg: &mut config::ShaderConfig, idx: usize)
     }
 }
 
-fn debug_view_name(idx: usize) -> String {
+pub(super) fn debug_view_name(idx: usize) -> String {
     match idx % DEBUG_VIEW_COUNT {
         0 => "Off (Normal Render)".to_string(),
         1 => "Shadows: Bend SSS Sun Mask".to_string(),
@@ -5504,6 +5504,690 @@ fn cycle_ao_level(cur: AoLevel, dir: i8) -> AoLevel {
     let idx = ALL.iter().position(|&x| x == cur).unwrap_or(1);
     let next = (idx as isize + (dir as isize)).rem_euclid(ALL.len() as isize) as usize;
     ALL[next]
+}
+
+/// Programmatic Live Studio UI driver for the Vegas Shader (`O`) overlay (Phase L3).
+/// Idle when `bridge.request` is `None` (single branch, zero allocations).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn process_studio_ui(
+    mut bridge: ResMut<super::StudioUiBridge>,
+    mut state: ResMut<ShaderOverlayState>,
+    mut game_res: (
+        Option<ResMut<Graphics>>,
+        Option<ResMut<AirStrengthSetting>>,
+        Option<ResMut<TonePresets>>,
+        Option<ResMut<SkyState>>,
+        Option<ResMut<EnvironmentControl>>,
+        Option<ResMut<ReflectionReach>>,
+        Option<ResMut<TerrainParallaxDepth>>,
+        Option<ResMut<TerrainParallaxContrast>>,
+        Option<ResMut<crate::grass::GrassConfig>>,
+        Option<Res<CloudHeightSetting>>,
+    ),
+    ui_nodes: (
+        Query<(&PageSelect, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
+        Query<(&ToggleButton, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
+        Query<(&SliderTrack, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
+        Query<(&ChoiceStep, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
+        Query<(&TopButton, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
+        Query<(&FolderToggle, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
+    ),
+) {
+    let Some(action) = bridge.request.take() else {
+        return;
+    };
+    let result = match action {
+        super::StudioUiAction::Open { page } => {
+            if let Some(ref p) = page {
+                match PageId::from_env(p) {
+                    Some(pid) => {
+                        state.active_page = pid;
+                        state.search.clear();
+                    }
+                    None => {
+                        bridge.response = Some(Err(format!("unknown overlay page: {p:?}")));
+                        return;
+                    }
+                }
+            }
+            state.set_open(true);
+            Ok(serde_json::json!({
+                "open": state.open,
+                "page": state.active_page.label(),
+                "folder": FolderId::ALL.iter().find(|f| f.pages().contains(&state.active_page)).map(|f| f.label()),
+            }))
+        }
+        super::StudioUiAction::Close => {
+            state.set_open(false);
+            Ok(serde_json::json!({ "open": state.open }))
+        }
+        super::StudioUiAction::Search { text } => {
+            state.search = text;
+            Ok(serde_json::json!({ "search": state.search, "open": state.open }))
+        }
+        super::StudioUiAction::Tree => {
+            let rect_json = |cn: &ComputedNode, gt: &UiGlobalTransform| -> serde_json::Value {
+                let sz = cn.size();
+                let center = gt.translation;
+                serde_json::json!({
+                    "x": center.x - sz.x * 0.5,
+                    "y": center.y - sz.y * 0.5,
+                    "w": sz.x,
+                    "h": sz.y,
+                })
+            };
+            let mut page_rects: std::collections::HashMap<String, serde_json::Value> = std::collections::HashMap::new();
+            for (PageSelect(pid), cn, gt, vis) in &ui_nodes.0 {
+                if vis.get() {
+                    page_rects.insert(pid.label().to_string(), rect_json(cn, gt));
+                }
+            }
+            let mut toggle_rects: std::collections::HashMap<ToggleKey, serde_json::Value> = std::collections::HashMap::new();
+            for (ToggleButton(tk), cn, gt, vis) in &ui_nodes.1 {
+                if vis.get() {
+                    toggle_rects.insert(*tk, rect_json(cn, gt));
+                }
+            }
+            let mut slider_rects: std::collections::HashMap<SliderKey, serde_json::Value> = std::collections::HashMap::new();
+            for (SliderTrack(sk), cn, gt, vis) in &ui_nodes.2 {
+                if vis.get() {
+                    slider_rects.insert(*sk, rect_json(cn, gt));
+                }
+            }
+            let mut choice_rects: std::collections::HashMap<ChoiceKey, serde_json::Value> = std::collections::HashMap::new();
+            for (ChoiceStep { key, dir }, cn, gt, vis) in &ui_nodes.3 {
+                if vis.get() && *dir >= 0 {
+                    choice_rects.insert(*key, rect_json(cn, gt));
+                }
+            }
+            let mut top_rects: std::collections::HashMap<String, serde_json::Value> = std::collections::HashMap::new();
+            for (TopButton(act), cn, gt, vis) in &ui_nodes.4 {
+                if vis.get() {
+                    top_rects.insert(format!("{act:?}"), rect_json(cn, gt));
+                }
+            }
+
+            let mut pages: Vec<serde_json::Value> = Vec::new();
+            for f in FolderId::ALL {
+                for &p in f.pages() {
+                    pages.push(serde_json::json!({
+                        "folder": f.label(),
+                        "page": p.label(),
+                        "active": p == state.active_page,
+                        "dirty": state.page_dirty(p),
+                        "rect": page_rects.get(p.label()),
+                    }));
+                }
+            }
+
+            let search_lc = state.search.trim().to_ascii_lowercase();
+            let mut widgets: Vec<serde_json::Value> = Vec::new();
+            for row in page_rows(state.active_page) {
+                if !search_lc.is_empty() {
+                    let row_lbl = match &row {
+                        RowSpec::Toggle { label, .. }
+                        | RowSpec::Slider { label, .. }
+                        | RowSpec::Choice { label, .. }
+                        | RowSpec::Action { label, .. }
+                        | RowSpec::TextInput { label, .. }
+                        | RowSpec::SubHeader(label)
+                        | RowSpec::Note(label) => *label,
+                    };
+                    if !row_lbl.to_ascii_lowercase().contains(&search_lc) {
+                        continue;
+                    }
+                }
+                match row {
+                    RowSpec::Toggle { label, key, restart } => {
+                        let on = match key {
+                            ToggleKey::Gfx(gk) => game_res.0.as_deref().is_some_and(|g| gk.get(g)),
+                            ToggleKey::EnvFreezeClock => game_res.4.as_deref().is_some_and(|e| e.freeze_clock),
+                            ToggleKey::NoInteriorSunShadows => game_res.3.as_deref().is_some_and(|s| s.no_interior_sun_shadows),
+                            ToggleKey::PresetBypass => game_res.2.as_deref().is_some_and(|t| t.is_bypassed()),
+                            ToggleKey::GrassEnabled => game_res.8.as_deref().is_some_and(|g| g.enabled),
+                            other => other.read_config(&state.config),
+                        };
+                        widgets.push(serde_json::json!({
+                            "kind": "toggle",
+                            "label": label,
+                            "value": on,
+                            "restart": restart,
+                            "rect": toggle_rects.get(&key),
+                        }));
+                    }
+                    RowSpec::Slider { label, key, .. } => {
+                        let val = read_slider_val(
+                            key,
+                            &state.config,
+                            SliderReadRes {
+                                air: game_res.1.as_deref(),
+                                env_ctrl: game_res.4.as_deref(),
+                                sky: game_res.3.as_deref(),
+                                ssr_reach: game_res.5.as_deref(),
+                                parallax_depth: game_res.6.as_deref(),
+                                parallax_contrast: game_res.7.as_deref(),
+                            },
+                        );
+                        let (min_v, max_v, step_v, _) = key.bounds();
+                        widgets.push(serde_json::json!({
+                            "kind": "slider",
+                            "label": label,
+                            "value": val,
+                            "min": min_v,
+                            "max": max_v,
+                            "step": step_v,
+                            "rect": slider_rects.get(&key),
+                        }));
+                    }
+                    RowSpec::Choice { label, key, restart } => {
+                        let disp = choice_display_value(
+                            key,
+                            &state.config,
+                            game_res.0.as_deref(),
+                            game_res.2.as_deref(),
+                            game_res.3.as_deref(),
+                            None,
+                            None,
+                            None,
+                            game_res.4.as_deref(),
+                            None,
+                            None,
+                            game_res.9.as_deref(),
+                        );
+                        widgets.push(serde_json::json!({
+                            "kind": "choice",
+                            "label": label,
+                            "value": disp,
+                            "restart": restart,
+                            "rect": choice_rects.get(&key),
+                        }));
+                    }
+                    RowSpec::Action { label, button, action } => {
+                        let k = format!("{action:?}");
+                        widgets.push(serde_json::json!({
+                            "kind": "action",
+                            "label": label,
+                            "button": button,
+                            "action": k,
+                            "rect": top_rects.get(&k),
+                        }));
+                    }
+                    RowSpec::SubHeader(text) => {
+                        widgets.push(serde_json::json!({ "kind": "subheader", "label": text }));
+                    }
+                    RowSpec::Note(text) => {
+                        widgets.push(serde_json::json!({ "kind": "note", "label": text }));
+                    }
+                    RowSpec::TextInput { label, .. } => {
+                        widgets.push(serde_json::json!({ "kind": "text_input", "label": label }));
+                    }
+                }
+            }
+
+            Ok(serde_json::json!({
+                "open": state.open,
+                "active_page": state.active_page.label(),
+                "search": state.search,
+                "dirty": state.dirty(),
+                "debug_view_index": debug_view_index(&state.config),
+                "debug_view_name": debug_view_name(debug_view_index(&state.config)),
+                "status_line": state.status_line,
+                "pages": pages,
+                "widgets": widgets,
+            }))
+        }
+        super::StudioUiAction::Click { label, x, y, dir } => {
+            // 1. Optional coordinate hit-test against live UI nodes when label is absent.
+            if label.is_none() {
+                if let (Some(px), Some(py)) = (x, y) {
+                    let hit = |cn: &ComputedNode, gt: &UiGlobalTransform| -> bool {
+                        let sz = cn.size();
+                        let c = gt.translation;
+                        px >= c.x - sz.x * 0.5 && px <= c.x + sz.x * 0.5 && py >= c.y - sz.y * 0.5 && py <= c.y + sz.y * 0.5
+                    };
+                    for (PageSelect(pid), cn, gt, vis) in &ui_nodes.0 {
+                        if vis.get() && hit(cn, gt) {
+                            state.active_page = *pid;
+                            state.search.clear();
+                            bridge.response = Some(Ok(serde_json::json!({ "clicked": "page", "page": pid.label() })));
+                            return;
+                        }
+                    }
+                    for (ToggleButton(tk), cn, gt, vis) in &ui_nodes.1 {
+                        if vis.get() && hit(cn, gt) {
+                            let new_val = studio_toggle_key(*tk, &mut state, game_res.0.as_deref_mut(), game_res.2.as_deref_mut(), game_res.4.as_deref_mut(), game_res.3.as_deref_mut(), game_res.8.as_deref_mut());
+                            bridge.response = Some(Ok(serde_json::json!({ "clicked": "toggle", "value": new_val })));
+                            return;
+                        }
+                    }
+                    for (FolderToggle(fid), cn, gt, vis) in &ui_nodes.5 {
+                        if vis.get() && hit(cn, gt) {
+                            let idx = fid.index();
+                            state.collapsed_folders[idx] = !state.collapsed_folders[idx];
+                            bridge.response = Some(Ok(serde_json::json!({ "clicked": "folder", "folder": fid.label(), "collapsed": state.collapsed_folders[idx] })));
+                            return;
+                        }
+                    }
+                    for (ChoiceStep { key, dir: step_dir }, cn, gt, vis) in &ui_nodes.3 {
+                        if vis.get() && hit(cn, gt) && *key == ChoiceKey::DebugViewExclusive {
+                            let cur = debug_view_index(&state.config);
+                            let next = (cur as isize + (*step_dir as isize)).rem_euclid(DEBUG_VIEW_COUNT as isize) as usize;
+                            apply_debug_view_index(&mut state.config, next);
+                            state.env_bend_debug_override = false;
+                            bridge.response = Some(Ok(serde_json::json!({ "clicked": "choice", "index": next, "value": debug_view_name(next) })));
+                            return;
+                        }
+                    }
+                    for (TopButton(act), cn, gt, vis) in &ui_nodes.4 {
+                        if vis.get() && hit(cn, gt) {
+                            studio_apply_top_action(*act, &mut state, game_res.1.as_deref_mut(), game_res.3.as_deref_mut(), game_res.4.as_deref_mut());
+                            bridge.response = Some(Ok(serde_json::json!({ "clicked": "action", "action": format!("{act:?}") })));
+                            return;
+                        }
+                    }
+                    bridge.response = Some(Err(format!("no clickable overlay widget at ({px:.1}, {py:.1})")));
+                    return;
+                }
+                bridge.response = Some(Err("click requires either `label` or (`x`, `y`)".to_string()));
+                return;
+            }
+            let needle = label.unwrap_or_default().trim().to_ascii_lowercase();
+            // Check page names first.
+            if let Some(pid) = PageId::from_env(&needle).or_else(|| {
+                FolderId::ALL
+                    .iter()
+                    .flat_map(|f| f.pages().iter().copied())
+                    .find(|p| p.label().to_ascii_lowercase() == needle)
+            }) {
+                state.active_page = pid;
+                state.search.clear();
+                bridge.response = Some(Ok(serde_json::json!({ "clicked": "page", "page": pid.label() })));
+                return;
+            }
+            // Check active page widgets by exact or substring match.
+            let rows = page_rows(state.active_page);
+            let matched = rows.iter().find(|r| match r {
+                RowSpec::Toggle { label, .. }
+                | RowSpec::Slider { label, .. }
+                | RowSpec::Choice { label, .. }
+                | RowSpec::Action { label, .. } => label.to_ascii_lowercase() == needle,
+                _ => false,
+            }).or_else(|| {
+                rows.iter().find(|r| match r {
+                    RowSpec::Toggle { label, .. }
+                    | RowSpec::Slider { label, .. }
+                    | RowSpec::Choice { label, .. }
+                    | RowSpec::Action { label, .. } => label.to_ascii_lowercase().contains(&needle),
+                    _ => false,
+                })
+            });
+            match matched {
+                Some(RowSpec::Toggle { label, key, .. }) => {
+                    let new_val = studio_toggle_key(*key, &mut state, game_res.0.as_deref_mut(), game_res.2.as_deref_mut(), game_res.4.as_deref_mut(), game_res.3.as_deref_mut(), game_res.8.as_deref_mut());
+                    Ok(serde_json::json!({ "clicked": "toggle", "label": label, "value": new_val }))
+                }
+                Some(RowSpec::Slider { label, key, .. }) => {
+                    let cur = read_slider_val(
+                        *key,
+                        &state.config,
+                        SliderReadRes {
+                            air: game_res.1.as_deref(),
+                            env_ctrl: game_res.4.as_deref(),
+                            sky: game_res.3.as_deref(),
+                            ssr_reach: game_res.5.as_deref(),
+                            parallax_depth: game_res.6.as_deref(),
+                            parallax_contrast: game_res.7.as_deref(),
+                        },
+                    );
+                    let (lo, hi, step_v, _) = key.bounds();
+                    let next = (cur + (dir.signum() as f32) * step_v).clamp(lo, hi);
+                    write_slider_val(
+                        *key,
+                        &mut state.config,
+                        SliderWriteRes {
+                            air: game_res.1.as_deref_mut(),
+                            env_ctrl: game_res.4.as_deref_mut(),
+                            sky: game_res.3.as_deref_mut(),
+                            ssr_reach: game_res.5.as_deref_mut(),
+                            parallax_depth: game_res.6.as_deref_mut(),
+                            parallax_contrast: game_res.7.as_deref_mut(),
+                        },
+                        next,
+                    );
+                    Ok(serde_json::json!({ "clicked": "slider", "label": label, "value": next }))
+                }
+                Some(RowSpec::Action { label, action, .. }) => {
+                    studio_apply_top_action(*action, &mut state, game_res.1.as_deref_mut(), game_res.3.as_deref_mut(), game_res.4.as_deref_mut());
+                    Ok(serde_json::json!({ "clicked": "action", "label": label, "action": format!("{action:?}") }))
+                }
+                Some(RowSpec::Choice { label, key, .. }) => {
+                    if *key == ChoiceKey::DebugViewExclusive {
+                        let cur = debug_view_index(&state.config);
+                        let next = (cur as isize + (dir.signum() as isize)).rem_euclid(DEBUG_VIEW_COUNT as isize) as usize;
+                        apply_debug_view_index(&mut state.config, next);
+                        state.env_bend_debug_override = false;
+                        Ok(serde_json::json!({ "clicked": "choice", "label": label, "index": next, "value": debug_view_name(next) }))
+                    } else {
+                        Err(format!("choice `{label}` should be updated via `studio_shader(action='set')`"))
+                    }
+                }
+                _ => Err(format!("no widget matching `{needle}` on page `{}`", state.active_page.label())),
+            }
+        }
+        super::StudioUiAction::Set { label, value } => {
+            let needle = label.trim().to_ascii_lowercase();
+            let rows = page_rows(state.active_page);
+            let matched = rows.iter().find(|r| match r {
+                RowSpec::Toggle { label, .. } | RowSpec::Slider { label, .. } | RowSpec::Choice { label, .. } => {
+                    label.to_ascii_lowercase() == needle
+                }
+                _ => false,
+            }).or_else(|| {
+                rows.iter().find(|r| match r {
+                    RowSpec::Toggle { label, .. } | RowSpec::Slider { label, .. } | RowSpec::Choice { label, .. } => {
+                        label.to_ascii_lowercase().contains(&needle)
+                    }
+                    _ => false,
+                })
+            });
+            match matched {
+                Some(RowSpec::Slider { label, key, .. }) => {
+                    let Some(v) = value.as_f64().or_else(|| value.as_str().and_then(|s| s.parse::<f64>().ok())) else {
+                        bridge.response = Some(Err(format!("slider `{label}` expects a numeric value")));
+                        return;
+                    };
+                    let (lo, hi, _, _) = key.bounds();
+                    let clamped = (v as f32).clamp(lo, hi);
+                    write_slider_val(
+                        *key,
+                        &mut state.config,
+                        SliderWriteRes {
+                            air: game_res.1.as_deref_mut(),
+                            env_ctrl: game_res.4.as_deref_mut(),
+                            sky: game_res.3.as_deref_mut(),
+                            ssr_reach: game_res.5.as_deref_mut(),
+                            parallax_depth: game_res.6.as_deref_mut(),
+                            parallax_contrast: game_res.7.as_deref_mut(),
+                        },
+                        clamped,
+                    );
+                    Ok(serde_json::json!({ "set": "slider", "label": label, "value": clamped }))
+                }
+                Some(RowSpec::Toggle { label, key, .. }) => {
+                    let Some(want) = value.as_bool().or_else(|| {
+                        value.as_str().and_then(|s| match s.trim().to_ascii_lowercase().as_str() {
+                            "true" | "1" | "on" => Some(true),
+                            "false" | "0" | "off" => Some(false),
+                            _ => None,
+                        })
+                    }) else {
+                        bridge.response = Some(Err(format!("toggle `{label}` expects a boolean value")));
+                        return;
+                    };
+                    let cur = match *key {
+                        ToggleKey::Gfx(gk) => game_res.0.as_deref().is_some_and(|g| gk.get(g)),
+                        ToggleKey::EnvFreezeClock => game_res.4.as_deref().is_some_and(|e| e.freeze_clock),
+                        ToggleKey::NoInteriorSunShadows => game_res.3.as_deref().is_some_and(|s| s.no_interior_sun_shadows),
+                        ToggleKey::PresetBypass => game_res.2.as_deref().is_some_and(|t| t.is_bypassed()),
+                        ToggleKey::GrassEnabled => game_res.8.as_deref().is_some_and(|g| g.enabled),
+                        other => other.read_config(&state.config),
+                    };
+                    let final_val = if cur != want {
+                        studio_toggle_key(*key, &mut state, game_res.0.as_deref_mut(), game_res.2.as_deref_mut(), game_res.4.as_deref_mut(), game_res.3.as_deref_mut(), game_res.8.as_deref_mut())
+                    } else {
+                        cur
+                    };
+                    Ok(serde_json::json!({ "set": "toggle", "label": label, "value": final_val }))
+                }
+                Some(RowSpec::Choice { label, key, .. }) if *key == ChoiceKey::DebugViewExclusive => {
+                    let idx = value
+                        .as_u64()
+                        .map(|u| u as usize)
+                        .or_else(|| value.as_str().and_then(super::debug_view_by_name));
+                    match idx {
+                        Some(i) if i < DEBUG_VIEW_COUNT => {
+                            apply_debug_view_index(&mut state.config, i);
+                            state.env_bend_debug_override = false;
+                            Ok(serde_json::json!({ "set": "choice", "label": label, "index": i, "value": debug_view_name(i) }))
+                        }
+                        _ => Err(format!("invalid debug view value: {value}")),
+                    }
+                }
+                _ => Err(format!("no settable widget matching `{needle}` on page `{}`", state.active_page.label())),
+            }
+        }
+    };
+    bridge.response = Some(result);
+}
+
+impl ToggleKey {
+    fn read_config(self, cfg: &config::ShaderConfig) -> bool {
+        match self {
+            Self::TonemapEnable => cfg.visual_preset.enabled,
+            Self::AoMultibounce => cfg.ao.multibounce,
+            Self::HeatHazeForce => cfg.heat_haze.force_strength,
+            Self::PbrDofEnable => cfg.depth_of_field.enabled,
+            Self::PbrDofScatter => cfg.depth_of_field.scatter_enabled,
+            Self::PbrDofDistantBlur => cfg.depth_of_field.distant_blur,
+            Self::GrassCastShadows => cfg.grass.cast_shadows,
+            Self::GrassScrubTranslucency => cfg.grass.scrub_translucency,
+            Self::GrassLodEnabled => cfg.grass.lod_enabled,
+            Self::GrassDistanceThinning => cfg.grass.distance_thinning,
+            Self::GrassHizCull => cfg.grass.hiz_cull,
+            Self::CloudPhysicalArchetypes => cfg.clouds.physical_archetypes,
+            Self::CloudIbl => cfg.clouds.cloud_ibl,
+            Self::AerialPhysicalLut => cfg.aerial.physical_lut,
+            Self::PcssSunShadows => cfg.light_shadows.pcss_sun_shadows,
+            Self::AoBentNormals => cfg.ao.bent_normals,
+            Self::AirLocalLights => cfg.air_local.enabled,
+            Self::PostPhysicalHalation => cfg.post_extra.physical_halation,
+            Self::TerrainPomSelfShadow => cfg.terrain.pom_self_shadow,
+            Self::SsrPbrEnable => cfg.ssr_pbr.enabled,
+            Self::WetnessEnable => cfg.wetness.enabled,
+            Self::WetnessForce => cfg.wetness.force_wetness,
+            Self::SkinSssEnable => cfg.skin_sss.enabled,
+            Self::FlDeferredEnable => cfg.flashlight_deferred.enabled,
+            Self::FlDeferredPreview => cfg.flashlight_deferred.always_on_preview,
+            Self::FlDeferredReplaceForward => cfg.flashlight_deferred.replace_forward_spot,
+            Self::PhysSunEnable => cfg.physical_celestial.physical_sun,
+            Self::PhysSunArc => cfg.physical_celestial.physical_sun_arc,
+            Self::PhysSunSeasonalDecl => cfg.physical_celestial.seasonal_declination,
+            Self::PhysSunWeatherCoupling => cfg.physical_celestial.weather_coupling,
+            Self::PhysSunTwilight => cfg.physical_celestial.physical_twilight,
+            Self::PhysMoonEnable => cfg.physical_celestial.physical_moon,
+            Self::PhysMoonStarOcclusion => cfg.physical_celestial.star_moon_occlusion,
+            Self::Gfx(_)
+            | Self::NoInteriorSunShadows
+            | Self::PresetBypass
+            | Self::GrassEnabled
+            | Self::EnvFreezeClock => false,
+        }
+    }
+
+    fn toggle_config(self, cfg: &mut config::ShaderConfig) -> bool {
+        match self {
+            Self::TonemapEnable => {
+                cfg.visual_preset.enabled = !cfg.visual_preset.enabled;
+                cfg.tonemapping.enabled = false;
+                cfg.visual_preset.enabled
+            }
+            Self::AoMultibounce => { cfg.ao.multibounce = !cfg.ao.multibounce; cfg.ao.multibounce }
+            Self::HeatHazeForce => { cfg.heat_haze.force_strength = !cfg.heat_haze.force_strength; cfg.heat_haze.force_strength }
+            Self::PbrDofEnable => { cfg.depth_of_field.enabled = !cfg.depth_of_field.enabled; cfg.depth_of_field.enabled }
+            Self::PbrDofScatter => { cfg.depth_of_field.scatter_enabled = !cfg.depth_of_field.scatter_enabled; cfg.depth_of_field.scatter_enabled }
+            Self::PbrDofDistantBlur => { cfg.depth_of_field.distant_blur = !cfg.depth_of_field.distant_blur; cfg.depth_of_field.distant_blur }
+            Self::GrassCastShadows => { cfg.grass.cast_shadows = !cfg.grass.cast_shadows; cfg.grass.cast_shadows }
+            Self::GrassScrubTranslucency => { cfg.grass.scrub_translucency = !cfg.grass.scrub_translucency; cfg.grass.scrub_translucency }
+            Self::GrassLodEnabled => { cfg.grass.lod_enabled = !cfg.grass.lod_enabled; cfg.grass.lod_enabled }
+            Self::GrassDistanceThinning => { cfg.grass.distance_thinning = !cfg.grass.distance_thinning; cfg.grass.distance_thinning }
+            Self::GrassHizCull => { cfg.grass.hiz_cull = !cfg.grass.hiz_cull; cfg.grass.hiz_cull }
+            Self::CloudPhysicalArchetypes => { cfg.clouds.physical_archetypes = !cfg.clouds.physical_archetypes; cfg.clouds.physical_archetypes }
+            Self::CloudIbl => { cfg.clouds.cloud_ibl = !cfg.clouds.cloud_ibl; cfg.clouds.cloud_ibl }
+            Self::AerialPhysicalLut => { cfg.aerial.physical_lut = !cfg.aerial.physical_lut; cfg.aerial.physical_lut }
+            Self::PcssSunShadows => { cfg.light_shadows.pcss_sun_shadows = !cfg.light_shadows.pcss_sun_shadows; cfg.light_shadows.pcss_sun_shadows }
+            Self::AoBentNormals => { cfg.ao.bent_normals = !cfg.ao.bent_normals; cfg.ao.bent_normals }
+            Self::AirLocalLights => { cfg.air_local.enabled = !cfg.air_local.enabled; cfg.air_local.enabled }
+            Self::PostPhysicalHalation => { cfg.post_extra.physical_halation = !cfg.post_extra.physical_halation; cfg.post_extra.physical_halation }
+            Self::TerrainPomSelfShadow => { cfg.terrain.pom_self_shadow = !cfg.terrain.pom_self_shadow; cfg.terrain.pom_self_shadow }
+            Self::SsrPbrEnable => { cfg.ssr_pbr.enabled = !cfg.ssr_pbr.enabled; cfg.ssr_pbr.enabled }
+            Self::WetnessEnable => { cfg.wetness.enabled = !cfg.wetness.enabled; cfg.wetness.enabled }
+            Self::WetnessForce => {
+                cfg.wetness.force_wetness = !cfg.wetness.force_wetness;
+                if cfg.wetness.force_wetness {
+                    cfg.wetness.enabled = true;
+                }
+                cfg.wetness.force_wetness
+            }
+            Self::SkinSssEnable => { cfg.skin_sss.enabled = !cfg.skin_sss.enabled; cfg.skin_sss.enabled }
+            Self::FlDeferredEnable => { cfg.flashlight_deferred.enabled = !cfg.flashlight_deferred.enabled; cfg.flashlight_deferred.enabled }
+            Self::FlDeferredPreview => {
+                cfg.flashlight_deferred.always_on_preview = !cfg.flashlight_deferred.always_on_preview;
+                if cfg.flashlight_deferred.always_on_preview {
+                    cfg.flashlight_deferred.enabled = true;
+                }
+                cfg.flashlight_deferred.always_on_preview
+            }
+            Self::FlDeferredReplaceForward => { cfg.flashlight_deferred.replace_forward_spot = !cfg.flashlight_deferred.replace_forward_spot; cfg.flashlight_deferred.replace_forward_spot }
+            Self::PhysSunEnable => { cfg.physical_celestial.physical_sun = !cfg.physical_celestial.physical_sun; cfg.physical_celestial.physical_sun }
+            Self::PhysSunArc => { cfg.physical_celestial.physical_sun_arc = !cfg.physical_celestial.physical_sun_arc; cfg.physical_celestial.physical_sun_arc }
+            Self::PhysSunSeasonalDecl => { cfg.physical_celestial.seasonal_declination = !cfg.physical_celestial.seasonal_declination; cfg.physical_celestial.seasonal_declination }
+            Self::PhysSunWeatherCoupling => { cfg.physical_celestial.weather_coupling = !cfg.physical_celestial.weather_coupling; cfg.physical_celestial.weather_coupling }
+            Self::PhysSunTwilight => { cfg.physical_celestial.physical_twilight = !cfg.physical_celestial.physical_twilight; cfg.physical_celestial.physical_twilight }
+            Self::PhysMoonEnable => { cfg.physical_celestial.physical_moon = !cfg.physical_celestial.physical_moon; cfg.physical_celestial.physical_moon }
+            Self::PhysMoonStarOcclusion => { cfg.physical_celestial.star_moon_occlusion = !cfg.physical_celestial.star_moon_occlusion; cfg.physical_celestial.star_moon_occlusion }
+            Self::Gfx(_)
+            | Self::NoInteriorSunShadows
+            | Self::PresetBypass
+            | Self::GrassEnabled
+            | Self::EnvFreezeClock => false,
+        }
+    }
+}
+
+fn studio_apply_top_action(
+    action: TopAction,
+    state: &mut ShaderOverlayState,
+    air: Option<&mut AirStrengthSetting>,
+    sky: Option<&mut SkyState>,
+    env_ctrl: Option<&mut EnvironmentControl>,
+) {
+    match action {
+        TopAction::ClearDebugView => {
+            apply_debug_view_index(&mut state.config, 0);
+            state.env_bend_debug_override = false;
+        }
+        TopAction::ResetEnvironment => {
+            if let Some(ec) = env_ctrl {
+                ec.freeze_clock = false;
+                ec.selected_weather = None;
+                if let Some(s) = sky {
+                    ec.frozen_hour = s.hour;
+                    s.select_overlay_weather(None);
+                }
+            } else if let Some(s) = sky {
+                s.select_overlay_weather(None);
+            }
+        }
+        TopAction::ResetPage => state.reset_page(air),
+        TopAction::ResetAll => state.reset_all(air),
+        TopAction::Close => state.set_open(false),
+        TopAction::ClearSearch => state.search.clear(),
+        TopAction::Save => {
+            let cfg = state.config_for_save();
+            if config::save_to_disk(&cfg).is_ok() {
+                state.saved_config = cfg;
+            }
+        }
+        TopAction::Reload => {
+            let (cfg, _, _) = config::load_from_disk();
+            state.config = cfg.clone();
+            state.saved_config = cfg.clone();
+            state.session_snapshot = cfg;
+        }
+        TopAction::ToggleMenu(drop) => {
+            state.open_dropdown = if state.open_dropdown == Some(drop) { None } else { Some(drop) };
+        }
+        TopAction::ScaleText(dir) => {
+            let next = (state.config.style.text_scale + (dir as f32) * 0.1)
+                .clamp(TEXT_SCALE_RANGE.0, TEXT_SCALE_RANGE.1);
+            state.config.style.text_scale = (next * 10.0).round() / 10.0;
+        }
+        TopAction::ResetSidebarWidth => {
+            state.config.style.sidebar_width = 260.0;
+            state.open_dropdown = None;
+        }
+        _ => {}
+    }
+}
+
+fn studio_toggle_key(
+    tk: ToggleKey,
+    state: &mut ShaderOverlayState,
+    graphics: Option<&mut Graphics>,
+    presets: Option<&mut TonePresets>,
+    env_ctrl: Option<&mut EnvironmentControl>,
+    sky: Option<&mut SkyState>,
+    grass_cfg: Option<&mut crate::grass::GrassConfig>,
+) -> bool {
+    match tk {
+        ToggleKey::Gfx(gk) => {
+            if let Some(g) = graphics {
+                let next = gk.toggle(g);
+                if gk == GfxBoolKey::Anisotropic {
+                    nvf_assets::texture::set_anisotropy(if next { 16 } else { 8 });
+                }
+                state.ini_dirty = true;
+                next
+            } else {
+                false
+            }
+        }
+        ToggleKey::NoInteriorSunShadows => {
+            if let Some(s) = sky {
+                s.no_interior_sun_shadows = !s.no_interior_sun_shadows;
+                state.ini_dirty = true;
+                s.no_interior_sun_shadows
+            } else {
+                false
+            }
+        }
+        ToggleKey::PresetBypass => {
+            if let Some(tp) = presets {
+                if tp.can_toggle_bypass() {
+                    let next = !tp.is_bypassed();
+                    tp.set_bypass(next);
+                    next
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+        ToggleKey::GrassEnabled => {
+            if let Some(gc) = grass_cfg {
+                gc.enabled = !gc.enabled;
+                state.ini_dirty = true;
+                gc.enabled
+            } else {
+                false
+            }
+        }
+        ToggleKey::EnvFreezeClock => {
+            if let Some(ec) = env_ctrl {
+                ec.freeze_clock = !ec.freeze_clock;
+                if ec.freeze_clock {
+                    if let Some(s) = sky {
+                        ec.frozen_hour = s.hour;
+                    }
+                }
+                ec.freeze_clock
+            } else {
+                false
+            }
+        }
+        other => other.toggle_config(&mut state.config),
+    }
 }
 
 #[cfg(test)]

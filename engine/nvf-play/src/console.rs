@@ -488,9 +488,38 @@ pub struct Console {
     homes: std::collections::BTreeMap<String, Travel>,
     /// Where the last `home` or `back` left from.
     back: Option<Travel>,
+    /// Programmatic console lines queued by external automation (e.g. Live Studio) without
+    /// opening the interactive `~` overlay.
+    programmatic_pending: VecDeque<String>,
+    /// True while a programmatic console command is running or awaiting its script reply.
+    programmatic_active: bool,
 }
 
 impl Console {
+    /// Queue a console line for programmatic execution without opening the interactive overlay.
+    pub fn queue_programmatic(&mut self, line: impl Into<String>) {
+        let line = line.into();
+        if !line.trim().is_empty() {
+            self.programmatic_pending.push_back(line);
+            self.programmatic_active = true;
+        }
+    }
+
+    /// True while programmatic commands are queued or still running.
+    pub fn has_programmatic(&self) -> bool {
+        self.programmatic_active || !self.programmatic_pending.is_empty()
+    }
+
+    /// All printed console output lines (oldest first).
+    pub fn lines(&self) -> &[String] {
+        &self.lines
+    }
+
+    /// Number of printed console output lines currently stored.
+    pub fn line_count(&self) -> usize {
+        self.lines.len()
+    }
+
     /// [design, #2403 / file refs] Local-only editing/navigation fingerprint. Console
     /// text stays in the hash; no command or output is attached to a report.
     pub fn progress(&self) -> Option<impl std::fmt::Debug + '_> {
@@ -1570,7 +1599,10 @@ impl Plugin for ConsolePlugin {
                 (
                     feed_observe_job,
                     toggle,
-                    (typing, search_ready, replies, script_lines, panel_pointer, click, draw, outline)
+                    (typing, search_ready, replies, script_lines)
+                        .chain()
+                        .run_if(|c: Res<Console>| c.open || c.has_programmatic()),
+                    (panel_pointer, click, draw, outline)
                         .chain()
                         .run_if(|c: Res<Console>| c.open),
                 )
@@ -1866,10 +1898,12 @@ fn typing(
     let typed: Vec<_> = typed.read().collect();
     // Where the scripts this system runs reach the world (`crate::script::with_script_world`).
     let place = location.as_deref().map(|l| crate::script::Place { play: play.0, worldspace: l.world });
-    if !c.open {
+    if !c.open && !c.has_programmatic() {
         return;
     }
-    index.start(&play.0, sim.refs);
+    if c.open {
+        index.start(&play.0, sim.refs);
+    }
     for l in std::mem::take(&mut save_log.0) {
         c.print(l);
     }
@@ -1882,18 +1916,27 @@ fn typing(
     // selected its reference when that frame was slow).
     let now = time.world_secs();
     let answering = script.as_deref().is_some_and(|st| !st.console.is_empty() || !st.console_out.is_empty());
-    if !answering && c.runs.is_empty() && aid.0.first().is_some_and(|(t, _)| now.is_some_and(|now| *t <= now)) {
-        let (t, line) = aid.0.remove(0);
-        let late = now.map_or(0.0, |now| now - t);
-        if late > 0.1 {
-            info!("test aid NVF_PLAY_TEST_CONSOLE: {line} ({late:.2} s late: the last line was still being answered)");
+    if !answering && c.runs.is_empty() {
+        if let Some(line) = c.programmatic_pending.pop_front() {
+            submit.push((line, CommandOrigin::Programmatic));
         } else {
-            info!("test aid NVF_PLAY_TEST_CONSOLE: {line}");
+            c.programmatic_active = false;
+            if c.open && aid.0.first().is_some_and(|(t, _)| now.is_some_and(|now| *t <= now)) {
+                let (t, line) = aid.0.remove(0);
+                let late = now.map_or(0.0, |now| now - t);
+                if late > 0.1 {
+                    info!("test aid NVF_PLAY_TEST_CONSOLE: {line} ({late:.2} s late: the last line was still being answered)");
+                } else {
+                    info!("test aid NVF_PLAY_TEST_CONSOLE: {line}");
+                }
+                submit.push((line, CommandOrigin::Programmatic));
+            }
         }
-        submit.push((line, CommandOrigin::Programmatic));
     }
-    let table = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game.data.table);
-    c.type_keys(&typed, switching.as_deref(), &keys, table, &mut submit);
+    if c.open {
+        let table = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game.data.table);
+        c.type_keys(&typed, switching.as_deref(), &keys, table, &mut submit);
+    }
     // Each line once in the history, then its statements one by one.
     for (line, origin) in submit {
         let line = line.trim().to_string();

@@ -58,7 +58,7 @@ use crate::fly::FlyCam;
 
 pub(crate) mod flashlight_deferred;
 pub(crate) mod reflect;
-mod resolve;
+pub(crate) mod resolve;
 pub(crate) mod skin_sss;
 pub(crate) mod ssr_pbr;
 pub(crate) mod view;
@@ -175,6 +175,7 @@ pub(crate) struct SurfaceBufferConsumers {
     pub dlss_rr: bool,
     pub wetness: bool,
     pub flashlight: bool,
+    pub studio_inspect: bool,
 }
 
 impl SurfaceBufferConsumers {
@@ -189,6 +190,7 @@ impl SurfaceBufferConsumers {
             || self.dlss_rr
             || self.wetness
             || self.flashlight
+            || self.studio_inspect
     }
 
     /// Human-readable reader summary for startup/change logging.
@@ -214,6 +216,9 @@ impl SurfaceBufferConsumers {
         }
         if self.flashlight {
             names.push("deferred PBR flashlight".to_string());
+        }
+        if self.studio_inspect {
+            names.push("live studio inspector".to_string());
         }
         if self.debug_view {
             names.push(format!("the developer view ({})", view::AID));
@@ -241,6 +246,7 @@ pub(crate) struct SurfaceBufferLiveConsumers {
     pub wetness: bool,
     pub sss: bool,
     pub flashlight: bool,
+    pub studio_inspect: bool,
     pub debug_view: Option<view::Channel>,
 }
 
@@ -251,6 +257,7 @@ impl SurfaceBufferLiveConsumers {
             || self.wetness
             || self.sss
             || self.flashlight
+            || self.studio_inspect
             || self.debug_view.is_some()
     }
 }
@@ -401,6 +408,7 @@ impl Plugin for SurfaceBufferPlugin {
             bevy::asset::embedded_asset!(app, "surface_wetness.wesl");
             bevy::asset::embedded_asset!(app, "surface_skin_sss.wesl");
             bevy::asset::embedded_asset!(app, "surface_flashlight.wesl");
+            bevy::asset::embedded_asset!(app, "live_studio_inspect.wesl");
         }
         ssr_pbr::build_main(app);
         wetness::build_main(app);
@@ -462,6 +470,7 @@ fn extract(
         dlss_rr: startup.0.dlss_rr,
         wetness: live.wetness,
         flashlight: live.flashlight,
+        studio_inspect: live.studio_inspect,
     };
     let asked = combined.any();
     // Avoid duplicating the startup "off: no reader" line on frame 1 when nothing is active.
