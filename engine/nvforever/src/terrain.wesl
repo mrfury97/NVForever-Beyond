@@ -762,7 +762,7 @@ const PARALLAX_RELIEF_STEPS: u32 = 4u;
         max_occ = max(max_occ, penumbra);
     }
     let self_vis = 1.0 - saturate(max_occ * 1.8 * shadow_strength) * fade * grazing;
-    return mix(0.28, 1.0, self_vis);
+    return mix(0.10, 1.0, self_vis);
 }
 
 // One unturned read at `uv` through the anti-tiling helpers (one tap of weight 1): with a

@@ -250,6 +250,10 @@ pub(crate) struct CloudDaylight {
 const SUN_SOUTH: f32 = 9.0 * PI / 180.0;
 /// Elevation (radians) below which the directional light fades out towards the horizon.
 const HORIZON_FADE: f32 = 0.1;
+/// Physical PBR daytime horizon fade (radians, ~2°): atmospheric transmittance already
+/// attenuates low-angle sunlight smoothly toward the horizon, so golden hour keeps full
+/// directional punch down to low elevations instead of fading out at ~6°.
+const PHYSICAL_HORIZON_FADE: f32 = 0.035;
 /// Game hours per real second at the default TimeScale of 30 [documented: GECK wiki
 /// TimeScale]: a transition-time override, given in real seconds
 /// (SetWeatherTransitionTimeOverride), fades over that many game hours. A weather's own
@@ -413,7 +417,7 @@ pub const SUN_SHARE: f32 = 0.75;
 pub const MOON_SHARE: f32 = 0.5;
 pub const INTERIOR_AMBIENT_SHARE: f32 = 1.0;
 pub const INTERIOR_DIRECTIONAL_SHARE: f32 = 1.0;
-const PHYSICAL_SUN_GAIN: f32 = 6.8;
+const PHYSICAL_SUN_GAIN: f32 = 11.2;
 const PHYSICAL_MOON_GAIN: f32 = 1.2;
 const PHYSICAL_INTERIOR_DIR_GAIN: f32 = 0.85;
 
@@ -907,15 +911,19 @@ fn moon_material() -> SkyMaterial {
     m
 }
 
-/// Live sky brightness multiplier (default 1.0 leaves shipped sky luminance untouched).
+/// Live sky brightness & sun-vs-sky contrast tuning (defaults 1.0 keep calibrated baseline).
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct SkyTuning {
     pub brightness: f32,
+    /// Clear-day physical sun-vs-sky contrast multiplier (0.4..=2.5, default 1.0).
+    /// Scales direct sunlight by `sqrt(c)` and outdoor diffuse sky IBL by `1 / sqrt(c)`
+    /// under Physical PBR so contrast adjusts cleanly without shifting midtone exposure.
+    pub sun_sky_contrast: f32,
 }
 
 impl Default for SkyTuning {
     fn default() -> Self {
-        Self { brightness: 1.0 }
+        Self { brightness: 1.0, sun_sky_contrast: 1.0 }
     }
 }
 
@@ -4956,7 +4964,17 @@ pub fn update_sky(
             .unwrap_or(1.0);
         let base_full = PI * unit * sky.sun_scale() * sun_mod * dir_mult;
         let full = if preset_light.sun == 1.0 { base_full } else { base_full * preset_light.sun };
-        let full_effective = if light_dir.y >= 0.0 && cel.physical_sun { full * sun_eval.illuminance_mul } else { full };
+        let sun_contrast_mul = if physical && light_dir.y >= 0.0 {
+            sky_tuning.as_deref().map_or(1.0, |t| t.sun_sky_contrast.clamp(0.4, 2.5)).sqrt()
+        } else {
+            1.0
+        };
+        let display_full = if light_dir.y >= 0.0 && cel.physical_sun {
+            full * sun_eval.illuminance_mul
+        } else {
+            full
+        };
+        let full_effective = display_full * sun_contrast_mul;
         let pcss_on = light_shadow_tuning.as_deref().map_or(true, |t| t.pcss_sun_shadows);
         let pcss_softness = light_shadow_tuning.as_deref().map_or(1.0, |t| t.pcss_softness.clamp(0.1, 3.0));
         let axis = sky.celestial_arc.map_or_else(
@@ -4971,8 +4989,9 @@ pub fn update_sky(
             None
         };
         aim_sun_with_clamp(&mut light, &mut t, light_dir, axis, full_effective, moon_mult, pcss_on, pcss_softness, min_shadow_y);
-        // The display lighting's illuminance, whatever the mode (DisplayLights).
-        sky.display_lights.sun_illuminance = sun_illuminance(light_dir.y, full_effective, moon_mult, false);
+        // The display lighting's illuminance, whatever the mode (DisplayLights), kept unscaled
+        // by physical sun/sky contrast so medium_air_light's display-calibrated share stays exact.
+        sky.display_lights.sun_illuminance = sun_illuminance(light_dir.y, display_full, moon_mult, false);
         // Keep directional light colour synced with continuous `light_dir` every frame so sun↔moon
         // horizon flips and harvest-moon elevation shifts never lag behind the 30s sky step.
         let is_day = light_dir.y >= 0.0;
@@ -5292,7 +5311,8 @@ pub(crate) fn sun_illuminance(sun_y: f32, full: f32, moon_mult: f32, physical: b
         let moon = MOON_SHARE * gain;
         if moon_mult == 1.0 { moon } else { moon * moon_mult }
     };
-    full * (sun_y.abs() / HORIZON_FADE.sin()).min(1.0) * share
+    let fade_rad = if physical && sun_y >= 0.0 { PHYSICAL_HORIZON_FADE } else { HORIZON_FADE };
+    full * (sun_y.abs() / fade_rad.sin()).min(1.0) * share
 }
 
 /// The direction towards an interior's directional light, in game axes, from its XCLL

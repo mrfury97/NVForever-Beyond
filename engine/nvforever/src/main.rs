@@ -214,6 +214,7 @@ mod cloud_height;
 mod physical_aerial;
 mod physical_aerial_hook;
 mod physical_celestial;
+mod skylighting;
 mod environment_light;
 mod physical_ibl;
 mod lut;
@@ -2674,6 +2675,15 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // which, the pack looked for only when the run asks for Physical lighting.
     let (physical_pbr, physical_words) = settings::physical_pbr_start(settings::physical_pbr_asked(graphics.physical_pbr, start_given.as_ref()), || game.has_material_pack());
     nvf_assets::authored::set_physical_pbr(physical_pbr);
+    // Phase S1 Physical PBR defaults: enable distant terrain shadows, cloud shadows, and
+    // terrain parallax automatically when Physical PBR is active in normal runs (never
+    // overriding `--graphics-only`, `--graphics-cycle`, or explicit `NVForever.ini` switches
+    // which `settings::apply_stored` applies at PostStartup).
+    if physical_pbr && benchmark.is_none() && args.graphics_only.is_none() && args.graphics_cycle.is_none() {
+        graphics.terrain_shadows = true;
+        graphics.cloud_shadows = true;
+        graphics.terrain_parallax = true;
+    }
     let sss = settings::sss_after_ini(graphics.subsurface_scattering, start_given.as_ref());
     nvf_assets::authored::set_sss_enabled(sss);
     // The Texture size row (#3780), before any texture is loaded: read once at the start.
@@ -3151,6 +3161,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // GPU-culled indirect static shadow passes (Phase 3 CPU -> GPU offload; gated by
     // `GpuOffloadCaps::static_shadows_gpu_enabled` / `NVF_GPU_STATIC_SHADOWS`).
     .add_plugins(static_shadows_gpu::StaticShadowsGpuPlugin)
+    // Phase S2 world-space top-down orthographic skylighting + roof/rain occlusion
+    // (also carries Phase S1 directional AO/normal micro-shadowing uniform).
+    .add_plugins(skylighting::SkylightingPlugin)
     // Distant objects (#3014), off unless the settings or --graphics-only turn it on:
     // draw-only scenery beyond the ring the LOD blocks do not hold (distant_objects.rs).
     .add_plugins(distant_objects::DistantObjectsPlugin)

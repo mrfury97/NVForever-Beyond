@@ -406,6 +406,8 @@ pub fn check_views_need_specialization(
             Has<NvfRtEffectsBindings>,
             // NVForever surface buffer.
             Has<NvfSurfaceBuffer>,
+            // NVForever world-space skylighting.
+            Has<NvfSkylightingBindings>,
         ),
     )>,
     mut seen_views: Local<HashSet<RetainedViewEntity>>,
@@ -438,6 +440,7 @@ pub fn check_views_need_specialization(
             nvf_bend_shadows,
             nvf_rt_effects,
             nvf_surface_buffer,
+            nvf_skylighting,
         ),
     ) in views.iter_mut()
     {
@@ -539,6 +542,10 @@ pub fn check_views_need_specialization(
         // what another pass draws.
         if nvf_surface_buffer {
             view_key |= MeshPipelineKey::NVF_SURFACE_BUFFER;
+        }
+        // NVForever world-space skylighting: bindings 62-64.
+        if nvf_skylighting {
+            view_key |= MeshPipelineKey::NVF_SKYLIGHTING;
         }
 
         if view.invert_culling {
@@ -3547,7 +3554,10 @@ bitflags::bitflags! {
         // count: the buffer's colour targets after the main one and the def `NVF_SURFACE_BUFFER`
         // ([`nvf_surface_buffer_fragment`]). One bit for every target the buffer has.
         const NVF_SURFACE_BUFFER                = 1 << 35;
-        const LAST_FLAG                         = Self::NVF_SURFACE_BUFFER.bits();
+        // NVForever world-space skylighting + roof/rain occlusion: the view has
+        // `NvfSkylightingBindings` (bindings 62-64).
+        const NVF_SKYLIGHTING                   = 1 << 36;
+        const LAST_FLAG                         = Self::NVF_SKYLIGHTING.bits();
 
         const ALL_PREPASS_BITS                  = Self::DEPTH_PREPASS.bits()
                                                 | Self::NORMAL_PREPASS.bits()
@@ -4181,6 +4191,12 @@ impl SpecializedMeshPipeline for MeshPipeline {
         // layout keeps binding 57 either way.
         if key.contains(MeshPipelineKey::NVF_BEND_SHADOWS) && depth_write_enabled {
             shader_defs.push("NVF_BEND_SHADOWS".into());
+        }
+
+        // NVForever world-space skylighting: bindings 62-64 are in the layout (applied to both
+        // opaque and blended/decal surfaces so everything under a roof darkens consistently).
+        if key.contains(MeshPipelineKey::NVF_SKYLIGHTING) {
+            shader_defs.push("NVF_SKYLIGHTING".into());
         }
 
         if self.binding_arrays_are_usable {

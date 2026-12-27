@@ -21,6 +21,8 @@ use super::config::{
     LIGHT_SHADOW_DRAWS_RANGE, LIGHT_SHADOW_MAX_RANGE, NIGHT_DETAIL_SCALE_RANGE,
     POST_BRIGHT_PASS_RANGE, POST_KNEE_SCALE_RANGE, SHAFTS_LENGTH_RANGE,
     SHAFTS_SOURCE_RADIUS_RANGE, SIDEBAR_WIDTH_RANGE, SKY_BRIGHTNESS_RANGE,
+    SKY_SUN_CONTRAST_RANGE, CLOUD_SHADOW_STRENGTH_RANGE, MICRO_SHADOW_STRENGTH_RANGE,
+    SKYLIGHT_STRENGTH_RANGE, SKYLIGHT_MIN_FLOOR_RANGE, RAIN_OCC_STRENGTH_RANGE,
     SSGI_RADIUS_SCALE_RANGE, SSGI_STRENGTH_SCALE_RANGE, SSR_PBR_EDGE_FADE_RANGE,
     SSR_PBR_MAX_ROUGHNESS_RANGE, SSR_PBR_STRENGTH_RANGE, SSR_PBR_THICKNESS_RANGE,
     TAA_CAMERA_LOCKED_RANGE, TEXT_SCALE_RANGE, WATER_CAUSTICS_RANGE, WATER_SKY_REFLECT_RANGE,
@@ -224,6 +226,7 @@ pub(super) enum ToggleKey {
     PhysSunTwilight,
     PhysMoonEnable,
     PhysMoonStarOcclusion,
+    SkylightingEnable,
     EnvFreezeClock,
 }
 
@@ -297,6 +300,12 @@ pub(super) enum LightingField {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum SliderKey {
     SkyBrightness,
+    SunSkyContrast,
+    CloudShadowStrength,
+    MicroShadowStrength,
+    SkylightStrength,
+    SkylightMinFloor,
+    SkylightRainOcclusion,
     SkySaturation,
     PhysicalIblScale,
     NightSkyDetailScale,
@@ -499,6 +508,12 @@ impl SliderKey {
     fn bounds(self) -> (f32, f32, f32, bool) {
         match self {
             Self::SkyBrightness => (SKY_BRIGHTNESS_RANGE.0, SKY_BRIGHTNESS_RANGE.1, 0.05, false),
+            Self::SunSkyContrast => (SKY_SUN_CONTRAST_RANGE.0, SKY_SUN_CONTRAST_RANGE.1, 0.05, false),
+            Self::CloudShadowStrength => (CLOUD_SHADOW_STRENGTH_RANGE.0, CLOUD_SHADOW_STRENGTH_RANGE.1, 0.05, false),
+            Self::MicroShadowStrength => (MICRO_SHADOW_STRENGTH_RANGE.0, MICRO_SHADOW_STRENGTH_RANGE.1, 0.05, false),
+            Self::SkylightStrength => (SKYLIGHT_STRENGTH_RANGE.0, SKYLIGHT_STRENGTH_RANGE.1, 0.05, false),
+            Self::SkylightMinFloor => (SKYLIGHT_MIN_FLOOR_RANGE.0, SKYLIGHT_MIN_FLOOR_RANGE.1, 0.01, false),
+            Self::SkylightRainOcclusion => (RAIN_OCC_STRENGTH_RANGE.0, RAIN_OCC_STRENGTH_RANGE.1, 0.05, false),
             Self::SkySaturation => (SKY_SATURATION_RANGE.0, SKY_SATURATION_RANGE.1, 0.05, false),
             Self::PhysicalIblScale => (IBL_INTENSITY_SCALE_RANGE.0, IBL_INTENSITY_SCALE_RANGE.1, 0.05, false),
             Self::NightSkyDetailScale => (NIGHT_DETAIL_SCALE_RANGE.0, NIGHT_DETAIL_SCALE_RANGE.1, 0.05, false),
@@ -657,6 +672,12 @@ impl SliderKey {
         let vp = &cfg.visual_preset;
         match self {
             Self::SkyBrightness => cfg.sky.brightness,
+            Self::SunSkyContrast => cfg.sky.sun_sky_contrast,
+            Self::CloudShadowStrength => cfg.clouds.shadow_strength,
+            Self::MicroShadowStrength => cfg.skylighting.micro_shadow_strength,
+            Self::SkylightStrength => cfg.skylighting.strength,
+            Self::SkylightMinFloor => cfg.skylighting.min_sky_floor,
+            Self::SkylightRainOcclusion => cfg.skylighting.rain_occlusion_strength,
             Self::SkySaturation => vp.sky_saturation,
             Self::PhysicalIblScale => cfg.physical_ibl.intensity_scale,
             Self::NightSkyDetailScale => cfg.night_sky.detail_scale,
@@ -844,6 +865,12 @@ impl SliderKey {
         let vp = &mut cfg.visual_preset;
         match self {
             Self::SkyBrightness => cfg.sky.brightness = clamped,
+            Self::SunSkyContrast => cfg.sky.sun_sky_contrast = clamped,
+            Self::CloudShadowStrength => cfg.clouds.shadow_strength = clamped,
+            Self::MicroShadowStrength => cfg.skylighting.micro_shadow_strength = clamped,
+            Self::SkylightStrength => cfg.skylighting.strength = clamped,
+            Self::SkylightMinFloor => cfg.skylighting.min_sky_floor = clamped,
+            Self::SkylightRainOcclusion => cfg.skylighting.rain_occlusion_strength = clamped,
             Self::PhysicalIblScale => cfg.physical_ibl.intensity_scale = clamped,
             Self::NightSkyDetailScale => cfg.night_sky.detail_scale = clamped,
             Self::CloudDensity => cfg.clouds.density = clamped,
@@ -1983,6 +2010,11 @@ pub(super) fn update_overlay_ui(
                 state.config.physical_celestial.star_moon_occlusion = next;
                 state.status_line = format!("Moon star occlusion {}", if next { "ON" } else { "OFF" });
             }
+            ToggleKey::SkylightingEnable => {
+                let next = !state.config.skylighting.enabled;
+                state.config.skylighting.enabled = next;
+                state.status_line = format!("World skylighting {}", if next { "ON" } else { "OFF" });
+            }
             ToggleKey::EnvFreezeClock => {
                 if let Some(ref mut ec) = game_res.7 {
                     let next = !ec.freeze_clock;
@@ -2438,6 +2470,7 @@ pub(super) fn update_overlay_ui(
         ToggleKey::PhysSunTwilight => cfg.physical_celestial.physical_twilight,
         ToggleKey::PhysMoonEnable => cfg.physical_celestial.physical_moon,
         ToggleKey::PhysMoonStarOcclusion => cfg.physical_celestial.star_moon_occlusion,
+        ToggleKey::SkylightingEnable => cfg.skylighting.enabled,
         ToggleKey::EnvFreezeClock => game_res.7.as_deref().is_some_and(|e| e.freeze_clock),
     };
     let all_toggle_keys = [
@@ -2511,6 +2544,7 @@ pub(super) fn update_overlay_ui(
         ToggleKey::PhysSunTwilight,
         ToggleKey::PhysMoonEnable,
         ToggleKey::PhysMoonStarOcclusion,
+        ToggleKey::SkylightingEnable,
         ToggleKey::EnvFreezeClock,
     ];
     for tk in all_toggle_keys {
@@ -2837,6 +2871,9 @@ pub(super) fn update_overlay_ui(
                     }
                     ToggleKey::PhysMoonStarOcclusion => {
                         state.config.physical_celestial.star_moon_occlusion != state.saved_config.physical_celestial.star_moon_occlusion
+                    }
+                    ToggleKey::SkylightingEnable => {
+                        state.config.skylighting.enabled != state.saved_config.skylighting.enabled
                     }
                     ToggleKey::PresetBypass
                     | ToggleKey::Gfx(_)
@@ -3658,6 +3695,12 @@ enum RowSpec {
 fn slider_label(skey: SliderKey) -> &'static str {
     match skey {
         SliderKey::SkyBrightness => "Sky brightness",
+        SliderKey::SunSkyContrast => "Sun / sky contrast (Physical)",
+        SliderKey::CloudShadowStrength => "Cloud shadow strength",
+        SliderKey::MicroShadowStrength => "Micro-shadowing (AO/normal)",
+        SliderKey::SkylightStrength => "Skylight occlusion strength",
+        SliderKey::SkylightMinFloor => "Min sky floor under roofs",
+        SliderKey::SkylightRainOcclusion => "Roof rain occlusion (wetness)",
         SliderKey::SkySaturation => "Sky saturation",
         SliderKey::PhysicalIblScale => "Physical sky IBL intensity",
         SliderKey::NightSkyDetailScale => "Night star/moon detail",
@@ -3921,6 +3964,7 @@ fn toggle_label(tk: ToggleKey) -> &'static str {
         ToggleKey::PhysSunTwilight => "Physical twilight & shadow clamp",
         ToggleKey::PhysMoonEnable => "Physical Moon optics (phase & harvest)",
         ToggleKey::PhysMoonStarOcclusion => "Occlude stars behind moon disc",
+        ToggleKey::SkylightingEnable => "World-space skylighting & roof occlusion",
         ToggleKey::EnvFreezeClock => "Freeze time-of-day clock",
     }
 }
@@ -3948,6 +3992,7 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
         PageId::Sky => vec![
             RowSpec::SubHeader("Sky & Atmosphere"),
             slider_row(SliderKey::SkyBrightness),
+            slider_row(SliderKey::SunSkyContrast),
             slider_row(SliderKey::SkySaturation),
             slider_row(SliderKey::PhysicalIblScale),
             slider_row(SliderKey::NightSkyDetailScale),
@@ -4050,6 +4095,8 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             RowSpec::Choice { label: "Shadow filtering", key: ChoiceKey::ShadowFilter, restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::PcssSunShadows), key: ToggleKey::PcssSunShadows, restart: false },
             slider_row(SliderKey::PcssSunSoftness),
+            slider_row(SliderKey::CloudShadowStrength),
+            slider_row(SliderKey::MicroShadowStrength),
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::TerrainShadows)), key: ToggleKey::Gfx(GfxBoolKey::TerrainShadows), restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::FineShadows)), key: ToggleKey::Gfx(GfxBoolKey::FineShadows), restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::NoInteriorSunShadows), key: ToggleKey::NoInteriorSunShadows, restart: false },
@@ -4059,6 +4106,11 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             slider_row(SliderKey::LightShadowDraws),
         ],
         PageId::Indirect => vec![
+            RowSpec::SubHeader("World Skylighting & Roof Occlusion"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::SkylightingEnable), key: ToggleKey::SkylightingEnable, restart: false },
+            slider_row(SliderKey::SkylightStrength),
+            slider_row(SliderKey::SkylightMinFloor),
+            slider_row(SliderKey::SkylightRainOcclusion),
             RowSpec::SubHeader("Ambient Occlusion (GTAO)"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::AmbientOcclusion)), key: ToggleKey::Gfx(GfxBoolKey::AmbientOcclusion), restart: false },
             RowSpec::Choice { label: "AO quality", key: ChoiceKey::AoLevel, restart: false },
@@ -4483,6 +4535,7 @@ fn spawn_row(
                 ToggleKey::PhysSunTwilight => state.config.physical_celestial.physical_twilight,
                 ToggleKey::PhysMoonEnable => state.config.physical_celestial.physical_moon,
                 ToggleKey::PhysMoonStarOcclusion => state.config.physical_celestial.star_moon_occlusion,
+                ToggleKey::SkylightingEnable => state.config.skylighting.enabled,
                 ToggleKey::EnvFreezeClock => env_ctrl.is_some_and(|e| e.freeze_clock),
             };
             p.spawn(Node {
@@ -5135,7 +5188,7 @@ fn write_slider_val(
     }
 }
 
-pub(super) const DEBUG_VIEW_COUNT: usize = 29;
+pub(super) const DEBUG_VIEW_COUNT: usize = 31;
 
 pub(super) fn debug_view_index(cfg: &config::ShaderConfig) -> usize {
     if cfg.bend_sss.debug_view {
@@ -5158,6 +5211,10 @@ pub(super) fn debug_view_index(cfg: &config::ShaderConfig) -> usize {
         27
     } else if cfg.flashlight_deferred.debug_view {
         28
+    } else if cfg.skylighting.debug_mode == 1 {
+        29
+    } else if cfg.skylighting.debug_mode == 2 {
+        30
     } else {
         0
     }
@@ -5174,6 +5231,7 @@ pub(super) fn apply_debug_view_index(cfg: &mut config::ShaderConfig, idx: usize)
     cfg.surface_debug.channel = 0;
     cfg.skin_sss.debug_view = false;
     cfg.flashlight_deferred.debug_view = false;
+    cfg.skylighting.debug_mode = 0;
     match idx % DEBUG_VIEW_COUNT {
         0 => {}
         1 => cfg.bend_sss.debug_view = true,
@@ -5185,7 +5243,9 @@ pub(super) fn apply_debug_view_index(cfg: &mut config::ShaderConfig, idx: usize)
         18 => cfg.wetness.debug_view = true,
         19..=26 => cfg.surface_debug.channel = ((idx % DEBUG_VIEW_COUNT) - 18) as u32,
         27 => cfg.skin_sss.debug_view = true,
-        _ => cfg.flashlight_deferred.debug_view = true,
+        28 => cfg.flashlight_deferred.debug_view = true,
+        29 => cfg.skylighting.debug_mode = 1,
+        _ => cfg.skylighting.debug_mode = 2,
     }
 }
 
@@ -5208,7 +5268,9 @@ pub(super) fn debug_view_name(idx: usize) -> String {
         25 => "G-Buffer: Reflection Mark".to_string(),
         26 => "G-Buffer: Reflection Weight".to_string(),
         27 => "Skin SSS: Burley Mask & Radius".to_string(),
-        _ => "Flashlight: Deferred PBR & Shadows".to_string(),
+        28 => "Flashlight: Deferred PBR & Shadows".to_string(),
+        29 => "Skylighting: World Sky Visibility".to_string(),
+        _ => "Skylighting: Roof / Rain Occlusion".to_string(),
     }
 }
 
@@ -5996,6 +6058,7 @@ impl ToggleKey {
             Self::PhysSunTwilight => cfg.physical_celestial.physical_twilight,
             Self::PhysMoonEnable => cfg.physical_celestial.physical_moon,
             Self::PhysMoonStarOcclusion => cfg.physical_celestial.star_moon_occlusion,
+            Self::SkylightingEnable => cfg.skylighting.enabled,
             Self::Gfx(_)
             | Self::NoInteriorSunShadows
             | Self::PresetBypass
@@ -6055,6 +6118,7 @@ impl ToggleKey {
             Self::PhysSunTwilight => { cfg.physical_celestial.physical_twilight = !cfg.physical_celestial.physical_twilight; cfg.physical_celestial.physical_twilight }
             Self::PhysMoonEnable => { cfg.physical_celestial.physical_moon = !cfg.physical_celestial.physical_moon; cfg.physical_celestial.physical_moon }
             Self::PhysMoonStarOcclusion => { cfg.physical_celestial.star_moon_occlusion = !cfg.physical_celestial.star_moon_occlusion; cfg.physical_celestial.star_moon_occlusion }
+            Self::SkylightingEnable => { cfg.skylighting.enabled = !cfg.skylighting.enabled; cfg.skylighting.enabled }
             Self::Gfx(_)
             | Self::NoInteriorSunShadows
             | Self::PresetBypass
@@ -6398,6 +6462,7 @@ mod tests {
             cfg.surface_debug.channel = 3;
             cfg.skin_sss.debug_view = true;
             cfg.flashlight_deferred.debug_view = true;
+            cfg.skylighting.debug_mode = 2;
 
             apply_debug_view_index(&mut cfg, idx);
             assert_eq!(debug_view_index(&cfg), idx);
@@ -6411,7 +6476,8 @@ mod tests {
                 + usize::from(cfg.wetness.debug_view)
                 + usize::from(cfg.surface_debug.channel > 0)
                 + usize::from(cfg.skin_sss.debug_view)
-                + usize::from(cfg.flashlight_deferred.debug_view);
+                + usize::from(cfg.flashlight_deferred.debug_view)
+                + usize::from(cfg.skylighting.debug_mode > 0);
             if idx == 0 {
                 assert_eq!(active_count, 0);
             } else {
@@ -6777,6 +6843,7 @@ mod tests {
             + usize::from(cfg.surface_debug.channel > 0)
             + usize::from(cfg.skin_sss.debug_view)
             + usize::from(cfg.flashlight_deferred.debug_view)
+            + usize::from(cfg.skylighting.debug_mode > 0)
     }
 
     #[test]
@@ -6868,7 +6935,7 @@ mod tests {
             .expect("DebugViewExclusive <");
         *app.world_mut().get_mut::<PointerState>(dbg_prev).unwrap() = PointerState::Pressed;
         app.update();
-        assert_eq!(debug_view_index(&app.world().resource::<ShaderOverlayState>().config), 28);
+        assert_eq!(debug_view_index(&app.world().resource::<ShaderOverlayState>().config), 30);
         assert_eq!(count_active_debug_flags(&app.world().resource::<ShaderOverlayState>().config), 1);
 
         app.world_mut().resource_mut::<ShaderOverlayState>().open_dropdown = Some(MenuDrop::File);

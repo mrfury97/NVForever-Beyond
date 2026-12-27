@@ -282,6 +282,8 @@ pub(crate) fn debug_view_by_name(name: &str) -> Option<usize> {
         "weight" | "reflection_weight" | "gbuf_weight" => Some(26),
         "skin_sss" | "skin" => Some(27),
         "flashlight" | "flashlight_deferred" => Some(28),
+        "skylighting" | "sky_vis" | "world_sky_vis" => Some(29),
+        "rain_occ" | "roof_occ" | "rain_occlusion" => Some(30),
         _ => None,
     }
 }
@@ -524,7 +526,11 @@ impl ShaderOverlayState {
                     || self.config.night_sky != self.saved_config.night_sky
                     || self.config.physical_celestial != self.saved_config.physical_celestial
             }
-            PageId::Clouds => self.config.clouds != self.saved_config.clouds,
+            PageId::Clouds => {
+                let mut clouds = self.config.clouds;
+                clouds.shadow_strength = self.saved_config.clouds.shadow_strength;
+                clouds != self.saved_config.clouds
+            }
             PageId::Fog => {
                 self.config.fog != self.saved_config.fog
                     || (vp.fog_density - svp.fog_density).abs() > 1e-4
@@ -543,10 +549,16 @@ impl ShaderOverlayState {
                 bend.debug_view = self.saved_config.bend_sss.debug_view;
                 bend != self.saved_config.bend_sss
                     || self.config.light_shadows != self.saved_config.light_shadows
+                    || (self.config.clouds.shadow_strength - self.saved_config.clouds.shadow_strength).abs() > 1e-4
+                    || (self.config.skylighting.micro_shadow_strength - self.saved_config.skylighting.micro_shadow_strength).abs() > 1e-4
             }
             PageId::Indirect => {
+                let mut sky_l = self.config.skylighting;
+                sky_l.debug_mode = self.saved_config.skylighting.debug_mode;
+                sky_l.micro_shadow_strength = self.saved_config.skylighting.micro_shadow_strength;
                 self.config.ao != self.saved_config.ao
                     || self.config.ssgi != self.saved_config.ssgi
+                    || sky_l != self.saved_config.skylighting
             }
             PageId::FlashlightSkin => {
                 self.config.flashlight_deferred != self.saved_config.flashlight_deferred
@@ -605,7 +617,11 @@ impl ShaderOverlayState {
                 self.config.night_sky = def.night_sky;
                 self.config.physical_celestial = def.physical_celestial;
             }
-            PageId::Clouds => self.config.clouds = def.clouds,
+            PageId::Clouds => {
+                let keep_shadow = self.config.clouds.shadow_strength;
+                self.config.clouds = def.clouds;
+                self.config.clouds.shadow_strength = keep_shadow;
+            }
             PageId::Fog => {
                 self.config.fog = def.fog;
                 self.config.visual_preset.fog_density = def.visual_preset.fog_density;
@@ -630,10 +646,17 @@ impl ShaderOverlayState {
                 self.config.bend_sss = def.bend_sss;
                 self.config.bend_sss.debug_view = keep_debug;
                 self.config.light_shadows = def.light_shadows;
+                self.config.clouds.shadow_strength = def.clouds.shadow_strength;
+                self.config.skylighting.micro_shadow_strength = def.skylighting.micro_shadow_strength;
             }
             PageId::Indirect => {
+                let keep_debug = self.config.skylighting.debug_mode;
+                let keep_micro = self.config.skylighting.micro_shadow_strength;
                 self.config.ao = def.ao;
                 self.config.ssgi = def.ssgi;
+                self.config.skylighting = def.skylighting;
+                self.config.skylighting.debug_mode = keep_debug;
+                self.config.skylighting.micro_shadow_strength = keep_micro;
             }
             PageId::FlashlightSkin => {
                 self.config.flashlight_deferred = def.flashlight_deferred;
@@ -694,6 +717,7 @@ impl ShaderOverlayState {
     pub fn reset_all(&mut self, air_strength: Option<&mut AirStrengthSetting>) {
         let def = ShaderConfig::default();
         self.config.sky = def.sky;
+        self.config.skylighting = def.skylighting;
         self.config.physical_celestial = def.physical_celestial;
         self.config.clouds = def.clouds;
         self.config.fog = def.fog;
@@ -902,6 +926,8 @@ impl Plugin for ShaderOverlayPlugin {
         let bend_tuning: BendTuning = state.config.bend_sss.into();
         let fog_tuning: FogTuning = state.config.fog.into();
         let sky_tuning: SkyTuning = state.config.sky.into();
+        let skylighting_tuning: crate::skylighting::SkylightingTuning = state.config.skylighting.into();
+        let cloud_shadow_tuning: crate::cloud_shadows::CloudShadowTuning = state.config.clouds.to_shadow_tuning();
         let ssgi_tuning: SsgiTuning = state.config.ssgi.into();
         let ao_tuning: AoTuning = state.config.ao.into();
         let aerial_tuning: AerialTuning = state.config.aerial.into();
@@ -929,6 +955,8 @@ impl Plugin for ShaderOverlayPlugin {
             .insert_resource(bend_tuning)
             .insert_resource(fog_tuning)
             .insert_resource(sky_tuning)
+            .insert_resource(skylighting_tuning)
+            .insert_resource(cloud_shadow_tuning)
             .insert_resource(ssgi_tuning)
             .insert_resource(ao_tuning)
             .insert_resource(aerial_tuning)
@@ -1181,6 +1209,8 @@ fn sync_live_tuning_b(
         Option<ResMut<crate::surface_buffer::skin_sss::SkinSssTuning>>,
         Option<ResMut<crate::surface_buffer::flashlight_deferred::FlashlightDeferredTuning>>,
         Option<ResMut<crate::surface_buffer::SurfaceBufferLiveConsumers>>,
+        Option<ResMut<crate::skylighting::SkylightingTuning>>,
+        Option<ResMut<crate::cloud_shadows::CloudShadowTuning>>,
     ),
 ) {
     if let Some(ref mut r) = atmo.0 {
@@ -1248,6 +1278,12 @@ fn sync_live_tuning_b(
         if live.debug_view != want_dbg {
             live.debug_view = want_dbg;
         }
+    }
+    if let Some(ref mut r) = gbuffer_fx.5 {
+        r.set_if_neq(state.config.skylighting.into());
+    }
+    if let Some(ref mut r) = gbuffer_fx.6 {
+        r.set_if_neq(state.config.clouds.to_shadow_tuning());
     }
 }
 

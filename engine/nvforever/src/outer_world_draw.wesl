@@ -710,16 +710,20 @@ fn fragment(
         let desert_dndx = dpdx(pbr_input.N);
         let desert_dndy = dpdy(pbr_input.N);
         let desert_n_var = dot(desert_dndx, desert_dndx) + dot(desert_dndy, desert_dndy);
-        if !is_authored && !is_unlit && !is_tree && pbr_input.material.metallic < 0.05 {
+        if !is_unlit {
+            let is_dry_unauthored = !is_authored && !is_tree && pbr_input.material.metallic < 0.05;
             var r_cal = pbr_input.material.perceptual_roughness;
-            if (mat.flags & MAT_FLAG_SPEC_IN_NORMAL_ALPHA) != 0u && has_uv {
-                let mask_r = mix(0.94, r_cal, smoothstep(0.10, 0.85, normal_spec_alpha));
-                r_cal = max(r_cal, mask_r);
+            if is_dry_unauthored {
+                if (mat.flags & MAT_FLAG_SPEC_IN_NORMAL_ALPHA) != 0u && has_uv {
+                    let mask_r = mix(0.86, r_cal, smoothstep(0.06, 0.78, normal_spec_alpha));
+                    r_cal = max(r_cal, mask_r);
+                }
+                pbr_input.material.reflectance = min(pbr_input.material.reflectance, vec3<f32>(0.47));
             }
+            let var_cap = select(0.10, 0.18, is_dry_unauthored);
             let a_aa = r_cal * r_cal;
-            let a_filtered = sqrt(clamp(a_aa * a_aa + clamp(0.25 * desert_n_var, 0.0, 0.18), 0.002, 1.0));
+            let a_filtered = sqrt(clamp(a_aa * a_aa + clamp(0.25 * desert_n_var, 0.0, var_cap), 0.002, 1.0));
             pbr_input.material.perceptual_roughness = clamp(sqrt(a_filtered), r_cal, 0.98);
-            pbr_input.material.reflectance = min(pbr_input.material.reflectance, vec3<f32>(0.38));
         }
     }
 

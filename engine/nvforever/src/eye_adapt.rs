@@ -73,11 +73,11 @@ const METER_HIGH: f32 = 6.0;
 pub const METER_FILTER: std::ops::RangeInclusive<f32> = 0.10..=1.0;
 /// Bi-directional camera auto-exposure parameters for Physical lighting.
 pub const PHYSICAL_LOW_REF: f32 = -6.0;
-pub const PHYSICAL_HIGH_REF: f32 = -1.2;
+pub const PHYSICAL_HIGH_REF: f32 = -1.55;
 pub const PHYSICAL_LIFT_SLOPE: f32 = 0.68;
 pub const PHYSICAL_MAX_LIFT: f32 = 2.6;
-pub const PHYSICAL_DARKEN_SLOPE: f32 = 0.45;
-pub const PHYSICAL_MAX_DARKEN: f32 = 1.4;
+pub const PHYSICAL_DARKEN_SLOPE: f32 = 0.58;
+pub const PHYSICAL_MAX_DARKEN: f32 = 1.9;
 pub const PHYSICAL_METER_FILTER: std::ops::RangeInclusive<f32> = 0.10..=0.98;
 /// The sky's weight in the meter, against 1 for the world [hypothesis, see the module
 /// note; not 0, so a view of nothing but sky still has a reading]. The mask keeps 16

@@ -31,6 +31,13 @@ struct Wetness {
     sun_dir: vec4<f32>,
 }
 
+struct WetSkylight {
+    origin_span: vec4<f32>,
+    y_range_strength: vec4<f32>,
+    params: vec4<f32>,
+    extra: vec4<f32>,
+}
+
 @group(0) @binding(0) var<uniform> view: View;
 @if(MULTISAMPLED) @group(0) @binding(1) var depth: texture_depth_multisampled_2d;
 @if(!MULTISAMPLED) @group(0) @binding(1) var depth: texture_depth_2d;
@@ -40,6 +47,46 @@ struct Wetness {
 @group(0) @binding(5) var<uniform> wet: Wetness;
 @group(0) @binding(6) var wet_src: texture_2d<f32>;
 @group(0) @binding(7) var wet_film: texture_2d<f32>;
+@group(0) @binding(8) var<uniform> skylight: WetSkylight;
+@group(0) @binding(9) var skylight_map: texture_2d<f32>;
+@group(0) @binding(10) var skylight_sampler: sampler;
+
+fn rain_occlusion_at(wp: vec3<f32>, n: vec3<f32>) -> f32 {
+    let rain_str = clamp(skylight.params.y, 0.0, 1.0);
+    if skylight.params.w < 0.5 || rain_str <= 1e-4 {
+        return 1.0;
+    }
+    let y_bias = select(n.y * 6.0, n.y * 8.0, n.y >= 0.0);
+    let biased_p = wp + vec3<f32>(n.x * 10.0, y_bias, n.z * 10.0);
+    let rel_xz = biased_p.xz - skylight.origin_span.xy;
+    let uv = rel_xz * skylight.origin_span.z + vec2<f32>(0.5);
+    let edge_d = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    let box_fade = smoothstep(0.0, 0.08, edge_d);
+    if box_fade <= 1e-4 {
+        return 1.0;
+    }
+    let y_min = skylight.y_range_strength.x;
+    let y_range = skylight.y_range_strength.y;
+    let step_uv = 1.5 * skylight.extra.y;
+    var offsets = array<vec2<f32>, 5>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(step_uv, 0.0),
+        vec2<f32>(-step_uv, 0.0),
+        vec2<f32>(0.0, step_uv),
+        vec2<f32>(0.0, -step_uv),
+    );
+    var dry = 0.0;
+    for (var i = 0u; i < 5u; i += 1u) {
+        let s_uv = clamp(uv + offsets[i], vec2<f32>(0.002), vec2<f32>(0.998));
+        let h_norm = textureSampleLevel(skylight_map, skylight_sampler, s_uv, 0.0).r;
+        if h_norm > 1e-5 {
+            let clearance = (y_min + h_norm * y_range) - biased_p.y;
+            dry += smoothstep(6.0, 28.0, clearance);
+        }
+    }
+    let rain_vis = (1.0 - (dry * 0.2)) * smoothstep(-0.20, 0.15, n.y);
+    return mix(1.0, rain_vis, rain_str * box_fade);
+}
 
 struct WetComputeOut {
     @location(0) updated_s0: vec4<f32>,
@@ -162,10 +209,11 @@ fn wetness_compute(@builtin(position) position: vec4<f32>) -> WetComputeOut {
     let albedo_luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
     let is_foliage = (flags & FLAG_FOLIAGE) != 0u;
 
-    // 1. Rain wetness modulated by upward facing (horizontal & angled surfaces get wetter than
-    // overhangs/undersides; vertical walls still catch wind-driven damp film).
+    // 1. Rain wetness modulated by upward facing AND Phase S2 overhead roof/rain occlusion
+    // (ground/porches under roofs and bridges stay dry during rain).
     let up = saturate(n.y);
-    let rain_wet_base = wet.params.x * select(0.0, 1.0, wet.sky_color.w > 0.5);
+    let rain_occ = rain_occlusion_at(wp, n);
+    let rain_wet_base = wet.params.x * select(0.0, 1.0, wet.sky_color.w > 0.5) * rain_occ;
     let slope_wet = mix(0.28, 1.0, smoothstep(-0.05, 0.65, n.y));
     var local_wet = rain_wet_base * slope_wet;
 
@@ -204,7 +252,7 @@ fn wetness_compute(@builtin(position) position: vec4<f32>) -> WetComputeOut {
     var ripple_spec = 0.0;
     if puddle > 0.01 {
         var flat_n = vec3(0.0, 1.0, 0.0);
-        let ripple_fade = 1.0 - smoothstep(450.0, 1400.0, cam_dist);
+        let ripple_fade = (1.0 - smoothstep(450.0, 1400.0, cam_dist)) * rain_occ;
         if wet.params.y > 0.01 && ripple_fade > 0.01 {
             let slope = rain_ripples_slope(wp.xz, wet.water.w) * (wet.params.y * ripple_fade * puddle);
             flat_n = normalize(vec3(slope.x, 1.0, slope.y));

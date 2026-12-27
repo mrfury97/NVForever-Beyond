@@ -21,18 +21,19 @@ use bevy::render::camera::ExtractedCamera;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_resource::binding_types::{
-    texture_2d, texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer,
+    sampler as sampler_binding, texture_2d, texture_depth_2d, texture_depth_2d_multisampled,
+    uniform_buffer,
 };
 use bevy::render::render_resource::{
     BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent,
     BlendFactor, BlendOperation, BlendState, Buffer, BufferInitDescriptor, BufferUsages,
     CachedRenderPipelineId, ColorTargetState, ColorWrites, FragmentState, LoadOp,
     MultisampleState, Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
-    RenderPipelineDescriptor, ShaderStages, StoreOp, TextureDescriptor, TextureDimension,
-    TextureFormat, TextureSampleType, TextureUsages,
+    RenderPipelineDescriptor, SamplerBindingType, ShaderStages, StoreOp, TextureDescriptor,
+    TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
-use bevy::render::texture::{CachedTexture, TextureCache};
+use bevy::render::texture::{CachedTexture, FallbackImage, TextureCache};
 use bevy::render::view::{ExtractedView, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderStartup, RenderSystems};
 use bevy::shader::ShaderDefVal;
@@ -282,6 +283,7 @@ struct WetnessPipelines {
     writeback_layout: BindGroupLayoutDescriptor,
     darken_single_layout: BindGroupLayoutDescriptor,
     darken_multi_layout: BindGroupLayoutDescriptor,
+    fallback_skylight_uniform: Buffer,
     shader: Handle<Shader>,
     /// Keyed by `multisampled`.
     compute: HashMap<bool, CachedRenderPipelineId>,
@@ -297,8 +299,9 @@ struct WetnessView {
     uniform: Buffer,
 }
 
-fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>) {
+fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, device: Res<RenderDevice>) {
     let unfiltered = TextureSampleType::Float { filterable: false };
+    let filtered = TextureSampleType::Float { filterable: true };
     let compute_single_layout = BindGroupLayoutDescriptor::new(
         "nvf_wetness_compute_single_layout",
         &BindGroupLayoutEntries::with_indices(
@@ -310,6 +313,9 @@ fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>) {
                 (3, texture_2d(unfiltered)),
                 (4, texture_2d(unfiltered)),
                 (5, uniform_buffer::<[Vec4; 4]>(false)),
+                (8, uniform_buffer::<[Vec4; 4]>(false)),
+                (9, texture_2d(filtered)),
+                (10, sampler_binding(SamplerBindingType::Filtering)),
             ),
         ),
     );
@@ -324,9 +330,17 @@ fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>) {
                 (3, texture_2d(unfiltered)),
                 (4, texture_2d(unfiltered)),
                 (5, uniform_buffer::<[Vec4; 4]>(false)),
+                (8, uniform_buffer::<[Vec4; 4]>(false)),
+                (9, texture_2d(filtered)),
+                (10, sampler_binding(SamplerBindingType::Filtering)),
             ),
         ),
     );
+    let fallback_skylight_uniform = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("nvf_wetness_fallback_skylight_uniform"),
+        contents: &[0u8; 64],
+        usage: BufferUsages::UNIFORM,
+    });
     let writeback_layout = BindGroupLayoutDescriptor::new(
         "nvf_wetness_writeback_layout",
         &BindGroupLayoutEntries::with_indices(
@@ -366,6 +380,7 @@ fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>) {
         writeback_layout,
         darken_single_layout,
         darken_multi_layout,
+        fallback_skylight_uniform,
         shader: assets.load("embedded://nvforever/surface_wetness.wesl"),
         compute: HashMap::default(),
         writeback: None,
@@ -590,6 +605,8 @@ fn wetness_pass(
     )>,
     frame: Option<Res<WetnessFrame>>,
     pipelines: Res<WetnessPipelines>,
+    skylight: Option<Res<crate::skylighting::SkylightingWetnessBindings>>,
+    fallback_image: Res<FallbackImage>,
     view_uniforms: Res<ViewUniforms>,
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
@@ -648,6 +665,14 @@ fn wetness_pass(
     let span = diagnostics.time_span(ctx.command_encoder(), "nvf_wetness");
 
     // 1. Compute updated wet surface_0 (normals + puddle roughness) and wet_film mask.
+    let (sky_u, sky_tex, sky_samp) = match skylight.as_deref() {
+        Some(s) => (s.uniform.as_entire_binding(), &s.texture, &s.sampler),
+        None => (
+            pipelines.fallback_skylight_uniform.as_entire_binding(),
+            &fallback_image.d2.texture_view,
+            &fallback_image.d2.sampler,
+        ),
+    };
     let compute_group = device.create_bind_group(
         "nvf_wetness_compute_group",
         &compute_layout,
@@ -658,6 +683,9 @@ fn wetness_pass(
             (3, surface_1),
             (4, surface_2),
             (5, wet_view.uniform.as_entire_binding()),
+            (8, sky_u),
+            (9, sky_tex),
+            (10, sky_samp),
         )),
     );
     let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {

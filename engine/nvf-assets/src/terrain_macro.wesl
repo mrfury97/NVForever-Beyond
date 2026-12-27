@@ -84,7 +84,7 @@ fn terrain_macro_apply(
         1.0 - macro_warm * (0.13 * macro_fade),
     );
     var albedo = max(base_albedo * macro_luma * macro_tint, vec3<f32>(0.0));
-    var roughness = clamp(base_roughness + macro_v * (0.12 * macro_fade), 0.82, 0.99);
+    var roughness = clamp(base_roughness + macro_v * (0.12 * macro_fade), 0.68, 0.99);
 
     // 2. Distance-faded meso rock/gravel detail normal: fills in relief where near normal maps
     //    mip out and across smooth LOD terrain chunks, tapering out cleanly on the far horizon [design].
@@ -143,7 +143,7 @@ fn terrain_macro_apply(
         let strata_centered = clamp((strata_val - 0.5) * 2.4, -1.0, 1.0);
         let strata_shade = mix(1.0, 0.96 + 0.24 * strata_centered, cliff_w);
         albedo *= strata_shade;
-        roughness = max(roughness, mix(0.84, 0.96, cliff_w));
+        roughness = max(roughness, mix(0.74, 0.96, cliff_w));
     }
 
     return TerrainMacroResult(albedo, n, roughness);

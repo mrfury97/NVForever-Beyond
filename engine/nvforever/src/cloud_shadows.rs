@@ -262,15 +262,20 @@ fn source_due(shadows: Res<CloudShadows>, graphics: Option<Res<crate::graphics::
 /// shadow from the light volume takes the same strength as the weather's layers, and needs it
 /// whether or not a layer image is published). Once, when the light volume is first asked for
 /// (neither changes in a run).
-fn hand_over_source(sink: Option<ResMut<crate::sun_visibility::SunVisibility>>) {
+fn hand_over_source(
+    tuning: Option<Res<CloudShadowTuning>>,
+    sink: Option<ResMut<crate::sun_visibility::SunVisibility>>,
+) {
     let Some(mut sink) = sink else { return };
     let value = crate::dev_aids::var("NVF_PLAY_DEBUG_CLOUD_SHADOWS_SOURCE");
     let source = parse_source(value.as_deref());
     if value.is_some() {
         info!("cloud shadows: source asked for: {} (NVF_PLAY_DEBUG_CLOUD_SHADOWS_SOURCE)", source.name());
     }
-    let strength = calibration().strength;
-    if sink.cloud_source != source || sink.cloud_strength != strength {
+    let physical = nvf_assets::authored::physical_pbr();
+    let scale = tuning.as_deref().map_or(1.0, |t| t.strength_scale);
+    let strength = effective_cloud_strength(calibration().strength, physical, scale);
+    if sink.cloud_source != source || (sink.cloud_strength - strength).abs() > 1e-4 {
         sink.cloud_source = source;
         sink.cloud_strength = strength;
     }
@@ -757,23 +762,54 @@ pub struct CloudShadowOutput {
 #[derive(Resource, Default, Debug)]
 pub struct CloudShadowPublished(pub Option<CloudShadowOutput>);
 
-/// Copy the published output into the sun-visibility resource when it changed (the
-/// Publishes the cloud shadow output to [`SunVisibility`](crate::sun_visibility::SunVisibility)
-/// whenever it changes.
+/// Live cloud shadow strength multiplier (default 1.0). Under Physical PBR, default cloud
+/// opacity is lifted (up to 0.90) so broken/storm clouds carve real sunlit clearings while
+/// preserving weather clearness fades; Display lighting keeps the shipped 0.60 baseline.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct CloudShadowTuning {
+    pub strength_scale: f32,
+}
+
+impl Default for CloudShadowTuning {
+    fn default() -> Self {
+        Self { strength_scale: 1.0 }
+    }
+}
+
+pub(crate) fn effective_cloud_strength(base: f32, physical: bool, tuning_scale: f32) -> f32 {
+    if !base.is_finite() || base <= 0.0 {
+        return 0.0;
+    }
+    let scale = if tuning_scale.is_finite() { tuning_scale.clamp(0.0, 1.5) } else { 1.0 };
+    let boosted = if physical { (base * 1.45).min(0.90) } else { base };
+    (boosted * scale).clamp(0.0, 0.95)
+}
+
+/// Copy the published output into the sun-visibility resource when it or tuning changed.
 pub fn publish_cloud_shadows(
     published: Res<CloudShadowPublished>,
+    tuning: Option<Res<CloudShadowTuning>>,
     mut sink: ResMut<crate::sun_visibility::SunVisibility>,
 ) {
-    if published.is_changed() {
+    let tuning_changed = tuning.as_ref().is_some_and(|t| t.is_changed());
+    let physical = nvf_assets::authored::physical_pbr();
+    let scale = tuning.as_deref().map_or(1.0, |t| t.strength_scale);
+    if published.is_changed() || tuning_changed {
         sink.cloud = published.0.as_ref().map(|c| {
             crate::sun_visibility::CloudVisibility {
                 image: c.image.clone(),
                 uv_scale: c.uv_scale,
                 uv_offset: c.uv_offset,
                 plane_height: c.plane_height,
-                strength: c.strength,
+                strength: effective_cloud_strength(c.strength, physical, scale),
             }
         });
+        if tuning_changed {
+            let vol_str = effective_cloud_strength(calibration().strength, physical, scale);
+            if (sink.cloud_strength - vol_str).abs() > 1e-4 {
+                sink.cloud_strength = vol_str;
+            }
+        }
     }
 }
 
@@ -794,6 +830,7 @@ impl Plugin for CloudShadowsPlugin {
             info!("cloud shadows: on by NVF_PLAY_DEBUG_CLOUD_SHADOWS, whatever the settings row says");
         }
         app.insert_resource(CloudShadows { enabled: forced, forced })
+            .init_resource::<CloudShadowTuning>()
             .init_resource::<CloudShadowPublished>()
             .init_resource::<CloudShadowWork>()
             .init_resource::<CloudCoverWanted>()

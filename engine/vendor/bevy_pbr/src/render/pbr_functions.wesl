@@ -24,6 +24,8 @@ import package::render::view_transformations::{position_world_to_ndc};
 import bevy_render::maths::{E, powsafe};
 // NVForever Bend screen-space shadows (nvforever bend_shadows.rs).
 @if(NVF_BEND_SHADOWS) import nvforever::bend_shadows_lighting::{nvf_bend_shadow, nvf_bend_debug_texel};
+// NVForever world-space skylighting + micro-shadowing (nvforever skylighting.rs).
+@if(NVF_SKYLIGHTING) import nvforever::skylighting_sample::{nvf_micro_shadow, nvf_world_sky_vis, nvf_combine_sky_vis, nvf_skylight_debug_color};
 // NVForever light loop hooks (#6219; engine/vendor/README.md, bevy_pbr "Light loop hooks"):
 // nvforever lights.rs sets NVF_LIGHTS_DISPLAY (the display-value sum, with the reflection gate)
 // or NVF_LIGHTS_PHYSICAL (Physical lighting) on this shader for the run, with NVF_LIGHTS_SSS
@@ -1214,6 +1216,16 @@ fn nvf_apply_pbr_lighting(
         if !nvf_shade_override && ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_NVF_OUTDOOR_SUN_BIT) != 0u {
             shadow *= nvf_bend_shadow(in.frag_coord.xy);
         }
+        // NVForever Phase S1 directional AO/normal micro-shadowing (nvforever skylighting.rs):
+        // carves surface relief under low-angle sunlight on world props, masonry, and terrain.
+        @if(NVF_LIGHTS_PHYSICAL && NVF_SKYLIGHTING && !FIRST_PERSON_DEPTH && !NVF_SKIN_SSS && !NVF_FOLIAGE_SSS)
+        if !nvf_shade_override && shadow > 0.0 {
+            @if(NVF_AMBIENT_OCCLUSION)
+            let nvf_micro_screen_ao = nvf_ao_ambient;
+            @if(!NVF_AMBIENT_OCCLUSION)
+            let nvf_micro_screen_ao = 1.0;
+            shadow *= nvf_micro_shadow(in.N, in.world_normal, (*light).direction_to_light, diffuse_occlusion.x, nvf_micro_screen_ao);
+        }
         var light_contrib = lighting::directional_light(i, &lighting_input, enable_diffuse);
         // NVForever subsurface scattering (nvforever sss.rs): skin, foliage, hair and cloth take
         // their own diffuse light from the sun and moon.
@@ -1514,13 +1526,29 @@ fn nvf_apply_pbr_lighting(
         found_diffuse_indirect,
     );
 
-    @if(!NVF_LIGHTS_PHYSICAL || !NVF_AMBIENT_OCCLUSION)
+    @if(!NVF_LIGHTS_PHYSICAL)
     let nvf_ibl_diff_ao = diffuse_occlusion; // nvf_physical_ibl_diff_ao
-    @if(!NVF_LIGHTS_PHYSICAL || !NVF_AMBIENT_OCCLUSION)
+    @if(!NVF_LIGHTS_PHYSICAL)
     let nvf_ibl_spec_ao = specular_occlusion; // nvf_physical_ibl_spec_ao
+    @if(NVF_LIGHTS_PHYSICAL && !NVF_AMBIENT_OCCLUSION && !NVF_SKYLIGHTING)
+    let nvf_ibl_diff_ao = diffuse_occlusion; // nvf_physical_ibl_diff_ao
+    @if(NVF_LIGHTS_PHYSICAL && !NVF_AMBIENT_OCCLUSION && !NVF_SKYLIGHTING)
+    let nvf_ibl_spec_ao = specular_occlusion; // nvf_physical_ibl_spec_ao
+    @if(NVF_LIGHTS_PHYSICAL && !NVF_AMBIENT_OCCLUSION && NVF_SKYLIGHTING && !FIRST_PERSON_DEPTH)
+    let nvf_no_ao_sky_vis = nvf_world_sky_vis(in.world_position.xyz, in.N);
+    @if(NVF_LIGHTS_PHYSICAL && !NVF_AMBIENT_OCCLUSION && NVF_SKYLIGHTING && FIRST_PERSON_DEPTH)
+    let nvf_no_ao_sky_vis = nvf_world_sky_vis(view_bindings::view.world_position.xyz, vec3<f32>(0.0, 1.0, 0.0));
+    @if(NVF_LIGHTS_PHYSICAL && !NVF_AMBIENT_OCCLUSION && NVF_SKYLIGHTING)
+    let nvf_ibl_diff_ao = diffuse_occlusion * nvf_no_ao_sky_vis;
+    @if(NVF_LIGHTS_PHYSICAL && !NVF_AMBIENT_OCCLUSION && NVF_SKYLIGHTING)
+    let nvf_ibl_spec_ao = specular_occlusion * mix(0.25, 1.0, nvf_no_ao_sky_vis);
     // NVForever ambient occlusion (nvforever ssao_lighting.rs): the local occlusion (multi-bounce) and the sky visibility on the sky's light and reflection.
-    @if(NVF_LIGHTS_PHYSICAL && NVF_AMBIENT_OCCLUSION)
+    @if(NVF_LIGHTS_PHYSICAL && NVF_AMBIENT_OCCLUSION && !NVF_SKYLIGHTING)
     let nvf_ibl_sky_factor = mix(0.28, 1.0, clamp(nvf_sky_vis, 0.0, 1.0));
+    @if(NVF_LIGHTS_PHYSICAL && NVF_AMBIENT_OCCLUSION && NVF_SKYLIGHTING && !FIRST_PERSON_DEPTH)
+    let nvf_ibl_sky_factor = nvf_combine_sky_vis(nvf_sky_vis, in.world_position.xyz, in.N);
+    @if(NVF_LIGHTS_PHYSICAL && NVF_AMBIENT_OCCLUSION && NVF_SKYLIGHTING && FIRST_PERSON_DEPTH)
+    let nvf_ibl_sky_factor = nvf_combine_sky_vis(nvf_sky_vis, view_bindings::view.world_position.xyz, vec3<f32>(0.0, 1.0, 0.0));
     @if(NVF_LIGHTS_PHYSICAL && NVF_AMBIENT_OCCLUSION)
     let nvf_ibl_diff_ao = diffuse_occlusion * nvf_ao_multibounce_linear(nvf_ao_ambient * nvf_ibl_sky_factor, diffuse_color);
     @if(NVF_LIGHTS_PHYSICAL && NVF_AMBIENT_OCCLUSION)
@@ -1577,6 +1605,8 @@ fn nvf_apply_pbr_lighting(
             var nvf_sky_spec_ao = diffuse_occlusion.x;
             @if(NVF_AMBIENT_OCCLUSION)
             nvf_sky_spec_ao = nvf_sky_spec_ao * nvf_specular_ao(NdotV, nvf_ao_ambient * nvf_ibl_sky_factor, roughness);
+            @if(NVF_LIGHTS_PHYSICAL && !NVF_AMBIENT_OCCLUSION && NVF_SKYLIGHTING)
+            nvf_sky_spec_ao = nvf_sky_spec_ao * mix(0.25, 1.0, nvf_no_ao_sky_vis);
             let nvf_sky_fss = (F0 * F_ab.x + F_ab.y) * saturate(dot(F0, vec3(50.0 * 0.33)));
             indirect_light += nvf_sky_fss * nvf_sky_r * nvf_sky_spec_ao; // nvf_physical_sky_specular
         }
@@ -1769,8 +1799,12 @@ fn nvf_apply_pbr_lighting(
             // ambient alone, never on the directional lights nor on Bevy's ambient highlight.
             @if(!NVF_AMBIENT_OCCLUSION)
             let nvf_ambient_lin = lighting::nvf_srgb_to_linear_hdr(view_bindings::lights.ambient_color.rgb * view_bindings::view.exposure) * diffuse_occlusion; // nvf_physical_fallback_ambient
-            @if(NVF_AMBIENT_OCCLUSION)
+            @if(NVF_AMBIENT_OCCLUSION && !NVF_SKYLIGHTING)
             let nvf_ambient_lin = lighting::nvf_srgb_to_linear_hdr(view_bindings::lights.ambient_color.rgb * view_bindings::view.exposure) * diffuse_occlusion * nvf_ao_multibounce_linear(nvf_ao_ambient * mix(0.28, 1.0, clamp(nvf_sky_vis, 0.0, 1.0)), diffuse_color);
+            @if(NVF_AMBIENT_OCCLUSION && NVF_SKYLIGHTING && !FIRST_PERSON_DEPTH)
+            let nvf_ambient_lin = lighting::nvf_srgb_to_linear_hdr(view_bindings::lights.ambient_color.rgb * view_bindings::view.exposure) * diffuse_occlusion * nvf_ao_multibounce_linear(nvf_ao_ambient * nvf_combine_sky_vis(nvf_sky_vis, in.world_position.xyz, in.N), diffuse_color);
+            @if(NVF_AMBIENT_OCCLUSION && NVF_SKYLIGHTING && FIRST_PERSON_DEPTH)
+            let nvf_ambient_lin = lighting::nvf_srgb_to_linear_hdr(view_bindings::lights.ambient_color.rgb * view_bindings::view.exposure) * diffuse_occlusion * nvf_ao_multibounce_linear(nvf_ao_ambient * nvf_combine_sky_vis(nvf_sky_vis, view_bindings::view.world_position.xyz, vec3<f32>(0.0, 1.0, 0.0)), diffuse_color);
             @if(!NVF_RTGI_VOLUME)
             indirect_light = indirect_light * nvf_w.x + diffuse_color * nvf_ambient_lin * nvf_w.x / max(view_bindings::view.exposure, 1e-6);
             // NVForever RTGI volume (nvforever rtgi_volume.rs): the flat ambient's light with the volume's bounce.
@@ -2008,6 +2042,14 @@ fn main_pass_post_lighting_processing(
         let nvf_bend_dbg = nvf_bend_debug_texel(pbr_input.frag_coord.xy);
         if nvf_bend_dbg.y > 0.5 {
             output_color = vec4<f32>(vec3<f32>(nvf_bend_dbg.x), output_color.a);
+        }
+    }
+    // NVForever world-space skylighting / roof-rain occlusion debug view:
+    @if(NVF_SKYLIGHTING && !FIRST_PERSON_DEPTH)
+    {
+        let nvf_sky_dbg = nvf_skylight_debug_color(pbr_input.world_position.xyz, pbr_input.N);
+        if nvf_sky_dbg.a > 0.5 {
+            output_color = vec4<f32>(nvf_sky_dbg.rgb, output_color.a);
         }
     }
     @if(PREMULTIPLY_ALPHA)

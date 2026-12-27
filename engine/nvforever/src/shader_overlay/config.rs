@@ -7,6 +7,7 @@ use crate::bend_shadows::{
     DEFAULT_SURFACE_THICKNESS,
 };
 use crate::cloud_archetypes::CloudArchetypeTuning;
+use crate::cloud_shadows::CloudShadowTuning;
 use crate::distant_lights::DistantLightsTuning;
 use crate::fog::FogTuning;
 use crate::grass::GrassTuning;
@@ -21,6 +22,10 @@ use crate::physical_ibl::PhysicalIblTuning;
 use crate::post::PostTuning;
 use crate::shafts::ShaftsTuning;
 use crate::sky::SkyTuning;
+use crate::skylighting::{
+    SkylightingTuning, DEFAULT_MICRO_SHADOW_STRENGTH, DEFAULT_MIN_SKY_FLOOR,
+    DEFAULT_RAIN_OCC_STRENGTH, DEFAULT_SKYLIGHT_STRENGTH,
+};
 use crate::ssao::AoTuning;
 use crate::ssgi::SsgiTuning;
 use crate::surface_buffer::flashlight_deferred::FlashlightDeferredTuning;
@@ -56,6 +61,12 @@ pub const BEND_CONTRAST_RANGE: (f32, f32) = (0.0, 4.0);
 pub const FOG_DENSITY_RANGE: (f32, f32) = (0.0, 2.0);
 pub const FOG_POWER_RANGE: (f32, f32) = (0.25, 2.5);
 pub const SKY_BRIGHTNESS_RANGE: (f32, f32) = (0.2, 2.5);
+pub const SKY_SUN_CONTRAST_RANGE: (f32, f32) = (0.4, 2.5);
+pub const CLOUD_SHADOW_STRENGTH_RANGE: (f32, f32) = (0.0, 1.5);
+pub const SKYLIGHT_STRENGTH_RANGE: (f32, f32) = (0.0, 1.5);
+pub const SKYLIGHT_MIN_FLOOR_RANGE: (f32, f32) = (0.0, 0.45);
+pub const MICRO_SHADOW_STRENGTH_RANGE: (f32, f32) = (0.0, 1.5);
+pub const RAIN_OCC_STRENGTH_RANGE: (f32, f32) = (0.0, 1.0);
 pub const DOF_APERTURE_RANGE: (f32, f32) = (1.0, 16.0);
 pub const DOF_FOCAL_LENGTH_RANGE: (f32, f32) = (18.0, 200.0);
 pub const DOF_SENSOR_SIZE_RANGE: (f32, f32) = (8.0, 70.0);
@@ -293,17 +304,68 @@ impl From<FogConfig> for FogTuning {
 #[serde(default)]
 pub struct SkyConfig {
     pub brightness: f32,
+    pub sun_sky_contrast: f32,
 }
 
 impl Default for SkyConfig {
     fn default() -> Self {
-        Self { brightness: 1.0 }
+        Self { brightness: 1.0, sun_sky_contrast: 1.0 }
     }
 }
 
 impl From<SkyConfig> for SkyTuning {
     fn from(c: SkyConfig) -> Self {
-        Self { brightness: c.brightness }
+        Self { brightness: c.brightness, sun_sky_contrast: c.sun_sky_contrast }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct SkylightingConfig {
+    pub enabled: bool,
+    pub strength: f32,
+    pub min_sky_floor: f32,
+    pub micro_shadow_strength: f32,
+    pub rain_occlusion_strength: f32,
+    pub debug_mode: u32,
+}
+
+impl Default for SkylightingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            strength: DEFAULT_SKYLIGHT_STRENGTH,
+            min_sky_floor: DEFAULT_MIN_SKY_FLOOR,
+            micro_shadow_strength: DEFAULT_MICRO_SHADOW_STRENGTH,
+            rain_occlusion_strength: DEFAULT_RAIN_OCC_STRENGTH,
+            debug_mode: 0,
+        }
+    }
+}
+
+impl From<SkylightingConfig> for SkylightingTuning {
+    fn from(c: SkylightingConfig) -> Self {
+        Self {
+            enabled: c.enabled,
+            strength: c.strength,
+            min_sky_floor: c.min_sky_floor,
+            micro_shadow_strength: c.micro_shadow_strength,
+            rain_occlusion_strength: c.rain_occlusion_strength,
+            debug_mode: c.debug_mode,
+        }
+    }
+}
+
+impl SkylightingConfig {
+    pub fn clamp_all(&mut self) {
+        let d = Self::default();
+        self.strength = sanitize_f32(self.strength, d.strength, SKYLIGHT_STRENGTH_RANGE);
+        self.min_sky_floor = sanitize_f32(self.min_sky_floor, d.min_sky_floor, SKYLIGHT_MIN_FLOOR_RANGE);
+        self.micro_shadow_strength =
+            sanitize_f32(self.micro_shadow_strength, d.micro_shadow_strength, MICRO_SHADOW_STRENGTH_RANGE);
+        self.rain_occlusion_strength =
+            sanitize_f32(self.rain_occlusion_strength, d.rain_occlusion_strength, RAIN_OCC_STRENGTH_RANGE);
+        self.debug_mode = self.debug_mode.min(2);
     }
 }
 
@@ -831,6 +893,8 @@ pub struct CloudConfig {
     pub cloud_ibl: bool,
     /// 8 km high-altitude cirrus veil strength multiplier (`0.0` = off, `1.0` = default).
     pub cirrus_scale: f32,
+    /// Live cloud shadow strength multiplier (`0.0`..=`1.5`, default `1.0`).
+    pub shadow_strength: f32,
 }
 
 impl Default for CloudConfig {
@@ -853,6 +917,7 @@ impl Default for CloudConfig {
             physical_archetypes: true,
             cloud_ibl: true,
             cirrus_scale: 1.0,
+            shadow_strength: 1.0,
         }
     }
 }
@@ -890,6 +955,11 @@ impl CloudConfig {
         self.forced_type = self.forced_type.min(3);
         self.debug_view = self.debug_view.min(9);
         self.cirrus_scale = sanitize_f32(self.cirrus_scale, d.cirrus_scale, CLOUD_CIRRUS_SCALE_RANGE);
+        self.shadow_strength = sanitize_f32(self.shadow_strength, d.shadow_strength, CLOUD_SHADOW_STRENGTH_RANGE);
+    }
+
+    pub fn to_shadow_tuning(self) -> CloudShadowTuning {
+        CloudShadowTuning { strength_scale: self.shadow_strength }
     }
 
     pub fn to_archetype_tuning(self) -> CloudArchetypeTuning {
@@ -2037,6 +2107,7 @@ pub struct ShaderConfig {
     pub bend_sss: BendSssConfig,
     pub fog: FogConfig,
     pub sky: SkyConfig,
+    pub skylighting: SkylightingConfig,
     pub physical_celestial: PhysicalCelestialConfig,
     pub clouds: CloudConfig,
     pub ssgi: SsgiConfig,
@@ -2166,8 +2237,20 @@ struct FogToml {
 #[serde(default)]
 struct SkyToml {
     brightness: Option<f32>,
+    sun_sky_contrast: Option<f32>,
     ibl_scale: Option<f32>,
     night_detail_scale: Option<f32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SkylightingToml {
+    enabled: Option<bool>,
+    strength: Option<f32>,
+    min_sky_floor: Option<f32>,
+    micro_shadow_strength: Option<f32>,
+    rain_occlusion_strength: Option<f32>,
+    debug_mode: Option<u32>,
 }
 
 #[derive(Default, Deserialize)]
@@ -2224,6 +2307,7 @@ struct CloudToml {
     physical_archetypes: Option<bool>,
     cloud_ibl: Option<bool>,
     cirrus_scale: Option<f32>,
+    shadow_strength: Option<f32>,
 }
 
 #[derive(Default, Deserialize)]
@@ -2507,6 +2591,7 @@ struct ShaderConfigToml {
     heat_haze: Option<HeatHazeToml>,
     volumetric_light: Option<VolumetricLightToml>,
     bend_shadows: Option<BendShadowsToml>,
+    skylighting: Option<SkylightingToml>,
     light_shadows: Option<LightShadowToml>,
     ao: Option<AoToml>,
     ssgi: Option<SsgiToml>,
@@ -2569,6 +2654,8 @@ impl ShaderConfig {
 
         let ds = SkyConfig::default();
         self.sky.brightness = sanitize_f32(self.sky.brightness, ds.brightness, SKY_BRIGHTNESS_RANGE);
+        self.sky.sun_sky_contrast = sanitize_f32(self.sky.sun_sky_contrast, ds.sun_sky_contrast, SKY_SUN_CONTRAST_RANGE);
+        self.skylighting.clamp_all();
         self.physical_celestial.clamp_all();
 
         self.visual_preset.clamp_all();
@@ -2648,6 +2735,13 @@ impl ShaderConfig {
         if let Some(v) = sky_new.as_ref().and_then(|s| s.brightness) {
             cfg.sky.brightness = v;
         }
+        if let Some(v) = sky_new.as_ref().and_then(|s| s.sun_sky_contrast) {
+            cfg.sky.sun_sky_contrast = v;
+        }
+        apply_opt!(
+            raw.skylighting => cfg.skylighting,
+            enabled, strength, min_sky_floor, micro_shadow_strength, rain_occlusion_strength, debug_mode
+        );
         pick_opt(
             sky_new.as_ref().and_then(|s| s.ibl_scale),
             ibl_leg.as_ref().and_then(|l| l.intensity_scale),
@@ -2672,7 +2766,7 @@ impl ShaderConfig {
             raw.clouds => cfg.clouds,
             density, steps, shape, erosion, wisp, sun_colour, night_pull,
             forward, backscatter, sun_gain, level_weight, powder,
-            forced_type, debug_view, physical_archetypes, cloud_ibl, cirrus_scale
+            forced_type, debug_view, physical_archetypes, cloud_ibl, cirrus_scale, shadow_strength
         );
 
         apply_opt!(raw.fog => cfg.fog, density_scale, power_scale);
@@ -2961,6 +3055,7 @@ impl ShaderConfig {
             "# === Atmosphere ===\n\
              [sky]\n\
              brightness = {:.4}\n\
+             sun_sky_contrast = {:.4}\n\
              ibl_scale = {:.4}\n\
              night_detail_scale = {:.4}\n\n\
              [physical_celestial]\n\
@@ -2998,7 +3093,8 @@ impl ShaderConfig {
              debug_view = {}\n\
              physical_archetypes = {}\n\
              cloud_ibl = {}\n\
-             cirrus_scale = {:.4}\n\n\
+             cirrus_scale = {:.4}\n\
+             shadow_strength = {:.4}\n\n\
              [fog]\n\
              density_scale = {:.4}\n\
              power_scale = {:.4}\n\n\
@@ -3024,6 +3120,7 @@ impl ShaderConfig {
              shafts_length = {:.4}\n\
              shafts_source_radius = {:.4}\n\n",
             c.sky.brightness,
+            c.sky.sun_sky_contrast,
             c.physical_ibl.intensity_scale,
             c.night_sky.detail_scale,
             c.physical_celestial.physical_sun,
@@ -3060,6 +3157,7 @@ impl ShaderConfig {
             c.clouds.physical_archetypes,
             c.clouds.cloud_ibl,
             c.clouds.cirrus_scale,
+            c.clouds.shadow_strength,
             c.fog.density_scale,
             c.fog.power_scale,
             c.aerial.strength_scale,
@@ -3089,6 +3187,13 @@ impl ShaderConfig {
              bilinear_threshold = {:.4}\n\
              shadow_contrast = {:.4}\n\
              debug_view = {}\n\n\
+             [skylighting]\n\
+             enabled = {}\n\
+             strength = {:.4}\n\
+             min_sky_floor = {:.4}\n\
+             micro_shadow_strength = {:.4}\n\
+             rain_occlusion_strength = {:.4}\n\
+             debug_mode = {}\n\n\
              [light_shadows]\n\
              max_lights = {}\n\
              draws_per_frame = {}\n\
@@ -3151,6 +3256,12 @@ impl ShaderConfig {
             c.bend_sss.bilinear_threshold,
             c.bend_sss.shadow_contrast,
             c.bend_sss.debug_view,
+            c.skylighting.enabled,
+            c.skylighting.strength,
+            c.skylighting.min_sky_floor,
+            c.skylighting.micro_shadow_strength,
+            c.skylighting.rain_occlusion_strength,
+            c.skylighting.debug_mode,
             c.light_shadows.max_lights,
             c.light_shadows.draws_per_frame,
             c.light_shadows.pcss_sun_shadows,

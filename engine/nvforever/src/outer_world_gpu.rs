@@ -2449,7 +2449,7 @@ struct ExtractedOuterTerrainBlend {
 }
 
 #[derive(Resource, Default)]
-struct ExtractedOuterWorldGpu {
+pub(crate) struct ExtractedOuterWorldGpu {
     enabled: bool,
     instance_high_water: u32,
     active_instances: usize,
@@ -3000,6 +3000,9 @@ impl SpecializedRenderPipeline for OuterWorldMainPipeline {
         }
         if vk.contains(MeshPipelineKey::NVF_BEND_SHADOWS) {
             shader_defs.push("NVF_BEND_SHADOWS".into());
+        }
+        if vk.contains(MeshPipelineKey::NVF_SKYLIGHTING) {
+            shader_defs.push("NVF_SKYLIGHTING".into());
         }
         if self.mesh_pipeline.binding_arrays_are_usable {
             shader_defs.push("MULTIPLE_LIGHT_PROBES_IN_ARRAY".into());
@@ -3755,7 +3758,7 @@ fn extract_outer_world_gpu(
     }
 }
 
-fn prepare_outer_world_gpu(
+pub(crate) fn prepare_outer_world_gpu(
     mut extracted: ResMut<ExtractedOuterWorldGpu>,
     bufs: Option<ResMut<OuterWorldGpuBuffers>>,
     feedback_bridge: Option<Res<OuterMipFeedbackBridge>>,

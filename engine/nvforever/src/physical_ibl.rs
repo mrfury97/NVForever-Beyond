@@ -217,18 +217,18 @@ struct CompiledEnvironment {
     sky_lut: Option<Box<[[Vec3; 256]; 6]>>,
 }
 
-const OUTDOOR_IBL_SCALE: f32 = 0.62;
+const OUTDOOR_IBL_SCALE: f32 = 0.52;
 const INDOOR_IBL_SCALE: f32 = 0.45;
 
 /// Heights of the sun (the Bevy y of the direction toward it) bounding the outdoor cube's
 /// twilight: below `NIGHT_SUN_Y` the cube holds the night fill in full, from `DAY_FULL_SUN_Y`
 /// up the day sky alone (`day_vis` in [`CompiledEnvironment::new`]) [design].
 const NIGHT_SUN_Y: f32 = -0.14;
-const DAY_FULL_SUN_Y: f32 = 0.06;
+const DAY_FULL_SUN_Y: f32 = 0.035;
 /// Share of the weather's sky fill (`target_sky`, its Ambient colour at the outdoor scale)
 /// the outdoor cube adds at night: the stand-in for the moon- and starlit night sky, which
 /// the physical sky (`eval_physical_sky`) leaves almost black [design].
-const NIGHT_FILL_SHARE: f32 = 0.75;
+const NIGHT_FILL_SHARE: f32 = 0.55;
 /// Where the twilight fill hands over between the weather's flat Ambient colour and the
 /// physical sky's own light ([`twilight_fill`]): the physical sky's upward average over the
 /// night fill, by luminance, at which the fill starts to take the physical sky's direction
@@ -485,7 +485,7 @@ impl CompiledEnvironment {
     }
 
     fn eval_diffuse_sky(&self, dir: Vec3) -> Vec3 {
-        self.eval_sky_with_boost(dir, 0.85)
+        self.eval_sky_with_boost(dir, 0.65)
     }
 
     fn eval_specular_sky(&self, dir: Vec3) -> Vec3 {
@@ -1456,6 +1456,7 @@ fn update_physical_ibl(
     presets: Option<Res<crate::tone_presets::TonePresets>>,
     creator: Option<Res<nvf_play::creator::CreatorMenu>>,
     tuning: Option<Res<PhysicalIblTuning>>,
+    sky_tuning: Option<Res<crate::sky::SkyTuning>>,
     mut images: ResMut<Assets<Image>>,
     mut state: ResMut<PhysicalIblState>,
     mut published: ResMut<SkyLight>,
@@ -1500,9 +1501,15 @@ fn update_physical_ibl(
     }
 
     let cel_amb = if sky.interior.is_none() { sky.celestial_ambient_mul.unwrap_or(1.0) } else { 1.0 };
+    let contrast_inv = if sky.interior.is_none() && state.sun_dir.y >= 0.0 {
+        1.0 / sky_tuning.as_deref().map_or(1.0, |t| t.sun_sky_contrast.clamp(0.4, 2.5)).sqrt()
+    } else {
+        1.0
+    };
     let scale = preset_scale(&sky, presets.as_deref(), creator.as_deref())
         * tuning.as_deref().map_or(1.0, |t| t.intensity_scale)
-        * cel_amb;
+        * cel_amb
+        * contrast_inv;
     published.set_if_neq(SkyLight { cubes: state.diffuse.clone().zip(state.specular.clone()), rebuilds: state.base_sent, scale });
 }
 

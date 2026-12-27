@@ -119,6 +119,9 @@ bitflags::bitflags! {
         // NVForever RT effects: bindings 58-61 ([`NvfRtEffectsBindings`]). Bit 24 by the slot
         // table (#6214); 23 is held for #5963.
         const NVF_RT_EFFECTS                   = 1 << 24;
+        // NVForever world-space skylighting + roof/rain occlusion: bindings 62-64
+        // ([`NvfSkylightingBindings`]).
+        const NVF_SKYLIGHTING                  = 1 << 25;
     }
 }
 
@@ -313,6 +316,17 @@ pub struct NvfBendShadowsBindings {
     pub texture: TextureView,
 }
 
+/// NVForever world-space skylighting + roof/rain occlusion (nvforever `skylighting.rs`):
+/// bindings 62 (uniform), 63 (512×512 Rgba16Float filterable 2D skylight map), 64 (filtering
+/// sampler). A view with this component gets [`MeshPipelineViewLayoutKey::NVF_SKYLIGHTING`]
+/// and `MeshPipelineKey::NVF_SKYLIGHTING` with shader def `NVF_SKYLIGHTING`.
+#[derive(Component, Clone)]
+pub struct NvfSkylightingBindings {
+    pub uniform: Buffer,
+    pub texture: TextureView,
+    pub sampler: Sampler,
+}
+
 impl MeshPipelineViewLayoutKey {
     /// Builds a unique label for each layout based on the flags
     pub fn label(&self) -> String {
@@ -423,6 +437,10 @@ impl From<MeshPipelineKey> for MeshPipelineViewLayoutKey {
         // NVForever RT effects.
         if value.contains(MeshPipelineKey::NVF_RT_EFFECTS) {
             result |= MeshPipelineViewLayoutKey::NVF_RT_EFFECTS;
+        }
+        // NVForever world-space skylighting.
+        if value.contains(MeshPipelineKey::NVF_SKYLIGHTING) {
+            result |= MeshPipelineViewLayoutKey::NVF_SKYLIGHTING;
         }
 
         result
@@ -883,6 +901,17 @@ fn layout_entries(
     for (binding, entry) in nvf_rt_effects_layout_entries(layout_key) {
         entries = entries.extend_with_indices(((binding, entry),));
     }
+    // NVForever world-space skylighting ([`NvfSkylightingBindings`]).
+    if layout_key.contains(MeshPipelineViewLayoutKey::NVF_SKYLIGHTING) {
+        entries = entries.extend_with_indices((
+            (62, uniform_buffer_sized(false, None)),
+            (
+                63,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (64, sampler(SamplerBindingType::Filtering)),
+        ));
+    }
 
     let mut binding_array_entries = DynamicBindGroupLayoutEntries::new(ShaderStages::FRAGMENT);
     if layout_key.contains(MeshPipelineViewLayoutKey::ENVIRONMENT_MAP) {
@@ -1274,6 +1303,8 @@ pub fn prepare_mesh_view_bind_groups(
             Option<&NvfBendShadowsBindings>,
             // NVForever RT effects.
             Option<&NvfRtEffectsBindings>,
+            // NVForever world-space skylighting.
+            Option<&NvfSkylightingBindings>,
         ),
         Has<ExtractedAtmosphere>,
         (
@@ -1360,6 +1391,7 @@ pub fn prepare_mesh_view_bind_groups(
                 nvf_aerial_lut, // NVForever patch (#6073)
                 nvf_bend_shadows,
                 nvf_rt_effects,
+                nvf_skylighting,
             ),
             has_atmosphere,
             (
@@ -1635,6 +1667,16 @@ pub fn prepare_mesh_view_bind_groups(
             if let Some(bend) = nvf_bend_shadows {
                 layout_key |= MeshPipelineViewLayoutKey::NVF_BEND_SHADOWS;
                 entries = entries.extend_with_indices(((57, &bend.texture),));
+            }
+
+            // NVForever world-space skylighting: bindings 62-64.
+            if let Some(skylight) = nvf_skylighting {
+                layout_key |= MeshPipelineViewLayoutKey::NVF_SKYLIGHTING;
+                entries = entries.extend_with_indices((
+                    (62, skylight.uniform.as_entire_binding()),
+                    (63, &skylight.texture),
+                    (64, &skylight.sampler),
+                ));
             }
 
             let environment_map_bind_group_entries =

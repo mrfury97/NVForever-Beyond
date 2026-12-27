@@ -134,12 +134,15 @@ fn every_run_composes_what_the_patches_made() {
     let vendored = VENDORED.replace("\r\n", "\n");
     for (name, defs, patched) in &cases {
         assert!(!patched.contains("NVF_LIGHTS_"), "{name}: the patchers never named a run def");
-        // Every other condition kept as written (with fork-only `NVF_BEND_SHADOWS` disabled on
-        // both sides so the frozen upstream legacy patchers compare apples-to-apples).
+        // Every other condition kept as written (with fork-only `NVF_BEND_SHADOWS` and
+        // `NVF_SKYLIGHTING` disabled on both sides so the frozen upstream legacy patchers compare
+        // apples-to-apples).
         let mut old_f = Features { default: Feature::Keep, ..Default::default() };
         old_f.set("NVF_BEND_SHADOWS", false);
+        old_f.set("NVF_SKYLIGHTING", false);
         let mut new_f = keep_all_but(defs);
         new_f.set("NVF_BEND_SHADOWS", false);
+        new_f.set("NVF_SKYLIGHTING", false);
         let old = translated(patched, &old_f);
         let new = translated(&vendored, &new_f);
         assert!(old == new, "{name}, other conditions kept: {}", first_difference(&old, &new));
@@ -155,7 +158,7 @@ fn every_run_composes_what_the_patches_made() {
             let mut assignment = Vec::new();
             for flag in &names {
                 seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                let on = if flag == "NVF_BEND_SHADOWS" {
+                let on = if flag == "NVF_BEND_SHADOWS" || flag == "NVF_SKYLIGHTING" {
                     false
                 } else {
                     match round {
@@ -217,6 +220,46 @@ fn every_run_composes_and_validates() {
                     compiled.module.entry_points.iter().any(|e| e.stage == naga::ShaderStage::Fragment),
                     "{run:?} {shader} {extra:?}: a fragment entry point"
                 );
+            }
+        }
+    }
+}
+
+/// Phase S1 + S2: world materials compose and validate cleanly in Naga with `NVF_SKYLIGHTING`
+/// (bindings 62-64) under Physical PBR across AO on/off, environment map on/off, and 1P depth.
+#[test]
+fn world_materials_compose_with_nvf_skylighting() {
+    for pairing in [false, true] {
+        let mut compiler = if pairing {
+            Compiler::with_physical_pbr_and_pairing()
+        } else {
+            Compiler::with_physical_pbr()
+        };
+        for (shader, base) in [
+            ("nvf_assets/nif_material.wesl", &["NVF_PHYSICAL_PBR"][..]),
+            ("nvf_assets/nif_material.wesl", &["NVF_PHYSICAL_PBR", "FIRST_PERSON_DEPTH"][..]),
+            ("nvforever/terrain.wesl", &["NVF_PHYSICAL_PBR"][..]),
+            ("nvforever/grass.wesl", &["NVF_PHYSICAL_PBR"][..]),
+            ("nvforever/tree.wesl", &["TREE_LEAVES", "NVF_PHYSICAL_PBR"][..]),
+            ("bevy_pbr/render/pbr.wesl", &[][..]),
+        ] {
+            for ao in [false, true] {
+                for env in [false, true] {
+                    let mut defs = base.to_vec();
+                    defs.push("NVF_SKYLIGHTING");
+                    defs.push("DISTANCE_FOG");
+                    if ao {
+                        defs.push("NVF_AMBIENT_OCCLUSION");
+                    }
+                    if env {
+                        defs.push("ENVIRONMENT_MAP");
+                    }
+                    let compiled = compiler.compile(shader, &defs);
+                    assert!(
+                        compiled.module.entry_points.iter().any(|e| e.stage == naga::ShaderStage::Fragment),
+                        "pairing={pairing} {shader} {defs:?}: missing fragment entry point"
+                    );
+                }
             }
         }
     }

@@ -1318,23 +1318,25 @@ fn nif_fragment(
         let desert_opaque_or_mask = desert_am != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND
             && desert_am != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_PREMULTIPLIED
             && desert_am != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ADD;
-        if surface.emissive_rule.w < 0.5
-            && !desert_has_env
-            && desert_opaque_or_mask
-            && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u
-            && pbr_input.material.metallic < 0.05
-        {
+        if desert_opaque_or_mask && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+            let is_dry_unauthored = surface.emissive_rule.w < 0.5
+                && !desert_has_env
+                && pbr_input.material.metallic < 0.05;
             var r_cal = pbr_input.material.perceptual_roughness;
-            @if(VERTEX_UVS_A) {
-                if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_SPECULAR_TEXTURE_BIT) != 0u {
-                    let mask_r = mix(0.94, r_cal, smoothstep(0.10, 0.85, desert_raw_mask));
-                    r_cal = max(r_cal, mask_r);
+            if is_dry_unauthored {
+                @if(VERTEX_UVS_A) {
+                    if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_SPECULAR_TEXTURE_BIT) != 0u {
+                        let mask_r = mix(0.86, r_cal, smoothstep(0.06, 0.78, desert_raw_mask));
+                        r_cal = max(r_cal, mask_r);
+                    }
                 }
+                pbr_input.material.reflectance = min(pbr_input.material.reflectance, vec3(0.47));
             }
+            // Universal Kaplanyan & Hill Specular AA (all opaque/mask surfaces including metals & authored PBR).
+            let var_cap = select(0.10, 0.18, is_dry_unauthored);
             let a_aa = r_cal * r_cal;
-            let a_filtered = sqrt(clamp(a_aa * a_aa + clamp(0.25 * desert_n_var, 0.0, 0.18), 0.002, 1.0));
+            let a_filtered = sqrt(clamp(a_aa * a_aa + clamp(0.25 * desert_n_var, 0.0, var_cap), 0.002, 1.0));
             pbr_input.material.perceptual_roughness = clamp(sqrt(a_filtered), r_cal, 0.98);
-            pbr_input.material.reflectance = min(pbr_input.material.reflectance, vec3(0.38));
         }
     }
     // NVF_PBR_PARALLAX_MASK (nvf-assets authored.rs `parallax_mask`, a development switch, off
