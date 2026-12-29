@@ -329,8 +329,10 @@ fn fragment(
     @if(NVF_PHYSICAL_PBR) {
         @if(NVF_SKYLIGHTING) let g_fol_spec = nvf_foliage_specular_strength();
         @if(!NVF_SKYLIGHTING) let g_fol_spec = 1.0;
-        let g_r0 = clamp(mix(0.92, pbr_input.material.perceptual_roughness, saturate(g_fol_spec)), 0.38, 0.96);
-        pbr_input.material.reflectance = vec3<f32>(mix(0.08, pbr_input.material.reflectance.x, saturate(g_fol_spec)));
+        let g_fol_w = saturate(g_fol_spec);
+        let g_fol_boost = max(g_fol_spec - 1.0, 0.0);
+        let g_r0 = clamp(mix(0.92, pbr_input.material.perceptual_roughness, g_fol_w) - 0.14 * g_fol_boost, 0.34, 0.96);
+        pbr_input.material.reflectance = vec3<f32>(clamp(mix(0.08, pbr_input.material.reflectance.x, g_fol_w) + 0.14 * g_fol_boost, 0.08, 0.62));
         let g_dndx = dpdx(pbr_input.N);
         let g_dndy = dpdy(pbr_input.N);
         let g_n_var = dot(g_dndx, g_dndx) + dot(g_dndy, g_dndy);

@@ -78,7 +78,7 @@ import bevy_pbr::{
 @if(BINDLESS) import bevy_render::bindless::{bindless_textures_2d, bindless_samplers_filtering};
 @if(BINDLESS) import bevy_pbr::render::pbr_bindings::{material_indices, material_array};
 @if(!BINDLESS) import bevy_pbr::render::pbr_bindings;
-@if(TERRAIN_HEIGHT_BLEND) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT;
+@if(TERRAIN_HEIGHT_BLEND || (NVF_PHYSICAL_PBR && !SURFACE_BAKE && !TERRAIN_ANTI_TILING)) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT;
 @if(TERRAIN_HEIGHT_BLEND) import nvforever::terrain_weights::{terrain_height, terrain_ordered_shares, terrain_height_weights};
 @if(TERRAIN_PARALLAX && !TERRAIN_HEIGHT_BLEND) import nvforever::terrain_weights::terrain_ordered_shares;
 @if(TERRAIN_PARALLAX) import bevy_pbr::render::pbr_functions::calculate_view;
@@ -420,6 +420,108 @@ fn layer_normal_grad(k: u32, instance_index: u32, uv: vec2<f32>, dx: vec2<f32>, 
         if k == 4u { return height_reference(diffuse4, pbr_bindings::base_color_sampler, uv, dx, dy, source); }
         if k == 5u { return height_reference(diffuse5, pbr_bindings::base_color_sampler, uv, dx, dy, source); }
         return height_reference(diffuse0, pbr_bindings::base_color_sampler, uv, dx, dy, source);
+    }
+}
+
+// Phase M1 relief fallbacks when `TERRAIN_HEIGHT_BLEND` is disabled: multi-mip diffuse
+// high-pass for plain multi-layer splatting (base + painted layers) and coarsest-mip
+// reference luma for anti-tiled terrain (`raw[0..=n]` already fetched). Bindless callers
+// index `bindless_textures_2d` directly so drivers never receive an array texture argument.
+@if(NVF_PHYSICAL_PBR && !SURFACE_BAKE && !TERRAIN_HEIGHT_BLEND && !TERRAIN_ANTI_TILING && !BINDLESS) fn terrain_tex_highpass(t: texture_2d<f32>, s: sampler, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let sz = vec2<f32>(textureDimensions(t, 0));
+    let max_mip = f32(max(textureNumLevels(t), 1u) - 1u);
+    let lod = min(max_mip, max(0.0, 0.5 * log2(max(max(dot(dx * sz, dx * sz), dot(dy * sz, dy * sz)), 1e-12)) + view.mip_bias));
+    let fine_l = dot(textureSampleLevel(t, s, uv, lod).rgb, luma_w);
+    let coarse_l = dot(textureSampleLevel(t, s, uv, min(max_mip, lod + 2.0)).rgb, luma_w);
+    return clamp((fine_l - coarse_l) / max(coarse_l, 0.06), -0.35, 0.35);
+}
+
+@if(NVF_PHYSICAL_PBR && !SURFACE_BAKE && !TERRAIN_HEIGHT_BLEND && !TERRAIN_ANTI_TILING) fn terrain_base_highpass(instance_index: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    @if(BINDLESS) {
+        let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+        let slot = material_slot(instance_index);
+        let tex = material_indices[slot].base_color_texture;
+        let smp = material_indices[slot].base_color_sampler;
+        let sz = vec2<f32>(textureDimensions(bindless_textures_2d[tex], 0));
+        let max_mip = f32(max(textureNumLevels(bindless_textures_2d[tex]), 1u) - 1u);
+        let lod = min(max_mip, max(0.0, 0.5 * log2(max(max(dot(dx * sz, dx * sz), dot(dy * sz, dy * sz)), 1e-12)) + view.mip_bias));
+        let fine_l = dot(textureSampleLevel(bindless_textures_2d[tex], bindless_samplers_filtering[smp], uv, lod).rgb, luma_w);
+        let coarse_l = dot(textureSampleLevel(bindless_textures_2d[tex], bindless_samplers_filtering[smp], uv, min(max_mip, lod + 2.0)).rgb, luma_w);
+        return clamp((fine_l - coarse_l) / max(coarse_l, 0.06), -0.35, 0.35);
+    }
+    @if(!BINDLESS) {
+        return terrain_tex_highpass(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, uv, dx, dy);
+    }
+}
+
+@if(NVF_PHYSICAL_PBR && !SURFACE_BAKE && !TERRAIN_HEIGHT_BLEND && !TERRAIN_ANTI_TILING) fn terrain_layer_highpass(k: u32, instance_index: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    @if(BINDLESS) {
+        let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+        let slot = material_slot(instance_index);
+        let i = terrain_indices[slot];
+        var tex = i.diffuse0;
+        if k == 1u { tex = i.diffuse1; }
+        if k == 2u { tex = i.diffuse2; }
+        if k == 3u { tex = i.diffuse3; }
+        if k == 4u { tex = i.diffuse4; }
+        if k == 5u { tex = i.diffuse5; }
+        let smp = material_indices[slot].base_color_sampler;
+        let sz = vec2<f32>(textureDimensions(bindless_textures_2d[tex], 0));
+        let max_mip = f32(max(textureNumLevels(bindless_textures_2d[tex]), 1u) - 1u);
+        let lod = min(max_mip, max(0.0, 0.5 * log2(max(max(dot(dx * sz, dx * sz), dot(dy * sz, dy * sz)), 1e-12)) + view.mip_bias));
+        let fine_l = dot(textureSampleLevel(bindless_textures_2d[tex], bindless_samplers_filtering[smp], uv, lod).rgb, luma_w);
+        let coarse_l = dot(textureSampleLevel(bindless_textures_2d[tex], bindless_samplers_filtering[smp], uv, min(max_mip, lod + 2.0)).rgb, luma_w);
+        return clamp((fine_l - coarse_l) / max(coarse_l, 0.06), -0.35, 0.35);
+    }
+    @if(!BINDLESS) {
+        if k == 1u { return terrain_tex_highpass(diffuse1, pbr_bindings::base_color_sampler, uv, dx, dy); }
+        if k == 2u { return terrain_tex_highpass(diffuse2, pbr_bindings::base_color_sampler, uv, dx, dy); }
+        if k == 3u { return terrain_tex_highpass(diffuse3, pbr_bindings::base_color_sampler, uv, dx, dy); }
+        if k == 4u { return terrain_tex_highpass(diffuse4, pbr_bindings::base_color_sampler, uv, dx, dy); }
+        if k == 5u { return terrain_tex_highpass(diffuse5, pbr_bindings::base_color_sampler, uv, dx, dy); }
+        return terrain_tex_highpass(diffuse0, pbr_bindings::base_color_sampler, uv, dx, dy);
+    }
+}
+
+@if(NVF_PHYSICAL_PBR && !SURFACE_BAKE && TERRAIN_ANTI_TILING && !TERRAIN_HEIGHT_BLEND) fn terrain_base_coarsest_luma(instance_index: u32) -> f32 {
+    let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+    @if(BINDLESS) {
+        let slot = material_slot(instance_index);
+        let tex = material_indices[slot].base_color_texture;
+        let smp = material_indices[slot].base_color_sampler;
+        let last_mip = f32(max(textureNumLevels(bindless_textures_2d[tex]), 1u) - 1u);
+        return dot(textureSampleLevel(bindless_textures_2d[tex], bindless_samplers_filtering[smp], vec2<f32>(0.5), last_mip).rgb, luma_w);
+    }
+    @if(!BINDLESS) {
+        let last_mip = f32(max(textureNumLevels(pbr_bindings::base_color_texture), 1u) - 1u);
+        return dot(textureSampleLevel(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, vec2<f32>(0.5), last_mip).rgb, luma_w);
+    }
+}
+
+@if(NVF_PHYSICAL_PBR && !SURFACE_BAKE && TERRAIN_ANTI_TILING && !TERRAIN_HEIGHT_BLEND) fn terrain_layer_coarsest_luma(k: u32, instance_index: u32) -> f32 {
+    let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+    @if(BINDLESS) {
+        let slot = material_slot(instance_index);
+        let i = terrain_indices[slot];
+        var tex = i.diffuse0;
+        if k == 1u { tex = i.diffuse1; }
+        if k == 2u { tex = i.diffuse2; }
+        if k == 3u { tex = i.diffuse3; }
+        if k == 4u { tex = i.diffuse4; }
+        if k == 5u { tex = i.diffuse5; }
+        let smp = material_indices[slot].base_color_sampler;
+        let last_mip = f32(max(textureNumLevels(bindless_textures_2d[tex]), 1u) - 1u);
+        return dot(textureSampleLevel(bindless_textures_2d[tex], bindless_samplers_filtering[smp], vec2<f32>(0.5), last_mip).rgb, luma_w);
+    }
+    @if(!BINDLESS) {
+        if k == 1u { let lm = f32(max(textureNumLevels(diffuse1), 1u) - 1u); return dot(textureSampleLevel(diffuse1, pbr_bindings::base_color_sampler, vec2<f32>(0.5), lm).rgb, luma_w); }
+        if k == 2u { let lm = f32(max(textureNumLevels(diffuse2), 1u) - 1u); return dot(textureSampleLevel(diffuse2, pbr_bindings::base_color_sampler, vec2<f32>(0.5), lm).rgb, luma_w); }
+        if k == 3u { let lm = f32(max(textureNumLevels(diffuse3), 1u) - 1u); return dot(textureSampleLevel(diffuse3, pbr_bindings::base_color_sampler, vec2<f32>(0.5), lm).rgb, luma_w); }
+        if k == 4u { let lm = f32(max(textureNumLevels(diffuse4), 1u) - 1u); return dot(textureSampleLevel(diffuse4, pbr_bindings::base_color_sampler, vec2<f32>(0.5), lm).rgb, luma_w); }
+        if k == 5u { let lm = f32(max(textureNumLevels(diffuse5), 1u) - 1u); return dot(textureSampleLevel(diffuse5, pbr_bindings::base_color_sampler, vec2<f32>(0.5), lm).rgb, luma_w); }
+        let lm = f32(max(textureNumLevels(diffuse0), 1u) - 1u);
+        return dot(textureSampleLevel(diffuse0, pbr_bindings::base_color_sampler, vec2<f32>(0.5), lm).rgb, luma_w);
     }
 }
 
@@ -1011,6 +1113,11 @@ fn fragment(
             @if(!TERRAIN_PARALLAX) let bias_scale = exp2(view.mip_bias);
             @if(!TERRAIN_PARALLAX) let uv_dx = dpdx(uv) * bias_scale;
             @if(!TERRAIN_PARALLAX) let uv_dy = dpdy(uv) * bias_scale;
+            @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) {
+                if (standard.flags & STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u {
+                    terrain_relief_h = terrain_base_highpass(in.instance_index, uv, cav_dx, cav_dy);
+                }
+            }
             for (var k = 0u; k < min(counts.x, 6u); k += 1u) {
                 @if(!TERRAIN_PARALLAX) {
                     // A layer of opacity 0 here has a share of 0, which leaves the colour and
@@ -1026,6 +1133,9 @@ fn fragment(
                         }
                         colour = mix(colour, texel.rgb * tint * standard.base_color.rgb, share);
                         normal = mix(normal, layer_n, share);
+                        @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) {
+                            terrain_relief_h = mix(terrain_relief_h, terrain_layer_highpass(k, in.instance_index, uv, cav_dx, cav_dy), share);
+                        }
                     }
                 }
                 @if(TERRAIN_PARALLAX) {
@@ -1038,34 +1148,14 @@ fn fragment(
                         }
                         colour = mix(colour, texel.rgb * tint * standard.base_color.rgb, share);
                         normal = mix(normal, layer_n, share);
+                        @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) {
+                            terrain_relief_h = mix(terrain_relief_h, terrain_layer_highpass(k, in.instance_index, uv, cav_dx, cav_dy), share);
+                        }
                     }
                 }
             }
             pbr_input.material.base_color = vec4(colour, 1.0);
             pbr_input.N = normalize(normal);
-            @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) {
-                // Multi-mip diffuse high-pass on base layer when height blending is off.
-                let t_luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
-                @if(BINDLESS) {
-                    let t_slot = material_slot(in.instance_index);
-                    let t_tex = material_indices[t_slot].base_color_texture;
-                    let t_smp = material_indices[t_slot].base_color_sampler;
-                    let t_sz = vec2<f32>(textureDimensions(bindless_textures_2d[t_tex], 0));
-                    let t_max_mip = f32(max(textureNumLevels(bindless_textures_2d[t_tex]), 1u) - 1u);
-                    let t_lod = min(t_max_mip, max(0.0, 0.5 * log2(max(max(dot(cav_dx * t_sz, cav_dx * t_sz), dot(cav_dy * t_sz, cav_dy * t_sz)), 1e-12)) + view.mip_bias));
-                    let t_fine = dot(textureSampleLevel(bindless_textures_2d[t_tex], bindless_samplers_filtering[t_smp], uv, t_lod).rgb, t_luma_w);
-                    let t_coarse = dot(textureSampleLevel(bindless_textures_2d[t_tex], bindless_samplers_filtering[t_smp], uv, min(t_max_mip, t_lod + 2.0)).rgb, t_luma_w);
-                    terrain_relief_h = (t_fine - t_coarse) / max(t_coarse, 0.06);
-                }
-                @if(!BINDLESS) {
-                    let t_sz = vec2<f32>(textureDimensions(pbr_bindings::base_color_texture, 0));
-                    let t_max_mip = f32(max(textureNumLevels(pbr_bindings::base_color_texture), 1u) - 1u);
-                    let t_lod = min(t_max_mip, max(0.0, 0.5 * log2(max(max(dot(cav_dx * t_sz, cav_dx * t_sz), dot(cav_dy * t_sz, cav_dy * t_sz)), 1e-12)) + view.mip_bias));
-                    let t_fine = dot(textureSampleLevel(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, uv, t_lod).rgb, t_luma_w);
-                    let t_coarse = dot(textureSampleLevel(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, uv, min(t_max_mip, t_lod + 2.0)).rgb, t_luma_w);
-                    terrain_relief_h = (t_fine - t_coarse) / max(t_coarse, 0.06);
-                }
-            }
         }
         @if(TERRAIN_HEIGHT_BLEND && !TERRAIN_ANTI_TILING) {
             let n = min(counts.x, 6u);
@@ -1203,6 +1293,19 @@ fn fragment(
                 @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) {
                     for (var j = 0u; j <= n; j += 1u) {
                         terrain_relief_h += f[j] * height[j];
+                    }
+                }
+            }
+            @if(!TERRAIN_HEIGHT_BLEND && NVF_PHYSICAL_PBR && !SURFACE_BAKE) {
+                let t_luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+                if f[0] != 0.0 && terrain_base_textured(flags) {
+                    let ref_l = terrain_base_coarsest_luma(in.instance_index);
+                    terrain_relief_h += f[0] * clamp((dot(raw[0].rgb, t_luma_w) - ref_l) / max(ref_l, 0.06), -0.35, 0.35);
+                }
+                for (var k = 0u; k < n; k += 1u) {
+                    if f[k + 1u] != 0.0 {
+                        let ref_l = terrain_layer_coarsest_luma(k, in.instance_index);
+                        terrain_relief_h += f[k + 1u] * clamp((dot(raw[k + 1u].rgb, t_luma_w) - ref_l) / max(ref_l, 0.06), -0.35, 0.35);
                     }
                 }
             }

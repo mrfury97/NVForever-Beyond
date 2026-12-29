@@ -572,6 +572,7 @@ impl SourceStamp {
         hash_vec4(&mut h, e.holes);
         hash_vec4(&mut h, e.holes_edge);
         hash_vec4(&mut h, e.soft);
+        hash_f32(&mut h, e.world_mat_class);
         e.skin.hash(&mut h);
         e.foliage.hash(&mut h);
         Self(h.finish())
@@ -2264,6 +2265,7 @@ mod tests {
             extension.fire_period => 0.371,
             extension.terrain_repeat => 0.371,
             extension.metal_gain => 0.371,
+            extension.world_mat_class => 2.0,
             extension.refract => !e.refract,
             extension.decal => !e.decal,
             extension.hard_edges => !e.hard_edges,

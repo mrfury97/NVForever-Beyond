@@ -278,19 +278,25 @@ fn fragment(
     // samples it covers and the depth test is for equality: nothing to test here.
     @if(!PREPASS_PIPELINE && PREPASS_COVERAGE) pbr_input.material.base_color.a = 1.0;
     @if(!PREPASS_PIPELINE && !SOFT_EDGES && !PREPASS_COVERAGE) pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
-    // Preserve legacy matte tree foliage look in Display mode; under Physical PBR apply
+    // Preserve legacy matte tree foliage & bark look in Display mode; under Physical PBR apply
     // waxy cuticle specular + Specular AA (Phase M2).
     @if(!PREPASS_PIPELINE && !NVF_PHYSICAL_PBR && TREE_LEAVES) {
         pbr_input.material.perceptual_roughness = 1.0;
         pbr_input.material.reflectance = vec3<f32>(0.1);
+    }
+    @if(!PREPASS_PIPELINE && !NVF_PHYSICAL_PBR && TREE_BARK) {
+        pbr_input.material.perceptual_roughness = 0.9;
+        pbr_input.material.reflectance = vec3<f32>(0.2);
     }
     @if(!PREPASS_PIPELINE && NVF_PHYSICAL_PBR) {
         @if(NVF_SKYLIGHTING) let t_fol_spec = nvf_foliage_specular_strength();
         @if(!NVF_SKYLIGHTING) let t_fol_spec = 1.0;
         var t_r0 = pbr_input.material.perceptual_roughness;
         @if(TREE_LEAVES) {
-            t_r0 = clamp(mix(0.92, t_r0, saturate(t_fol_spec)), 0.38, 0.96);
-            pbr_input.material.reflectance = vec3<f32>(mix(0.12, pbr_input.material.reflectance.x, saturate(t_fol_spec)));
+            let t_fol_w = saturate(t_fol_spec);
+            let t_fol_boost = max(t_fol_spec - 1.0, 0.0);
+            t_r0 = clamp(mix(0.92, t_r0, t_fol_w) - 0.14 * t_fol_boost, 0.34, 0.96);
+            pbr_input.material.reflectance = vec3<f32>(clamp(mix(0.12, pbr_input.material.reflectance.x, t_fol_w) + 0.14 * t_fol_boost, 0.12, 0.62));
         }
         let t_dndx = dpdx(pbr_input.N);
         let t_dndy = dpdy(pbr_input.N);

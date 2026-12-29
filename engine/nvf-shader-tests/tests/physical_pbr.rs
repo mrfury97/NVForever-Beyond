@@ -903,3 +903,69 @@ fn folded_terrain_selects_each_layer_normal_format() {
         assert!(native.into_iter().zip(expanded).all(|(a, b)| (a - b).abs() <= 1.0 / 255.0));
     }
 }
+
+#[test]
+fn materials_m1_m2_variants_validate_across_terrain_and_nif_exclusions() {
+    let mut compiler = Compiler::with_physical_pbr();
+
+    // All 4 terrain combinations (height-blend x anti-tiling) x parallax under Physical PBR + Skylighting.
+    for height in [false, true] {
+        for anti in [false, true] {
+            for parallax in [false, true] {
+                let mut defs = vec!["NVF_PHYSICAL_PBR", "NVF_SKYLIGHTING"];
+                if height {
+                    defs.push("TERRAIN_HEIGHT_BLEND");
+                }
+                if anti {
+                    defs.push("TERRAIN_ANTI_TILING");
+                }
+                if parallax {
+                    defs.push("TERRAIN_PARALLAX");
+                }
+                let shader = compiler.compile("nvforever/terrain.wesl", &defs);
+                assert!(
+                    shader.module.entry_points.iter().any(|e| e.stage == naga::ShaderStage::Fragment),
+                    "{defs:?}: terrain fragment entry point"
+                );
+                assert_eq!(
+                    has_fn(&shader, "terrain_layer_highpass"),
+                    !height && !anti,
+                    "{defs:?}: plain multi-layer highpass fallback iff !height && !anti"
+                );
+                assert_eq!(
+                    has_fn(&shader, "terrain_layer_coarsest_luma"),
+                    !height && anti,
+                    "{defs:?}: anti-tiled coarsest-luma relief fallback iff !height && anti"
+                );
+            }
+        }
+    }
+
+    // NIF Layer 1 exclusions (PIPBOY_SCREEN, REFRACT) never link world_micro_grain or M1/M2 skylight getters;
+    // normal world & 1P weapon pipelines do.
+    for extra in [&["PIPBOY_SCREEN"][..], &["REFRACT", "VIEW_TRANSMISSION_TEXTURE"][..]] {
+        let mut defs = vec!["NVF_PHYSICAL_PBR", "NVF_SKYLIGHTING"];
+        defs.extend_from_slice(extra);
+        let shader = compiler.compile("nvf_assets/nif_material.wesl", &defs);
+        assert!(
+            shader.module.entry_points.iter().any(|e| e.stage == naga::ShaderStage::Fragment),
+            "{defs:?}: nif fragment entry point"
+        );
+        assert!(
+            !has_fn(&shader, "world_micro_grain"),
+            "{defs:?}: excluded NIF shader must not link world_micro_grain"
+        );
+        assert!(
+            !has_fn(&shader, "nvf_cavity_strength"),
+            "{defs:?}: excluded NIF shader must not link nvf_cavity_strength"
+        );
+    }
+
+    // First-person weapon pipeline links both M2 world_micro_grain and nvf_micro_shadow.
+    let fp = compiler.compile(
+        "nvf_assets/nif_material.wesl",
+        &["NVF_PHYSICAL_PBR", "NVF_SKYLIGHTING", "FIRST_PERSON_DEPTH", "NVF_PBR_REFLECT"],
+    );
+    assert!(has_fn(&fp, "world_micro_grain"), "1P weapon links world_micro_grain");
+    assert!(has_fn(&fp, "nvf_micro_shadow"), "1P weapon links nvf_micro_shadow");
+}

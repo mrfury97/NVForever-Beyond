@@ -658,7 +658,6 @@ impl ShaderOverlayState {
                 self.config.ao = def.ao;
                 self.config.ssgi = def.ssgi;
                 self.config.skylighting = def.skylighting;
-        self.config.materials = def.materials;
                 self.config.skylighting.debug_mode = keep_debug;
                 self.config.skylighting.micro_shadow_strength = keep_micro;
             }
@@ -1996,5 +1995,29 @@ mod tests {
         st.reset_page(None);
         assert!(!st.config.bend_sss.debug_view);
         assert!(!st.env_bend_debug_override);
+    }
+
+    #[test]
+    fn reset_indirect_page_does_not_clobber_terrain_materials_config() {
+        let mut st = ShaderOverlayState::default();
+        st.config.materials.normal_relief_strength = 1.5;
+        st.config.materials.cavity_strength = 1.25;
+        st.config.materials.world_pbr_enabled = false;
+        st.config.materials.foliage_specular_strength = 1.4;
+        assert!(st.page_dirty(PageId::Terrain));
+        assert!(!st.page_dirty(PageId::Indirect));
+
+        // Resetting PageId::Indirect must leave [materials] intact.
+        st.active_page = PageId::Indirect;
+        st.reset_page(None);
+        assert_eq!(st.config.materials.normal_relief_strength, 1.5);
+        assert_eq!(st.config.materials.cavity_strength, 1.25);
+        assert!(!st.config.materials.world_pbr_enabled);
+        assert_eq!(st.config.materials.foliage_specular_strength, 1.4);
+
+        // Resetting PageId::Terrain resets [materials] back to defaults.
+        st.active_page = PageId::Terrain;
+        st.reset_page(None);
+        assert_eq!(st.config.materials, ShaderConfig::default().materials);
     }
 }

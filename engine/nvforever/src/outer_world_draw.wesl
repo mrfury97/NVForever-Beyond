@@ -763,18 +763,21 @@ fn fragment(
 
     pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness, 0.0, 1.0);
 
-    // Preserve legacy matte tree foliage look in Display mode; Physical PBR uses waxy cuticle below.
+    // Preserve legacy matte tree foliage & bark look in Display mode; Physical PBR uses waxy cuticle below.
     @if(!NVF_PHYSICAL_PBR) {
         if is_tree_leaves {
             pbr_input.material.perceptual_roughness = 1.0;
             pbr_input.material.reflectance = vec3<f32>(0.1);
+        } else if (mat.flags & MAT_FLAG_TREE_BARK) != 0u {
+            pbr_input.material.perceptual_roughness = 0.9;
+            pbr_input.material.reflectance = vec3<f32>(0.2);
         }
     }
 
     // Phase M1 + M2: env-metal calibration fix, live normal-map relief boost, per-texel
-    // multi-mip diffuse cavity AO, 3-layer world procedural PBR separation (`mat._pad0` 1..5),
-    // close-up tangent-space micro-grain normals, foliage waxy cuticle tuning, and
-    // universal Kaplanyan & Hill (2016) Specular AA under Physical PBR.
+    // multi-mip diffuse cavity AO, 3-layer world procedural PBR separation (`mat._pad0` 1..5,
+    // `6` = Layer 1 excluded), close-up tangent-space micro-grain normals, foliage waxy cuticle
+    // tuning, and universal Kaplanyan & Hill (2016) Specular AA under Physical PBR.
     @if(NVF_PHYSICAL_PBR) var outer_synth_metal = 0.0;
     @if(NVF_PHYSICAL_PBR) {
         @if(NVF_SKYLIGHTING) let m_relief = nvf_normal_relief_strength();
@@ -788,10 +791,12 @@ fn fragment(
         @if(!ENVIRONMENT_MAP) let outer_can_metallic = false;
         @if(ENVIRONMENT_MAP && (NVF_PBR_REFLECT || NVF_PBR_METAL)) let outer_can_metallic = outer_view_has_cube();
         @if(ENVIRONMENT_MAP && !NVF_PBR_REFLECT && !NVF_PBR_METAL) let outer_can_metallic = true;
+        var r_cal = pbr_input.material.perceptual_roughness;
+        var is_dry_unauthored = false;
         if !is_unlit {
             let gn_len2 = dot(pbr_input.world_normal, pbr_input.world_normal);
             let gn = select(pbr_input.N, pbr_input.world_normal * inverseSqrt(max(gn_len2, 1e-12)), gn_len2 > 1e-12);
-            let is_unauthored_world = !is_authored && !is_tree;
+            let is_unauthored_world = !is_authored && !is_tree && (mat.flags & MAT_FLAG_DECAL) == 0u && mat._pad0 != 6u;
             // 1. Live normal-map relief boost on un-authored vanilla normals.
             if is_unauthored_world && m_relief > 1.001 {
                 let ndg = dot(pbr_input.N, gn);
@@ -822,15 +827,17 @@ fn fragment(
                 pbr_input.specular_occlusion *= mix(0.30, 1.0, m_cav_eff);
             }
             // 3. Phase M2 Layer 3 per-pixel material separation (`mat._pad0` class 1..5) + close-up micro-grain.
-            var r_cal = pbr_input.material.perceptual_roughness;
             var outer_synthesized = false;
             if is_tree_leaves {
-                r_cal = clamp(mix(0.92, r_cal, saturate(m_fol_spec)), 0.38, 0.96);
-                pbr_input.material.reflectance = vec3<f32>(mix(0.12, pbr_input.material.reflectance.x, saturate(m_fol_spec)));
-            } else if is_unauthored_world && mat._pad0 > 0u && m_pbr_str > 1e-4 {
+                let fol_w = saturate(m_fol_spec);
+                let fol_boost = max(m_fol_spec - 1.0, 0.0);
+                r_cal = clamp(mix(0.92, r_cal, fol_w) - 0.14 * fol_boost, 0.34, 0.96);
+                pbr_input.material.reflectance = vec3<f32>(clamp(mix(0.12, pbr_input.material.reflectance.x, fol_w) + 0.14 * fol_boost, 0.12, 0.62));
+            } else if is_unauthored_world && mat._pad0 >= 1u && mat._pad0 <= 5u && m_pbr_str > 1e-4 {
                 outer_synthesized = true;
                 let pbr_w = saturate(m_pbr_str);
                 let pbr_boost = max(m_pbr_str - 1.0, 0.0);
+                let grain_scale = 1.0 + 0.6 * pbr_boost;
                 let rgb = pbr_input.material.base_color.rgb;
                 let cmax = max(rgb.r, max(rgb.g, rgb.b));
                 let cmin = min(rgb.r, min(rgb.g, rgb.b));
@@ -868,8 +875,9 @@ fn fragment(
                     let brass = select(0.0, smoothstep(0.35, 0.70, env_m) * smoothstep(0.15, 0.45, lum), has_env_m);
                     let is_warm_diel = smoothstep(0.22, 0.50, sat) * smoothstep(0.20, 0.55, warm) * (1.0 - smoothstep(0.45, 0.78, m_raw));
                     let metal_prob = saturate(m_raw * max(achrom, brass * 0.85) * (1.0 - is_warm_diel));
-                    metal_tgt = select(0.0, clamp(0.55 + 0.32 * m_raw + 0.05 * pbr_boost, 0.55, 0.90) * metal_prob, outer_can_metallic);
-                    r_tgt = mix(mix(0.88, 0.64, spec_m), mix(0.60, 0.24, m_raw), metal_prob);
+                    metal_tgt = select(0.0, clamp(0.55 + 0.32 * m_raw + 0.06 * pbr_boost, 0.55, 0.92) * metal_prob, outer_can_metallic);
+                    let r_metal = clamp(mix(0.60, 0.24, m_raw) - 0.06 * pbr_boost, 0.18, 0.62);
+                    r_tgt = mix(mix(0.88, 0.64, spec_m), r_metal, metal_prob);
                     f0_refl = 0.50;
                     pbr_input.material.base_color = vec4<f32>(
                         mix(rgb, max(rgb, vec3<f32>(0.14)), metal_tgt * 0.65 * pbr_w),
@@ -878,17 +886,19 @@ fn fragment(
                     if detail_fade > 0.005 && has_tangent {
                         let tbn_g = pbr_functions::calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
                         let gr = outer_micro_grain(sample_uv, vec2<f32>(260.0, 42.0), tbn_g[0], tbn_g[1], pbr_input.N);
-                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.025 * detail_fade * mix(0.4, 1.0, metal_prob)));
-                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.10 * detail_fade, 0.18, 0.96);
+                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.025 * grain_scale * detail_fade * mix(0.4, 1.0, metal_prob)));
+                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.10 * grain_scale * detail_fade, 0.18, 0.96);
                     }
                 } else if mat._pad0 == 2u {
                     // Class 2: Painted / Weathered Metal & Vehicles.
                     let m_hi = select(smoothstep(0.24, 0.78, spec_m), max(smoothstep(0.18, 0.70, env_m), smoothstep(0.28, 0.78, spec_m)), has_env_m);
                     let bare_trim = m_hi * (1.0 - smoothstep(0.14, 0.26, sat));
                     let glossy_paint = m_hi * smoothstep(0.18, 0.36, sat);
-                    metal_tgt = select(0.0, clamp(0.55 + 0.30 * m_hi, 0.55, 0.85) * bare_trim, outer_can_metallic);
-                    r_tgt = mix(mix(mix(0.92, 0.72, spec_m), mix(0.48, 0.28, m_hi), glossy_paint), mix(0.52, 0.22, m_hi), bare_trim);
-                    f0_refl = mix(0.38, 0.54, max(glossy_paint, bare_trim));
+                    metal_tgt = select(0.0, clamp(0.55 + 0.30 * m_hi + 0.06 * pbr_boost, 0.55, 0.88) * bare_trim, outer_can_metallic);
+                    let r_paint = clamp(mix(0.48, 0.28, m_hi) - 0.06 * pbr_boost, 0.22, 0.52);
+                    let r_trim = clamp(mix(0.52, 0.22, m_hi) - 0.06 * pbr_boost, 0.18, 0.56);
+                    r_tgt = mix(mix(mix(0.92, 0.72, spec_m), r_paint, glossy_paint), r_trim, bare_trim);
+                    f0_refl = clamp(mix(0.38, 0.54, max(glossy_paint, bare_trim)) + 0.04 * pbr_boost * max(glossy_paint, bare_trim), 0.38, 0.58);
                     pbr_input.material.base_color = vec4<f32>(
                         mix(rgb, max(rgb, vec3<f32>(0.14)), metal_tgt * 0.60 * pbr_w),
                         pbr_input.material.base_color.a,
@@ -896,46 +906,46 @@ fn fragment(
                     if detail_fade > 0.005 && has_tangent {
                         let tbn_g = pbr_functions::calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
                         let gr = outer_micro_grain(sample_uv, vec2<f32>(240.0, 48.0), tbn_g[0], tbn_g[1], pbr_input.N);
-                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.022 * detail_fade));
-                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.09 * detail_fade, 0.20, 0.96);
+                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.022 * grain_scale * detail_fade));
+                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.09 * grain_scale * detail_fade, 0.20, 0.96);
                     }
                 } else if mat._pad0 == 3u {
                     // Class 3: Wood / Planks / Crates.
                     let m = smoothstep(0.10, 0.75, spec_m);
                     let hw = smoothstep(0.72, 0.90, spec_m) * (1.0 - smoothstep(0.10, 0.20, sat));
-                    metal_tgt = select(0.0, hw * 0.45, outer_can_metallic);
-                    r_tgt = mix(0.90, 0.62, m);
-                    f0_refl = mix(0.36, 0.48, m);
+                    metal_tgt = select(0.0, hw * clamp(0.45 + 0.12 * pbr_boost, 0.45, 0.55), outer_can_metallic);
+                    r_tgt = clamp(mix(0.90, 0.62, m) - 0.06 * pbr_boost * m, 0.52, 0.94);
+                    f0_refl = clamp(mix(0.36, 0.48, m) + 0.04 * pbr_boost * m, 0.36, 0.52);
                     if detail_fade > 0.005 && has_tangent {
                         let tbn_g = pbr_functions::calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
                         let gr = outer_micro_grain(sample_uv, vec2<f32>(240.0, 32.0), tbn_g[0], tbn_g[1], pbr_input.N);
-                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.055 * detail_fade));
-                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.10 * detail_fade, 0.45, 0.96);
+                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.055 * grain_scale * detail_fade));
+                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.10 * grain_scale * detail_fade, 0.45, 0.96);
                     }
                 } else if mat._pad0 == 4u {
                     // Class 4: Stone / Brick / Concrete / Asphalt / Plaster.
                     let m = smoothstep(0.12, 0.80, spec_m);
                     metal_tgt = 0.0;
-                    r_tgt = mix(0.94, 0.68, m);
-                    f0_refl = mix(0.35, 0.48, m);
+                    r_tgt = clamp(mix(0.94, 0.68, m) - 0.06 * pbr_boost * m, 0.58, 0.96);
+                    f0_refl = clamp(mix(0.35, 0.48, m) + 0.04 * pbr_boost * m, 0.35, 0.52);
                     if detail_fade > 0.005 && has_tangent {
                         let tbn_g = pbr_functions::calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
                         let gr = outer_micro_grain(sample_uv, vec2<f32>(210.0, 210.0), tbn_g[0], tbn_g[1], pbr_input.N);
-                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.065 * detail_fade));
-                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.12 * detail_fade, 0.55, 0.98);
+                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.065 * grain_scale * detail_fade));
+                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.12 * grain_scale * detail_fade, 0.55, 0.98);
                     }
                 } else {
                     // Class 5: Ceramic / Plastic / Rubber.
                     let m = smoothstep(0.20, 0.80, spec_m);
                     let is_rubber = (1.0 - smoothstep(0.18, 0.30, lum)) * (1.0 - smoothstep(0.15, 0.28, sat)) * (1.0 - smoothstep(0.35, 0.55, spec_m));
                     metal_tgt = 0.0;
-                    r_tgt = mix(mix(0.52, 0.22, m), mix(0.84, 0.62, spec_m), is_rubber);
-                    f0_refl = mix(0.52, 0.42, is_rubber);
+                    r_tgt = clamp(mix(mix(0.52, 0.22, m), mix(0.84, 0.62, spec_m), is_rubber) - 0.06 * pbr_boost * (1.0 - is_rubber), 0.18, 0.92);
+                    f0_refl = clamp(mix(0.52, 0.42, is_rubber) + 0.04 * pbr_boost * (1.0 - is_rubber), 0.40, 0.56);
                     if detail_fade > 0.005 && has_tangent {
                         let tbn_g = pbr_functions::calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
                         let gr = outer_micro_grain(sample_uv, vec2<f32>(280.0, 280.0), tbn_g[0], tbn_g[1], pbr_input.N);
-                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (mix(0.006, 0.020, is_rubber) * detail_fade));
-                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.06 * detail_fade, 0.18, 0.95);
+                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (mix(0.006, 0.020, is_rubber) * grain_scale * detail_fade));
+                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.06 * grain_scale * detail_fade, 0.18, 0.95);
                     }
                 }
                 r_cal = mix(r_cal, r_tgt, pbr_w);
@@ -945,7 +955,7 @@ fn fragment(
             }
             // Phase M1 fix: exclude `(mat.flags & MAT_FLAG_HAS_ENV_CUBE) != 0u` from `is_dry_unauthored`
             // (matching `nif_material.wesl`) so env-mapped exterior metals keep metallic sheen.
-            let is_dry_unauthored = !is_authored
+            is_dry_unauthored = !is_authored
                 && !is_tree
                 && !outer_synthesized
                 && (mat.flags & MAT_FLAG_HAS_ENV_CUBE) == 0u
@@ -960,9 +970,13 @@ fn fragment(
             if is_unauthored_world {
                 r_cal = clamp(r_cal + 0.12 * (1.0 - m_cav_eff) - 0.08 * m_ridge * min(m_cav_str, 1.2), 0.14, 0.98);
             }
-            let desert_dndx = dpdx(pbr_input.N);
-            let desert_dndy = dpdy(pbr_input.N);
-            let desert_n_var = dot(desert_dndx, desert_dndx) + dot(desert_dndy, desert_dndy);
+        }
+        // Screen-space normal derivatives evaluated in uniform control flow across 2x2 quads
+        // (lit and unlit triangles can share a quad boundary in the outer-world mega-draw).
+        let desert_dndx = dpdx(pbr_input.N);
+        let desert_dndy = dpdy(pbr_input.N);
+        let desert_n_var = dot(desert_dndx, desert_dndx) + dot(desert_dndy, desert_dndy);
+        if !is_unlit {
             let var_cap = select(0.10, 0.18, is_dry_unauthored);
             let a_aa = r_cal * r_cal;
             let a_filtered = sqrt(clamp(a_aa * a_aa + clamp(0.25 * desert_n_var, 0.0, var_cap), 0.002, 1.0));
@@ -1015,6 +1029,7 @@ fn fragment(
                     pbr_input.material.metallic = mix(pbr_input.material.metallic, 0.0, w);
                     terrain_emissive_keep = 1.0 - w;
                     pbr_input.diffuse_occlusion = mix(pbr_input.diffuse_occlusion, vec3<f32>(1.0), w);
+                    pbr_input.specular_occlusion = mix(pbr_input.specular_occlusion, 1.0, w);
                     @if(NVF_PBR_REFLECT) reflect_share = 1.0 - w;
                 }
             }
