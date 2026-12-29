@@ -570,7 +570,10 @@ impl ShaderOverlayState {
                     || self.config.water != self.saved_config.water
                     || self.config.wetness != self.saved_config.wetness
             }
-            PageId::Terrain => self.config.terrain != self.saved_config.terrain,
+            PageId::Terrain => {
+                self.config.terrain != self.saved_config.terrain
+                    || self.config.materials != self.saved_config.materials
+            }
             PageId::Grass => self.config.grass != self.saved_config.grass,
             PageId::Tonemapping => vp.is_tonemapping_dirty(svp),
             PageId::GlowBloom => {
@@ -655,6 +658,7 @@ impl ShaderOverlayState {
                 self.config.ao = def.ao;
                 self.config.ssgi = def.ssgi;
                 self.config.skylighting = def.skylighting;
+        self.config.materials = def.materials;
                 self.config.skylighting.debug_mode = keep_debug;
                 self.config.skylighting.micro_shadow_strength = keep_micro;
             }
@@ -668,7 +672,10 @@ impl ShaderOverlayState {
                 self.config.water = def.water;
                 self.config.wetness = def.wetness;
             }
-            PageId::Terrain => self.config.terrain = def.terrain,
+            PageId::Terrain => {
+                self.config.terrain = def.terrain;
+                self.config.materials = def.materials;
+            }
             PageId::Grass => self.config.grass = def.grass,
             PageId::Tonemapping => {
                 self.config.tonemapping = def.tonemapping;
@@ -718,6 +725,7 @@ impl ShaderOverlayState {
         let def = ShaderConfig::default();
         self.config.sky = def.sky;
         self.config.skylighting = def.skylighting;
+        self.config.materials = def.materials;
         self.config.physical_celestial = def.physical_celestial;
         self.config.clouds = def.clouds;
         self.config.fog = def.fog;
@@ -926,7 +934,8 @@ impl Plugin for ShaderOverlayPlugin {
         let bend_tuning: BendTuning = state.config.bend_sss.into();
         let fog_tuning: FogTuning = state.config.fog.into();
         let sky_tuning: SkyTuning = state.config.sky.into();
-        let skylighting_tuning: crate::skylighting::SkylightingTuning = state.config.skylighting.into();
+        let skylighting_tuning: crate::skylighting::SkylightingTuning =
+            state.config.skylighting.to_tuning(state.config.materials);
         let cloud_shadow_tuning: crate::cloud_shadows::CloudShadowTuning = state.config.clouds.to_shadow_tuning();
         let ssgi_tuning: SsgiTuning = state.config.ssgi.into();
         let ao_tuning: AoTuning = state.config.ao.into();
@@ -1280,7 +1289,7 @@ fn sync_live_tuning_b(
         }
     }
     if let Some(ref mut r) = gbuffer_fx.5 {
-        r.set_if_neq(state.config.skylighting.into());
+        r.set_if_neq(state.config.skylighting.to_tuning(state.config.materials));
     }
     if let Some(ref mut r) = gbuffer_fx.6 {
         r.set_if_neq(state.config.clouds.to_shadow_tuning());

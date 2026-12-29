@@ -58,6 +58,7 @@ import bevy_render::globals::Globals;
 @if(!PREPASS_PIPELINE && NVF_CANOPY && !NVF_FOLIAGE_SSS && (NVF_SUN_VISIBILITY || (NVF_BEND_SHADOWS && !FIRST_PERSON_DEPTH))) import bevy_pbr::render::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_NVF_OUTDOOR_SUN_BIT;
 @if(!PREPASS_PIPELINE && NVF_CANOPY && !NVF_FOLIAGE_SSS && NVF_SUN_VISIBILITY) import nvforever::sun_visibility::nvf_sun_visibility;
 @if(!PREPASS_PIPELINE && VISIBILITY_RANGE_DITHER) import bevy_pbr::render::pbr_functions::visibility_range_dither;
+@if(!PREPASS_PIPELINE && NVF_PHYSICAL_PBR && NVF_SKYLIGHTING) import nvforever::skylighting_sample::nvf_foliage_specular_strength;
 @if(!PREPASS_PIPELINE && NVF_SURFACE_BUFFER) import nvf_assets::surface_buffer::{
     nvf_surface_0, nvf_surface_1_with_flags, nvf_surface_2,
     MARK_NONE, FLAG_VALID, FLAG_FOLIAGE,
@@ -319,6 +320,24 @@ fn fragment(
         discard;
     }
     pbr_input.material.base_color.a = 1.0;
+    // Preserve vanilla matte grass in Display mode; under Physical PBR use waxy cuticle PBR
+    // scaled by live `foliage_specular_strength` + Kaplanyan Specular AA (Phase M2).
+    @if(!NVF_PHYSICAL_PBR) {
+        pbr_input.material.perceptual_roughness = 1.0;
+        pbr_input.material.reflectance = vec3<f32>(0.0);
+    }
+    @if(NVF_PHYSICAL_PBR) {
+        @if(NVF_SKYLIGHTING) let g_fol_spec = nvf_foliage_specular_strength();
+        @if(!NVF_SKYLIGHTING) let g_fol_spec = 1.0;
+        let g_r0 = clamp(mix(0.92, pbr_input.material.perceptual_roughness, saturate(g_fol_spec)), 0.38, 0.96);
+        pbr_input.material.reflectance = vec3<f32>(mix(0.08, pbr_input.material.reflectance.x, saturate(g_fol_spec)));
+        let g_dndx = dpdx(pbr_input.N);
+        let g_dndy = dpdy(pbr_input.N);
+        let g_n_var = dot(g_dndx, g_dndx) + dot(g_dndy, g_dndy);
+        let g_a = g_r0 * g_r0;
+        let g_af = sqrt(clamp(g_a * g_a + clamp(0.25 * g_n_var, 0.0, 0.14), 0.002, 1.0));
+        pbr_input.material.perceptual_roughness = clamp(sqrt(g_af), g_r0, 0.98);
+    }
     // Canopy shading: the dense root darker (occlusion and colour), the tips open.
     @if(!PREPASS_PIPELINE && NVF_CANOPY) var canopy_tip = 0.5;
     @if(!PREPASS_PIPELINE && NVF_CANOPY) {
@@ -386,7 +405,11 @@ fn fragment(
             }
             let back_wrap = saturate((-dot(pbr_input.N, L) + 0.42) / 1.42);
             let path_len = 0.42 / max(back_wrap, 0.30);
-            let beer = exp(-vec3<f32>(0.18, 0.16, 1.15) * path_len);
+            // Phase M2: chlorophyll-adaptive Beer-Lambert transmission (dry amber scrub vs emerald-gold leaves).
+            let green_w = saturate((albedo.g - albedo.r) * 4.0);
+            let sigma_dry = vec3<f32>(0.18, 0.20, 1.15);
+            let sigma_green = vec3<f32>(0.85, 0.12, 1.35);
+            let beer = exp(-mix(sigma_dry, sigma_green, green_w) * path_len);
             let cos_a = dot(pbr_input.V, -L);
             let g = 0.58;
             let denom = max(1.0 + g * g - 2.0 * g * cos_a, 0.05);
@@ -394,7 +417,8 @@ fn fragment(
             let phase = mix(0.65, min(hg, 3.2), 0.58);
             let transmission = albedo * (0.32 * back_wrap * phase * sh * tip_weight) * beer;
             let forward_rim = pow(saturate(cos_a * 0.5 + 0.5), 3.0);
-            let sheen = albedo * (rim_grazing * (0.12 + 0.32 * forward_rim) * sh * tip_weight) * vec3<f32>(1.15, 1.02, 0.78);
+            let sheen_tint = mix(vec3<f32>(1.15, 1.02, 0.78), vec3<f32>(0.95, 1.18, 0.72), green_w);
+            let sheen = albedo * (rim_grazing * (0.12 + 0.32 * forward_rim) * sh * tip_weight) * sheen_tint;
             lit += (transmission + sheen) * light.color.rgb * (view.exposure / 3.14159265);
         }
     }

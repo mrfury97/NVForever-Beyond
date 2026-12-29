@@ -656,7 +656,11 @@ fn nvf_foliage_direct(
     let t_in = vec3(1.0) - fresnel(vec3(0.04), max(back_wrap, 0.15));
     let t_out = vec3(1.0) - fresnel(vec3(0.04), ndotv);
     let path_len = 0.42 / max(back_wrap, 0.30);
-    let beer = exp(-vec3(0.18, 0.16, 1.15) * path_len);
+    // Phase M2: chlorophyll-adaptive Beer-Lambert absorption (dry amber scrub vs emerald-gold leaves).
+    let green_w = saturate((diffuse_color.g - diffuse_color.r) * 4.0);
+    let sigma_dry = vec3(0.18, 0.20, 1.15);
+    let sigma_green = vec3(0.85, 0.12, 1.35);
+    let beer = exp(-mix(sigma_dry, sigma_green, green_w) * path_len);
 
     let cos_a = dot(V, -L);
     let g = 0.58;
@@ -669,7 +673,8 @@ fn nvf_foliage_direct(
 
     let rim_grazing = pow(1.0 - saturate(ndotv), 2.5);
     let forward_rim = pow(saturate(cos_a * 0.5 + 0.5), 3.0);
-    let sheen = diffuse_color * (rim_grazing * (0.14 + 0.36 * forward_rim) * s) * vec3(1.15, 1.02, 0.78);
+    let sheen_tint = mix(vec3(1.15, 1.02, 0.78), vec3(0.95, 1.18, 0.72), green_w);
+    let sheen = diffuse_color * (rim_grazing * (0.14 + 0.36 * forward_rim) * s) * sheen_tint;
     return transmission + sheen;
 }
 

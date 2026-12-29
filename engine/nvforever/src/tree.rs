@@ -542,8 +542,8 @@ fn build(
         let bark_std = StandardMaterial {
             base_color: if image.is_some() { Color::WHITE } else { Color::srgb(0.3, 0.25, 0.2) },
             base_color_texture: image,
-            perceptual_roughness: 0.9,
-            reflectance: 0.2,
+            perceptual_roughness: 0.84,
+            reflectance: 0.38,
             ..default()
         };
         let gpu_mat = models
@@ -692,8 +692,8 @@ fn build(
             alpha_mode: AlphaMode::Mask(0.5),
             cull_mode: None,
             double_sided: false,
-            perceptual_roughness: 1.0,
-            reflectance: 0.1,
+            perceptual_roughness: 0.48,
+            reflectance: 0.48,
             ..default()
         };
         let gpu_mat = models

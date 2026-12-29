@@ -142,8 +142,8 @@ pub const STEEP_COS_FULL_E6: u32 = 500_000; // cos 60 degrees
 pub const STEEP_COS_NONE_E6: u32 = 173_648; // cos 80 degrees
 /// The landscape's own material values (nvforever `terrain.rs::surface` uses these), the
 /// targets of the full shading blend.
-pub const LAND_PERCEPTUAL_ROUGHNESS: f32 = 0.95;
-pub const LAND_REFLECTANCE: f32 = 0.2;
+pub const LAND_PERCEPTUAL_ROUGHNESS: f32 = 0.78;
+pub const LAND_REFLECTANCE: f32 = 0.42;
 pub fn micro(value: u32) -> f32 { value as f32 / 1e6 }
 fn to_micro(value: f32) -> u32 { (value * 1e6).round() as u32 }
 
@@ -500,6 +500,7 @@ pub struct NifSurfaceBlendColour {
     pub mesh_terrain_layout: HeightLayout,
     pub skin: bool,
     pub foliage: bool,
+    pub world_mat_class: f32,
 }
 
 #[derive(Clone, Default, ShaderType)]
@@ -526,7 +527,7 @@ pub struct NifSurfaceBlendUniform {
 
 impl From<&NifSurfaceBlendColour> for NifSurfaceBlendUniform {
     fn from(s: &NifSurfaceBlendColour) -> Self {
-        NifSurfaceBlendUniform { falloff: s.falloff, alpha_cut: s.alpha_cut, add_whole: s.add_whole, refraction: s.refraction * REFRACTION_SCREEN, fire_period: s.fire_period, emissive_rule: s.emissive_rule, holes: s.holes, holes_edge: s.holes_edge, soft: s.soft, pipboy_a: s.pipboy_a, pipboy_b: s.pipboy_b, terrain: Vec4::new(if crate::terrain_sampling::repeat_valid(s.terrain_repeat) { s.terrain_repeat } else { 0.0 }, s.metal_gain, 0.0, 0.0), mesh_terrain: s.mesh_terrain, mesh_terrain_origin: s.mesh_terrain_origin, mesh_terrain_widths: s.mesh_terrain_widths }
+        NifSurfaceBlendUniform { falloff: s.falloff, alpha_cut: s.alpha_cut, add_whole: s.add_whole, refraction: s.refraction * REFRACTION_SCREEN, fire_period: s.fire_period, emissive_rule: s.emissive_rule, holes: s.holes, holes_edge: s.holes_edge, soft: s.soft.with_w(s.world_mat_class), pipboy_a: s.pipboy_a, pipboy_b: s.pipboy_b, terrain: Vec4::new(if crate::terrain_sampling::repeat_valid(s.terrain_repeat) { s.terrain_repeat } else { 0.0 }, s.metal_gain, 0.0, 0.0), mesh_terrain: s.mesh_terrain, mesh_terrain_origin: s.mesh_terrain_origin, mesh_terrain_widths: s.mesh_terrain_widths }
     }
 }
 
@@ -717,6 +718,7 @@ impl NifSurfaceBlendColour {
             mesh_terrain_layout: height.1,
             skin: source.skin,
             foliage: source.foliage,
+            world_mat_class: source.world_mat_class,
         }
     }
 }
@@ -1120,8 +1122,8 @@ mod tests {
         // Everything else is the same for every layout.
         let rest = |defs: &[ShaderDefVal]| defs.iter().filter(|d| !matches!(d, ShaderDefVal::UInt(n, _) | ShaderDefVal::Bool(n, _) if n.starts_with("MESH_TERRAIN_HEIGHT") || n == "MESH_TERRAIN_SUB" || n == "MESH_TERRAIN_SUBDIVIDED" || n == "MESH_TERRAIN_DETAIL_ROW")).cloned().collect::<Vec<_>>();
         assert_eq!(rest(&defs), rest(&fine));
-        assert_eq!(uint("MESH_TERRAIN_ROUGHNESS_E6"), 950_000);
-        assert_eq!(uint("MESH_TERRAIN_REFLECTANCE_E6"), 200_000);
+        assert_eq!(uint("MESH_TERRAIN_ROUGHNESS_E6"), 780_000);
+        assert_eq!(uint("MESH_TERRAIN_REFLECTANCE_E6"), 420_000);
         assert_eq!(uint("MESH_TERRAIN_COS_FULL_E6"), CONTACT_COS_FULL_E6);
         assert!((micro(CONTACT_COS_FULL_E6) - 35f32.to_radians().cos()).abs() < 1e-6);
         assert!((micro(CONTACT_COS_NONE_E6) - 15f32.to_radians().cos()).abs() < 1e-6);

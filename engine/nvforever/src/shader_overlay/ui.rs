@@ -23,6 +23,8 @@ use super::config::{
     SHAFTS_SOURCE_RADIUS_RANGE, SIDEBAR_WIDTH_RANGE, SKY_BRIGHTNESS_RANGE,
     SKY_SUN_CONTRAST_RANGE, CLOUD_SHADOW_STRENGTH_RANGE, MICRO_SHADOW_STRENGTH_RANGE,
     SKYLIGHT_STRENGTH_RANGE, SKYLIGHT_MIN_FLOOR_RANGE, RAIN_OCC_STRENGTH_RANGE,
+    NORMAL_RELIEF_STRENGTH_RANGE, CAVITY_STRENGTH_RANGE, WORLD_PBR_STRENGTH_RANGE,
+    FOLIAGE_SPECULAR_STRENGTH_RANGE,
     SSGI_RADIUS_SCALE_RANGE, SSGI_STRENGTH_SCALE_RANGE, SSR_PBR_EDGE_FADE_RANGE,
     SSR_PBR_MAX_ROUGHNESS_RANGE, SSR_PBR_STRENGTH_RANGE, SSR_PBR_THICKNESS_RANGE,
     TAA_CAMERA_LOCKED_RANGE, TEXT_SCALE_RANGE, WATER_CAUSTICS_RANGE, WATER_SKY_REFLECT_RANGE,
@@ -227,6 +229,7 @@ pub(super) enum ToggleKey {
     PhysMoonEnable,
     PhysMoonStarOcclusion,
     SkylightingEnable,
+    WorldPbrEnable,
     EnvFreezeClock,
 }
 
@@ -306,6 +309,10 @@ pub(super) enum SliderKey {
     SkylightStrength,
     SkylightMinFloor,
     SkylightRainOcclusion,
+    NormalReliefStrength,
+    CavityStrength,
+    WorldPbrStrength,
+    FoliageSpecularStrength,
     SkySaturation,
     PhysicalIblScale,
     NightSkyDetailScale,
@@ -514,6 +521,10 @@ impl SliderKey {
             Self::SkylightStrength => (SKYLIGHT_STRENGTH_RANGE.0, SKYLIGHT_STRENGTH_RANGE.1, 0.05, false),
             Self::SkylightMinFloor => (SKYLIGHT_MIN_FLOOR_RANGE.0, SKYLIGHT_MIN_FLOOR_RANGE.1, 0.01, false),
             Self::SkylightRainOcclusion => (RAIN_OCC_STRENGTH_RANGE.0, RAIN_OCC_STRENGTH_RANGE.1, 0.05, false),
+            Self::NormalReliefStrength => (NORMAL_RELIEF_STRENGTH_RANGE.0, NORMAL_RELIEF_STRENGTH_RANGE.1, 0.05, false),
+            Self::CavityStrength => (CAVITY_STRENGTH_RANGE.0, CAVITY_STRENGTH_RANGE.1, 0.05, false),
+            Self::WorldPbrStrength => (WORLD_PBR_STRENGTH_RANGE.0, WORLD_PBR_STRENGTH_RANGE.1, 0.05, false),
+            Self::FoliageSpecularStrength => (FOLIAGE_SPECULAR_STRENGTH_RANGE.0, FOLIAGE_SPECULAR_STRENGTH_RANGE.1, 0.05, false),
             Self::SkySaturation => (SKY_SATURATION_RANGE.0, SKY_SATURATION_RANGE.1, 0.05, false),
             Self::PhysicalIblScale => (IBL_INTENSITY_SCALE_RANGE.0, IBL_INTENSITY_SCALE_RANGE.1, 0.05, false),
             Self::NightSkyDetailScale => (NIGHT_DETAIL_SCALE_RANGE.0, NIGHT_DETAIL_SCALE_RANGE.1, 0.05, false),
@@ -678,6 +689,10 @@ impl SliderKey {
             Self::SkylightStrength => cfg.skylighting.strength,
             Self::SkylightMinFloor => cfg.skylighting.min_sky_floor,
             Self::SkylightRainOcclusion => cfg.skylighting.rain_occlusion_strength,
+            Self::NormalReliefStrength => cfg.materials.normal_relief_strength,
+            Self::CavityStrength => cfg.materials.cavity_strength,
+            Self::WorldPbrStrength => cfg.materials.world_pbr_strength,
+            Self::FoliageSpecularStrength => cfg.materials.foliage_specular_strength,
             Self::SkySaturation => vp.sky_saturation,
             Self::PhysicalIblScale => cfg.physical_ibl.intensity_scale,
             Self::NightSkyDetailScale => cfg.night_sky.detail_scale,
@@ -871,6 +886,10 @@ impl SliderKey {
             Self::SkylightStrength => cfg.skylighting.strength = clamped,
             Self::SkylightMinFloor => cfg.skylighting.min_sky_floor = clamped,
             Self::SkylightRainOcclusion => cfg.skylighting.rain_occlusion_strength = clamped,
+            Self::NormalReliefStrength => cfg.materials.normal_relief_strength = clamped,
+            Self::CavityStrength => cfg.materials.cavity_strength = clamped,
+            Self::WorldPbrStrength => cfg.materials.world_pbr_strength = clamped,
+            Self::FoliageSpecularStrength => cfg.materials.foliage_specular_strength = clamped,
             Self::PhysicalIblScale => cfg.physical_ibl.intensity_scale = clamped,
             Self::NightSkyDetailScale => cfg.night_sky.detail_scale = clamped,
             Self::CloudDensity => cfg.clouds.density = clamped,
@@ -2015,6 +2034,11 @@ pub(super) fn update_overlay_ui(
                 state.config.skylighting.enabled = next;
                 state.status_line = format!("World skylighting {}", if next { "ON" } else { "OFF" });
             }
+            ToggleKey::WorldPbrEnable => {
+                let next = !state.config.materials.world_pbr_enabled;
+                state.config.materials.world_pbr_enabled = next;
+                state.status_line = format!("World PBR synthesis {}", if next { "ON" } else { "OFF" });
+            }
             ToggleKey::EnvFreezeClock => {
                 if let Some(ref mut ec) = game_res.7 {
                     let next = !ec.freeze_clock;
@@ -2471,6 +2495,7 @@ pub(super) fn update_overlay_ui(
         ToggleKey::PhysMoonEnable => cfg.physical_celestial.physical_moon,
         ToggleKey::PhysMoonStarOcclusion => cfg.physical_celestial.star_moon_occlusion,
         ToggleKey::SkylightingEnable => cfg.skylighting.enabled,
+        ToggleKey::WorldPbrEnable => cfg.materials.world_pbr_enabled,
         ToggleKey::EnvFreezeClock => game_res.7.as_deref().is_some_and(|e| e.freeze_clock),
     };
     let all_toggle_keys = [
@@ -2545,6 +2570,7 @@ pub(super) fn update_overlay_ui(
         ToggleKey::PhysMoonEnable,
         ToggleKey::PhysMoonStarOcclusion,
         ToggleKey::SkylightingEnable,
+        ToggleKey::WorldPbrEnable,
         ToggleKey::EnvFreezeClock,
     ];
     for tk in all_toggle_keys {
@@ -2874,6 +2900,9 @@ pub(super) fn update_overlay_ui(
                     }
                     ToggleKey::SkylightingEnable => {
                         state.config.skylighting.enabled != state.saved_config.skylighting.enabled
+                    }
+                    ToggleKey::WorldPbrEnable => {
+                        state.config.materials.world_pbr_enabled != state.saved_config.materials.world_pbr_enabled
                     }
                     ToggleKey::PresetBypass
                     | ToggleKey::Gfx(_)
@@ -3701,6 +3730,10 @@ fn slider_label(skey: SliderKey) -> &'static str {
         SliderKey::SkylightStrength => "Skylight occlusion strength",
         SliderKey::SkylightMinFloor => "Min sky floor under roofs",
         SliderKey::SkylightRainOcclusion => "Roof rain occlusion (wetness)",
+        SliderKey::NormalReliefStrength => "Normal-map relief strength",
+        SliderKey::CavityStrength => "Texture cavity AO strength",
+        SliderKey::WorldPbrStrength => "Procedural material PBR strength",
+        SliderKey::FoliageSpecularStrength => "Foliage waxy specular strength",
         SliderKey::SkySaturation => "Sky saturation",
         SliderKey::PhysicalIblScale => "Physical sky IBL intensity",
         SliderKey::NightSkyDetailScale => "Night star/moon detail",
@@ -3965,6 +3998,7 @@ fn toggle_label(tk: ToggleKey) -> &'static str {
         ToggleKey::PhysMoonEnable => "Physical Moon optics (phase & harvest)",
         ToggleKey::PhysMoonStarOcclusion => "Occlude stars behind moon disc",
         ToggleKey::SkylightingEnable => "World-space skylighting & roof occlusion",
+        ToggleKey::WorldPbrEnable => "Procedural world/weapon PBR synthesis",
         ToggleKey::EnvFreezeClock => "Freeze time-of-day clock",
     }
 }
@@ -4334,6 +4368,12 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             RowSpec::Slider { label: slider_label(SliderKey::TerrainParallaxContrast), key: SliderKey::TerrainParallaxContrast, revertable: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::TerrainPomSelfShadow), key: ToggleKey::TerrainPomSelfShadow, restart: false },
             slider_row(SliderKey::TerrainPomShadowStrength),
+            RowSpec::SubHeader("World Materials & Relief (Physical PBR)"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::WorldPbrEnable), key: ToggleKey::WorldPbrEnable, restart: false },
+            slider_row(SliderKey::NormalReliefStrength),
+            slider_row(SliderKey::CavityStrength),
+            slider_row(SliderKey::WorldPbrStrength),
+            slider_row(SliderKey::FoliageSpecularStrength),
         ],
         PageId::Display => vec![
             RowSpec::SubHeader("Anti-Aliasing & Upscaling"),
@@ -4536,6 +4576,7 @@ fn spawn_row(
                 ToggleKey::PhysMoonEnable => state.config.physical_celestial.physical_moon,
                 ToggleKey::PhysMoonStarOcclusion => state.config.physical_celestial.star_moon_occlusion,
                 ToggleKey::SkylightingEnable => state.config.skylighting.enabled,
+                ToggleKey::WorldPbrEnable => state.config.materials.world_pbr_enabled,
                 ToggleKey::EnvFreezeClock => env_ctrl.is_some_and(|e| e.freeze_clock),
             };
             p.spawn(Node {
@@ -6059,6 +6100,7 @@ impl ToggleKey {
             Self::PhysMoonEnable => cfg.physical_celestial.physical_moon,
             Self::PhysMoonStarOcclusion => cfg.physical_celestial.star_moon_occlusion,
             Self::SkylightingEnable => cfg.skylighting.enabled,
+            Self::WorldPbrEnable => cfg.materials.world_pbr_enabled,
             Self::Gfx(_)
             | Self::NoInteriorSunShadows
             | Self::PresetBypass
@@ -6119,6 +6161,7 @@ impl ToggleKey {
             Self::PhysMoonEnable => { cfg.physical_celestial.physical_moon = !cfg.physical_celestial.physical_moon; cfg.physical_celestial.physical_moon }
             Self::PhysMoonStarOcclusion => { cfg.physical_celestial.star_moon_occlusion = !cfg.physical_celestial.star_moon_occlusion; cfg.physical_celestial.star_moon_occlusion }
             Self::SkylightingEnable => { cfg.skylighting.enabled = !cfg.skylighting.enabled; cfg.skylighting.enabled }
+            Self::WorldPbrEnable => { cfg.materials.world_pbr_enabled = !cfg.materials.world_pbr_enabled; cfg.materials.world_pbr_enabled }
             Self::Gfx(_)
             | Self::NoInteriorSunShadows
             | Self::PresetBypass

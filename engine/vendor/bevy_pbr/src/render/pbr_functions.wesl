@@ -1216,13 +1216,14 @@ fn nvf_apply_pbr_lighting(
         if !nvf_shade_override && ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_NVF_OUTDOOR_SUN_BIT) != 0u {
             shadow *= nvf_bend_shadow(in.frag_coord.xy);
         }
-        // NVForever Phase S1 directional AO/normal micro-shadowing (nvforever skylighting.rs):
-        // carves surface relief under low-angle sunlight on world props, masonry, and terrain.
-        @if(NVF_LIGHTS_PHYSICAL && NVF_SKYLIGHTING && !FIRST_PERSON_DEPTH && !NVF_SKIN_SSS && !NVF_FOLIAGE_SSS)
+        // NVForever Phase S1 + M1 directional AO/normal micro-shadowing (nvforever skylighting.rs):
+        // carves surface relief under low-angle sunlight on world props, masonry, terrain, and
+        // first-person weapons (passing screen_ao = 1.0 on 1P since GTAO skips first-person depth).
+        @if(NVF_LIGHTS_PHYSICAL && NVF_SKYLIGHTING && !NVF_SKIN_SSS && !NVF_FOLIAGE_SSS)
         if !nvf_shade_override && shadow > 0.0 {
-            @if(NVF_AMBIENT_OCCLUSION)
+            @if(NVF_AMBIENT_OCCLUSION && !FIRST_PERSON_DEPTH)
             let nvf_micro_screen_ao = nvf_ao_ambient;
-            @if(!NVF_AMBIENT_OCCLUSION)
+            @if(!NVF_AMBIENT_OCCLUSION || FIRST_PERSON_DEPTH)
             let nvf_micro_screen_ao = 1.0;
             shadow *= nvf_micro_shadow(in.N, in.world_normal, (*light).direction_to_light, diffuse_occlusion.x, nvf_micro_screen_ao);
         }

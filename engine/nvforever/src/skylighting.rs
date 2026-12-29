@@ -86,9 +86,14 @@ pub const DEFAULT_SKYLIGHT_STRENGTH: f32 = 1.0;
 pub const DEFAULT_MIN_SKY_FLOOR: f32 = 0.05;
 pub const DEFAULT_MICRO_SHADOW_STRENGTH: f32 = 0.75;
 pub const DEFAULT_RAIN_OCC_STRENGTH: f32 = 1.0;
+pub const DEFAULT_NORMAL_RELIEF_STRENGTH: f32 = 1.25;
+pub const DEFAULT_CAVITY_STRENGTH: f32 = 1.0;
+pub const DEFAULT_WORLD_PBR_STRENGTH: f32 = 1.0;
+pub const DEFAULT_FOLIAGE_SPECULAR_STRENGTH: f32 = 1.0;
 
-/// Live tuning for Phase S2 world-space skylighting + roof/rain occlusion and Phase S1
-/// universal AO/normal directional micro-shadowing.
+/// Live tuning for Phase S2 world-space skylighting + roof/rain occlusion, Phase S1
+/// universal AO/normal directional micro-shadowing, and Phase M1/M2 live material controls
+/// packed into `@group(0) @binding(62)` (`NvfSkylighting`, zero extra bindings).
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct SkylightingTuning {
     /// Master toggle for the top-down world-space skylighting & roof occlusion pass.
@@ -103,6 +108,16 @@ pub struct SkylightingTuning {
     pub rain_occlusion_strength: f32,
     /// Debug view mode: 0 = off, 1 = world sky_vis, 2 = overhead rain exposure.
     pub debug_mode: u32,
+    /// Phase M1 live normal-map relief multiplier on un-authored vanilla normals (1.0..=1.6, default 1.25).
+    pub normal_relief_strength: f32,
+    /// Phase M1 live per-texel texture cavity AO & ridge/crevice relief strength (0.0..=1.5, default 1.0).
+    pub cavity_strength: f32,
+    /// Phase M2 master toggle for 3-layer world & weapon procedural PBR synthesis.
+    pub world_pbr_enabled: bool,
+    /// Phase M2 procedural world/weapon PBR separation strength (0.0..=1.5, default 1.0).
+    pub world_pbr_strength: f32,
+    /// Phase M2 grass & tree foliage waxy specular cuticle strength (0.0..=1.5, default 1.0).
+    pub foliage_specular_strength: f32,
 }
 
 impl Default for SkylightingTuning {
@@ -114,11 +129,16 @@ impl Default for SkylightingTuning {
             micro_shadow_strength: DEFAULT_MICRO_SHADOW_STRENGTH,
             rain_occlusion_strength: DEFAULT_RAIN_OCC_STRENGTH,
             debug_mode: 0,
+            normal_relief_strength: DEFAULT_NORMAL_RELIEF_STRENGTH,
+            cavity_strength: DEFAULT_CAVITY_STRENGTH,
+            world_pbr_enabled: true,
+            world_pbr_strength: DEFAULT_WORLD_PBR_STRENGTH,
+            foliage_specular_strength: DEFAULT_FOLIAGE_SPECULAR_STRENGTH,
         }
     }
 }
 
-/// GPU layout matching `NvfSkylighting` in `skylighting_sample.wesl` (64 bytes, std140).
+/// GPU layout matching `NvfSkylighting` in `skylighting_sample.wesl` (80 bytes, std140).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SkylightingUniformData {
@@ -126,6 +146,7 @@ pub struct SkylightingUniformData {
     pub y_range_strength: [f32; 4],
     pub params: [f32; 4],
     pub extra: [f32; 4],
+    pub material_pop: [f32; 4],
 }
 
 #[repr(C)]
@@ -332,7 +353,13 @@ fn init_skylighting(
         origin_span: [0.0, 0.0, 1.0 / SKY_OCC_SPAN, SKY_OCC_TEXEL],
         y_range_strength: [0.0, SKY_OCC_Y_RANGE, 0.0, DEFAULT_MIN_SKY_FLOOR],
         params: [DEFAULT_MICRO_SHADOW_STRENGTH, DEFAULT_RAIN_OCC_STRENGTH, 0.0, 0.0],
-        extra: [1.0, 1.0 / SKY_OCC_SIZE as f32, 0.0, 0.0],
+        extra: [
+            1.0,
+            1.0 / SKY_OCC_SIZE as f32,
+            DEFAULT_NORMAL_RELIEF_STRENGTH,
+            DEFAULT_CAVITY_STRENGTH,
+        ],
+        material_pop: [DEFAULT_WORLD_PBR_STRENGTH, DEFAULT_FOLIAGE_SPECULAR_STRENGTH, 1.0, 0.0],
     };
     let sample_uniform = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("nvf_skylight_sample_uniform"),
@@ -799,6 +826,15 @@ fn prepare_skylighting(
     let outer_count = outer_bufs.as_deref().map_or(0, |b| b.shadow_caster_count());
     gpu.outer_caster_count = outer_count;
 
+    let normal_relief = extracted.tuning.normal_relief_strength.clamp(1.0, 1.6);
+    let cavity_str = extracted.tuning.cavity_strength.clamp(0.0, 1.5);
+    let world_pbr_str = if extracted.tuning.world_pbr_enabled {
+        extracted.tuning.world_pbr_strength.clamp(0.0, 1.5)
+    } else {
+        0.0
+    };
+    let foliage_spec_str = extracted.tuning.foliage_specular_strength.clamp(0.0, 1.5);
+
     if !active_map {
         gpu.map_populated = false;
         gpu.need_update = false;
@@ -817,7 +853,8 @@ fn prepare_skylighting(
                 0.0,
                 0.0,
             ],
-            extra: [1.0, 1.0 / SKY_OCC_SIZE as f32, 0.0, 0.0],
+            extra: [1.0, 1.0 / SKY_OCC_SIZE as f32, normal_relief, cavity_str],
+            material_pop: [world_pbr_str, foliage_spec_str, 1.0, 0.0],
         };
         queue.write_buffer(&gpu.sample_uniform, 0, as_bytes(&u));
         return;
@@ -958,7 +995,8 @@ fn prepare_skylighting(
             extracted.tuning.debug_mode as f32,
             if gpu.map_populated || (gpu.need_update && filter_ready) { 1.0 } else { 0.0 },
         ],
-        extra: [1.0, 1.0 / SKY_OCC_SIZE as f32, 0.0, 0.0],
+        extra: [1.0, 1.0 / SKY_OCC_SIZE as f32, normal_relief, cavity_str],
+        material_pop: [world_pbr_str, foliage_spec_str, 1.0, 0.0],
     };
     queue.write_buffer(&gpu.sample_uniform, 0, as_bytes(&sample_u));
 }
@@ -1180,7 +1218,7 @@ mod tests {
 
     #[test]
     fn uniform_sizes_match_std140() {
-        assert_eq!(std::mem::size_of::<SkylightingUniformData>(), 64);
+        assert_eq!(std::mem::size_of::<SkylightingUniformData>(), 80);
         assert_eq!(std::mem::size_of::<SkylightCullUniformData>(), 48);
         assert_eq!(std::mem::size_of::<SkylightDrawUniformData>(), 64);
         assert_eq!(std::mem::size_of::<SkylightFilterUniformData>(), 16);

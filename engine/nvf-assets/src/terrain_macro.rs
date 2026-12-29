@@ -71,7 +71,7 @@ mod tests {
         t * t * (3.0 - 2.0 * t)
     }
 
-    fn eval_macro(world_pos: Vec3, cam_pos: Vec3, base_albedo: Vec3, base_normal: Vec3, base_roughness: f32) -> (Vec3, Vec3, f32) {
+    fn eval_macro(world_pos: Vec3, cam_pos: Vec3, base_albedo: Vec3, base_normal: Vec3, base_roughness: f32) -> (Vec3, Vec3, f32, f32) {
         let cam_dist = world_pos.distance(cam_pos);
         let n_len2 = base_normal.length_squared();
         let n0 = if n_len2 > 1e-12 { base_normal / n_len2.sqrt() } else { Vec3::Y };
@@ -88,10 +88,23 @@ mod tests {
             1.0 - macro_warm * (0.13 * macro_fade),
         );
         let mut albedo = (base_albedo * macro_luma * macro_tint).max(Vec3::ZERO);
-        let mut roughness = (base_roughness + macro_v * (0.12 * macro_fade)).clamp(0.82, 0.99);
+        let mut roughness = (base_roughness + macro_v * (0.12 * macro_fade)).clamp(0.68, 0.99);
+        let mut n = n0;
+        let mut cavity = 1.0f32;
+
+        let near_w = 1.0 - smoothstep(600.0, 2400.0, cam_dist);
+        if near_w > 1e-4 {
+            let g1 = tm_noise2d_deriv(xz / 14.0);
+            let g2 = tm_noise2d_deriv(xz / 4.5 + Vec2::new(31.7, -19.3));
+            let micro_v = (g1.x * 0.58 + g2.x * 0.42) - 0.5;
+            let grad = Vec3::new(g1.y * (0.58 / 14.0) + g2.y * (0.42 / 4.5), 0.0, g1.z * (0.58 / 14.0) + g2.z * (0.42 / 4.5));
+            let t = grad - n * grad.dot(n);
+            n = (n - t * (2.4 * near_w)).normalize();
+            roughness = (roughness - micro_v * (0.28 * near_w)).clamp(0.58, 0.99);
+            cavity = 1.0 + ((0.86 + micro_v * 0.44).clamp(0.64, 1.0) - 1.0) * near_w;
+        }
 
         let meso_w = smoothstep(900.0, 4800.0, cam_dist) * (1.0 - smoothstep(48_000.0, 165_000.0, cam_dist));
-        let mut n = n0;
         if meso_w > 1e-4 {
             let d1 = tm_noise2d_deriv(xz / 180.0);
             let d2 = tm_noise2d_deriv(xz / 580.0 + Vec2::new(-11.7, 23.4));
@@ -127,10 +140,10 @@ mod tests {
             n = (n - t * (58.0 * cliff_w)).normalize();
             let strata_centered = ((strata_val - 0.5) * 2.4).clamp(-1.0, 1.0);
             albedo *= 1.0 + ((0.96 + 0.24 * strata_centered) - 1.0) * cliff_w;
-            roughness = roughness.max(0.84 + (0.96 - 0.84) * cliff_w);
+            roughness = roughness.max(0.74 + (0.96 - 0.74) * cliff_w);
         }
 
-        (albedo, n, roughness)
+        (albedo, n, roughness, cavity)
     }
 
     #[test]
@@ -147,12 +160,18 @@ mod tests {
     }
 
     #[test]
-    fn flat_near_ground_keeps_normal_and_bounded_roughness() {
+    fn flat_near_ground_adds_pebble_micro_detail_and_fades_cleanly() {
         let base = Vec3::new(0.42, 0.35, 0.24);
-        let (a, n, r) = eval_macro(Vec3::new(1200.0, 200.0, -3400.0), Vec3::new(1100.0, 220.0, -3350.0), base, Vec3::Y, 0.95);
-        assert!((n - Vec3::Y).length() < 1e-5, "near flat ground stays unperturbed: {n:?}");
-        assert!((0.82..=0.99).contains(&r));
-        assert!((a / base).x > 0.8 && (a / base).x < 1.25);
+        let p = Vec3::new(1203.7, 200.0, -3401.3);
+        let (a, n, r, cav) = eval_macro(p, p + Vec3::new(120.0, 30.0, 80.0), base, Vec3::Y, 0.78);
+        assert!(n.is_normalized());
+        assert!((n - Vec3::Y).length() > 1e-3, "near ground gets pebble/grit micro-normal relief: {n:?}");
+        assert!((0.58..=0.99).contains(&r), "near roughness stays bounded: {r}");
+        assert!((0.64..=1.0).contains(&cav), "near cavity stays bounded: {cav}");
+        assert!((a / base).x > 0.7 && (a / base).x < 1.25);
+
+        let (_, _, _, cav_far) = eval_macro(p, p + Vec3::new(3000.0, 200.0, 0.0), base, Vec3::Y, 0.78);
+        assert!((cav_far - 1.0).abs() < 1e-5, "micro-cavity fades cleanly past 2400u: {cav_far}");
     }
 
     #[test]
@@ -160,19 +179,20 @@ mod tests {
         let base = Vec3::new(0.38, 0.30, 0.22);
         let cliff_n = Vec3::new(0.8, 0.35, 0.48).normalize();
         let p = Vec3::new(42_000.0, 6_400.0, -18_000.0);
-        let (_, n_mid, r_mid) = eval_macro(p, p + Vec3::new(4_000.0, 200.0, 0.0), base, cliff_n, 0.86);
+        let (_, n_mid, r_mid, _) = eval_macro(p, p + Vec3::new(4_000.0, 200.0, 0.0), base, cliff_n, 0.78);
         assert!(n_mid.is_normalized());
         assert!((n_mid - cliff_n).length() > 1e-3, "mid-range cliff gets strata normal relief");
-        assert!(r_mid >= 0.95, "steep cliff stays matte dry rock: {r_mid}");
+        assert!(r_mid >= 0.90, "steep cliff stays matte dry rock: {r_mid}");
 
-        let (_, n_far, _) = eval_macro(p, p + Vec3::new(250_000.0, 200.0, 0.0), base, cliff_n, 0.95);
+        let (_, n_far, _, cav_far) = eval_macro(p, p + Vec3::new(250_000.0, 200.0, 0.0), base, cliff_n, 0.78);
         assert!((n_far - cliff_n).length() < 1e-5, "extreme horizon tapers normal detail to avoid shimmer");
+        assert!((cav_far - 1.0).abs() < 1e-5);
     }
 
     #[test]
     fn zero_normal_does_not_produce_nan() {
-        let (a, n, r) = eval_macro(Vec3::new(5_000.0, 400.0, 2_000.0), Vec3::ZERO, Vec3::splat(0.4), Vec3::ZERO, 0.95);
-        assert!(a.is_finite() && n.is_finite() && r.is_finite());
+        let (a, n, r, cav) = eval_macro(Vec3::new(5_000.0, 400.0, 2_000.0), Vec3::ZERO, Vec3::splat(0.4), Vec3::ZERO, 0.78);
+        assert!(a.is_finite() && n.is_finite() && r.is_finite() && cav.is_finite());
         assert!(n.is_normalized());
     }
 

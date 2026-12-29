@@ -36,6 +36,7 @@ import bevy_render::globals::Globals;
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};
 @if(!PREPASS_PIPELINE && VISIBILITY_RANGE_DITHER) import bevy_pbr::render::pbr_functions::visibility_range_dither;
+@if(!PREPASS_PIPELINE && NVF_PHYSICAL_PBR && NVF_SKYLIGHTING) import nvforever::skylighting_sample::nvf_foliage_specular_strength;
 @if(!PREPASS_PIPELINE && NVF_SURFACE_BUFFER) import nvf_assets::surface_buffer::{
     nvf_surface_0, nvf_surface_1_with_flags, nvf_surface_2,
     MARK_NONE, FLAG_VALID, FLAG_FOLIAGE,
@@ -241,7 +242,17 @@ fn vertex(vertex: Vertex) -> VertexOutput {
         out.world_normal = wn;
     }
 
-    @if(VERTEX_COLORS) out.color = vertex.color;
+    @if(VERTEX_COLORS) {
+        var vc = vertex.color;
+        @if(!PREPASS_PIPELINE && TREE_LEAVES && NVF_PHYSICAL_PBR) {
+            let h1 = fract(sin(dot(vertex.position, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
+            let h2 = fract(sin(dot(vertex.position, vec3<f32>(39.3468, 11.135, 83.155))) * 24634.6345);
+            let luma_v = mix(0.91, 1.09, h1);
+            let hue_v = mix(vec3<f32>(1.04, 1.01, 0.94), vec3<f32>(0.95, 1.03, 0.97), h2);
+            vc = vec4<f32>(vc.rgb * hue_v * luma_v, vc.a);
+        }
+        out.color = vc;
+    }
     @if(VERTEX_OUTPUT_INSTANCE_INDEX) out.instance_index = vertex.instance_index;
     @if(VISIBILITY_RANGE_DITHER) out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(
         vertex.instance_index, world_from_local[3]);
@@ -267,6 +278,27 @@ fn fragment(
     // samples it covers and the depth test is for equality: nothing to test here.
     @if(!PREPASS_PIPELINE && PREPASS_COVERAGE) pbr_input.material.base_color.a = 1.0;
     @if(!PREPASS_PIPELINE && !SOFT_EDGES && !PREPASS_COVERAGE) pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
+    // Preserve legacy matte tree foliage look in Display mode; under Physical PBR apply
+    // waxy cuticle specular + Specular AA (Phase M2).
+    @if(!PREPASS_PIPELINE && !NVF_PHYSICAL_PBR && TREE_LEAVES) {
+        pbr_input.material.perceptual_roughness = 1.0;
+        pbr_input.material.reflectance = vec3<f32>(0.1);
+    }
+    @if(!PREPASS_PIPELINE && NVF_PHYSICAL_PBR) {
+        @if(NVF_SKYLIGHTING) let t_fol_spec = nvf_foliage_specular_strength();
+        @if(!NVF_SKYLIGHTING) let t_fol_spec = 1.0;
+        var t_r0 = pbr_input.material.perceptual_roughness;
+        @if(TREE_LEAVES) {
+            t_r0 = clamp(mix(0.92, t_r0, saturate(t_fol_spec)), 0.38, 0.96);
+            pbr_input.material.reflectance = vec3<f32>(mix(0.12, pbr_input.material.reflectance.x, saturate(t_fol_spec)));
+        }
+        let t_dndx = dpdx(pbr_input.N);
+        let t_dndy = dpdy(pbr_input.N);
+        let t_n_var = dot(t_dndx, t_dndx) + dot(t_dndy, t_dndy);
+        let t_a = t_r0 * t_r0;
+        let t_af = sqrt(clamp(t_a * t_a + clamp(0.25 * t_n_var, 0.0, 0.14), 0.002, 1.0));
+        pbr_input.material.perceptual_roughness = clamp(sqrt(t_af), t_r0, 0.98);
+    }
     // Leaf cards receive no shadows (tree.rs `spawn`); the sun's comes from where its ray
     // leaves the crown (vendored bevy_pbr pbr_functions.wesl, "crown shadow"), the crown
     // rocking with the tree.
@@ -276,6 +308,12 @@ fn fragment(
         let centre = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(crown, 1.0)).xyz
             + rock(world_from_local, crown, tree_wind.wind, globals.time);
         pbr_input.nvf_crown = vec4<f32>(centre, tree_wind.crown.w * length(world_from_local[0].xyz));
+        @if(NVF_PHYSICAL_PBR) {
+            // Phase M2: zero-cost radial inner-crown AO from bound crown sphere.
+            let crown_r = saturate(distance(pbr_input.world_position.xyz, centre) / max(pbr_input.nvf_crown.w, 1.0));
+            pbr_input.diffuse_occlusion *= mix(0.45, 1.0, crown_r);
+            pbr_input.specular_occlusion *= mix(0.35, 1.0, crown_r);
+        }
     }
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);

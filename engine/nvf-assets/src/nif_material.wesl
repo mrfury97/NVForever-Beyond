@@ -125,6 +125,10 @@ import bevy_pbr::{
 // The screen-space skin split's fog (nvforever sss.wesl `nvf_skin_split_fogged`, #6854), only
 // in the skin pipelines that split their light (nif_material.rs `skin_split_applies`).
 @if(!PREPASS_PIPELINE && NVF_SKIN_SSS && NVF_SKIN_SPLIT) import nvforever::sss::{nvf_skin_split_post, nvf_skin_split_spec, nvf_skin_split_fogged};
+@if(NVF_PHYSICAL_PBR && NVF_SKYLIGHTING && !PREPASS_PIPELINE && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) import nvforever::skylighting_sample::{
+    nvf_normal_relief_strength, nvf_cavity_strength, nvf_world_pbr_strength,
+};
+@if(NVF_PHYSICAL_PBR && !PREPASS_PIPELINE && VERTEX_UVS_A && VERTEX_TANGENTS && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) import bevy_pbr::render::pbr_functions::calculate_tbn_mikktspace;
 
 import nvf_assets::nif_surface_bindings::{NifSurface, nif_surface, standard_material, holes_alpha, facegen_size, facegen_texel, base_color_texel, base_color_texel_level, base_color_size, normal_map_texel};
 @if(NVF_PBR_VIEW_OCCLUSION && !PREPASS_PIPELINE) import nvf_assets::nif_surface_bindings::occlusion_texel;
@@ -974,6 +978,50 @@ const EYE_CORNER_DARKEN: f32 = 0.30;
     return select(t, mixed / m_len, m_len > 1e-4);
 }
 
+// Phase M2: tangent-space procedural micro-grain for un-authored world/weapon surfaces
+// (wood grain, masonry grit, brushed metal scratches), faded out cleanly by UV footprint
+// without needing camera-relative position derivatives (`camera_relative_derivatives.rs`).
+@if(NVF_PHYSICAL_PBR && !PREPASS_PIPELINE && VERTEX_UVS_A && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) fn world_grain_hash(c: vec2<i32>) -> f32 {
+    var h = (bitcast<u32>(c.x) * 1597334677u) ^ (bitcast<u32>(c.y) * 3812015801u);
+    h = h * 0x27d4eb2du;
+    h = h ^ (h >> 15u);
+    return f32(h) * (1.0 / 4294967295.0);
+}
+
+@if(NVF_PHYSICAL_PBR && !PREPASS_PIPELINE && VERTEX_UVS_A && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) fn world_grain_noise(p: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = world_grain_hash(i);
+    let b = world_grain_hash(i + vec2<i32>(1, 0));
+    let c = world_grain_hash(i + vec2<i32>(0, 1));
+    let d = world_grain_hash(i + vec2<i32>(1, 1));
+    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+@if(NVF_PHYSICAL_PBR && !PREPASS_PIPELINE && VERTEX_UVS_A && VERTEX_TANGENTS && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) fn world_micro_grain(
+    uv: vec2<f32>,
+    freq: vec2<f32>,
+    t: vec3<f32>,
+    b: vec3<f32>,
+    n: vec3<f32>,
+) -> vec4<f32> {
+    let t_len2 = dot(t, t);
+    let b_len2 = dot(b, b);
+    if !(t_len2 > 1e-6 && t_len2 < 1e20 && b_len2 > 1e-6 && b_len2 < 1e20) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.5);
+    }
+    let tn = t * inverseSqrt(t_len2);
+    let bn = b * inverseSqrt(b_len2);
+    let p = uv * freq;
+    let c = world_grain_noise(p);
+    let gx = world_grain_noise(p + vec2<f32>(0.25, 0.0)) - c;
+    let gy = world_grain_noise(p + vec2<f32>(0.0, 0.25)) - c;
+    var bump = -(tn * gx + bn * gy) * 2.5;
+    bump -= n * dot(bump, n);
+    return vec4<f32>(bump, c);
+}
+
 @if(NVF_EYE && VERTEX_UVS_A && !PREPASS_PIPELINE) fn eye_limbus(uv: vec2<f32>) -> f32 {
     let r = distance(uv, EYE_IRIS_CENTRE) / EYE_IRIS_RADIUS;
     let x = (r - 1.0) / EYE_LIMBUS_WIDTH;
@@ -1068,6 +1116,12 @@ fn nif_fragment(
     @if((NVF_SKIN_SSS || NVF_OUTFIT) && VERTEX_UVS_A && !PREPASS_PIPELINE) let detail_duv_dx = dpdx(in.uv);
     @if((NVF_SKIN_SSS || NVF_OUTFIT) && VERTEX_UVS_A && !PREPASS_PIPELINE) let detail_duv_dy = dpdy(in.uv);
     @if((NVF_SKIN_SSS || NVF_OUTFIT) && VERTEX_UVS_A && !PREPASS_PIPELINE) let detail_uv_fw = length(fwidth(in.uv));
+    // Phase M1 + M2: UV derivatives captured in uniform control flow for multi-mip diffuse
+    // cavity AO and close-up procedural micro-grain fade (no position derivatives).
+    @if(NVF_PHYSICAL_PBR && !PREPASS_PIPELINE && VERTEX_UVS_A && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) let world_uv_xform = (standard_material(in.instance_index).uv_transform * vec3(in.uv, 1.0)).xy;
+    @if(NVF_PHYSICAL_PBR && !PREPASS_PIPELINE && VERTEX_UVS_A && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) let world_uv_dx = dpdx(world_uv_xform) * exp2(view.mip_bias);
+    @if(NVF_PHYSICAL_PBR && !PREPASS_PIPELINE && VERTEX_UVS_A && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) let world_uv_dy = dpdy(world_uv_xform) * exp2(view.mip_bias);
+    @if(NVF_PHYSICAL_PBR && !PREPASS_PIPELINE && VERTEX_UVS_A && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) let world_uv_fw = length(fwidth(world_uv_xform));
     @if(VISIBILITY_RANGE_DITHER) visibility_range_dither(in.position, in.visibility_range_dither);
     let surface = nif_surface(in.instance_index);
     // NifSurface::pipboy_screen: the picture's texture coordinates and their change across a
@@ -1298,31 +1352,223 @@ fn nif_fragment(
             pbr_input.material.thickness = cloth_sheen;
         }
     }
-    // Dry desert roughness calibration + Kaplanyan & Hill (2016) Specular AA for un-authored
-    // vanilla opaque/mask dielectrics under Physical lighting: folds low normal-alpha specular
-    // masks into higher roughness, caps dielectric reflectance at 0.38 (F0 <= 0.023), and
-    // filters sub-pixel normal variance so rocky ridges and cracked roads do not sparkle wet
-    // at low grazing sun angles. Authored PBR sets, env-mapped metals, glass, outfits, skin,
-    // eyes, hair, and display-value lighting are untouched.
+    // Phase M1 + M2: Live normal-map relief boost, per-texel multi-mip diffuse cavity AO,
+    // 3-layer world & weapon procedural PBR separation (`surface.soft.w` class 1..5),
+    // close-up tangent-space micro-grain normals, dry-desert dielectric calibration, and
+    // universal Kaplanyan & Hill (2016) Specular AA under Physical lighting.
+    // Authored PBR sets (`emissive_rule.w > 0.5`), outfits, skin, eyes, hair, foliage,
+    // decals, unlit/emissive, and blended glass/FX remain untouched.
+    @if(NVF_PHYSICAL_PBR && !PREPASS_PIPELINE) var world_synth_metal = 0.0;
     @if(NVF_PHYSICAL_PBR && !PREPASS_PIPELINE && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) {
-        let desert_dndx = dpdx(pbr_input.N);
-        let desert_dndy = dpdy(pbr_input.N);
-        let desert_n_var = dot(desert_dndx, desert_dndx) + dot(desert_dndy, desert_dndy);
-        @if(VERTEX_UVS_A) let desert_uv = (standard_material(in.instance_index).uv_transform * vec3(in.uv, 1.0)).xy;
-        @if(VERTEX_UVS_A) let desert_raw_mask = normal_map_texel(in.instance_index, desert_uv).a;
+        @if(NVF_SKYLIGHTING) let m_relief = nvf_normal_relief_strength();
+        @if(!NVF_SKYLIGHTING) let m_relief = 1.25;
+        @if(NVF_SKYLIGHTING) let m_cav_str = nvf_cavity_strength();
+        @if(!NVF_SKYLIGHTING) let m_cav_str = 1.0;
+        @if(NVF_SKYLIGHTING) let m_pbr_str = nvf_world_pbr_strength();
+        @if(!NVF_SKYLIGHTING) let m_pbr_str = 1.0;
+        @if(!ENVIRONMENT_MAP) let world_can_metallic = false;
+        @if(ENVIRONMENT_MAP && (NVF_PBR_REFLECT || NVF_PBR_METAL)) let world_can_metallic = nvf_view_has_cube();
+        @if(ENVIRONMENT_MAP && !NVF_PBR_REFLECT && !NVF_PBR_METAL) let world_can_metallic = true;
+        @if(VERTEX_UVS_A) let desert_raw_mask = normal_map_texel(in.instance_index, world_uv_xform).a;
         var desert_has_env = false;
+        var world_has_env_mask = false;
+        var world_env_m = 0.0;
         @if(!NIF_SURFACE_BLEND) {
             desert_has_env = surface.env.x > 0.0;
+            @if(VERTEX_UVS_A) {
+                if surface.env.y > 0.5 && surface.env.y < 1.5 {
+                    world_has_env_mask = true;
+                    world_env_m = env_mask_texel(in.instance_index, world_uv_xform);
+                } else if surface.env.y > 1.5 {
+                    world_has_env_mask = true;
+                    world_env_m = env_mask_alpha(in.instance_index, world_uv_xform);
+                }
+            }
         }
         let desert_am = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
         let desert_opaque_or_mask = desert_am != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND
             && desert_am != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_PREMULTIPLIED
             && desert_am != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ADD;
+        let is_unauthored_lit = surface.emissive_rule.w < 0.5
+            && desert_opaque_or_mask
+            && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u;
+        let world_gn_len2 = dot(pbr_input.world_normal, pbr_input.world_normal);
+        let world_gn = select(pbr_input.N, pbr_input.world_normal * inverseSqrt(max(world_gn_len2, 1e-12)), world_gn_len2 > 1e-12);
+        // 1. Live normal-map relief boost on un-authored vanilla normals (protected by Specular AA below).
+        @if(!NVF_FOLIAGE_SSS) {
+            if is_unauthored_lit && m_relief > 1.001 {
+                let ndg = dot(pbr_input.N, world_gn);
+                if ndg > 0.05 {
+                    let dev = pbr_input.N - world_gn * ndg;
+                    pbr_input.N = normalize(world_gn * max(ndg, 0.10) + dev * m_relief);
+                }
+            }
+        }
+        // 2. Multi-mip diffuse high-pass + normal-tilt texture cavity AO (`cav in [0.40, 1.0]`).
+        var m_hp = 0.0;
+        var m_cav_eff = 1.0;
+        var m_ridge = 0.0;
+        @if(!NVF_FOLIAGE_SSS) {
+            if is_unauthored_lit {
+                @if(VERTEX_UVS_A) {
+                    if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u {
+                        let tex_sz = vec2<f32>(base_color_size(in.instance_index));
+                        let mip_lod = max(0.0, log2(max(1.0, max(length(world_uv_dx * tex_sz), length(world_uv_dy * tex_sz)))));
+                        let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+                        let fine_l = dot(base_color_texel_level(in.instance_index, world_uv_xform, mip_lod).rgb, luma_w);
+                        let coarse_l = dot(base_color_texel_level(in.instance_index, world_uv_xform, mip_lod + 2.0).rgb, luma_w);
+                        m_hp = (coarse_l - fine_l) / max(coarse_l, 0.06);
+                    }
+                }
+                let n_tilt = saturate(1.0 - dot(pbr_input.N, world_gn));
+                let crevice = saturate(m_hp * 0.85) * 0.45 + saturate(n_tilt * 2.2) * 0.35;
+                m_ridge = saturate(-m_hp * 0.75);
+                let cav_raw = clamp(1.0 - crevice, 0.40, 1.0);
+                m_cav_eff = select(mix(1.0, cav_raw, m_cav_str), pow(max(cav_raw, 1e-4), m_cav_str), m_cav_str > 1.0);
+                pbr_input.diffuse_occlusion *= mix(0.45, 1.0, m_cav_eff);
+                pbr_input.specular_occlusion *= mix(0.30, 1.0, m_cav_eff);
+            }
+        }
+        // 3. Phase M2 Layer 3 per-pixel material separation + close-up tangent-space micro-grain.
+        var r_cal = pbr_input.material.perceptual_roughness;
+        var world_synthesized = false;
+        @if(!NVF_FOLIAGE_SSS) {
+            let mat_class = surface.soft.w;
+            if is_unauthored_lit && mat_class > 0.5 && m_pbr_str > 1e-4 {
+                world_synthesized = true;
+                let pbr_w = saturate(m_pbr_str);
+                let pbr_boost = max(m_pbr_str - 1.0, 0.0);
+                let rgb = pbr_input.material.base_color.rgb;
+                let cmax = max(rgb.r, max(rgb.g, rgb.b));
+                let cmin = min(rgb.r, min(rgb.g, rgb.b));
+                let sat = select(0.0, (cmax - cmin) / cmax, cmax > 1e-4);
+                let lum = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                let warm = saturate((rgb.r - rgb.b) / max(cmax, 0.05));
+                var spec_m = clamp(0.32 + (-m_hp) * 0.35 + (lum - 0.18) * 0.35, 0.08, 0.75);
+                @if(VERTEX_UVS_A) {
+                    if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_SPECULAR_TEXTURE_BIT) != 0u {
+                        spec_m = desert_raw_mask;
+                    }
+                }
+                var r_tgt = r_cal;
+                var f0_refl = pbr_input.material.reflectance.x;
+                var metal_tgt = pbr_input.material.metallic;
+                var detail_fade = 0.0;
+                @if(VERTEX_UVS_A) {
+                    detail_fade = (1.0 - smoothstep(0.0008, 0.0045, world_uv_fw)) * pbr_w;
+                }
+                if mat_class < 1.5 {
+                    // Class 1: Bare Metal / Weapons / Robots (separates metal receivers from wood/leather stocks).
+                    let m_raw = select(
+                        smoothstep(0.20, 0.74, spec_m),
+                        max(smoothstep(0.14, 0.68, world_env_m), smoothstep(0.35, 0.80, spec_m) * 0.65),
+                        world_has_env_mask,
+                    );
+                    let achrom = 1.0 - smoothstep(0.22, 0.48, sat);
+                    let brass = select(0.0, smoothstep(0.35, 0.70, world_env_m) * smoothstep(0.15, 0.45, lum), world_has_env_mask);
+                    let is_warm_diel = smoothstep(0.22, 0.50, sat) * smoothstep(0.20, 0.55, warm) * (1.0 - smoothstep(0.45, 0.78, m_raw));
+                    let metal_prob = saturate(m_raw * max(achrom, brass * 0.85) * (1.0 - is_warm_diel));
+                    metal_tgt = select(0.0, clamp(0.55 + 0.32 * m_raw + 0.05 * pbr_boost, 0.55, 0.90) * metal_prob, world_can_metallic);
+                    let r_metal = mix(0.60, 0.24, m_raw);
+                    let r_diel = mix(0.88, 0.64, spec_m);
+                    r_tgt = mix(r_diel, r_metal, metal_prob);
+                    f0_refl = 0.50;
+                    pbr_input.material.base_color = vec4<f32>(
+                        mix(rgb, max(rgb, vec3<f32>(0.14)), metal_tgt * 0.65 * pbr_w),
+                        pbr_input.material.base_color.a,
+                    );
+                    @if(VERTEX_UVS_A && VERTEX_TANGENTS) {
+                        if detail_fade > 0.005 {
+                            let tbn_g = calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
+                            let gr = world_micro_grain(world_uv_xform, vec2<f32>(260.0, 42.0), tbn_g[0], tbn_g[1], pbr_input.N);
+                            pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.025 * detail_fade * mix(0.4, 1.0, metal_prob)));
+                            r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.10 * detail_fade, 0.18, 0.96);
+                        }
+                    }
+                } else if mat_class < 2.5 {
+                    // Class 2: Painted / Weathered Metal & Vehicles (glossy paint vs bare chrome vs matte rust).
+                    let m_hi = select(smoothstep(0.24, 0.78, spec_m), max(smoothstep(0.18, 0.70, world_env_m), smoothstep(0.28, 0.78, spec_m)), world_has_env_mask);
+                    let bare_trim = m_hi * (1.0 - smoothstep(0.14, 0.26, sat));
+                    let glossy_paint = m_hi * smoothstep(0.18, 0.36, sat);
+                    metal_tgt = select(0.0, clamp(0.55 + 0.30 * m_hi, 0.55, 0.85) * bare_trim, world_can_metallic);
+                    let r_rust = mix(0.92, 0.72, spec_m);
+                    let r_paint = mix(0.48, 0.28, m_hi);
+                    let r_trim = mix(0.52, 0.22, m_hi);
+                    r_tgt = mix(mix(r_rust, r_paint, glossy_paint), r_trim, bare_trim);
+                    f0_refl = mix(0.38, 0.54, max(glossy_paint, bare_trim));
+                    pbr_input.material.base_color = vec4<f32>(
+                        mix(rgb, max(rgb, vec3<f32>(0.14)), metal_tgt * 0.60 * pbr_w),
+                        pbr_input.material.base_color.a,
+                    );
+                    @if(VERTEX_UVS_A && VERTEX_TANGENTS) {
+                        if detail_fade > 0.005 {
+                            let tbn_g = calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
+                            let gr = world_micro_grain(world_uv_xform, vec2<f32>(240.0, 48.0), tbn_g[0], tbn_g[1], pbr_input.N);
+                            pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.022 * detail_fade));
+                            r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.09 * detail_fade, 0.20, 0.96);
+                        }
+                    }
+                } else if mat_class < 3.5 {
+                    // Class 3: Wood / Planks / Crates (anisotropic wood grain + hardware glints).
+                    let m = smoothstep(0.10, 0.75, spec_m);
+                    let hw = smoothstep(0.72, 0.90, spec_m) * (1.0 - smoothstep(0.10, 0.20, sat));
+                    metal_tgt = select(0.0, hw * 0.45, world_can_metallic);
+                    r_tgt = mix(0.90, 0.62, m);
+                    f0_refl = mix(0.36, 0.48, m);
+                    @if(VERTEX_UVS_A && VERTEX_TANGENTS) {
+                        if detail_fade > 0.005 {
+                            let tbn_g = calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
+                            let gr = world_micro_grain(world_uv_xform, vec2<f32>(240.0, 32.0), tbn_g[0], tbn_g[1], pbr_input.N);
+                            pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.055 * detail_fade));
+                            r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.10 * detail_fade, 0.45, 0.96);
+                        }
+                    }
+                } else if mat_class < 4.5 {
+                    // Class 4: Stone / Brick / Concrete / Asphalt / Plaster (isotropic grit).
+                    let m = smoothstep(0.12, 0.80, spec_m);
+                    metal_tgt = 0.0;
+                    r_tgt = mix(0.94, 0.68, m);
+                    f0_refl = mix(0.35, 0.48, m);
+                    @if(VERTEX_UVS_A && VERTEX_TANGENTS) {
+                        if detail_fade > 0.005 {
+                            let tbn_g = calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
+                            let gr = world_micro_grain(world_uv_xform, vec2<f32>(210.0, 210.0), tbn_g[0], tbn_g[1], pbr_input.N);
+                            pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.065 * detail_fade));
+                            r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.12 * detail_fade, 0.55, 0.98);
+                        }
+                    }
+                } else {
+                    // Class 5: Ceramic / Plastic / Rubber.
+                    let m = smoothstep(0.20, 0.80, spec_m);
+                    let is_rubber = (1.0 - smoothstep(0.18, 0.30, lum)) * (1.0 - smoothstep(0.15, 0.28, sat)) * (1.0 - smoothstep(0.35, 0.55, spec_m));
+                    metal_tgt = 0.0;
+                    r_tgt = mix(mix(0.52, 0.22, m), mix(0.84, 0.62, spec_m), is_rubber);
+                    f0_refl = mix(0.52, 0.42, is_rubber);
+                    @if(VERTEX_UVS_A && VERTEX_TANGENTS) {
+                        if detail_fade > 0.005 {
+                            let tbn_g = calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
+                            let gr = world_micro_grain(world_uv_xform, vec2<f32>(280.0, 280.0), tbn_g[0], tbn_g[1], pbr_input.N);
+                            pbr_input.N = normalize(pbr_input.N + gr.xyz * (mix(0.006, 0.020, is_rubber) * detail_fade));
+                            r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.06 * detail_fade, 0.18, 0.95);
+                        }
+                    }
+                }
+                r_cal = mix(r_cal, r_tgt, pbr_w);
+                pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(f0_refl), pbr_w);
+                pbr_input.material.metallic = mix(pbr_input.material.metallic, metal_tgt, pbr_w);
+                world_synth_metal = pbr_input.material.metallic;
+            }
+        }
+        // 4. Apply ridge/crevice roughness modulation, default dry dielectric calibration,
+        //    and universal Kaplanyan & Hill (2016) Specular AA.
+        let desert_dndx = dpdx(pbr_input.N);
+        let desert_dndy = dpdy(pbr_input.N);
+        let desert_n_var = dot(desert_dndx, desert_dndx) + dot(desert_dndy, desert_dndy);
         if desert_opaque_or_mask && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
             let is_dry_unauthored = surface.emissive_rule.w < 0.5
                 && !desert_has_env
+                && !world_synthesized
                 && pbr_input.material.metallic < 0.05;
-            var r_cal = pbr_input.material.perceptual_roughness;
             if is_dry_unauthored {
                 @if(VERTEX_UVS_A) {
                     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_SPECULAR_TEXTURE_BIT) != 0u {
@@ -1332,7 +1578,11 @@ fn nif_fragment(
                 }
                 pbr_input.material.reflectance = min(pbr_input.material.reflectance, vec3(0.47));
             }
-            // Universal Kaplanyan & Hill Specular AA (all opaque/mask surfaces including metals & authored PBR).
+            @if(!NVF_FOLIAGE_SSS) {
+                if is_unauthored_lit {
+                    r_cal = clamp(r_cal + 0.12 * (1.0 - m_cav_eff) - 0.08 * m_ridge * min(m_cav_str, 1.2), 0.14, 0.98);
+                }
+            }
             let var_cap = select(0.10, 0.18, is_dry_unauthored);
             let a_aa = r_cal * r_cal;
             let a_filtered = sqrt(clamp(a_aa * a_aa + clamp(0.25 * desert_n_var, 0.0, var_cap), 0.002, 1.0));
@@ -1638,6 +1888,8 @@ fn nif_fragment(
             pbr_input.material.base_color = vec4(tm.albedo, pbr_input.material.base_color.a);
             pbr_input.N = tm.normal;
             pbr_input.material.perceptual_roughness = tm.roughness;
+            pbr_input.diffuse_occlusion *= mix(0.55, 1.0, tm.cavity);
+            pbr_input.specular_occlusion *= mix(0.35, 1.0, tm.cavity);
         }
         @if(!PREPASS_PIPELINE && SHADE_LIGHT) pbr_input = apply_shade_light(pbr_input);
         // [design] The existing outfit classification also covers non-physical views.
@@ -1786,6 +2038,9 @@ fn nif_fragment(
             }
             @if(NVF_OUTFIT && NVF_PHYSICAL_PBR) if surface.emissive_rule.w < 0.5 && surface.terrain.z >= 2.5 {
                 reflection *= 0.25;
+            }
+            @if(!NVF_OUTFIT && NVF_PHYSICAL_PBR) if surface.emissive_rule.w < 0.5 && surface.env_how.z < 0.5 && world_synth_metal > 0.15 {
+                reflection *= mix(1.0, 0.25, saturate(world_synth_metal * 1.4));
             }
             out.color = vec4(out.color.rgb + reflection, out.color.a);
         }

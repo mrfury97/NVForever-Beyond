@@ -23,8 +23,9 @@ use crate::post::PostTuning;
 use crate::shafts::ShaftsTuning;
 use crate::sky::SkyTuning;
 use crate::skylighting::{
-    SkylightingTuning, DEFAULT_MICRO_SHADOW_STRENGTH, DEFAULT_MIN_SKY_FLOOR,
-    DEFAULT_RAIN_OCC_STRENGTH, DEFAULT_SKYLIGHT_STRENGTH,
+    SkylightingTuning, DEFAULT_CAVITY_STRENGTH, DEFAULT_FOLIAGE_SPECULAR_STRENGTH,
+    DEFAULT_MICRO_SHADOW_STRENGTH, DEFAULT_MIN_SKY_FLOOR, DEFAULT_NORMAL_RELIEF_STRENGTH,
+    DEFAULT_RAIN_OCC_STRENGTH, DEFAULT_SKYLIGHT_STRENGTH, DEFAULT_WORLD_PBR_STRENGTH,
 };
 use crate::ssao::AoTuning;
 use crate::ssgi::SsgiTuning;
@@ -67,6 +68,10 @@ pub const SKYLIGHT_STRENGTH_RANGE: (f32, f32) = (0.0, 1.5);
 pub const SKYLIGHT_MIN_FLOOR_RANGE: (f32, f32) = (0.0, 0.45);
 pub const MICRO_SHADOW_STRENGTH_RANGE: (f32, f32) = (0.0, 1.5);
 pub const RAIN_OCC_STRENGTH_RANGE: (f32, f32) = (0.0, 1.0);
+pub const NORMAL_RELIEF_STRENGTH_RANGE: (f32, f32) = (1.0, 1.6);
+pub const CAVITY_STRENGTH_RANGE: (f32, f32) = (0.0, 1.5);
+pub const WORLD_PBR_STRENGTH_RANGE: (f32, f32) = (0.0, 1.5);
+pub const FOLIAGE_SPECULAR_STRENGTH_RANGE: (f32, f32) = (0.0, 1.5);
 pub const DOF_APERTURE_RANGE: (f32, f32) = (1.0, 16.0);
 pub const DOF_FOCAL_LENGTH_RANGE: (f32, f32) = (18.0, 200.0);
 pub const DOF_SENSOR_SIZE_RANGE: (f32, f32) = (8.0, 70.0);
@@ -352,11 +357,28 @@ impl From<SkylightingConfig> for SkylightingTuning {
             micro_shadow_strength: c.micro_shadow_strength,
             rain_occlusion_strength: c.rain_occlusion_strength,
             debug_mode: c.debug_mode,
+            ..Self::default()
         }
     }
 }
 
 impl SkylightingConfig {
+    pub fn to_tuning(self, materials: MaterialsConfig) -> SkylightingTuning {
+        SkylightingTuning {
+            enabled: self.enabled,
+            strength: self.strength,
+            min_sky_floor: self.min_sky_floor,
+            micro_shadow_strength: self.micro_shadow_strength,
+            rain_occlusion_strength: self.rain_occlusion_strength,
+            debug_mode: self.debug_mode,
+            normal_relief_strength: materials.normal_relief_strength,
+            cavity_strength: materials.cavity_strength,
+            world_pbr_enabled: materials.world_pbr_enabled,
+            world_pbr_strength: materials.world_pbr_strength,
+            foliage_specular_strength: materials.foliage_specular_strength,
+        }
+    }
+
     pub fn clamp_all(&mut self) {
         let d = Self::default();
         self.strength = sanitize_f32(self.strength, d.strength, SKYLIGHT_STRENGTH_RANGE);
@@ -366,6 +388,44 @@ impl SkylightingConfig {
         self.rain_occlusion_strength =
             sanitize_f32(self.rain_occlusion_strength, d.rain_occlusion_strength, RAIN_OCC_STRENGTH_RANGE);
         self.debug_mode = self.debug_mode.min(2);
+    }
+}
+
+/// Phase M1 + M2 live world material relief, cavity AO, procedural PBR synthesis,
+/// and foliage waxy specular controls (packed into `@group(0) @binding(62)`).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct MaterialsConfig {
+    pub normal_relief_strength: f32,
+    pub cavity_strength: f32,
+    pub world_pbr_enabled: bool,
+    pub world_pbr_strength: f32,
+    pub foliage_specular_strength: f32,
+}
+
+impl Default for MaterialsConfig {
+    fn default() -> Self {
+        Self {
+            normal_relief_strength: DEFAULT_NORMAL_RELIEF_STRENGTH,
+            cavity_strength: DEFAULT_CAVITY_STRENGTH,
+            world_pbr_enabled: true,
+            world_pbr_strength: DEFAULT_WORLD_PBR_STRENGTH,
+            foliage_specular_strength: DEFAULT_FOLIAGE_SPECULAR_STRENGTH,
+        }
+    }
+}
+
+impl MaterialsConfig {
+    pub fn clamp_all(&mut self) {
+        let d = Self::default();
+        self.normal_relief_strength =
+            sanitize_f32(self.normal_relief_strength, d.normal_relief_strength, NORMAL_RELIEF_STRENGTH_RANGE);
+        self.cavity_strength =
+            sanitize_f32(self.cavity_strength, d.cavity_strength, CAVITY_STRENGTH_RANGE);
+        self.world_pbr_strength =
+            sanitize_f32(self.world_pbr_strength, d.world_pbr_strength, WORLD_PBR_STRENGTH_RANGE);
+        self.foliage_specular_strength =
+            sanitize_f32(self.foliage_specular_strength, d.foliage_specular_strength, FOLIAGE_SPECULAR_STRENGTH_RANGE);
     }
 }
 
@@ -2108,6 +2168,7 @@ pub struct ShaderConfig {
     pub fog: FogConfig,
     pub sky: SkyConfig,
     pub skylighting: SkylightingConfig,
+    pub materials: MaterialsConfig,
     pub physical_celestial: PhysicalCelestialConfig,
     pub clouds: CloudConfig,
     pub ssgi: SsgiConfig,
@@ -2251,6 +2312,16 @@ struct SkylightingToml {
     micro_shadow_strength: Option<f32>,
     rain_occlusion_strength: Option<f32>,
     debug_mode: Option<u32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct MaterialsToml {
+    normal_relief_strength: Option<f32>,
+    cavity_strength: Option<f32>,
+    world_pbr_enabled: Option<bool>,
+    world_pbr_strength: Option<f32>,
+    foliage_specular_strength: Option<f32>,
 }
 
 #[derive(Default, Deserialize)]
@@ -2592,6 +2663,7 @@ struct ShaderConfigToml {
     volumetric_light: Option<VolumetricLightToml>,
     bend_shadows: Option<BendShadowsToml>,
     skylighting: Option<SkylightingToml>,
+    materials: Option<MaterialsToml>,
     light_shadows: Option<LightShadowToml>,
     ao: Option<AoToml>,
     ssgi: Option<SsgiToml>,
@@ -2656,6 +2728,7 @@ impl ShaderConfig {
         self.sky.brightness = sanitize_f32(self.sky.brightness, ds.brightness, SKY_BRIGHTNESS_RANGE);
         self.sky.sun_sky_contrast = sanitize_f32(self.sky.sun_sky_contrast, ds.sun_sky_contrast, SKY_SUN_CONTRAST_RANGE);
         self.skylighting.clamp_all();
+        self.materials.clamp_all();
         self.physical_celestial.clamp_all();
 
         self.visual_preset.clamp_all();
@@ -2741,6 +2814,10 @@ impl ShaderConfig {
         apply_opt!(
             raw.skylighting => cfg.skylighting,
             enabled, strength, min_sky_floor, micro_shadow_strength, rain_occlusion_strength, debug_mode
+        );
+        apply_opt!(
+            raw.materials => cfg.materials,
+            normal_relief_strength, cavity_strength, world_pbr_enabled, world_pbr_strength, foliage_specular_strength
         );
         pick_opt(
             sky_new.as_ref().and_then(|s| s.ibl_scale),
@@ -3250,7 +3327,13 @@ impl ShaderConfig {
              hiz_cull = {}\n\n\
              [terrain]\n\
              pom_self_shadow = {}\n\
-             pom_shadow_strength = {:.4}\n\n",
+             pom_shadow_strength = {:.4}\n\n\
+             [materials]\n\
+             normal_relief_strength = {:.4}\n\
+             cavity_strength = {:.4}\n\
+             world_pbr_enabled = {}\n\
+             world_pbr_strength = {:.4}\n\
+             foliage_specular_strength = {:.4}\n\n",
             c.bend_sss.sample_multiplier,
             c.bend_sss.surface_thickness,
             c.bend_sss.bilinear_threshold,
@@ -3310,6 +3393,11 @@ impl ShaderConfig {
             c.grass.hiz_cull,
             c.terrain.pom_self_shadow,
             c.terrain.pom_shadow_strength,
+            c.materials.normal_relief_strength,
+            c.materials.cavity_strength,
+            c.materials.world_pbr_enabled,
+            c.materials.world_pbr_strength,
+            c.materials.foliage_specular_strength,
         );
 
         let d = &c.depth_of_field;
@@ -4907,5 +4995,39 @@ channel = 5
         assert!(!mixed.bend_sss.debug_view);
         assert!((mixed.bend_sss.shadow_contrast - 1.75).abs() < 1e-4);
         assert_eq!(mixed.surface_debug.channel, 0);
+    }
+
+    #[test]
+    fn materials_config_round_trip_and_clamping() {
+        let mut cfg = ShaderConfig::default();
+        cfg.materials.normal_relief_strength = 1.42;
+        cfg.materials.cavity_strength = 1.25;
+        cfg.materials.world_pbr_enabled = false;
+        cfg.materials.world_pbr_strength = 0.85;
+        cfg.materials.foliage_specular_strength = 1.3;
+        let toml = cfg.to_toml();
+        let back = ShaderConfig::from_toml(&toml).expect("materials round-trip");
+        assert!((back.materials.normal_relief_strength - 1.42).abs() < 1e-3);
+        assert!((back.materials.cavity_strength - 1.25).abs() < 1e-3);
+        assert!(!back.materials.world_pbr_enabled);
+        assert!((back.materials.world_pbr_strength - 0.85).abs() < 1e-3);
+        assert!((back.materials.foliage_specular_strength - 1.3).abs() < 1e-3);
+
+        // Adversarial NaN / Inf / out-of-range clamping
+        let bad = r#"
+[materials]
+normal_relief_strength = 9.0
+cavity_strength = -5.0
+world_pbr_strength = nan
+foliage_specular_strength = inf
+"#;
+        let clamped = ShaderConfig::from_toml(bad).expect("clamped materials");
+        assert_eq!(clamped.materials.normal_relief_strength, NORMAL_RELIEF_STRENGTH_RANGE.1);
+        assert_eq!(clamped.materials.cavity_strength, CAVITY_STRENGTH_RANGE.0);
+        assert_eq!(clamped.materials.world_pbr_strength, DEFAULT_WORLD_PBR_STRENGTH);
+        assert_eq!(clamped.materials.foliage_specular_strength, DEFAULT_FOLIAGE_SPECULAR_STRENGTH);
+        let tuning = clamped.skylighting.to_tuning(clamped.materials);
+        assert_eq!(tuning.normal_relief_strength, NORMAL_RELIEF_STRENGTH_RANGE.1);
+        assert_eq!(tuning.cavity_strength, CAVITY_STRENGTH_RANGE.0);
     }
 }

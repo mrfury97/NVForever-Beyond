@@ -1059,8 +1059,158 @@ pub const OUTFIT_LEATHER: f32 = 1.0;
 pub const OUTFIT_CLOTH: f32 = 2.0;
 pub const OUTFIT_METAL: f32 = 3.0;
 
+/// Coarse world & weapon material class packed into `NifSurface::world_mat_class`
+/// (`soft.w` in `nif_material.wesl` and `_pad0` in `outer_world_draw.wesl`).
+pub const WORLD_MAT_DEFAULT: f32 = 0.0;
+pub const WORLD_MAT_BARE_METAL: f32 = 1.0;
+pub const WORLD_MAT_PAINTED_METAL: f32 = 2.0;
+pub const WORLD_MAT_WOOD: f32 = 3.0;
+pub const WORLD_MAT_STONE_MASONRY: f32 = 4.0;
+pub const WORLD_MAT_CERAMIC_PLASTIC: f32 = 5.0;
+
 fn contains_any_token(s: &str, tokens: &[&str]) -> bool {
     tokens.iter().any(|t| s.contains(t))
+}
+
+/// Phase M2 Layer 1 + Layer 2 load-time world & weapon material classifier.
+///
+/// Layer 1 excludes skin, hair, eyes, foliage, outfits (handled by `NVF_OUTFIT`), unlit/emissive,
+/// decals, LOD buildings, refracting/blended glass, and effect sheets. Authored PBR sets are
+/// additionally skipped at fragment time via `emissive_rule.w` / `MAT_FLAG_AUTHORED`.
+/// Layer 2 assigns coarse material class IDs `1..=5` so fragment Layer 3 can separate mixed
+/// texture sheets per pixel using `_m.dds` env-mask, normal-alpha specular mask, and diffuse chroma.
+pub(crate) fn classify_world_material(
+    props: &Props,
+    diffuse: Option<&str>,
+    alpha_mode: AlphaMode,
+    foliage: bool,
+    outfit_kind: f32,
+    has_env: bool,
+) -> f32 {
+    if props.skin
+        || props.hair
+        || props.eye
+        || foliage
+        || outfit_kind > 0.5
+        || props.unlit
+        || props.decal
+        || props.lod_building
+        || props.refraction.is_some()
+    {
+        return WORLD_MAT_DEFAULT;
+    }
+    if !matches!(alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_)) {
+        return WORLD_MAT_DEFAULT;
+    }
+    let Some(raw) = diffuse else {
+        return if has_env { WORLD_MAT_BARE_METAL } else { WORLD_MAT_DEFAULT };
+    };
+    let norm = raw.replace('\\', "/").to_ascii_lowercase();
+    // Layer 1 path exclusions: glass/windows, foliage/flora, emissive/FX, gore/blood, UI screens.
+    if contains_any_token(
+        &norm,
+        &[
+            "glass", "window", "lens", "visor", "neon", "glow", "water", "gore", "blood",
+            "meatcap", "decal", "effects/", "fx/", "fire", "smoke", "pipboy", "sky/", "clouds/",
+            "trees/", "plants/", "flora/", "foliage/", "grass/", "shrub", "bush", "cactus",
+            "yucca", "joshua", "fern", "tumbleweed", "flower", "leaves", "leaf",
+            "characters/", "creatures/", "armor/", "clothes/", "clothing/", "outfits/",
+        ],
+    ) {
+        return WORLD_MAT_DEFAULT;
+    }
+
+    // Class 1 (high priority): weapons, robots, terminals, vault interiors (Layer 3 separates
+    // wooden stocks/grips from steel barrels and receivers per pixel).
+    if contains_any_token(
+        &norm,
+        &[
+            "weapons/", "weapon/", "robot", "securitron", "eyebot", "protectron", "sentry",
+            "misterhandy", "mrhandy", "gutsy", "robobrain", "terminal", "vault/",
+            "gun", "rifle", "pistol", "shotgun", "smg", "revolver", "carbine", "minigun",
+            "ammo", "casing",
+        ],
+    ) {
+        return WORLD_MAT_BARE_METAL;
+    }
+
+    // Class 2: painted / weathered metal & vehicles (checked before generic `has_env` so
+    // env-mapped cars, vending machines, and painted signs keep glossy paint vs bare trim).
+    let is_car_token = contains_any_token(
+        &norm,
+        &["vehicles/", "/car", "car0", "car1", "car2", "car_", "carwreck", "carsedan", "carbody", "corvega", "highwayman"],
+    ) && !contains_any_token(&norm, &["cardboard", "carpet", "cart"]);
+    let is_sign_token = norm.contains("sign") && !norm.contains("design");
+    if is_car_token
+        || is_sign_token
+        || contains_any_token(
+            &norm,
+            &[
+                "truck", "bus", "mailbox", "vending", "nuka", "sunset", "fridge", "refrigerator",
+                "locker", "dumpster", "trailer", "diner", "billboard", "jukebox", "slotmachine",
+            ],
+        )
+    {
+        return WORLD_MAT_PAINTED_METAL;
+    }
+
+    // Class 1: bare metal, pipes, corrugated roofs, machinery, or explicit env-mapped surfaces.
+    let is_tin_token = contains_any_token(&norm, &["/tin", "tin_", "tincan", "tinroof", "metal_tin"]);
+    let is_wood_barrel = norm.contains("barrel") && norm.contains("wood");
+    if has_env
+        || is_tin_token
+        || (!is_wood_barrel && norm.contains("barrel"))
+        || contains_any_token(
+            &norm,
+            &[
+                "metal", "steel", "iron", "chrome", "pipe", "corrugated", "brass", "copper",
+                "chainlink", "grate", "windmill", "turbine", "machinery", "generator", "engine",
+                "duct", "vent", "safe", "cage", "anvil", "toolbox", "fencemetal",
+            ],
+        )
+    {
+        return WORLD_MAT_BARE_METAL;
+    }
+
+    // Class 3: wood / planks / crates / saloon timber.
+    let is_log_token = contains_any_token(&norm, &["/log", "log_", "logs"]);
+    if is_log_token
+        || contains_any_token(
+            &norm,
+            &[
+                "wood", "plank", "board", "crate", "porch", "fencewood", "saloon", "barn",
+                "cabin", "furniture", "desk", "chair", "table", "shelf", "doorwood", "stock",
+                "grip", "timber", "shack", "rafter",
+            ],
+        )
+    {
+        return WORLD_MAT_WOOD;
+    }
+
+    // Class 4: stone / brick / concrete / asphalt / plaster.
+    if contains_any_token(
+        &norm,
+        &[
+            "brick", "concrete", "cement", "asphalt", "road", "pavement", "sidewalk", "plaster",
+            "stucco", "adobe", "stone", "rock", "cliff", "canyon", "boulder", "rubble", "tile",
+            "marble", "cave", "ruin", "curb", "foundation", "mortar",
+        ],
+    ) {
+        return WORLD_MAT_STONE_MASONRY;
+    }
+
+    // Class 5: ceramic / plastic / rubber.
+    if contains_any_token(
+        &norm,
+        &[
+            "ceramic", "porcelain", "toilet", "sink", "bathtub", "plastic", "vinyl", "linoleum",
+            "rubber", "tire", "bakelite",
+        ],
+    ) {
+        return WORLD_MAT_CERAMIC_PLASTIC;
+    }
+
+    WORLD_MAT_DEFAULT
 }
 
 /// Classifies un-authored armour and clothing shapes by material family (`OUTFIT_*`) from
@@ -1922,7 +2072,16 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     material.extension.eye = props.eye;
     material.extension.hair = props.hair;
     // Foliage translucency waits for the foliage detection (canopy, #4266).
-    material.extension.outfit_kind = classify_outfit_shape(props, diffuse.map(String::as_str), alpha_mode, false, material.extension.env_cube.is_some());
+    let has_env_cube = material.extension.env_cube.is_some();
+    material.extension.outfit_kind = classify_outfit_shape(props, diffuse.map(String::as_str), alpha_mode, false, has_env_cube);
+    material.extension.world_mat_class = classify_world_material(
+        props,
+        diffuse.map(String::as_str),
+        alpha_mode,
+        false,
+        material.extension.outfit_kind,
+        has_env_cube,
+    );
     // An eye under subsurface scattering: a wet cornea over the iris and white, a clear coat
     // as smooth as a tear film (Bevy's Filament clear coat; its F0 is 0.04, a cornea's about
     // 0.025 [hypothesis: IOR 1.376]), which gives the eye its sharp highlight of the sun and
@@ -4554,5 +4713,43 @@ mod bc5_material_tests {
             physical_unauthored_roughness(&Props { unlit: true, ..base }, Some(r"textures\landscape\rocks\canyonrock02.dds"), AlphaMode::Opaque, false, 10.0),
             gloss_roughness(10.0)
         );
+    }
+
+    #[test]
+    fn classify_world_material_maps_classes_and_enforces_layer1_exclusions() {
+        let base = Props { specular: true, glossiness: Some(20.0), ..Default::default() };
+        // Class 1: bare metal / weapons / robots / env-mapped metal.
+        assert_eq!(classify_world_material(&base, Some(r"textures\weapons\2handrifle\varmintrifle.dds"), AlphaMode::Opaque, false, 0.0, true), WORLD_MAT_BARE_METAL);
+        assert_eq!(classify_world_material(&base, Some(r"textures\clutter\robots\securitron.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_BARE_METAL);
+        assert_eq!(classify_world_material(&base, Some(r"textures\architecture\goodsprings\corrugatedroof.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_BARE_METAL);
+        assert_eq!(classify_world_material(&base, Some(r"textures\dungeons\vault\vwallmetal01.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_BARE_METAL);
+        assert_eq!(classify_world_material(&base, Some(r"textures\clutter\unknown_shiny.dds"), AlphaMode::Opaque, false, 0.0, true), WORLD_MAT_BARE_METAL);
+        // Class 2: painted / weathered metal & vehicles (wins over generic has_env).
+        assert_eq!(classify_world_material(&base, Some(r"textures\vehicles\corvega01.dds"), AlphaMode::Opaque, false, 0.0, true), WORLD_MAT_PAINTED_METAL);
+        assert_eq!(classify_world_material(&base, Some(r"textures\clutter\vendingmachine\nukacola.dds"), AlphaMode::Opaque, false, 0.0, true), WORLD_MAT_PAINTED_METAL);
+        assert_eq!(classify_world_material(&base, Some(r"textures\architecture\signs\goodspringssign.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_PAINTED_METAL);
+        // Class 3: wood / planks / crates / saloon.
+        assert_eq!(classify_world_material(&base, Some(r"textures\architecture\goodsprings\gssaloonwood01.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_WOOD);
+        assert_eq!(classify_world_material(&base, Some(r"textures\clutter\crate01.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_WOOD);
+        assert_eq!(classify_world_material(&base, Some(r"textures\clutter\woodbarrel01.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_WOOD);
+        // Class 4: stone / brick / concrete / asphalt / plaster.
+        assert_eq!(classify_world_material(&base, Some(r"textures\landscape\roads\asphalt01.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_STONE_MASONRY);
+        assert_eq!(classify_world_material(&base, Some(r"textures\architecture\urban\brickwall02.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_STONE_MASONRY);
+        assert_eq!(classify_world_material(&base, Some(r"textures\landscape\rocks\canyonrock02.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_STONE_MASONRY);
+        // Class 5: ceramic / plastic / rubber.
+        assert_eq!(classify_world_material(&base, Some(r"textures\clutter\bathroom\toilet01.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_CERAMIC_PLASTIC);
+        assert_eq!(classify_world_material(&base, Some(r"textures\clutter\tire01.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_CERAMIC_PLASTIC);
+        // False-positive traps stay default or proper class.
+        assert_eq!(classify_world_material(&base, Some(r"textures\clutter\carpet01.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_DEFAULT);
+        assert_eq!(classify_world_material(&base, Some(r"textures\clutter\painting01.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_DEFAULT);
+        assert_eq!(classify_world_material(&base, Some(r"textures\clutter\catalog01.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_DEFAULT);
+        // Layer 1 exclusions: outfits, skin, hair, eyes, foliage, unlit, decals, blended, glass.
+        assert_eq!(classify_world_material(&base, Some(r"textures\weapons\pistol.dds"), AlphaMode::Opaque, false, OUTFIT_METAL, true), WORLD_MAT_DEFAULT);
+        assert_eq!(classify_world_material(&Props { skin: true, ..base.clone() }, Some(r"textures\weapons\pistol.dds"), AlphaMode::Opaque, false, 0.0, true), WORLD_MAT_DEFAULT);
+        assert_eq!(classify_world_material(&Props { unlit: true, ..base.clone() }, Some(r"textures\weapons\pistol.dds"), AlphaMode::Opaque, false, 0.0, true), WORLD_MAT_DEFAULT);
+        assert_eq!(classify_world_material(&Props { decal: true, ..base.clone() }, Some(r"textures\landscape\roads\asphalt01.dds"), AlphaMode::Opaque, false, 0.0, false), WORLD_MAT_DEFAULT);
+        assert_eq!(classify_world_material(&base, Some(r"textures\weapons\pistol.dds"), AlphaMode::Opaque, true, 0.0, true), WORLD_MAT_DEFAULT);
+        assert_eq!(classify_world_material(&base, Some(r"textures\architecture\windowglass.dds"), AlphaMode::Opaque, false, 0.0, true), WORLD_MAT_DEFAULT);
+        assert_eq!(classify_world_material(&base, Some(r"textures\weapons\pistol.dds"), AlphaMode::Blend, false, 0.0, true), WORLD_MAT_DEFAULT);
     }
 }

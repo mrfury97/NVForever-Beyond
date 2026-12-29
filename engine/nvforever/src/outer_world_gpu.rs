@@ -268,6 +268,7 @@ pub struct GpuOuterMaterial {
     pub env_how: [f32; 4],
     pub env_mask_tex_idx: u32,
     pub env_cube_idx: u32,
+    /// Coarse world material class (`0..=5`, Phase M2; packed from `NifSurface::world_mat_class`).
     pub _pad0: u32,
     pub _pad1: u32,
 }
@@ -2343,7 +2344,7 @@ fn pack_gpu_material(
         env_how,
         env_mask_tex_idx: env_mask_slot.unwrap_or(TEX_SLOT_WHITE),
         env_cube_idx: env_cube_slot.unwrap_or(CUBE_SLOT_BLACK),
-        _pad0: 0,
+        _pad0: if tree.is_some() { 0 } else { e.world_mat_class.clamp(0.0, 5.0).round() as u32 },
         _pad1: 0,
     }
 }
@@ -3381,7 +3382,7 @@ pub(crate) fn init_outer_world_gpu(
         mag_filter: FilterMode::Linear,
         min_filter: FilterMode::Linear,
         mipmap_filter: MipmapFilterMode::Linear,
-        anisotropy_clamp: 8,
+        anisotropy_clamp: 16,
         ..default()
     });
 

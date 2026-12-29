@@ -9,6 +9,7 @@ struct TerrainMacroResult {
     albedo: vec3<f32>,
     normal: vec3<f32>,
     roughness: f32,
+    cavity: f32,
 }
 
 fn tm_hash_u32(x: u32) -> u32 {
@@ -85,13 +86,28 @@ fn terrain_macro_apply(
     );
     var albedo = max(base_albedo * macro_luma * macro_tint, vec3<f32>(0.0));
     var roughness = clamp(base_roughness + macro_v * (0.12 * macro_fade), 0.68, 0.99);
+    var n = n0;
+    var cavity = 1.0;
+
+    // 1b. Close-range (0-25m, fading out over 600..2400u as meso fades in) multi-octave
+    //     world-XZ pebble/grit micro-normal, micro-roughness (±0.14), and micro-cavity [design].
+    let near_w = 1.0 - smoothstep(600.0, 2400.0, cam_dist);
+    if near_w > 1e-4 {
+        let g1 = tm_noise2d_deriv(world_pos.xz * (1.0 / 14.0));
+        let g2 = tm_noise2d_deriv(world_pos.xz * (1.0 / 4.5) + vec2<f32>(31.7, -19.3));
+        let micro_v = (g1.x * 0.58 + g2.x * 0.42) - 0.5;
+        let mgx = g1.y * (0.58 / 14.0) + g2.y * (0.42 / 4.5);
+        let mgz = g1.z * (0.58 / 14.0) + g2.z * (0.42 / 4.5);
+        n = tm_perturb_normal(n, vec3<f32>(mgx, 0.0, mgz), 2.4 * near_w);
+        roughness = clamp(roughness - micro_v * (0.28 * near_w), 0.58, 0.99);
+        cavity = mix(1.0, clamp(0.86 + micro_v * 0.44, 0.64, 1.0), near_w);
+    }
 
     // 2. Distance-faded meso rock/gravel detail normal: fills in relief where near normal maps
     //    mip out and across smooth LOD terrain chunks, tapering out cleanly on the far horizon [design].
     let meso_in = smoothstep(900.0, 4800.0, cam_dist);
     let meso_out = 1.0 - smoothstep(48000.0, 165000.0, cam_dist);
     let meso_w = meso_in * meso_out;
-    var n = n0;
     if meso_w > 1e-4 {
         let d1 = tm_noise2d_deriv(world_pos.xz * (1.0 / 180.0));
         let d2 = tm_noise2d_deriv(world_pos.xz * (1.0 / 580.0) + vec2<f32>(-11.7, 23.4));
@@ -146,5 +162,5 @@ fn terrain_macro_apply(
         roughness = max(roughness, mix(0.74, 0.96, cliff_w));
     }
 
-    return TerrainMacroResult(albedo, n, roughness);
+    return TerrainMacroResult(albedo, n, roughness, cavity);
 }

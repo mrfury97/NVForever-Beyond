@@ -31,6 +31,9 @@
     mesh_view_types::FOG_MODE_ATMOSPHERIC,
 };
 @if(!PREPASS_PIPELINE && NVF_RTGI_VOLUME) import nvforever::rtgi_volume::nvf_rtgi_face;
+@if(!PREPASS_PIPELINE && NVF_PHYSICAL_PBR && NVF_SKYLIGHTING) import nvforever::skylighting_sample::{
+    nvf_normal_relief_strength, nvf_cavity_strength, nvf_world_pbr_strength, nvf_foliage_specular_strength,
+};
 @if(!PREPASS_PIPELINE && (NVF_PBR_REFLECT || NVF_PBR_METAL) && ENVIRONMENT_MAP) import bevy_pbr::render::mesh_view_bindings::light_probes;
 @if(!PREPASS_PIPELINE) import nvf_assets::tone_input::tony_inverse_each;
 @if(!PREPASS_PIPELINE && NVF_SURFACE_BUFFER) import nvf_assets::surface_buffer::{
@@ -331,6 +334,17 @@ fn vertex(
     out.material_id = inst.material_id;
     out.dither_level = cd.dither_level;
     out.v_flags = v.v_flags;
+    @if(!PREPASS_PIPELINE && NVF_PHYSICAL_PBR) {
+        if is_tree_leaves {
+            let h1 = fract(sin(dot(v.pos, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
+            let h2 = fract(sin(dot(v.pos, vec3<f32>(39.3468, 11.135, 83.155))) * 24634.6345);
+            let luma_v = mix(0.91, 1.09, h1);
+            let hue_v = mix(vec3<f32>(1.04, 1.01, 0.94), vec3<f32>(0.95, 1.03, 0.97), h2);
+            let base_vc = select(vec4<f32>(1.0), out.color, (v.v_flags & VERT_FLAG_HAS_COLOR) != 0u);
+            out.color = vec4<f32>(base_vc.rgb * hue_v * luma_v, base_vc.a);
+            out.v_flags |= VERT_FLAG_HAS_COLOR;
+        }
+    }
     out.instance_id = cd.instance_id;
     @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) out.previous_world_position = prev_world_pos;
     return out;
@@ -549,6 +563,50 @@ fn outer_steep_parallax_uv(
     return mix(cur_uv, prev_uv, w);
 }
 
+@if(!PREPASS_PIPELINE && NVF_PHYSICAL_PBR)
+fn outer_grain_hash(c: vec2<i32>) -> f32 {
+    var h = (bitcast<u32>(c.x) * 1597334677u) ^ (bitcast<u32>(c.y) * 3812015801u);
+    h = h * 0x27d4eb2du;
+    h = h ^ (h >> 15u);
+    return f32(h) * (1.0 / 4294967295.0);
+}
+
+@if(!PREPASS_PIPELINE && NVF_PHYSICAL_PBR)
+fn outer_grain_noise(p: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = outer_grain_hash(i);
+    let b = outer_grain_hash(i + vec2<i32>(1, 0));
+    let c = outer_grain_hash(i + vec2<i32>(0, 1));
+    let d = outer_grain_hash(i + vec2<i32>(1, 1));
+    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+@if(!PREPASS_PIPELINE && NVF_PHYSICAL_PBR)
+fn outer_micro_grain(
+    uv: vec2<f32>,
+    freq: vec2<f32>,
+    t: vec3<f32>,
+    b: vec3<f32>,
+    n: vec3<f32>,
+) -> vec4<f32> {
+    let t_len2 = dot(t, t);
+    let b_len2 = dot(b, b);
+    if !(t_len2 > 1e-6 && t_len2 < 1e20 && b_len2 > 1e-6 && b_len2 < 1e20) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.5);
+    }
+    let tn = t * inverseSqrt(t_len2);
+    let bn = b * inverseSqrt(b_len2);
+    let p = uv * freq;
+    let c = outer_grain_noise(p);
+    let gx = outer_grain_noise(p + vec2<f32>(0.25, 0.0)) - c;
+    let gy = outer_grain_noise(p + vec2<f32>(0.0, 0.25)) - c;
+    var bump = -(tn * gx + bn * gy) * 2.5;
+    bump -= n * dot(bump, n);
+    return vec4<f32>(bump, c);
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(
@@ -561,6 +619,7 @@ fn fragment(
     let mip_scale = exp2(view.mip_bias);
     let ddx_uv = dpdx(in.uv) * mip_scale;
     let ddy_uv = dpdy(in.uv) * mip_scale;
+    @if(NVF_PHYSICAL_PBR) let outer_uv_fw = length(fwidth(in.uv));
     @if(MESH_TERRAIN_BLEND && OUTER_TERRAIN_BLEND) let terrain_wdx = dpdx(in.world_position);
     @if(MESH_TERRAIN_BLEND && OUTER_TERRAIN_BLEND) let terrain_wdy = dpdy(in.world_position);
     @if(MESH_TERRAIN_BLEND && OUTER_TERRAIN_BLEND) let terrain_dx = vec2<f32>(terrain_wdx.x, -terrain_wdx.z);
@@ -704,15 +763,193 @@ fn fragment(
 
     pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness, 0.0, 1.0);
 
-    // Dry desert roughness calibration + Kaplanyan & Hill Specular AA under Physical PBR
-    // (matches `nif_material.wesl:1140-1172`).
+    // Preserve legacy matte tree foliage look in Display mode; Physical PBR uses waxy cuticle below.
+    @if(!NVF_PHYSICAL_PBR) {
+        if is_tree_leaves {
+            pbr_input.material.perceptual_roughness = 1.0;
+            pbr_input.material.reflectance = vec3<f32>(0.1);
+        }
+    }
+
+    // Phase M1 + M2: env-metal calibration fix, live normal-map relief boost, per-texel
+    // multi-mip diffuse cavity AO, 3-layer world procedural PBR separation (`mat._pad0` 1..5),
+    // close-up tangent-space micro-grain normals, foliage waxy cuticle tuning, and
+    // universal Kaplanyan & Hill (2016) Specular AA under Physical PBR.
+    @if(NVF_PHYSICAL_PBR) var outer_synth_metal = 0.0;
     @if(NVF_PHYSICAL_PBR) {
-        let desert_dndx = dpdx(pbr_input.N);
-        let desert_dndy = dpdy(pbr_input.N);
-        let desert_n_var = dot(desert_dndx, desert_dndx) + dot(desert_dndy, desert_dndy);
+        @if(NVF_SKYLIGHTING) let m_relief = nvf_normal_relief_strength();
+        @if(!NVF_SKYLIGHTING) let m_relief = 1.25;
+        @if(NVF_SKYLIGHTING) let m_cav_str = nvf_cavity_strength();
+        @if(!NVF_SKYLIGHTING) let m_cav_str = 1.0;
+        @if(NVF_SKYLIGHTING) let m_pbr_str = nvf_world_pbr_strength();
+        @if(!NVF_SKYLIGHTING) let m_pbr_str = 1.0;
+        @if(NVF_SKYLIGHTING) let m_fol_spec = nvf_foliage_specular_strength();
+        @if(!NVF_SKYLIGHTING) let m_fol_spec = 1.0;
+        @if(!ENVIRONMENT_MAP) let outer_can_metallic = false;
+        @if(ENVIRONMENT_MAP && (NVF_PBR_REFLECT || NVF_PBR_METAL)) let outer_can_metallic = outer_view_has_cube();
+        @if(ENVIRONMENT_MAP && !NVF_PBR_REFLECT && !NVF_PBR_METAL) let outer_can_metallic = true;
         if !is_unlit {
-            let is_dry_unauthored = !is_authored && !is_tree && pbr_input.material.metallic < 0.05;
+            let gn_len2 = dot(pbr_input.world_normal, pbr_input.world_normal);
+            let gn = select(pbr_input.N, pbr_input.world_normal * inverseSqrt(max(gn_len2, 1e-12)), gn_len2 > 1e-12);
+            let is_unauthored_world = !is_authored && !is_tree;
+            // 1. Live normal-map relief boost on un-authored vanilla normals.
+            if is_unauthored_world && m_relief > 1.001 {
+                let ndg = dot(pbr_input.N, gn);
+                if ndg > 0.05 {
+                    let dev = pbr_input.N - gn * ndg;
+                    pbr_input.N = normalize(gn * max(ndg, 0.10) + dev * m_relief);
+                }
+            }
+            // 2. Per-texel multi-mip diffuse high-pass + normal-tilt cavity AO.
+            var m_hp = 0.0;
+            var m_cav_eff = 1.0;
+            var m_ridge = 0.0;
+            if is_unauthored_world {
+                if (mat.flags & MAT_FLAG_HAS_BASE_TEX) != 0u && has_uv {
+                    let tex_sz = vec2<f32>(textureDimensions(outer_textures[mat.base_tex_idx], 0));
+                    let mip_lod = max(0.0, log2(max(1.0, max(length(ddx_uv * tex_sz), length(ddy_uv * tex_sz)))));
+                    let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+                    let fine_l = dot(textureSampleLevel(outer_textures[mat.base_tex_idx], outer_sampler, sample_uv, mip_lod).rgb, luma_w);
+                    let coarse_l = dot(textureSampleLevel(outer_textures[mat.base_tex_idx], outer_sampler, sample_uv, mip_lod + 2.0).rgb, luma_w);
+                    m_hp = (coarse_l - fine_l) / max(coarse_l, 0.06);
+                }
+                let n_tilt = saturate(1.0 - dot(pbr_input.N, gn));
+                let crevice = saturate(m_hp * 0.85) * 0.45 + saturate(n_tilt * 2.2) * 0.35;
+                m_ridge = saturate(-m_hp * 0.75);
+                let cav_raw = clamp(1.0 - crevice, 0.40, 1.0);
+                m_cav_eff = select(mix(1.0, cav_raw, m_cav_str), pow(max(cav_raw, 1e-4), m_cav_str), m_cav_str > 1.0);
+                pbr_input.diffuse_occlusion *= mix(0.45, 1.0, m_cav_eff);
+                pbr_input.specular_occlusion *= mix(0.30, 1.0, m_cav_eff);
+            }
+            // 3. Phase M2 Layer 3 per-pixel material separation (`mat._pad0` class 1..5) + close-up micro-grain.
             var r_cal = pbr_input.material.perceptual_roughness;
+            var outer_synthesized = false;
+            if is_tree_leaves {
+                r_cal = clamp(mix(0.92, r_cal, saturate(m_fol_spec)), 0.38, 0.96);
+                pbr_input.material.reflectance = vec3<f32>(mix(0.12, pbr_input.material.reflectance.x, saturate(m_fol_spec)));
+            } else if is_unauthored_world && mat._pad0 > 0u && m_pbr_str > 1e-4 {
+                outer_synthesized = true;
+                let pbr_w = saturate(m_pbr_str);
+                let pbr_boost = max(m_pbr_str - 1.0, 0.0);
+                let rgb = pbr_input.material.base_color.rgb;
+                let cmax = max(rgb.r, max(rgb.g, rgb.b));
+                let cmin = min(rgb.r, min(rgb.g, rgb.b));
+                let sat = select(0.0, (cmax - cmin) / cmax, cmax > 1e-4);
+                let lum = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                let warm = saturate((rgb.r - rgb.b) / max(cmax, 0.05));
+                var spec_m = clamp(0.32 + (-m_hp) * 0.35 + (lum - 0.18) * 0.35, 0.08, 0.75);
+                if (mat.flags & MAT_FLAG_SPEC_IN_NORMAL_ALPHA) != 0u && has_uv {
+                    spec_m = normal_spec_alpha;
+                }
+                var has_env_m = false;
+                var env_m = 0.0;
+                if (mat.flags & MAT_FLAG_HAS_ENV_MASK) != 0u && has_uv {
+                    let mask_t = textureSampleGrad(outer_textures[mat.env_mask_tex_idx], outer_sampler, sample_uv, ddx_uv, ddy_uv);
+                    if mat.env_params.y > 1.5 {
+                        has_env_m = true;
+                        env_m = mask_t.a;
+                    } else if mat.env_params.y > 0.5 {
+                        has_env_m = true;
+                        env_m = mask_t.r;
+                    }
+                }
+                var r_tgt = r_cal;
+                var f0_refl = pbr_input.material.reflectance.x;
+                var metal_tgt = pbr_input.material.metallic;
+                let detail_fade = select(0.0, (1.0 - smoothstep(0.0008, 0.0045, outer_uv_fw)) * pbr_w, has_uv);
+                if mat._pad0 == 1u {
+                    // Class 1: Bare Metal / Weapons / Robots / Corrugated Roofs.
+                    let m_raw = select(
+                        smoothstep(0.20, 0.74, spec_m),
+                        max(smoothstep(0.14, 0.68, env_m), smoothstep(0.35, 0.80, spec_m) * 0.65),
+                        has_env_m,
+                    );
+                    let achrom = 1.0 - smoothstep(0.22, 0.48, sat);
+                    let brass = select(0.0, smoothstep(0.35, 0.70, env_m) * smoothstep(0.15, 0.45, lum), has_env_m);
+                    let is_warm_diel = smoothstep(0.22, 0.50, sat) * smoothstep(0.20, 0.55, warm) * (1.0 - smoothstep(0.45, 0.78, m_raw));
+                    let metal_prob = saturate(m_raw * max(achrom, brass * 0.85) * (1.0 - is_warm_diel));
+                    metal_tgt = select(0.0, clamp(0.55 + 0.32 * m_raw + 0.05 * pbr_boost, 0.55, 0.90) * metal_prob, outer_can_metallic);
+                    r_tgt = mix(mix(0.88, 0.64, spec_m), mix(0.60, 0.24, m_raw), metal_prob);
+                    f0_refl = 0.50;
+                    pbr_input.material.base_color = vec4<f32>(
+                        mix(rgb, max(rgb, vec3<f32>(0.14)), metal_tgt * 0.65 * pbr_w),
+                        pbr_input.material.base_color.a,
+                    );
+                    if detail_fade > 0.005 && has_tangent {
+                        let tbn_g = pbr_functions::calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
+                        let gr = outer_micro_grain(sample_uv, vec2<f32>(260.0, 42.0), tbn_g[0], tbn_g[1], pbr_input.N);
+                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.025 * detail_fade * mix(0.4, 1.0, metal_prob)));
+                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.10 * detail_fade, 0.18, 0.96);
+                    }
+                } else if mat._pad0 == 2u {
+                    // Class 2: Painted / Weathered Metal & Vehicles.
+                    let m_hi = select(smoothstep(0.24, 0.78, spec_m), max(smoothstep(0.18, 0.70, env_m), smoothstep(0.28, 0.78, spec_m)), has_env_m);
+                    let bare_trim = m_hi * (1.0 - smoothstep(0.14, 0.26, sat));
+                    let glossy_paint = m_hi * smoothstep(0.18, 0.36, sat);
+                    metal_tgt = select(0.0, clamp(0.55 + 0.30 * m_hi, 0.55, 0.85) * bare_trim, outer_can_metallic);
+                    r_tgt = mix(mix(mix(0.92, 0.72, spec_m), mix(0.48, 0.28, m_hi), glossy_paint), mix(0.52, 0.22, m_hi), bare_trim);
+                    f0_refl = mix(0.38, 0.54, max(glossy_paint, bare_trim));
+                    pbr_input.material.base_color = vec4<f32>(
+                        mix(rgb, max(rgb, vec3<f32>(0.14)), metal_tgt * 0.60 * pbr_w),
+                        pbr_input.material.base_color.a,
+                    );
+                    if detail_fade > 0.005 && has_tangent {
+                        let tbn_g = pbr_functions::calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
+                        let gr = outer_micro_grain(sample_uv, vec2<f32>(240.0, 48.0), tbn_g[0], tbn_g[1], pbr_input.N);
+                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.022 * detail_fade));
+                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.09 * detail_fade, 0.20, 0.96);
+                    }
+                } else if mat._pad0 == 3u {
+                    // Class 3: Wood / Planks / Crates.
+                    let m = smoothstep(0.10, 0.75, spec_m);
+                    let hw = smoothstep(0.72, 0.90, spec_m) * (1.0 - smoothstep(0.10, 0.20, sat));
+                    metal_tgt = select(0.0, hw * 0.45, outer_can_metallic);
+                    r_tgt = mix(0.90, 0.62, m);
+                    f0_refl = mix(0.36, 0.48, m);
+                    if detail_fade > 0.005 && has_tangent {
+                        let tbn_g = pbr_functions::calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
+                        let gr = outer_micro_grain(sample_uv, vec2<f32>(240.0, 32.0), tbn_g[0], tbn_g[1], pbr_input.N);
+                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.055 * detail_fade));
+                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.10 * detail_fade, 0.45, 0.96);
+                    }
+                } else if mat._pad0 == 4u {
+                    // Class 4: Stone / Brick / Concrete / Asphalt / Plaster.
+                    let m = smoothstep(0.12, 0.80, spec_m);
+                    metal_tgt = 0.0;
+                    r_tgt = mix(0.94, 0.68, m);
+                    f0_refl = mix(0.35, 0.48, m);
+                    if detail_fade > 0.005 && has_tangent {
+                        let tbn_g = pbr_functions::calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
+                        let gr = outer_micro_grain(sample_uv, vec2<f32>(210.0, 210.0), tbn_g[0], tbn_g[1], pbr_input.N);
+                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (0.065 * detail_fade));
+                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.12 * detail_fade, 0.55, 0.98);
+                    }
+                } else {
+                    // Class 5: Ceramic / Plastic / Rubber.
+                    let m = smoothstep(0.20, 0.80, spec_m);
+                    let is_rubber = (1.0 - smoothstep(0.18, 0.30, lum)) * (1.0 - smoothstep(0.15, 0.28, sat)) * (1.0 - smoothstep(0.35, 0.55, spec_m));
+                    metal_tgt = 0.0;
+                    r_tgt = mix(mix(0.52, 0.22, m), mix(0.84, 0.62, spec_m), is_rubber);
+                    f0_refl = mix(0.52, 0.42, is_rubber);
+                    if detail_fade > 0.005 && has_tangent {
+                        let tbn_g = pbr_functions::calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
+                        let gr = outer_micro_grain(sample_uv, vec2<f32>(280.0, 280.0), tbn_g[0], tbn_g[1], pbr_input.N);
+                        pbr_input.N = normalize(pbr_input.N + gr.xyz * (mix(0.006, 0.020, is_rubber) * detail_fade));
+                        r_tgt = clamp(r_tgt + (gr.w - 0.5) * 0.06 * detail_fade, 0.18, 0.95);
+                    }
+                }
+                r_cal = mix(r_cal, r_tgt, pbr_w);
+                pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(f0_refl), pbr_w);
+                pbr_input.material.metallic = mix(pbr_input.material.metallic, metal_tgt, pbr_w);
+                outer_synth_metal = pbr_input.material.metallic;
+            }
+            // Phase M1 fix: exclude `(mat.flags & MAT_FLAG_HAS_ENV_CUBE) != 0u` from `is_dry_unauthored`
+            // (matching `nif_material.wesl`) so env-mapped exterior metals keep metallic sheen.
+            let is_dry_unauthored = !is_authored
+                && !is_tree
+                && !outer_synthesized
+                && (mat.flags & MAT_FLAG_HAS_ENV_CUBE) == 0u
+                && pbr_input.material.metallic < 0.05;
             if is_dry_unauthored {
                 if (mat.flags & MAT_FLAG_SPEC_IN_NORMAL_ALPHA) != 0u && has_uv {
                     let mask_r = mix(0.86, r_cal, smoothstep(0.06, 0.78, normal_spec_alpha));
@@ -720,6 +957,12 @@ fn fragment(
                 }
                 pbr_input.material.reflectance = min(pbr_input.material.reflectance, vec3<f32>(0.47));
             }
+            if is_unauthored_world {
+                r_cal = clamp(r_cal + 0.12 * (1.0 - m_cav_eff) - 0.08 * m_ridge * min(m_cav_str, 1.2), 0.14, 0.98);
+            }
+            let desert_dndx = dpdx(pbr_input.N);
+            let desert_dndy = dpdy(pbr_input.N);
+            let desert_n_var = dot(desert_dndx, desert_dndx) + dot(desert_dndy, desert_dndy);
             let var_cap = select(0.10, 0.18, is_dry_unauthored);
             let a_aa = r_cal * r_cal;
             let a_filtered = sqrt(clamp(a_aa * a_aa + clamp(0.25 * desert_n_var, 0.0, var_cap), 0.002, 1.0));
@@ -829,6 +1072,12 @@ fn fragment(
                 outer_tree_wind.time_info.x,
             );
             pbr_input.nvf_crown = vec4<f32>(centre, mat.env_how.w * tree_scale);
+            @if(NVF_PHYSICAL_PBR) {
+                // Phase M2: zero-cost radial inner-crown AO from bound crown sphere.
+                let crown_r = saturate(distance(pbr_input.world_position.xyz, centre) / max(pbr_input.nvf_crown.w, 1.0));
+                pbr_input.diffuse_occlusion *= mix(0.45, 1.0, crown_r);
+                pbr_input.specular_occlusion *= mix(0.35, 1.0, crown_r);
+            }
         }
     }
 
@@ -897,6 +1146,9 @@ fn fragment(
                         let ndotv = max(dot(pbr_input.N, pbr_input.V), 0.0001);
                         let fresnel_w = select(0.35 + 0.65 * pow(1.0 - ndotv, 3.0), 0.08 + 0.92 * pow(1.0 - ndotv, 4.0), mat.env_params.y < 0.5);
                         refl *= recv * fresnel_w;
+                    }
+                    if !is_authored && mat.env_how.z < 0.5 && outer_synth_metal > 0.15 {
+                        refl *= mix(1.0, 0.25, saturate(outer_synth_metal * 1.4));
                     }
                 }
                 color = vec4<f32>(color.rgb + refl, color.a);

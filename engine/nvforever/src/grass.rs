@@ -1585,8 +1585,8 @@ fn load_model(path: &str, models: &mut ModelCtx, params: GrassParams) -> Result<
             alpha_mode: AlphaMode::Mask(alpha_cutoff),
             cull_mode: None,
             double_sided: false,
-            perceptual_roughness: 1.0,
-            reflectance: 0.0,
+            perceptual_roughness: 0.50,
+            reflectance: 0.48,
             ..default()
         };
         shapes.push(LoadedGrassShape {

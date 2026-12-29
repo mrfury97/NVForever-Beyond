@@ -17,8 +17,14 @@ struct NvfSkylighting {
     // z: debug_mode (0=off, 1=world sky_vis, 2=rain_occ, 3=roof clearance),
     // w: map_valid (1.0 outdoors with populated heightmap, 0.0 indoors/off).
     params: vec4<f32>,
-    // x: sky_contrast_power (1.0 default), y: inv_map_size (1/512), z, w: unused.
+    // x: sky_contrast_power (1.0 default), y: inv_map_size (1/512),
+    // z: normal_relief_strength (1.0..1.6, default 1.25; Phase M1),
+    // w: cavity_strength (0.0..1.5, default 1.0; Phase M1).
     extra: vec4<f32>,
+    // x: world_pbr_strength (0.0..1.5, 0 when off; Phase M2),
+    // y: foliage_specular_strength (0.0..1.5, default 1.0; Phase M2),
+    // z: initialized flag (>0.5 valid), w: reserved.
+    material_pop: vec4<f32>,
 }
 
 @group(0) @binding(62) var<uniform> nvf_skylight: NvfSkylighting;
@@ -29,6 +35,23 @@ struct NvfSkylighting {
 //   .a = unused (1.0)
 @group(0) @binding(63) var nvf_skylight_map: texture_2d<f32>;
 @group(0) @binding(64) var nvf_skylight_sampler: sampler;
+
+// Phase M1 & M2 live material tuning getters (zero extra bindings, safe fallback if uninitialized).
+fn nvf_normal_relief_strength() -> f32 {
+    return select(1.25, clamp(nvf_skylight.extra.z, 1.0, 1.6), nvf_skylight.material_pop.z > 0.5);
+}
+
+fn nvf_cavity_strength() -> f32 {
+    return select(1.0, clamp(nvf_skylight.extra.w, 0.0, 1.5), nvf_skylight.material_pop.z > 0.5);
+}
+
+fn nvf_world_pbr_strength() -> f32 {
+    return select(1.0, clamp(nvf_skylight.material_pop.x, 0.0, 1.5), nvf_skylight.material_pop.z > 0.5);
+}
+
+fn nvf_foliage_specular_strength() -> f32 {
+    return select(1.0, clamp(nvf_skylight.material_pop.y, 0.0, 1.5), nvf_skylight.material_pop.z > 0.5);
+}
 
 // Phase S1: Chan (2018) / Activision AO + normal-cavity directional micro-shadowing.
 // Carves crisp surface relief in brick mortar, rock crevices, and recessed props under low

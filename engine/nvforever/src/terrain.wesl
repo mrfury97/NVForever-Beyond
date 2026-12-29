@@ -71,6 +71,9 @@ import bevy_pbr::{
     MARK_NONE, FLAG_VALID, FLAG_TERRAIN,
 };
 @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) import nvf_assets::terrain_macro::terrain_macro_apply;
+@if(NVF_PHYSICAL_PBR && NVF_SKYLIGHTING && !SURFACE_BAKE) import nvforever::skylighting_sample::{
+    nvf_normal_relief_strength, nvf_cavity_strength,
+};
 @if(VISIBILITY_RANGE_DITHER) import bevy_pbr::render::pbr_functions::visibility_range_dither;
 @if(BINDLESS) import bevy_render::bindless::{bindless_textures_2d, bindless_samplers_filtering};
 @if(BINDLESS) import bevy_pbr::render::pbr_bindings::{material_indices, material_array};
@@ -865,11 +868,23 @@ fn fragment(
             height_dy = dpdy(height_uv);
         }
     }
+    // Local coarse-mip cavity fallback when height blending is off (Phase M1).
+    @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE && !TERRAIN_HEIGHT_BLEND && !TERRAIN_ANTI_TILING && VERTEX_UVS_A) var cav_dx = vec2<f32>(0.0);
+    @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE && !TERRAIN_HEIGHT_BLEND && !TERRAIN_ANTI_TILING && VERTEX_UVS_A) var cav_dy = vec2<f32>(0.0);
+    @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE && !TERRAIN_HEIGHT_BLEND && !TERRAIN_ANTI_TILING && VERTEX_UVS_A) {
+        let cav_tile = layer_tile(in.instance_index);
+        let cav_local_uv = (get_local_from_world(in.instance_index) * in.world_position).xy / select(1.0, cav_tile, cav_tile > 0.0);
+        let cav_raw_uv = select(in.uv, cav_local_uv, cav_tile > 0.0);
+        let cav_uv = (standard_material(in.instance_index).uv_transform * vec3(cav_raw_uv, 1.0)).xy;
+        cav_dx = dpdx(cav_uv);
+        cav_dy = dpdy(cav_uv);
+    }
     @if(VISIBILITY_RANGE_DITHER) visibility_range_dither(in.position, in.visibility_range_dither);
     // The layers' opacities, taken out of the attributes that carried them, which then
     // hold what the standard material expects: an opaque vertex colour and a tangent of
     // handedness +-1.
     @if(NVF_SURFACE_WEATHER && !SURFACE_BAKE) var weather_colour_depth = 0.0;
+    @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) var terrain_relief_h = 0.0;
     var opacity = array<f32, 6>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     var tint = vec3(1.0);
     @if(VERTEX_COLORS) opacity[0] = in.color.a;
@@ -934,6 +949,11 @@ fn fragment(
                 }
             }
             parallax_w = terrain_height_weights(parallax_w, parallax_height, parallax_params.x);
+            @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) {
+                for (var j = 0u; j <= parallax_n; j += 1u) {
+                    terrain_relief_h += parallax_w[j] * parallax_height[j];
+                }
+            }
         }
         let parallax_delta = parallax_shift(in.instance_index, in.uv, in.world_position, calculate_tbn_mikktspace(in.world_normal, in.world_tangent), parallax_w, parallax_n, parallax_footprint);
         @if(TERRAIN_HEIGHT_BLEND && !TERRAIN_ANTI_TILING) {
@@ -1023,6 +1043,29 @@ fn fragment(
             }
             pbr_input.material.base_color = vec4(colour, 1.0);
             pbr_input.N = normalize(normal);
+            @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) {
+                // Multi-mip diffuse high-pass on base layer when height blending is off.
+                let t_luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+                @if(BINDLESS) {
+                    let t_slot = material_slot(in.instance_index);
+                    let t_tex = material_indices[t_slot].base_color_texture;
+                    let t_smp = material_indices[t_slot].base_color_sampler;
+                    let t_sz = vec2<f32>(textureDimensions(bindless_textures_2d[t_tex], 0));
+                    let t_max_mip = f32(max(textureNumLevels(bindless_textures_2d[t_tex]), 1u) - 1u);
+                    let t_lod = min(t_max_mip, max(0.0, 0.5 * log2(max(max(dot(cav_dx * t_sz, cav_dx * t_sz), dot(cav_dy * t_sz, cav_dy * t_sz)), 1e-12)) + view.mip_bias));
+                    let t_fine = dot(textureSampleLevel(bindless_textures_2d[t_tex], bindless_samplers_filtering[t_smp], uv, t_lod).rgb, t_luma_w);
+                    let t_coarse = dot(textureSampleLevel(bindless_textures_2d[t_tex], bindless_samplers_filtering[t_smp], uv, min(t_max_mip, t_lod + 2.0)).rgb, t_luma_w);
+                    terrain_relief_h = (t_fine - t_coarse) / max(t_coarse, 0.06);
+                }
+                @if(!BINDLESS) {
+                    let t_sz = vec2<f32>(textureDimensions(pbr_bindings::base_color_texture, 0));
+                    let t_max_mip = f32(max(textureNumLevels(pbr_bindings::base_color_texture), 1u) - 1u);
+                    let t_lod = min(t_max_mip, max(0.0, 0.5 * log2(max(max(dot(cav_dx * t_sz, cav_dx * t_sz), dot(cav_dy * t_sz, cav_dy * t_sz)), 1e-12)) + view.mip_bias));
+                    let t_fine = dot(textureSampleLevel(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, uv, t_lod).rgb, t_luma_w);
+                    let t_coarse = dot(textureSampleLevel(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, uv, min(t_max_mip, t_lod + 2.0)).rgb, t_luma_w);
+                    terrain_relief_h = (t_fine - t_coarse) / max(t_coarse, 0.06);
+                }
+            }
         }
         @if(TERRAIN_HEIGHT_BLEND && !TERRAIN_ANTI_TILING) {
             let n = min(counts.x, 6u);
@@ -1085,6 +1128,11 @@ fn fragment(
                 @if(NVF_SURFACE_WEATHER && !SURFACE_BAKE) if globals.weather_params.y > 0.0 {
                     for (var j = 0u; j <= n; j += 1u) {
                         weather_colour_depth -= f[j] * height[j];
+                    }
+                }
+                @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) {
+                    for (var j = 0u; j <= n; j += 1u) {
+                        terrain_relief_h += f[j] * height[j];
                     }
                 }
                 // Colour and normal with the same weights; the normal made unit length once.
@@ -1150,6 +1198,11 @@ fn fragment(
                 @if(NVF_SURFACE_WEATHER && !SURFACE_BAKE) if globals.weather_params.y > 0.0 {
                     for (var j = 0u; j <= n; j += 1u) {
                         weather_colour_depth -= f[j] * height[j];
+                    }
+                }
+                @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) {
+                    for (var j = 0u; j <= n; j += 1u) {
+                        terrain_relief_h += f[j] * height[j];
                     }
                 }
             }
@@ -1221,6 +1274,19 @@ fn fragment(
     }
     pbr_input.material.base_color.a = 1.0;
     @if(NVF_PHYSICAL_PBR) {
+        // Phase M1: live normal-map relief boost + near-field pebble micro-detail + per-texel
+        // roughness (0.58-0.96) and crevice diffuse/specular occlusion feeding `nvf_micro_shadow`.
+        @if(NVF_SKYLIGHTING) let t_relief = nvf_normal_relief_strength();
+        @if(!NVF_SKYLIGHTING) let t_relief = 1.25;
+        @if(NVF_SKYLIGHTING) let t_cav_str = nvf_cavity_strength();
+        @if(!NVF_SKYLIGHTING) let t_cav_str = 1.0;
+        let t_gn_len2 = dot(pbr_input.world_normal, pbr_input.world_normal);
+        let t_gn = select(pbr_input.N, pbr_input.world_normal * inverseSqrt(max(t_gn_len2, 1e-12)), t_gn_len2 > 1e-12);
+        let t_ndg = dot(pbr_input.N, t_gn);
+        if t_ndg > 0.05 && t_relief > 1.001 {
+            let t_dev = pbr_input.N - t_gn * t_ndg;
+            pbr_input.N = normalize(t_gn * max(t_ndg, 0.10) + t_dev * t_relief);
+        }
         let tm = terrain_macro_apply(
             in.world_position.xyz,
             view.world_position.xyz,
@@ -1230,7 +1296,18 @@ fn fragment(
         );
         pbr_input.material.base_color = vec4(tm.albedo, 1.0);
         pbr_input.N = tm.normal;
-        pbr_input.material.perceptual_roughness = tm.roughness;
+        let t_tilt = saturate(1.0 - dot(pbr_input.N, t_gn));
+        let t_crevice_h = saturate(-terrain_relief_h * 2.2);
+        let t_ridge_h = saturate(terrain_relief_h * 2.2);
+        let t_cav_raw = clamp(1.0 - t_crevice_h * 0.42 - saturate(t_tilt * 1.8) * 0.30, 0.40, 1.0) * tm.cavity;
+        let t_cav_eff = select(mix(1.0, t_cav_raw, t_cav_str), pow(max(t_cav_raw, 1e-4), t_cav_str), t_cav_str > 1.0);
+        pbr_input.diffuse_occlusion *= mix(0.55, 1.0, t_cav_eff);
+        pbr_input.specular_occlusion *= mix(0.35, 1.0, t_cav_eff);
+        pbr_input.material.perceptual_roughness = clamp(
+            tm.roughness + 0.12 * (1.0 - t_cav_eff) - 0.10 * t_ridge_h * min(t_cav_str, 1.2),
+            0.58,
+            0.96,
+        );
     }
 
     // Kaplanyan & Hill (2016) Specular AA on desert terrain under Physical lighting so
