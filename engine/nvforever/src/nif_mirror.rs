@@ -1580,6 +1580,9 @@ fn mirror_game_impl(
         && attachment_stencil.is_empty()
         && held_nodes.is_empty()
     {
+        // No model was examined this epoch. Changed/Removed events may
+        // expire before a watcher returns, so no cached tree is reusable.
+        published_models.clear();
         return;
     }
     let mut wanted_refs: HashSet<u32> = HashSet::with_capacity(

@@ -96,7 +96,7 @@ impl StaticShapeCpu {
             bevy::mesh::Indices::U32(v) => v.clone(),
             bevy::mesh::Indices::U16(v) => v.iter().map(|&i| i as u32).collect(),
         };
-        if indices.len() < 3 || indices.len() % 3 != 0 {
+        if indices.len() < 3 || !indices.len().is_multiple_of(3) {
             return None;
         }
         let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
@@ -523,6 +523,8 @@ pub struct RigShape {
     pub block: u32,
 }
 
+type IndexedRig = (Entity, Vec<(Entity, u32)>, HashMap<String, Entity>, Vec<Entity>);
+
 impl RigShape {
     /// The shape's material slot ([`RigMaterials`]), drawn on `entity`.
     pub fn slot(&self, entity: Entity) -> MaterialSlot {
@@ -712,7 +714,7 @@ impl Rig {
         skip_blocks: Option<&std::collections::HashSet<u32>>,
     ) -> (Entity, Vec<(Entity, u32)>, HashMap<String, Entity>) {
         let (root, drawn, names, _) =
-            self.spawn_indexed_filtered(commands, parent, transform, source, phase, self.idle.as_ref(), skip_blocks);
+            self.spawn_indexed_filtered(commands, (parent, transform), source, phase, self.idle.as_ref(), skip_blocks);
         (root, drawn, names)
     }
 
@@ -722,7 +724,7 @@ impl Rig {
         source: &str, phase: f32, clip: Option<&Clip>,
     ) -> (Entity, Vec<Entity>, HashMap<String, Entity>, Vec<Entity>) {
         let (root, drawn, by_name, entities) =
-            self.spawn_indexed_filtered(commands, parent, transform, source, phase, clip, None);
+            self.spawn_indexed_filtered(commands, (parent, transform), source, phase, clip, None);
         let drawn_entities = drawn.into_iter().map(|(e, _)| e).collect();
         (root, drawn_entities, by_name, entities)
     }
@@ -730,13 +732,12 @@ impl Rig {
     fn spawn_indexed_filtered(
         &self,
         commands: &mut Commands,
-        parent: Entity,
-        transform: Transform,
+        (parent, transform): (Entity, Transform),
         source: &str,
         phase: f32,
         clip: Option<&Clip>,
         skip_blocks: Option<&std::collections::HashSet<u32>>,
-    ) -> (Entity, Vec<(Entity, u32)>, HashMap<String, Entity>, Vec<Entity>) {
+    ) -> IndexedRig {
         let mut node_has_shape = vec![false; self.nodes.len()];
         for s in &self.shapes {
             if !skip_blocks.is_some_and(|skip| skip.contains(&s.block)) {

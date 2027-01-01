@@ -722,8 +722,8 @@ impl GrassCtx<'_> {
         };
 
         let physical = nvf_assets::authored::physical_pbr();
-        let cast_shadows = physical && self.tuning.as_deref().map_or(true, |t| t.cast_shadows);
-        let translucency = self.tuning.as_deref().map_or(true, |t| t.scrub_translucency);
+        let cast_shadows = physical && self.tuning.as_deref().is_none_or(|t| t.cast_shadows);
+        let translucency = self.tuning.as_deref().is_none_or(|t| t.scrub_translucency);
         let visible_buf = self.gpu.visible_plants_buf.clone();
         let burn = self.burn.0.clone();
         let global_aabb = Aabb::from_min_max(Vec3::splat(-1.0e6), Vec3::splat(1.0e6));
@@ -1241,7 +1241,7 @@ fn build_lod_mesh_tiered(
         }
         x
     }
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
         let ra = find(&mut parent, a);
         let rb = find(&mut parent, b);
@@ -1265,7 +1265,7 @@ fn build_lod_mesh_tiered(
         eff: f32,
     }
     let mut comp_map: HashMap<usize, Comp> = HashMap::new();
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
         let root = find(&mut parent, a);
         let area = 0.5 * (positions[b] - positions[a]).cross(positions[c] - positions[a]).length();
@@ -1665,7 +1665,7 @@ mod tests {
             }
         }
         let (lod_mesh, lod_indices) = build_lod_card_mesh(&pos, &uv, &col, &idx).expect("high-poly blades generate LOD1");
-        assert!(lod_indices >= 72 && lod_indices <= 162, "expected ~40 tris (120 indices, ~3x reduction), got {lod_indices}");
+        assert!((72..=162).contains(&lod_indices), "expected ~40 tris (120 indices, ~3x reduction), got {lod_indices}");
         if let Some(bevy::mesh::VertexAttributeValues::Float32x2(lod_uvs)) = lod_mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
             assert!(lod_uvs.iter().all(|u| uv.contains(u)), "every LOD1 UV must be verbatim from LOD0");
         } else {
@@ -1692,7 +1692,7 @@ mod tests {
             }
         }
         let (_, carpet_lod_indices) = build_lod_card_mesh(&cpos, &cuv, &ccol, &cidx).expect("wide carpet generates spatial LOD1");
-        assert!(carpet_lod_indices >= 150 && carpet_lod_indices <= 222, "expected ~66 tris (~198 indices), got {carpet_lod_indices}");
+        assert!((150..=222).contains(&carpet_lod_indices), "expected ~66 tris (~198 indices), got {carpet_lod_indices}");
 
         // 4) Far LOD2 card achieves >=4x reduction with verbatim UVs and strictly fewer tris than LOD1.
         let (lod2_mesh, lod2_indices) = build_lod2_card_mesh(&cpos, &cuv, &ccol, &cidx).expect("wide carpet generates LOD2");

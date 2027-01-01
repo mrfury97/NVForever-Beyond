@@ -1380,6 +1380,7 @@ const SUN_STEP: f32 = 2.0e-3;
 /// Keep the reflected sky in step with the sky dome (weather colours at the current hour,
 /// graded by the active visual preset's `sky` and `sky_saturation` outdoors; the fog colour
 /// indoors) [design, #7524].
+#[expect(clippy::too_many_arguments, reason = "Bevy injects each resource and filtered query as a system parameter")]
 pub fn update_water_sky(
     sky: Res<SkyState>,
     graphics: Option<Res<crate::graphics::Graphics>>,

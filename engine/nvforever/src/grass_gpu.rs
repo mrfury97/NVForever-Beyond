@@ -250,8 +250,8 @@ pub fn pack_pair_coverage(cover: &Coverage, texture: u32) -> Vec<u32> {
         }
     }
     let mut words = Vec::with_capacity(COV_U32_STRIDE);
-    for chunk in bytes.chunks_exact(4) {
-        words.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    for &chunk in bytes.as_chunks::<4>().0 {
+        words.push(u32::from_le_bytes(chunk));
     }
     words
 }
@@ -328,6 +328,8 @@ struct CellEntry {
     water: Option<f32>,
     pairs: Vec<(u32, usize, u32)>, // (texture_id, type_idx, cov_slot)
 }
+
+type GrassCellBatch = (Vec<GpuGrassCell>, Vec<GpuGrassPair>, HashMap<(i32, i32), u32>);
 
 impl GrassGpuState {
     pub fn new(visible_plants_buf: Handle<ShaderBuffer>, burn_handle: Handle<Image>) -> Self {
@@ -501,7 +503,7 @@ impl GrassGpuState {
         }
     }
 
-    fn build_gpu_cells_and_pairs(&self) -> (Vec<GpuGrassCell>, Vec<GpuGrassPair>, HashMap<(i32, i32), u32>) {
+    fn build_gpu_cells_and_pairs(&self) -> GrassCellBatch {
         let mut gpu_cells = vec![GpuGrassCell::default(); MAX_GRASS_CELLS];
         let mut gpu_pairs = Vec::new();
         let mut grid_map = HashMap::with_capacity(self.cell_by_grid.len());
@@ -917,7 +919,12 @@ fn prepare_grass_gpu(
     }
 }
 
+type ReadBindings = ((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::TextureViewId, bevy::render::render_resource::TextureViewId), bevy::render::render_resource::BindGroup);
+
+type WriteBindings = ((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup);
+
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::type_complexity, reason = "Bevy injects each resource and filtered query as a system parameter")]
 fn run_grass_scatter(
     view: bevy::render::renderer::ViewQuery<
         (&ExtractedView, Option<&ViewLightEntities>, Option<&ViewDepthPyramid>),
@@ -936,8 +943,8 @@ fn run_grass_scatter(
     mut prev_cam: Local<Option<(Mat4, Vec3, Vec3, u64)>>,
     mut scatter_tick: Local<u64>,
     mut logged: Local<bool>,
-    mut bg_ro_cache: Local<Option<((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::TextureViewId, bevy::render::render_resource::TextureViewId), bevy::render::render_resource::BindGroup)>>,
-    mut bg_rw_cache: Local<Option<((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup)>>,
+    mut bg_ro_cache: Local<Option<ReadBindings>>,
+    mut bg_rw_cache: Local<Option<WriteBindings>>,
 ) {
     *scatter_tick = scatter_tick.wrapping_add(1);
     let cur_tick = *scatter_tick;
@@ -1180,7 +1187,7 @@ fn run_grass_scatter(
         pass.set_bind_group(1, bg_rw, &[]);
 
         pass.set_pipeline(scatter_pipe);
-        pass.dispatch_workgroups(((lattice_w as u32) + 7) / 8, ((lattice_h as u32) + 7) / 8, 1);
+        pass.dispatch_workgroups((lattice_w as u32).div_ceil(8), (lattice_h as u32).div_ceil(8), 1);
 
         pass.set_pipeline(prefix_pipe);
         pass.dispatch_workgroups(1, 1, 1);
@@ -1318,8 +1325,8 @@ mod tests {
         let tau = std::f32::consts::TAU;
         for (sx, sy, yaw, shade, fit, far) in [
             (1.0f32, 1.0f32, 0.0f32, 1.0f32, false, false),
-            (2.75, 1.35, 3.14159, 0.42, true, true),
-            (0.05, 7.9, 6.28, 0.0, true, false),
+            (2.75, 1.35, std::f32::consts::PI, 0.42, true, true),
+            (0.05, 7.9, tau - 0.003, 0.0, true, false),
         ] {
             let sx_u = ((sx / 8.0).clamp(0.0, 1.0) * 65535.0 + 0.5) as u32 & 0xFFFF;
             let sy_u = ((sy / 8.0).clamp(0.0, 1.0) * 65535.0 + 0.5) as u32 & 0xFFFF;

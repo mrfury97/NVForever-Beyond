@@ -44,7 +44,7 @@ const HDR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 const UNIFORM_VEC4S: usize = 9; // 144 bytes
 const NEAR_FADE_UNITS: f32 = 45.0;
 const BULB_RADIUS_UNITS: f32 = 2.0;
-const GOLDEN_RATIO_CONJ: f32 = 0.61803399;
+const GOLDEN_RATIO_CONJ: f32 = 0.618_034;
 
 /// Additive HDR light accumulation (`src * 1 + dst * 1`, preserving dst alpha).
 const ADDITIVE_HDR_BLEND: BlendState = BlendState {
@@ -448,6 +448,7 @@ fn ensure_pipeline(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::type_complexity, reason = "Bevy injects each resource and filtered query as a system parameter")]
 fn prepare_flashlight_deferred(
     mut commands: Commands,
     frame: Option<Res<FlashlightDeferredFrame>>,
@@ -534,6 +535,7 @@ fn prepare_flashlight_deferred(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::type_complexity, reason = "Bevy injects each resource and filtered query as a system parameter")]
 fn flashlight_deferred_pass(
     view: ViewQuery<(
         &ViewTarget,

@@ -3010,19 +3010,28 @@ impl SkyState {
         let horizon_ray = (perp * 0.9975 + Vec3::Y * 0.07).normalize();
         let phys_horizon = eval_physical_sky(horizon_ray, sun_dir, clearness) + twilight_glow(horizon_ray, sun_dir, clearness, self.twilight_colours());
         let weather_level = self.sky_scale() * (0.45 + 0.90 * day_vis);
-        let weather_fog = Vec3::from_array(self.color(ColorType::Fog)) * weather_level;
+        // Keep the weather floor through twilight. Under a clear sky at
+        // astronomical night, let the physical dome take over instead of
+        // lighting distant ridges with the daytime fog colour.
+        let deep_night = smoothstep(-0.10, -0.31, sun_dir.y);
+        let authored_fog = Vec3::from_array(self.color(ColorType::Fog));
+        let weather_fog = authored_fog * weather_level;
+        // The physical sky replaces the scaled weather contribution. Its
+        // twilight floor uses the authored fog directly, without dimming it
+        // a second time. Overcast skies retain their normal weather level.
+        let floor = weather_fog.lerp(authored_fog * (1.0 - deep_night), phys_weight);
         let mut col = weather_fog.lerp(phys_horizon, phys_weight) + Vec3::from_array(self.flash);
         match SkySteps::get() {
             // Before #8403: the night's floor switched on at once at a sun height of -0.05.
             SkySteps::Old => {
                 if sun_dir.y < -0.05 {
-                    col = col.max(weather_fog);
+                    col = col.max(floor);
                 }
             }
             SkySteps::Smooth => {
                 let night = horizon_night_floor(sun_dir.y);
                 if night > 0.0 {
-                    col = col.lerp(col.max(weather_fog), night);
+                    col = col.lerp(col.max(floor), night);
                 }
             }
         }
@@ -4975,7 +4984,7 @@ pub fn update_sky(
             full
         };
         let full_effective = display_full * sun_contrast_mul;
-        let pcss_on = light_shadow_tuning.as_deref().map_or(true, |t| t.pcss_sun_shadows);
+        let pcss_on = light_shadow_tuning.as_deref().is_none_or(|t| t.pcss_sun_shadows);
         let pcss_softness = light_shadow_tuning.as_deref().map_or(1.0, |t| t.pcss_softness.clamp(0.1, 3.0));
         let axis = sky.celestial_arc.map_or_else(
             || to_bevy.rotation * Vec3::Y,
@@ -8536,8 +8545,10 @@ mod tests {
         let perp = Vec3::new(-sun.z, 0.0, sun.x).normalize_or(Vec3::X);
         let ray = (perp * 0.9975 + Vec3::Y * 0.07).normalize();
         let phys = eval_physical_sky(ray, sun, clearness) + twilight_glow(ray, sun, clearness, sky.twilight_colours());
+        let level = sky.sky_scale() * (0.45 + 0.90 * smoothstep(-0.04, 0.25, sun.y));
         let fog = Vec3::from_array(sky.color(ColorType::Fog));
-        (fog.lerp(phys, w), fog)
+        let floor = (fog * level).lerp(fog * (1.0 - smoothstep(-0.10, -0.31, sun.y)), w);
+        ((fog * level).lerp(phys, w), floor)
     }
 
     /// #8403: the horizon colour's night floor (at least the weather's Fog) comes in over sun

@@ -865,17 +865,18 @@ mod tests {
         }
     }
 
-    /// The buffer's bit is bit 35, the last flag (mesh.rs `LAST_FLAG`, which the packed fields
-    /// start above: bits 36 to 56), and every packed field keeps the values put in it with every flag
+    /// The buffer's bit is bit 35, followed by skylighting (mesh.rs `LAST_FLAG`, which the packed fields
+    /// start above: bits 37 to 57), and every packed field keeps the values put in it with every flag
     /// set, the bit included.
     #[test]
-    fn the_bit_is_the_last_flag_below_the_packed_fields() {
+    fn surface_and_skylighting_are_distinct_below_the_packed_fields() {
         assert_eq!(MeshPipelineKey::NVF_SURFACE_BUFFER.bits(), 1 << 35);
-        assert_eq!(MeshPipelineKey::LAST_FLAG, MeshPipelineKey::NVF_SURFACE_BUFFER);
+        assert_eq!(MeshPipelineKey::NVF_SKYLIGHTING.bits(), 1 << 36);
+        assert_eq!(MeshPipelineKey::LAST_FLAG, MeshPipelineKey::NVF_SKYLIGHTING);
         let flags = MeshPipelineKey::from_bits_retain((MeshPipelineKey::LAST_FLAG.bits() << 1) - 1);
         assert_eq!(flags.bits() & MeshPipelineKey::ALL_RESERVED_BITS.bits(), 0, "flags below the fields");
-        assert_eq!(MeshPipelineKey::ALL_RESERVED_BITS.bits().trailing_zeros(), 36, "the fields start right above the bit");
-        assert!(MeshPipelineKey::ALL_RESERVED_BITS.bits() < 1 << 57, "the fields end at bit 56, below the base mesh key's");
+        assert_eq!(MeshPipelineKey::ALL_RESERVED_BITS.bits().trailing_zeros(), 37, "the fields start right above the bit");
+        assert!(MeshPipelineKey::ALL_RESERVED_BITS.bits() < 1 << 58, "the fields end at bit 57, below the base mesh key's");
         let fields = [
             MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE,
             MeshPipelineKey::TONEMAP_METHOD_PBR_NEUTRAL,

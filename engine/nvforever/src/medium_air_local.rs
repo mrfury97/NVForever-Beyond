@@ -379,6 +379,7 @@ impl Default for AirLocalTuning {
     }
 }
 
+#[expect(clippy::too_many_arguments, clippy::type_complexity, reason = "Bevy injects each resource and filtered query as a system parameter")]
 pub(crate) fn collect_air_local_lights(
     wanted: Option<Res<AirWanted>>,
     strength: Option<Res<AirStrengthSetting>>,

@@ -768,7 +768,7 @@ fn merge_slice(
             }
         }
         if flipped {
-            for tri in g.indices.chunks_exact(3) {
+            for tri in g.indices.as_chunks::<3>().0 {
                 indices.push(base + tri[0]);
                 indices.push(base + tri[2]);
                 indices.push(base + tri[1]);

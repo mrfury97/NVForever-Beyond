@@ -125,6 +125,7 @@ pub struct Residency {
 }
 
 type CachedTexture = (Handle<Image>, TextureFormat, bool);
+type GrassTextures = HashMap<(String, TextureUsage, u8), Option<(Handle<Image>, bool)>>;
 type CachedTextures = HashMap<(String, TextureUsage), Option<CachedTexture>>;
 
 /// Loaded textures by (VFS path, usage); `None` remembers a failure.
@@ -136,7 +137,7 @@ pub struct TextureCache {
     clamped: CachedTextures,
     /// Grass textures with clamped edges and alpha-coverage-preserving mipmaps
     /// ([`Self::get_grass`]), keyed by `(path, usage, cutoff_u8)`.
-    grass: HashMap<(String, TextureUsage, u8), Option<(Handle<Image>, bool)>>,
+    grass: GrassTextures,
     /// Files read ahead on a worker thread ([`Self::offer`]), by resolved path, with when
     /// they came in.
     ahead: HashMap<String, (Vec<u8>, f64)>,
@@ -4382,7 +4383,7 @@ mod dx10_tests {
                                 // Organic multi-pixel grass blades (3-6 px wide with varied
                                 // heights and slant, matching real grass atlas silhouettes).
                                 let bx_id = (x + (y / 12)) / 4;
-                                let col_h = ((bx_id.wrapping_mul(2654435761) >> 24) % 48) as usize + 8;
+                                let col_h = ((bx_id.wrapping_mul(2654435761) >> 24) % 48) + 8;
                                 let tuft_y = y % 64;
                                 let blade = (bx_id.wrapping_mul(1103515245).wrapping_add(12345) >> 16) % 7;
                                 let opaque = if y < 64 {
@@ -4473,10 +4474,10 @@ mod dx10_tests {
         let data = img.data.as_ref().unwrap();
         // Check mip 3 (4x4) offset: 32*32*4 + 16*16*4 + 8*8*4 = 5376.
         let m3 = &data[5376..5376 + 16 * 4];
-        let pass = m3.chunks_exact(4).filter(|p| p[3] >= 128).count();
+        let pass = m3.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count();
         assert!(pass >= 1, "Rgba8 mip 3 must retain opaque texels, got {pass}/16");
         // RGB untouched.
-        assert!(m3.chunks_exact(4).all(|p| p[0] == 40 && p[1] == 90 && p[2] == 30));
+        assert!(m3.as_chunks::<4>().0.iter().all(|p| p[0] == 40 && p[1] == 90 && p[2] == 30));
 
         // BC2 (DXT3): 16x16 with 25% blades; wipe mip 1 & 2 alpha and confirm recovery.
         let mut bc2 = Vec::new();
@@ -4852,7 +4853,7 @@ pub fn preserve_alpha_coverage_mips(image: &mut Image, alpha_cutoff: f32) {
     let a0_u8: Vec<u8> = match layout {
         AlphaLayout::Bc3 => decode_bc3_alpha_plane(mip0_slice, w, h),
         AlphaLayout::Bc2 => decode_bc2_alpha_plane(mip0_slice, w, h),
-        AlphaLayout::Rgba8 => mip0_slice.chunks_exact(4).map(|p| p[3]).collect(),
+        AlphaLayout::Rgba8 => mip0_slice.as_chunks::<4>().0.iter().map(|p| p[3]).collect(),
     };
     let opaque0 = a0_u8.iter().filter(|&&v| (v as f32 / 255.0) >= cutoff).count();
     if opaque0 == 0 || opaque0 == a0_u8.len() {

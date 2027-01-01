@@ -489,6 +489,7 @@ struct FlashlightContext<'w> {
 
 type FlashlightLights<'w, 's> = Query<'w, 's, (Entity, &'static mut Transform, &'static mut MadeWith, Option<&'static mut SpotLight>, Option<&'static mut PointLight>), With<PlayerFlashlight>>;
 
+#[expect(clippy::too_many_arguments, reason = "Bevy injects each resource and filtered query as a system parameter")]
 fn sync(
     mut commands: Commands,
     mut flashlight: ResMut<Flashlight>,

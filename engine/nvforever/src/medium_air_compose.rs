@@ -895,8 +895,9 @@ mod tests {
         assert!(result.contains("if c > 0.0 {\n        if px.linear_hdr {\n            let p0 = air_hdr_peak(px.src_peak);"));
         assert!(result.contains("c = c * (1.0 - t * air_bright_hold(px.src_peak, c * mix(px.fog_peak, px.src_peak, t)));"));
         assert!(result.find("air_bright_hold(").expect("the hold") < result.find("var delta = c * budget;").expect("the change"));
-        assert!(source.contains("let src_lin = air_held(src.rgb);"));
-        assert!(source.contains("px.src_d = select(pow(src_lin, vec3<f32>(1.0 / DISPLAY_GAMMA)), src_lin, px.linear_hdr);"));
+        assert!(source.contains("let src_held = air_held(src.rgb);"));
+        assert!(source.contains("px.src_d = select(pow(src_held, vec3<f32>(1.0 / DISPLAY_GAMMA)), src_held, px.linear_hdr);"));
+        assert!(source.contains("air_compose_pixel(px, pixel, src_held, cos_theta)"));
         assert!(result.contains("air_correction(px, f_near, vc, t)") && result.contains("mix(px.fog_d, px.src_d, vec3<f32>(t))"));
     }
 

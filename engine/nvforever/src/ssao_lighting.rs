@@ -474,11 +474,14 @@ mod tests {
         assert!(d.contains("let nvf_rtgi_occlusion = diffuse_occlusion * nvf_ao_multibounce_linear(nvf_ao_ambient, diffuse_color);"));
         assert!(display.contains("import nvforever::ssao_lighting::{nvf_ambient_visibility, nvf_ao_debug, nvf_ao_multibounce_display, nvf_ao_multibounce_linear,"), "the display hook imports the plain fit for the RTGI bounce");
         // Physical lighting's lamps, sky light and fallback ambient (#4287): the plain fit.
-        assert_eq!(calls(&p, "nvf_ao_multibounce_linear"), 3, "the lamps, the sky's light, the fallback ambient");
+        assert_eq!(calls(&p, "nvf_ao_multibounce_linear"), 5, "lamps, IBL and three fallback ambient variants");
         assert_eq!(calls(&physical, "nvf_ao_multibounce_display"), 0, "no display fit on linear light, nor in the physical import");
         assert!(p.contains("let nvf_ao_lamps = nvf_ao_multibounce_linear(nvf_lamp_visibility(nvf_ao_ambient), diffuse_color);"));
         assert!(p.contains("let nvf_ibl_diff_ao = diffuse_occlusion * nvf_ao_multibounce_linear(nvf_ao_ambient * nvf_ibl_sky_factor, diffuse_color);"));
         assert!(p.contains("* diffuse_occlusion * nvf_ao_multibounce_linear(nvf_ao_ambient * mix(0.28, 1.0, clamp(nvf_sky_vis, 0.0, 1.0)), diffuse_color);"));
+        for sample in ["in.world_position.xyz, in.N", "view_bindings::view.world_position.xyz, vec3<f32>(0.0, 1.0, 0.0)"] {
+            assert!(p.contains(&format!("* diffuse_occlusion * nvf_ao_multibounce_linear(nvf_ao_ambient * nvf_combine_sky_vis(nvf_sky_vis, {sample}), diffuse_color);")));
+        }
         // No caller of an unqualified name is left (it is no longer in the WESL).
         for text in [&display, &physical] {
             assert!(!text.contains("nvf_ao_multibounce(") && !text.contains("nvf_ao_multibounce,"));

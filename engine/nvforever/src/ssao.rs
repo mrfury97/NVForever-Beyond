@@ -559,7 +559,7 @@ impl AoDebug {
         let lamps = self.lamps.unwrap_or_else(|| tuning.map_or(crate::ssao_lighting::LAMPS, |t| t.lamps));
         let multibounce = self.multibounce.unwrap_or_else(|| tuning.map_or(crate::ssao_lighting::MULTIBOUNCE, |t| t.multibounce));
         let debug = (self.view || tuning.is_some_and(|t| t.debug_view)) && self.lighting();
-        let bent_on = nvf_assets::authored::physical_pbr() && tuning.map_or(true, |t| t.bent_normals);
+        let bent_on = nvf_assets::authored::physical_pbr() && tuning.is_none_or(|t| t.bent_normals);
         AmbientOcclusionLightingUniform::new(exponent, settings.params.w, settings.params.y, lamps, multibounce, debug)
             .with_physical(bent_on)
     }
@@ -1565,7 +1565,7 @@ fn prepare(
                 });
                 (id, textures.get(&device, half("ssao_mid")))
             });
-            let bent_on = nvf_assets::authored::physical_pbr() && tuning.as_deref().map_or(true, |t| t.bent_normals);
+            let bent_on = nvf_assets::authored::physical_pbr() && tuning.as_deref().is_none_or(|t| t.bent_normals);
             let physical_bent = bent_on.then(|| {
                 let p = &mut *pipelines;
                 let occ_id = *p.occlusion_bent.entry(reads_multi).or_insert_with(|| {

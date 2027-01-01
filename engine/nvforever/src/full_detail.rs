@@ -965,13 +965,13 @@ fn spawn_refs(
     if !sp.batch_items.is_empty()
         && (sp.next >= sp.refs.len() && sp.later.is_empty() || sp.batch_items.len() >= 128)
     {
-        if let Some(gpu) = outer_gpu.as_deref_mut().filter(|g| g.enabled()) {
+        if let Some(gpu) = outer_gpu.filter(|g| g.enabled()) {
             let mut remaining = Vec::new();
             let mut submit = Vec::new();
             let mut submit_orig = Vec::new();
             let items = std::mem::take(&mut sp.batch_items);
             let refs = std::mem::take(&mut sp.batch_refs);
-            for (item, ref_id) in items.into_iter().zip(refs.into_iter()) {
+            for (item, ref_id) in items.into_iter().zip(refs) {
                 // Outer-ring transparent decals/panes are intentionally routed to CPU 2048u
                 // sub-cell batching (`build_cell_batches`) rather than opaque/mask `OuterWorldGpu`.
                 if item.is_transparent {

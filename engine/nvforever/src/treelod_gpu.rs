@@ -445,10 +445,8 @@ impl TreeLodGpuState {
         world: &WorldData,
         models: &mut ModelCtx,
         materials: &mut Assets<BillboardGpuMaterial>,
-        visible_buf: &Handle<ShaderBuffer>,
-        quad_mesh: &Handle<Mesh>,
-        commands: &mut Commands,
-        root: Entity,
+        (visible_buf, quad_mesh): (&Handle<ShaderBuffer>, &Handle<Mesh>),
+        (commands, root): (&mut Commands, Entity),
     ) -> Option<(u32, [f32; 2])> {
         if let Some(entry) = self.species_by_base.get(&base) {
             return entry.map(|id| (id, self.species[id as usize].size));
@@ -759,10 +757,8 @@ fn append_cell_trees(
             world,
             models,
             materials,
-            visible_buf,
-            quad_mesh,
-            commands,
-            root,
+            (visible_buf, quad_mesh),
+            (commands, root),
         ) else {
             continue;
         };
@@ -1039,6 +1035,10 @@ fn prepare_treelod_gpu(
     queue.write_buffer(&bufs.indirect_args_buf, 0, pod_slice_bytes(&reset_args));
 }
 
+type ReadBindings = ((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup);
+
+type WriteBindings = ((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup);
+
 #[allow(clippy::too_many_arguments)]
 fn run_treelod_cull(
     view: bevy::render::renderer::ViewQuery<&ExtractedView, With<TreeLodCullView>>,
@@ -1051,8 +1051,8 @@ fn run_treelod_cull(
     gpu_buffers: Res<RenderAssets<GpuShaderBuffer>>,
     mut ctx: RenderContext,
     mut logged: Local<bool>,
-    mut bg_ro_cache: Local<Option<((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup)>>,
-    mut bg_rw_cache: Local<Option<((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup)>>,
+    mut bg_ro_cache: Local<Option<ReadBindings>>,
+    mut bg_rw_cache: Local<Option<WriteBindings>>,
 ) {
     if !extracted.enabled
         || extracted.instance_count == 0

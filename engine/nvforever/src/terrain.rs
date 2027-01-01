@@ -962,16 +962,6 @@ fn rebind_terrain_normals(
     debug!("terrain BC1 prototype: retired {} variants from the cache, rebound {changed} materials", ready.len());
 }
 
-/// The terrain switches' systems: each flips the folded materials in place, all before the
-/// asset events are sent ([`bevy::asset::AssetEventSystems`]), so a frame's edits reach the
-/// mesh terrain blend's capture refresh (after the events) that same frame. Anti-tiling runs
-/// before the parallax and the alpha heights, as when it kept both off (#5135); neither
-/// follows it now (#7343: the march runs under it), and the fixed order keeps a frame's edits
-/// in one order whatever the build.
-/// The parallax depth follows the parallax switch, and the alpha heights take the depth's
-/// factor as they come (#7342); the contrast follows the depth, and the alpha heights take
-/// it too (#7403).
-
 /// Live overlay tuning for Physical terrain POM self-shadowing (`terrain.rs` / `terrain.wesl`).
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct TerrainTuning {
@@ -1027,6 +1017,15 @@ fn sync_terrain_tuning(
     }
 }
 
+/// The terrain switches' systems: each flips the folded materials in place, all before the
+/// asset events are sent ([`bevy::asset::AssetEventSystems`]), so a frame's edits reach the
+/// mesh terrain blend's capture refresh (after the events) that same frame. Anti-tiling runs
+/// before the parallax and the alpha heights, as when it kept both off (#5135); neither
+/// follows it now (#7343: the march runs under it), and the fixed order keeps a frame's edits
+/// in one order whatever the build.
+/// The parallax depth follows the parallax switch, and the alpha heights take the depth's
+/// factor as they come (#7342); the contrast follows the depth, and the alpha heights take
+/// it too (#7403).
 fn add_switch_systems(app: &mut App) {
     app.init_resource::<ParallaxEdits>()
         .init_resource::<AlphaHeightSync>()
@@ -5786,7 +5785,7 @@ mod tests {
             bc5_fixture::normal(&ctx.assets.images, &normal_h, size, normal == "unsigned.dds");
             assert_ne!(normal_h, linear);
             assert!(material.base.flip_normal_map_y);
-            assert_eq!(material.base.reflectance, 0.2);
+            assert_eq!(material.base.reflectance, nvf_assets::nif_surface_blend::LAND_REFLECTANCE);
             let material = ctx.assets.materials.get(&blended).unwrap();
             assert_eq!(material.base.normal_map_texture, Some(normal_h.clone()));
             assert_eq!(material.base.alpha_mode, AlphaMode::Blend);
@@ -5809,7 +5808,7 @@ mod tests {
         let image = ctx.assets.images.get(old.normal_map_texture.as_ref().unwrap()).unwrap();
         assert_eq!(image.texture_descriptor.format, bevy::render::render_resource::TextureFormat::Bc3RgbaUnorm);
         assert_eq!(image.data.as_deref(), Some([255u8; 16].as_slice()));
-        assert_eq!(old.perceptual_roughness, 0.95);
+        assert_eq!(old.perceptual_roughness, nvf_assets::nif_surface_blend::LAND_PERCEPTUAL_ROUGHNESS);
         ctx.tm.cache.normals.insert("old.dds".into(), "missing.dds".into());
         let missing = ctx.surface(Some("old.dds"));
         assert!(missing.normal_map_texture.is_none());

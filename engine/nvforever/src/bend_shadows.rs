@@ -380,6 +380,8 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+type ShadowBindings = ((usize, bevy::render::render_resource::TextureViewId, bevy::render::render_resource::TextureViewId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup);
+
 #[allow(clippy::too_many_arguments)]
 fn bend_shadows_pass(
     view: ViewQuery<(
@@ -396,7 +398,7 @@ fn bend_shadows_pass(
     queue: Res<RenderQueue>,
     mut ctx: RenderContext,
     mut logged: Local<bool>,
-    mut bg_cache: Local<Option<((usize, bevy::render::render_resource::TextureViewId, bevy::render::render_resource::TextureViewId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup)>>,
+    mut bg_cache: Local<Option<ShadowBindings>>,
 ) {
     let (extracted_view, bend, jitter, prepass) = view.into_inner();
     let cfg = *tuning;

@@ -658,6 +658,7 @@ pub fn joints_moved_eps(last: &[Vec3], now: &[Vec3], eps: f32) -> bool {
 
 /// Whether any joint moved more than [`MOVE_EPS`] between two poses of a skeleton (or the
 /// skeleton changed).
+#[cfg(test)]
 pub fn joints_moved(last: &[Vec3], now: &[Vec3]) -> bool {
     joints_moved_eps(last, now, MOVE_EPS)
 }

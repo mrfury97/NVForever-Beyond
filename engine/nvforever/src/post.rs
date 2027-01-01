@@ -361,7 +361,7 @@ fn image_space_glow(
         *told = pass.strength;
     }
     let mut want_bloom = glow_bloom_with_preset(base_intensity, bloom_preset, physical, interior);
-    if physical && !tuning.as_deref().map_or(true, |t| t.physical_halation) {
+    if physical && !tuning.as_deref().is_none_or(|t| t.physical_halation) {
         let (_, low_freq) = glow_with_preset(base_intensity, bloom_preset);
         want_bloom.low_frequency_boost = halation_boost(GLOW_LOW_FREQUENCY_BOOST, low_freq - GLOW_LOW_FREQUENCY_BOOST);
         want_bloom.low_frequency_boost_curvature = bevy::post_process::bloom::Bloom::NATURAL.low_frequency_boost_curvature;

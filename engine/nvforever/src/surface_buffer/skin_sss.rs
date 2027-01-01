@@ -47,7 +47,7 @@ const TAPS: usize = 24;
 const UNIFORM_VEC4S: usize = 4 + TAPS; // 28 * 16 = 448 bytes
 const MM_PER_UNIT: f32 = 14.3;
 const MAX_RADIUS_PX: f32 = 64.0;
-const GOLDEN_RATIO_CONJ: f32 = 0.61803399;
+const GOLDEN_RATIO_CONJ: f32 = 0.618_034;
 
 /// Atomic flag read by `sss/screen.rs` so single-sample `NVF_SKIN_SPLIT` views perform a fast
 /// zero-blur recombine when G4a Burley Skin SSS is enabled (preventing double-blur).
@@ -459,6 +459,7 @@ fn main_pass_rect(viewport: UVec4, res_override: Option<UVec2>, main: UVec2) -> 
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::type_complexity, reason = "Bevy injects each resource and filtered query as a system parameter")]
 fn prepare_skin_sss(
     mut commands: Commands,
     tuning: Option<Res<SkinSssTuning>>,
@@ -624,6 +625,7 @@ fn capture_scene(ctx: &mut RenderContext, target: &ViewTarget, copy: &CachedText
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::type_complexity, reason = "Bevy injects each resource and filtered query as a system parameter")]
 fn skin_sss_pass(
     view: ViewQuery<(
         &ViewTarget,

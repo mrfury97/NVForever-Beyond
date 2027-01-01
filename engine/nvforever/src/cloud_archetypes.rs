@@ -7442,6 +7442,19 @@ mod tests {
                     .insert_resource(crate::Args::try_parse_from(["nvforever", "--play"]).unwrap())
                     .insert_resource(CloudAtmosphereState::default())
                     .insert_resource(Time::<()>::default());
+                // A cold atmosphere waits for the first measured cover before
+                // sampling the clock. Exercise both orders with cover available.
+                app.insert_resource(crate::cloud_shadows::CloudCoverPublished(Some(crate::cloud_shadows::CloudCoverOutput {
+                    settling: None,
+                    uv_scale: Vec2::splat(1.0 / crate::cloud_shadows::REPEAT_UNITS),
+                    drift: [0.0; 2],
+                    plane_height: 20_000.0,
+                    mean_cover: 0.28,
+                    layer_cover: [[0.0; 4]; 2],
+                    layer_weathers: [None; 2],
+                    weathers: [None; 2],
+                    left_out: Vec::new(),
+                })));
                 if clouds_first {
                     app.add_systems(Update, (advance_cloud_atmosphere, crate::sky_follows_game).chain());
                 } else {

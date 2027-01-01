@@ -71,6 +71,7 @@ fn staged_shapes(script: Option<Res<ScriptState>>, mut shapes: Query<(&mut Stage
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::type_complexity, reason = "Bevy injects each resource and filtered query as a system parameter")]
 fn swap_models(
     mut commands: Commands,
     time: Res<Time>,

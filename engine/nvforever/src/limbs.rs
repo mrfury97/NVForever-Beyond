@@ -437,6 +437,7 @@ fn shape_width(s: &fnv_collide::shape::Shape) -> Option<f32> {
 
 /// Publish every rigged actor's posed parts (game space) for the hit volumes.
 /// Keeps un-posed NPC entries intact across frames instead of clearing and rebuilding every actor.
+#[expect(clippy::too_many_arguments, clippy::type_complexity, reason = "Bevy injects each resource and filtered query as a system parameter")]
 fn publish_limbs(
     mut out: ResMut<ActorParts>,
     rigs: Query<(Entity, &ActorRig, &LimbRig, &InheritedVisibility, Ref<'_, GlobalTransform>, Option<&WeaponHold>, Has<crate::locomotion::Locomotion>)>,

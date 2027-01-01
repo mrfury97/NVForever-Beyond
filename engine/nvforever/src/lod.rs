@@ -1100,14 +1100,14 @@ pub fn lod_square_casts_shadows(
         return false;
     }
     let side = level.max(1);
-    let dx_cells = if centre.0 + 1 <= cx {
+    let dx_cells = if centre.0 < cx {
         cx - (centre.0 + 1)
     } else if cx + side <= centre.0 {
         centre.0 - (cx + side)
     } else {
         0
     };
-    let dy_cells = if centre.1 + 1 <= cy {
+    let dy_cells = if centre.1 < cy {
         cy - (centre.1 + 1)
     } else if cy + side <= centre.1 {
         centre.1 - (cy + side)
@@ -1556,8 +1556,7 @@ fn spawn_entity(commands: &mut Commands, root: Entity, mesh: Handle<Mesh>, mater
 /// Roughness and dielectric reflectance shared by loaded terrain (`terrain.rs`),
 /// distant LOD terrain chunks (both generated and game-shipped), and unflagged distant
 /// LOD object blocks (rocks, cliffs, buildings, and static LOD trees) under Physical
-/// lighting (#6158) [design]. Reflectance 0.2 keeps Bevy's grazing Fresnel `f90` near
-/// 0.32 instead of the ~0.81 produced by the near-object unflagged default (0.32).
+/// lighting (#6158) [design]. These are limits, not overrides on already matte materials.
 const LOD_TERRAIN_ROUGHNESS: f32 = nvf_assets::nif_surface_blend::LAND_PERCEPTUAL_ROUGHNESS;
 const LOD_TERRAIN_REFLECTANCE: f32 = nvf_assets::nif_surface_blend::LAND_REFLECTANCE;
 
@@ -1716,7 +1715,7 @@ fn spawn_block(
     root: Entity,
     lod: &mut LodState,
     models: &mut ModelCtx,
-    mut outer_gpu: Option<&mut OuterWorldGpuState>,
+    outer_gpu: Option<&mut OuterWorldGpuState>,
     model: Option<Arc<PreparedModel>>,
     prepacked: Option<&[Option<Arc<PrepackedOuterGeom>>]>,
     (cx, cy): Grid,
@@ -1742,7 +1741,7 @@ fn spawn_block(
         let sq_casts = lod_square_casts_shadows(shadows_on, shadow_reach, LEVEL, cx, cy, centre);
         let mut fallback_shapes: Vec<usize> = Vec::new();
         if gpu_on {
-            if let Some(gpu) = outer_gpu.as_deref_mut() {
+            if let Some(gpu) = outer_gpu {
                 let mut submit: Vec<OuterSubmitItem> = Vec::with_capacity(model.shapes.len());
                 let mut submit_packed: Vec<Option<Arc<PrepackedOuterGeom>>> = Vec::with_capacity(model.shapes.len());
                 let mut submit_orig: Vec<usize> = Vec::with_capacity(model.shapes.len());
@@ -2592,11 +2591,10 @@ mod tests {
 
     #[test]
     fn lod_terrain_surface_matches_loaded_land_under_physical_only() {
-        // Unflagged game LOD terrain chunk under Physical lighting: reflectance 0.32 -> 0.2,
-        // roughness 0.86 -> 0.95 (#6158).
+        // Exercise both sides of the LAND limits on a glossy terrain chunk (#6158).
         let mut phys = nif_material(StandardMaterial {
-            perceptual_roughness: 0.86,
-            reflectance: 0.32,
+            perceptual_roughness: 0.60,
+            reflectance: 0.55,
             flip_normal_map_y: true,
             ..default()
         });
@@ -2651,11 +2649,22 @@ mod tests {
         assert_eq!(masked.base.perceptual_roughness, 0.65);
         assert_eq!(masked.base.reflectance, 2.0);
 
+        // Already matte blocks keep their own values.
+        let mut matte = nif_material(StandardMaterial {
+            perceptual_roughness: 0.86,
+            reflectance: 0.32,
+            ..default()
+        });
+        assert!(!lod_surface_needs_matte(&matte, true));
+        apply_lod_matte_surface(&mut matte, true);
+        assert_eq!(matte.base.perceptual_roughness, 0.86);
+        assert_eq!(matte.base.reflectance, 0.32);
+
         // Unflagged LOD object blocks clamp roughness/reflectance without touching
         // depth_bias or flip_normal_map_y (#6158).
         let mut block = nif_material(StandardMaterial {
-            perceptual_roughness: 0.86,
-            reflectance: 0.32,
+            perceptual_roughness: 0.60,
+            reflectance: 0.55,
             flip_normal_map_y: true,
             ..default()
         });

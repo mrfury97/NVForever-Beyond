@@ -2394,7 +2394,9 @@ pub(crate) mod tests {
                 assert!(d("var shadow: f32 = 1.0;") < d("shadow = nvf_parts.w;"));
                 assert!(d("shadow = nvf_parts.w;") < d("var light_contrib = lighting::directional_light("));
                 assert!(d("var transmitted_shadow: f32 = 1.0;") < d("transmitted_shadow = nvf_sun_visibility("));
-                assert_eq!(directional.matches("DIRECTIONAL_LIGHT_FLAGS_NVF_OUTDOOR_SUN_BIT").count(), 2, "{case}: both hooks test the sun's flag");
+                assert_eq!(directional.matches("DIRECTIONAL_LIGHT_FLAGS_NVF_OUTDOOR_SUN_BIT").count(), 3, "{case}: visibility, Bend and transmission each test the sun flag");
+                assert!(d("shadow = nvf_parts.w;") < d("shadow *= nvf_bend_shadow("));
+                assert!(d("shadow *= nvf_bend_shadow(") < d("var light_contrib = lighting::directional_light("));
                 assert_eq!(lighting.matches("nvf_sun_visibility_parts(").count(), 1);
                 if fog != Some(false) {
                     assert!(post.contains("nvf_sun_debug_mode() == 0u"), "{case}: no fog over the debug view");

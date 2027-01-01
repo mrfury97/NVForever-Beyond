@@ -163,6 +163,7 @@ pub(crate) fn shafts_skip(composed: &mut crate::medium_air_compose::AirComposedV
 }
 
 /// The sun's place on the screen and the strength and tint of its shafts this frame.
+#[expect(clippy::too_many_arguments, reason = "Bevy injects each resource and filtered query as a system parameter")]
 fn follow_sun(
     sky: Res<SkyState>,
     submerged: Option<Res<crate::underwater::CameraSubmerged>>,

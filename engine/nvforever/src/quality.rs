@@ -252,7 +252,7 @@ const fn effect(enhanced: [Cap; 5]) -> Entry {
 ///
 /// A row whose cost was measured cites it beside its line; the others say "unmeasured". The
 /// costs are each row against a fresh install's value, the rest of the picture unchanged.
-pub const TABLE: [(&str, Entry); 55] = [
+pub const TABLE: [(&str, Entry); 56] = [
     // Shadows.
     ("sun-shadows", Entry::Files),
     ("shadow-filter", Entry::Files),
@@ -266,6 +266,7 @@ pub const TABLE: [(&str, Entry); 55] = [
     // Slice 2, each: Off at Low, Medium and Steam Deck.
     ("cloud-shadows", effect(FREE)),
     ("terrain-shadows", effect(FREE)),
+    ("screen-space-shadows", effect(FREE)),
     // Off in both looks; Quality +1.7 ms (GTX 1050) [observed].
     // Slice 2: Off at Low, Medium and Steam Deck.
     ("light-shadows", effect(FREE)),
@@ -1049,7 +1050,7 @@ mod tests {
         all.dedup();
         assert_eq!((n, all.len()), (41, 41));
         let effects = enhanced_keys();
-        assert_eq!(effects, ["ambient-occlusion", "fine-shadows", "bloom", "sharpen", "anisotropic", "light-shafts", "water-reflections", "water-effects"]);
+        assert_eq!(effects, ["ambient-occlusion", "fine-shadows", "bloom", "sharpen", "anisotropic", "light-shafts", "water-reflections", "water-effects", "screen-space-shadows"]);
         for m in MAPPED {
             assert!(!effects.contains(&m.row), "{} is an enhanced effect", m.row);
             let (mut a, mut b) = (Graphics::preset(Look::Enhanced), Graphics::preset(Look::Vanilla));

@@ -949,7 +949,7 @@ impl DistantState {
             gpu.free_cell(cid);
         }
         if let Some(o) = s.old {
-            if let (Some(cid), Some(gpu)) = (o.outer_cell, outer_gpu.as_deref_mut()) {
+            if let (Some(cid), Some(gpu)) = (o.outer_cell, outer_gpu) {
                 gpu.free_cell(cid);
             }
             self.retire(commands, o.entity);
@@ -1884,13 +1884,13 @@ fn spawn_refs(commands: &mut Commands, ctx: &SpawnCtx, st: &mut DistantState, sp
     if !sp.batch_items.is_empty()
         && (sp.next >= sp.plan.len() && sp.later.is_empty() || sp.batch_items.len() >= 128)
     {
-        if let Some(gpu) = outer_gpu.as_deref_mut().filter(|g| g.enabled()) {
+        if let Some(gpu) = outer_gpu.filter(|g| g.enabled()) {
             let mut remaining = Vec::new();
             let mut submit = Vec::new();
             let mut submit_orig = Vec::new();
             let items = std::mem::take(&mut sp.batch_items);
             let refs = std::mem::take(&mut sp.batch_refs);
-            for (item, ref_id) in items.into_iter().zip(refs.into_iter()) {
+            for (item, ref_id) in items.into_iter().zip(refs) {
                 if models
                     .materials
                     .get(&item.material)
@@ -2149,7 +2149,7 @@ fn finish(commands: &mut Commands, st: &mut DistantState, c: Grid, sp: CellSpawn
             let drawn = prev.plan.iter().filter(|(_, c)| c.drawn()).map(|(r, _)| *r).collect();
             old = Some(Old { entity: prev.entity, full_of: prev.full_of, drawn, outer_cell: prev.outer_cell });
         } else {
-            if let (Some(cid), Some(gpu)) = (prev.outer_cell, outer_gpu.as_deref_mut()) {
+            if let (Some(cid), Some(gpu)) = (prev.outer_cell, outer_gpu) {
                 gpu.free_cell(cid);
             }
             st.retire(commands, prev.entity);
@@ -2339,6 +2339,7 @@ pub fn report(mut exit: MessageReader<AppExit>, state: Res<DistantState>) {
 
 /// Synchronize `Changed<Visibility>` on witness-backed distant GPU refs (`DistantGpuRef`)
 /// to their `OuterWorldGpu` cell in O(1) when `activate::sync_visuals` enables/disables them.
+#[expect(clippy::type_complexity, reason = "Bevy injects each resource and filtered query as a system parameter")]
 fn sync_distant_gpu_visibility(
     mut outer_gpu: Option<ResMut<OuterWorldGpuState>>,
     changed_refs: Query<

@@ -399,6 +399,8 @@ enum ActiveOp {
     InspectPixel(InspectPixelOp),
 }
 
+type ShotSlot = Arc<Mutex<Option<Result<(PathBuf, u32, u32), String>>>>;
+
 struct ShotOp {
     out_dir: PathBuf,
     slug: String,
@@ -408,7 +410,7 @@ struct ShotOp {
     wait_remaining: u32,
     saved_debug_idx: usize,
     saved_env_override: bool,
-    in_flight: Option<Arc<Mutex<Option<Result<(PathBuf, u32, u32), String>>>>>,
+    in_flight: Option<ShotSlot>,
     captured: Map<String, Value>,
     dims: Option<(u32, u32)>,
     deadline: Instant,
@@ -494,11 +496,8 @@ fn tick_live_studio(world: &mut World) {
         return;
     };
 
-    match dispatch_command(world, &req.cmd, &req.params, req.reply_tx, frame_count) {
-        Some(op) => {
-            world.resource_mut::<LiveStudioRuntime>().active = Some(op);
-        }
-        None => {}
+    if let Some(op) = dispatch_command(world, &req.cmd, &req.params, req.reply_tx, frame_count) {
+        world.resource_mut::<LiveStudioRuntime>().active = Some(op);
     }
 }
 
@@ -600,7 +599,7 @@ fn advance_active_op(world: &mut World, op: ActiveOp, frame_count: u64) -> Optio
                 format!("{}_{}.png", shot.slug, sanitize_slug(&target_name))
             };
             let out_path = shot.out_dir.join(file_name);
-            let slot: Arc<Mutex<Option<Result<(PathBuf, u32, u32), String>>>> =
+            let slot: ShotSlot =
                 Arc::new(Mutex::new(None));
             let slot_clone = Arc::clone(&slot);
             let path_clone = out_path.clone();
@@ -707,16 +706,17 @@ fn advance_active_op(world: &mut World, op: ActiveOp, frame_count: u64) -> Optio
                 .get_resource_mut::<StudioUiBridge>()
                 .and_then(|mut b| b.response.take());
             if let Some(res) = resp {
-                if uop.wait_frames > 0 && res.is_ok() {
-                    let payload = res.unwrap();
-                    return Some(ActiveOp::WaitFrames {
+                return match res {
+                    Ok(payload) if uop.wait_frames > 0 => Some(ActiveOp::WaitFrames {
                         remaining: uop.wait_frames,
                         payload,
                         reply_tx: uop.reply_tx,
-                    });
-                }
-                let _ = uop.reply_tx.send(res);
-                return None;
+                    }),
+                    reply => {
+                        let _ = uop.reply_tx.send(reply);
+                        None
+                    }
+                };
             }
             Some(ActiveOp::Ui(uop))
         }
@@ -757,7 +757,7 @@ fn advance_active_op(world: &mut World, op: ActiveOp, frame_count: u64) -> Optio
                             .observe(move |ev: On<ReadbackComplete>, mut res: ResMut<PixelInspectResult>, mut commands: Commands| {
                                 if ev.data.len() >= INSPECT_BYTES {
                                     let mut words = [0u32; INSPECT_WORDS];
-                                    for (i, chunk) in ev.data[..INSPECT_BYTES].chunks_exact(4).enumerate() {
+                                    for (i, chunk) in ev.data[..INSPECT_BYTES].as_chunks::<4>().0.iter().enumerate() {
                                         words[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
                                     }
                                     res.seq = expected_seq;
@@ -766,7 +766,7 @@ fn advance_active_op(world: &mut World, op: ActiveOp, frame_count: u64) -> Optio
                                 commands.entity(ev.entity).despawn();
                             });
                         iop.phase = InspectPhase::WaitingReadback;
-                        return Some(ActiveOp::InspectPixel(iop));
+                        Some(ActiveOp::InspectPixel(iop))
                     } else {
                         restore_studio_inspect(world, iop.prev_studio_inspect);
                         let _ = iop.reply_tx.send(Ok(json!({
@@ -776,7 +776,7 @@ fn advance_active_op(world: &mut World, op: ActiveOp, frame_count: u64) -> Optio
                             "ray_hit": iop.ray_hit,
                             "note": "G-buffer inspect buffer not initialized",
                         })));
-                        return None;
+                        None
                     }
                 }
                 InspectPhase::WaitingReadback => {
@@ -2220,6 +2220,7 @@ fn init_inspect_pipeline(
     commands.insert_resource(PixelInspectPipeline { layout, pipeline, params_buf });
 }
 
+#[expect(clippy::too_many_arguments, reason = "Bevy injects each resource and filtered query as a system parameter")]
 fn run_inspect_pixel(
     view: ViewQuery<(&NvfSurfaceBuffer, Option<&MainPassResolutionOverride>)>,
     req: Option<Res<PixelInspectRequest>>,

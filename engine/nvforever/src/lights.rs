@@ -1358,7 +1358,7 @@ mod tests {
         assert!(!physical.contains("if (i == 0u && nvf_display)"), "#6217: contact shadow uses explicit primary key flag, never index 0");
         // Linear light: the lamps, the sky's light and the fallback ambient take the plain
         // multi-bounce fit, never the display-value sum's decoded one (#5169).
-        assert_eq!(physical.matches("nvf_ao_multibounce_linear(").count(), 3, "the lamps, nvf_ibl_diff_ao, nvf_ambient_lin");
+        assert_eq!(physical.matches("nvf_ao_multibounce_linear(").count(), 5, "lamps, IBL and the three mutually exclusive ambient paths");
         assert!(!physical.contains("nvf_ao_multibounce_display"), "no display-value fit under Physical lighting");
         // #6215: ALCS lamps can return a negative shadow weight (SHADOW_STRENGTH = 1.1);
         // Physical linear light clamps every point/spot contribution to >= 0.

@@ -626,7 +626,7 @@ pub struct FreeListAllocator {
 
 impl FreeListAllocator {
     pub fn new(capacity: u32) -> Self {
-        let free = if capacity > 0 { vec![0..capacity] } else { Vec::new() };
+        let free = if capacity > 0 { std::iter::once(0..capacity).collect() } else { Vec::new() };
         Self { capacity, used: 0, free }
     }
 
@@ -927,6 +927,8 @@ pub enum TexRole {
     Black,
 }
 
+type TextureSlotUpdate = (u32, Option<(AssetId<Image>, TexRole)>);
+
 #[derive(Debug)]
 struct GeomEntry {
     vert_offset: u32,
@@ -990,7 +992,7 @@ struct PendingOuterUploads {
     new_idx_capacity: Option<u32>,
     vert_uploads: Vec<(u32, VertUpload)>,
     idx_uploads: Vec<(u32, IdxUpload)>,
-    tex_updates: Vec<(u32, Option<(AssetId<Image>, TexRole)>)>,
+    tex_updates: Vec<TextureSlotUpdate>,
     cube_updates: Vec<(u32, Option<AssetId<Image>>)>,
     mat_updates: Vec<(u32, GpuOuterMaterial, Option<AssetId<Image>>)>,
     inst_updates: Vec<(u32, GpuOuterInstance)>,
@@ -1155,7 +1157,7 @@ impl OuterWorldGpuState {
             caps.max_sampled_textures
                 .saturating_sub(VIEW_SAMPLED_TEXTURE_HEADROOM + MAX_BINDLESS_CUBES + blend_reserve),
         );
-        limit.min(DEFAULT_MAX_BINDLESS_TEXTURES).max(MIN_BINDLESS_TEXTURE_SLOTS)
+        limit.clamp(MIN_BINDLESS_TEXTURE_SLOTS, DEFAULT_MAX_BINDLESS_TEXTURES)
     }
 
     #[inline]
@@ -1914,7 +1916,7 @@ impl OuterWorldGpuState {
         let (vert_upload, idx_upload, local_min, local_max) = if let Some(packed) = prepacked {
             let idx_upload = if flipped {
                 let mut swapped = Vec::with_capacity(packed.indices.len());
-                for tri in packed.indices.chunks_exact(3) {
+                for tri in packed.indices.as_chunks::<3>().0 {
                     swapped.push(tri[0]);
                     swapped.push(tri[2]);
                     swapped.push(tri[1]);
@@ -1933,7 +1935,7 @@ impl OuterWorldGpuState {
             let (packed_verts, local_min, local_max) = pack_static_shape_vertices_with_bounds(geom);
             let packed_indices = if flipped {
                 let mut swapped = Vec::with_capacity(geom.indices.len());
-                for tri in geom.indices.chunks_exact(3) {
+                for tri in geom.indices.as_chunks::<3>().0 {
                     swapped.push(tri[0]);
                     swapped.push(tri[2]);
                     swapped.push(tri[1]);
@@ -2466,7 +2468,7 @@ pub(crate) struct ExtractedOuterWorldGpu {
     new_idx_capacity: Option<u32>,
     vert_uploads: Vec<(u32, VertUpload)>,
     idx_uploads: Vec<(u32, IdxUpload)>,
-    tex_updates: Vec<(u32, Option<(AssetId<Image>, TexRole)>)>,
+    tex_updates: Vec<TextureSlotUpdate>,
     cube_updates: Vec<(u32, Option<AssetId<Image>>)>,
     mat_updates: Vec<(u32, GpuOuterMaterial, Option<AssetId<Image>>)>,
     inst_updates: Vec<(u32, GpuOuterInstance)>,
@@ -3806,7 +3808,7 @@ pub(crate) fn prepare_outer_world_gpu(
                         if let Ok(range) = bufs.mip_feedback_readback[idx].slice(..).get_mapped_range() {
                             let mut demands: HashMap<AssetId<Image>, f32> = HashMap::new();
                             let n = (range.len() / 4).min(bufs.slot_images.len());
-                            for slot in (FIRST_DYNAMIC_TEX_SLOT as usize)..n {
+                            for (slot, image) in bufs.slot_images.iter().take(n).enumerate().skip(FIRST_DYNAMIC_TEX_SLOT as usize) {
                                 let off = slot * 4;
                                 let side = u32::from_ne_bytes([
                                     range[off],
@@ -3817,7 +3819,7 @@ pub(crate) fn prepare_outer_world_gpu(
                                 if side == 0 {
                                     continue;
                                 }
-                                if let Some((img_id, _)) = bufs.slot_images[slot] {
+                                if let Some((img_id, _)) = *image {
                                     let entry = demands.entry(img_id).or_insert(0.0);
                                     let s = side as f32;
                                     if s > *entry {
