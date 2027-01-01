@@ -10,3 +10,7 @@
 # files, so engine/ must not define its own.
 [alias]
 quick = ["build", "--profile", "release-quick", "--config", "target.x86_64-pc-windows-msvc.linker='rust-lld.exe'"]
+# String aliases override the per-user shortcut instead of concatenating flags.
+quick-test = "test --profile release-quick --config target.x86_64-pc-windows-msvc.linker='rust-lld.exe'"
+quick-check = "check --profile release-quick --config target.x86_64-pc-windows-msvc.linker='rust-lld.exe'"
+quick-clippy = "clippy --profile release-quick --config target.x86_64-pc-windows-msvc.linker='rust-lld.exe'"

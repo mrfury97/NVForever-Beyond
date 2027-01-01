@@ -1,0 +1,10 @@
+[package]
+name = "nvf-cloud-noise"
+description = "Deterministic cloud density volumes and mip filtering"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+test-support = []

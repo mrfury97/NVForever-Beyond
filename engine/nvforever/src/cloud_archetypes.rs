@@ -24,6 +24,7 @@
 use bevy::asset::{load_internal_asset, uuid_handle, RenderAssetUsages};
 use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use crate::cloud_noise::VolumeImage;
 use bevy::prelude::*;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_asset::RenderAssets;

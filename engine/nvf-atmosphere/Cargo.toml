@@ -1,0 +1,16 @@
+[package]
+name = "nvf-atmosphere"
+description = "Physical sky scattering and lookup table generation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+bevy_math = { version = "=0.20.1", default-features = false, features = ["std"] }
+bevy_tasks = { version = "=0.20.1", features = ["multi_threaded"] }
+fnv-world.workspace = true
+half = "2"

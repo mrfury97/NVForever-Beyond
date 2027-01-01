@@ -234,6 +234,14 @@ dir = "engine/nvf-assets"
 baseline = ["auto-fly", "pbr-authored-field", "placed-smoke-scroll"]
 
 [[crate]]
+dir = "engine/nvf-atmosphere"
+baseline = ["dawn-glow-waits-for-sunrise", "dusk-glow-kept-after-sunset"]
+
+[[crate]]
+dir = "engine/nvf-cloud-noise"
+baseline = ["volumetric-clouds"]
+
+[[crate]]
 dir = "engine/nvf-coop"
 baseline = ["coop-online-local-duo-browse"]
 
@@ -252,6 +260,10 @@ baseline = ["rtgi-entry-start", "rtgi-window-goodsprings"]
 [[crate]]
 dir = "engine/nvf-shader-tests"
 none = "Shader unit tests only (its tests/ folder); cargo test runs them."
+
+[[crate]]
+dir = "engine/nvf-shader-watch"
+baseline = ["new-game-pipeline-gate"]
 
 [[crate]]
 dir = "engine/nvf-viewer"

@@ -26,6 +26,33 @@ Details: [design/install-layout.md](design/install-layout.md).
 Install Rust from https://rustup.rs (a stock stable toolchain; tested with 1.99) and
 Python 3.11+.
 
+### Iterating on the renderer
+
+[documented] Run these from `engine/`. The aliases in [Cargo config](../.cargo/config.toml)
+use the same incremental `release-quick` profile and Windows linker. Scope the command
+to the code being edited. Cargo still builds separate artifacts for tests and for
+different feature sets.
+
+```bash
+cargo quick-check --locked -p nvf-atmosphere
+cargo quick-test --locked -p nvf-cloud-noise --lib
+cargo quick-clippy --locked -p nvf-shader-watch --all-targets -- -D warnings
+cargo quick --locked -p nvforever --bin nvforever
+```
+
+[documented] For a shader preview, set `NVF_WATCH_SHADERS` to the absolute path of
+`engine/` **only for the preview process**. Launch the existing quick executable with
+`--data` and a private `NVFOREVER_HOME`. The [watcher](../engine/nvforever/src/shader_watch.rs)
+syncs registered local WESL and WGSL sources on startup and after saves. Leave the
+preview running while editing. Look for `shader watch: refreshed` or
+`shader watch: kept previous` in the log. Syntax checks cannot catch every GPU error.
+Rebuild for changes to Rust, shader imports, bindings, generated code or vendored
+shaders. Leave the variable unset for automated runs, measurements and deployment.
+
+### Release builds and checks
+
+Use release builds for final verification and distribution.
+
 ```bash
 cargo build --release -p fnvtool            # the command-line tool: target/release/fnvtool(.exe)
 (cd engine && cargo build --release)        # Bevy viewer and game (first build takes a while)

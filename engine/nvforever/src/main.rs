@@ -389,6 +389,7 @@ mod terrain_shadows;
 mod bend_shadows;
 mod deep_probe;
 mod live_studio;
+mod shader_watch;
 mod shader_overlay;
 mod terrain_wireframe;
 mod texture_swap;
@@ -3105,6 +3106,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .add_plugins(shader_overlay::ShaderOverlayPlugin)
     .add_plugins(deep_probe::DeepProbePlugin)
     .add_plugins(live_studio::LiveStudioPlugin)
+    .add_plugins(shader_watch::ShaderWatchPlugin)
     .add_systems(Update, (cell_buffer::remember, cell_buffer::tell_game).chain().after(world::stream))
     .add_systems(Update, world::script_markers.before(world::stream))
     // The start's cells read ahead under its picture hold, before `stream` may run.

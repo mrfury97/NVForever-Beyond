@@ -5835,7 +5835,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-atmosphere"
+version = "0.10.1"
+dependencies = [
+ "bevy_math",
+ "bevy_tasks",
+ "fnv-world",
+ "half",
+]
+
+[[package]]
 name = "nvf-build"
+version = "0.10.1"
+
+[[package]]
+name = "nvf-cloud-noise"
 version = "0.10.1"
 
 [[package]]
@@ -5987,6 +6001,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-shader-watch"
+version = "0.10.1"
+
+[[package]]
 name = "nvf-signal"
 version = "0.10.1"
 dependencies = [
@@ -6064,12 +6082,15 @@ dependencies = [
  "libloading",
  "mimalloc",
  "nvf-assets",
+ "nvf-atmosphere",
  "nvf-build",
+ "nvf-cloud-noise",
  "nvf-coop",
  "nvf-dlss-files",
  "nvf-play",
  "nvf-rtgi",
  "nvf-rtgi-live",
+ "nvf-shader-watch",
  "nvf-signal",
  "nvf-signal-server",
  "objc2 0.6.5",
@@ -6091,6 +6112,7 @@ dependencies = [
  "ureq",
  "uuid",
  "wat",
+ "wesl",
  "wgpu",
  "wgpu-ffx",
  "windows",

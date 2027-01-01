@@ -2,7 +2,7 @@
 # compile Bevy (docs/adr/0001-bevy-viewer.md, docs/design/layer3.md §2.2).
 [workspace]
 resolver = "2"
-members = ["nvf-assets", "nvf-play", "nvf-rtgi", "nvf-rtgi-live", "nvf-viewer", "nvforever", "nvf-coop", "nvf-shader-tests", "nvf-android"]
+members = ["nvf-atmosphere", "nvf-cloud-noise", "nvf-shader-watch", "nvf-assets", "nvf-play", "nvf-rtgi", "nvf-rtgi-live", "nvf-viewer", "nvforever", "nvf-coop", "nvf-shader-tests", "nvf-android"]
 exclude = ["vendor/wgpu-ffx", "vendor/wgpu-ffx/wgpu-ffx", "vendor/wgpu-ffx/wgpu-ffx-shaders-spv"]
 
 [workspace.package]
@@ -11,6 +11,8 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
+nvf-atmosphere = { path = "nvf-atmosphere" }
+nvf-cloud-noise = { path = "nvf-cloud-noise" }
 # Pinned exactly: upgrade deliberately, in its own commit, with a full parity-lab run.
 # pbr_specular_textures: normal-map alpha as the specular mask (docs/spec-notes/nif.md §6).
 # `debug`: errors name the command or system that failed (stray_commands.rs in nvforever).

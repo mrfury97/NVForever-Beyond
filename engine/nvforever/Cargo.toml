@@ -25,6 +25,11 @@ path = "src/bin/nvforever.rs"
 bevy.workspace = true
 bevy_egui.workspace = true
 nvf-assets.workspace = true
+nvf-atmosphere.workspace = true
+nvf-cloud-noise.workspace = true
+nvf-shader-watch = { path = "../nvf-shader-watch" }
+# Same parser as bevy_shader. Reject malformed preview edits before invalidating pipelines.
+wesl = { version = "=0.6.0", features = ["naga-ext"] }
 fnv-nif.workspace = true
 fnv-esm.workspace = true
 fnv-world.workspace = true
@@ -177,6 +182,8 @@ libc = "0.2"
 winresource = "0.1"
 
 [dev-dependencies]
+nvf-atmosphere = { workspace = true, features = ["test-support"] }
+nvf-cloud-noise = { workspace = true, features = ["test-support"] }
 tempfile = "3"
 wat = "=1.263.0"
 # wgpu's no-op backend: a device without a GPU for the bind group layout and view key tests

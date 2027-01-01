@@ -106,6 +106,7 @@ mod tests {
         for (name, text) in [
             ("sky.rs", include_str!("sky.rs")),
             ("atmo_luts.rs", include_str!("atmo_luts.rs")),
+            ("nvf-atmosphere", include_str!("../../nvf-atmosphere/src/lib.rs")),
             ("physical_aerial.rs", include_str!("physical_aerial.rs")),
         ] {
             assert!(!text.contains(&read), "{name}: use crate::dev_aids::var");

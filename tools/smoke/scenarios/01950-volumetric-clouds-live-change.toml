@@ -2,7 +2,7 @@
 name = "volumetric-clouds-live-change"
 source = "[design, #3032] engine/nvforever/src/medium.rs: the volumetric medium's handover when the main view's mesh pipeline key changes in play: the row on at Goodsprings at noon, from the pause menu's settings page (NVF_PLAY_TEST_SETTINGS) first the Shadow filtering row switched to Fast, then the Cloud shadows row switched on (the sun visibility's bits), so bevy_pbr specialises the proxy again each time; each time the volume hands back to the flat layers with its reason (the view changed) right after the switch and before the proxy could be skipped, and takes over again once the new variant is ready; exactly two hand-backs in the run (so none before the first switch), without a rendering, shader or pipeline error"
 areas = ["renderer", "graphics", "weather"]
-paths = ["engine/nvforever/src/medium*", "engine/nvforever/src/volumetric_clouds*", "engine/nvforever/src/cloud_noise.rs", "engine/nvforever/src/graphics.rs"]
+paths = ["engine/nvforever/src/medium*", "engine/nvforever/src/volumetric_clouds*", "engine/nvforever/src/cloud_noise.rs", "engine/nvf-cloud-noise/src/*", "engine/nvforever/src/graphics.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PAUSE = "12:21", NVF_PLAY_TEST_SETTINGS = "13:shadow-filter=0,17:cloud-shadows" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--graphics-only", "volumetric-clouds"]
 run_seconds = 30
