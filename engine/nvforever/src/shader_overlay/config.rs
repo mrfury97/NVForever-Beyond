@@ -371,6 +371,7 @@ impl SkylightingConfig {
             micro_shadow_strength: self.micro_shadow_strength,
             rain_occlusion_strength: self.rain_occlusion_strength,
             debug_mode: self.debug_mode,
+            fidelity_stage: 0,
             normal_relief_strength: materials.normal_relief_strength,
             cavity_strength: materials.cavity_strength,
             world_pbr_enabled: materials.world_pbr_enabled,
@@ -541,6 +542,9 @@ impl LightingPresetConfig {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct VisualPresetConfig {
+    /// Cumulative physical renderer overrides. Zero leaves the selected preset alone.
+    pub fidelity_stage: u32,
+    pub daylight_tint: f32,
     pub enabled: bool,
     pub curve: String,
     pub exposure: f32,
@@ -579,6 +583,8 @@ impl Default for VisualPresetConfig {
 impl VisualPresetConfig {
     pub fn from_tone_preset(p: &TonePreset) -> Self {
         Self {
+            fidelity_stage: 0,
+            daylight_tint: 0.25,
             enabled: false,
             curve: p.curve.as_str().to_string(),
             exposure: p.exposure,
@@ -671,6 +677,8 @@ impl VisualPresetConfig {
 
     pub fn clamp_all(&mut self) {
         let d = Self::default();
+        self.fidelity_stage = self.fidelity_stage.min(3);
+        self.daylight_tint = sanitize_f32(self.daylight_tint, d.daylight_tint, (0.0, 1.0));
         self.curve = self.parsed_curve().as_str().to_string();
         self.exposure = sanitize_f32(self.exposure, d.exposure, EXPOSURE_RANGE);
         self.contrast = sanitize_f32(self.contrast, d.contrast, CONTRAST_RANGE);
@@ -706,6 +714,8 @@ impl VisualPresetConfig {
 
     pub fn is_tonemapping_dirty(&self, other: &Self) -> bool {
         self.enabled != other.enabled
+            || self.fidelity_stage != other.fidelity_stage
+            || (self.daylight_tint - other.daylight_tint).abs() > 1e-4
             || self.curve != other.curve
             || (self.exposure - other.exposure).abs() > 1e-4
             || (self.contrast - other.contrast).abs() > 1e-4
@@ -2248,6 +2258,8 @@ struct LightingPresetToml {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct VisualPresetToml {
+    fidelity_stage: Option<u32>,
+    daylight_tint: Option<f32>,
     enabled: Option<bool>,
     curve: Option<String>,
     exposure: Option<f32>,
@@ -2706,6 +2718,50 @@ fn pick_opt<T>(new_val: Option<T>, legacy_val: Option<T>, dst: &mut T) {
 }
 
 impl ShaderConfig {
+    pub(crate) fn physical_stage(&self) -> u32 {
+        if self.visual_preset.enabled && nvf_assets::authored::physical_pbr() {
+            self.visual_preset.fidelity_stage.min(3)
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn live_skylight(&self, bypass: bool) -> SkylightingTuning {
+        let mut sky = self.skylighting.to_tuning(self.materials);
+        sky.fidelity_stage = if bypass { 0 } else { self.physical_stage() };
+        if sky.fidelity_stage >= 2 {
+            // Keep some bounced light in roofed exterior pixels only.
+            sky.min_sky_floor = sky.min_sky_floor.max(0.14);
+        }
+        sky
+    }
+
+    pub(super) fn live_ao(&self, bypass: bool) -> AoTuning {
+        let mut ao: AoTuning = self.ao.into();
+        if !bypass && self.physical_stage() >= 2 {
+            ao.multibounce = true;
+            // Keep short-range contacts. Leave open-sky attenuation to the world map.
+            ao.strength_scale = ao.strength_scale.min(1.45);
+            ao.exponent = ao.exponent.min(1.2);
+        }
+        ao
+    }
+
+    pub(super) fn live_tone(&self, stage: u32) -> TonePreset {
+        let mut tone = self.visual_preset.to_tone_preset();
+        if stage >= 1 {
+            // Compress the direct gain before time-of-day interpolation. A soft
+            // shoulder preserves zero and the ordering of custom preset sliders.
+            let day = &mut tone.lighting.day;
+            day.sun /= 1.0 + 1.27 * day.sun;
+            day.sky /= 1.0 + 0.33 * day.sky;
+            let dusk = &mut tone.lighting.sunset;
+            dusk.sun /= 1.0 + 0.24 * dusk.sun;
+            tone.atmosphere.sky_saturation = (tone.atmosphere.sky_saturation * 1.3).min(2.0);
+        }
+        tone
+    }
+
     pub fn clamp_all(&mut self) {
         let dt = TonemappingConfig::default();
         self.tonemapping.exposure = sanitize_f32(self.tonemapping.exposure, dt.exposure, EXPOSURE_RANGE);
@@ -2785,7 +2841,7 @@ impl ShaderConfig {
                     lighting: None,
                     ..vp
                 }) => cfg.visual_preset,
-                enabled, curve, exposure, contrast, highlights, temperature, tint, post_saturation,
+                enabled, fidelity_stage, daylight_tint, curve, exposure, contrast, highlights, temperature, tint, post_saturation,
                 bloom_intensity, bloom_threshold, bloom_halation, sharpening, warmth, vignette,
                 film_grain, adapt_ev_bias, adapt_speed, fog_density, haze_density,
                 sky_saturation, shafts_strength, lut_file, lut_strength
@@ -3073,6 +3129,8 @@ impl ShaderConfig {
              # === Tonemapping & Visual Preset ===\n\
              [visual_preset]\n\
              enabled = {}\n\
+             fidelity_stage = {}\n\
+             daylight_tint = {:.4}\n\
              curve = {curve_toml}\n\
              exposure = {:.4}\n\
              contrast = {:.4}\n\
@@ -3099,6 +3157,8 @@ impl ShaderConfig {
             c.style.text_scale,
             c.style.sidebar_width,
             vp.enabled,
+            vp.fidelity_stage,
+            vp.daylight_tint,
             vp.exposure,
             vp.contrast,
             vp.highlights,
@@ -4995,6 +5055,32 @@ channel = 5
         assert!(!mixed.bend_sss.debug_view);
         assert!((mixed.bend_sss.shadow_contrast - 1.75).abs() < 1e-4);
         assert_eq!(mixed.surface_debug.channel, 0);
+    }
+
+    #[test]
+    fn fidelity_stage_is_reversible() {
+        let mut c = ShaderConfig::default();
+        assert_eq!(c.visual_preset.fidelity_stage, 0);
+        c.visual_preset.enabled = true;
+        let old = c.visual_preset.clone();
+        c.visual_preset.fidelity_stage = 3;
+        assert!(c.visual_preset.is_tonemapping_dirty(&old));
+        assert_eq!(c.live_skylight(true).fidelity_stage, 0);
+        assert_eq!(c.live_ao(true).multibounce, c.ao.multibounce);
+        c.visual_preset.daylight_tint = 0.45;
+        c.visual_preset.lighting.day.sun = 1.53;
+        c.visual_preset.lighting.sunset.sun = 1.95;
+        let back = ShaderConfig::from_toml(&c.to_toml()).unwrap();
+        assert_eq!(back.visual_preset, c.visual_preset);
+        let before = c.live_tone(0);
+        let after = c.live_tone(1);
+        assert!((0.51..0.53).contains(&after.lighting.day.sun));
+        assert!((1.32..1.34).contains(&after.lighting.sunset.sun));
+        assert_eq!(after.lighting.night, before.lighting.night);
+        assert_eq!(after.lighting.interior, before.lighting.interior);
+        assert_eq!(c.live_tone(0).lighting.day.sun, 1.53);
+        c.visual_preset.enabled = false;
+        assert_eq!(c.physical_stage(), 0);
     }
 
     #[test]

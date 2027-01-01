@@ -681,6 +681,8 @@ impl ShaderOverlayState {
                 let vp = &mut self.config.visual_preset;
                 let dvp = &def.visual_preset;
                 vp.enabled = dvp.enabled;
+                vp.fidelity_stage = dvp.fidelity_stage;
+                vp.daylight_tint = dvp.daylight_tint;
                 vp.curve = dvp.curve.clone();
                 vp.exposure = dvp.exposure;
                 vp.contrast = dvp.contrast;
@@ -934,10 +936,10 @@ impl Plugin for ShaderOverlayPlugin {
         let fog_tuning: FogTuning = state.config.fog.into();
         let sky_tuning: SkyTuning = state.config.sky.into();
         let skylighting_tuning: crate::skylighting::SkylightingTuning =
-            state.config.skylighting.to_tuning(state.config.materials);
+            state.config.live_skylight(false);
         let cloud_shadow_tuning: crate::cloud_shadows::CloudShadowTuning = state.config.clouds.to_shadow_tuning();
         let ssgi_tuning: SsgiTuning = state.config.ssgi.into();
-        let ao_tuning: AoTuning = state.config.ao.into();
+        let ao_tuning: AoTuning = state.config.live_ao(false);
         let aerial_tuning: AerialTuning = state.config.aerial.into();
         let haze_tuning: HazeTuning = state.config.haze.into();
         let heat_haze_tuning: HeatHazeTuning = state.config.heat_haze.into();
@@ -1171,14 +1173,14 @@ fn sync_live_tuning_a(
     fog.set_if_neq(state.config.fog.into());
     sky.set_if_neq(state.config.sky.into());
     ssgi.set_if_neq(state.config.ssgi.into());
-    ao.set_if_neq(state.config.ao.into());
+    ao.set_if_neq(state.config.live_ao(presets.as_deref().is_some_and(TonePresets::is_bypassed)));
     dof.set_if_neq(state.config.depth_of_field.into());
     if let Some(ref mut ct) = cloud_tune {
         ct.set_overlay_overrides(state.config.clouds.to_tune_overrides());
     }
     if let Some(ref mut tp) = presets {
         let want: Option<TonePreset> = if state.config.visual_preset.enabled {
-            Some(state.config.visual_preset.to_tone_preset())
+            Some(state.config.live_tone(state.config.physical_stage()))
         } else {
             None
         };
@@ -1191,6 +1193,7 @@ fn sync_live_tuning_a(
 #[allow(clippy::type_complexity)]
 fn sync_live_tuning_b(
     state: Res<ShaderOverlayState>,
+    presets: Option<Res<TonePresets>>,
     mut atmo: (
         Option<ResMut<AerialTuning>>,
         Option<ResMut<HazeTuning>>,
@@ -1288,7 +1291,7 @@ fn sync_live_tuning_b(
         }
     }
     if let Some(ref mut r) = gbuffer_fx.5 {
-        r.set_if_neq(state.config.skylighting.to_tuning(state.config.materials));
+        r.set_if_neq(state.config.live_skylight(presets.as_deref().is_some_and(TonePresets::is_bypassed)));
     }
     if let Some(ref mut r) = gbuffer_fx.6 {
         r.set_if_neq(state.config.clouds.to_shadow_tuning());

@@ -23,7 +23,7 @@ struct NvfSkylighting {
     extra: vec4<f32>,
     // x: world_pbr_strength (0.0..1.5, 0 when off; Phase M2),
     // y: foliage_specular_strength (0.0..1.5, default 1.0; Phase M2),
-    // z: initialized flag (>0.5 valid), w: reserved.
+    // z: initialized flag (>0.5 valid), w: physical fidelity stage (0..3).
     material_pop: vec4<f32>,
 }
 
@@ -37,6 +37,10 @@ struct NvfSkylighting {
 @group(0) @binding(64) var nvf_skylight_sampler: sampler;
 
 // Phase M1 & M2 live material tuning getters (zero extra bindings, safe fallback if uninitialized).
+fn nvf_fidelity_stage() -> f32 {
+    return select(0.0, nvf_skylight.material_pop.w, nvf_skylight.material_pop.z > 0.5);
+}
+
 fn nvf_normal_relief_strength() -> f32 {
     return select(1.25, clamp(nvf_skylight.extra.z, 1.0, 1.6), nvf_skylight.material_pop.z > 0.5);
 }
@@ -224,7 +228,15 @@ fn nvf_combine_sky_vis(ssao_sky_vis: f32, world_pos: vec3<f32>, N: vec3<f32>) ->
     // Let GTAO contribute fine near-field sky shadowing without double-crushing open streets.
     let ssao_local = mix(0.55, 1.0, clamp(ssao_sky_vis, 0.0, 1.0));
     let min_floor = clamp(nvf_skylight.y_range_strength.w, 0.0, 0.45);
-    return max(min_floor, world_vis * ssao_local);
+    let visibility = max(min_floor, world_vis * ssao_local);
+    if nvf_fidelity_stage() >= 2.0 {
+        // The two visibility estimates overlap under partial shelter. Return a
+        // fraction of the overlapping loss, preserving closed and open endpoints.
+        let overlap = (1.0 - world_vis) * (1.0 - ssao_local);
+        let opening = smoothstep(min_floor, min_floor + 0.25, world_vis);
+        return min(1.0, visibility + 0.48 * opening * overlap);
+    }
+    return visibility;
 }
 
 // Debug overlay for `O -> Debug -> Skylighting / Roof Occlusion`:

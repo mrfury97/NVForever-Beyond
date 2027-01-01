@@ -772,6 +772,7 @@ pub(crate) fn update_grade(
         Option<Res<crate::codemod_vfx::CodemodVfxState>>,
     ),
     mut mods: ResMut<ScreenModifiers>,
+    overlay: Option<Res<crate::shader_overlay::ShaderOverlayState>>,
     mut grades: Query<(&mut ImageSpaceGrade, Has<LensGrade>)>,
     sounds: Option<ResMut<Messages<nvf_play::sfx::PlaySound>>>,
 ) {
@@ -874,9 +875,20 @@ pub(crate) fn update_grade(
     let base = sky.cinematic();
     let c_hdr = graded(&base, &effect);
     mods.hdr = Some((base.hdr, c_hdr.hdr));
+    // Fade the base weather tint with sun altitude, before script effects.
+    // Leave the active night and interior grades untouched.
+    let mut weather_tint = preset_vals.post.imagespace_tint;
+    if let Some(overlay) = overlay.as_deref().filter(|o| {
+        !in_studio && sky.interior.is_none() && o.config.physical_stage() >= 1
+            && !tone_presets.as_deref().is_some_and(crate::tone_presets::TonePresets::is_bypassed)
+    }) {
+        let t = ((sky.sun_light_dir().y + 0.02) / 0.50).clamp(0.0, 1.0);
+        let day = t * t * (3.0 - 2.0 * t);
+        weather_tint *= 1.0 - day * (1.0 - overlay.config.visual_preset.daylight_tint);
+    }
     let grade_base = apply_preset_tint(
         effective_grade_base(base, nvf_assets::authored::physical_pbr(), sky.interior.is_some()),
-        preset_vals.post.imagespace_tint,
+        weather_tint,
     );
     let c = graded(&grade_base, &effect);
     if let Some(w) = &world {

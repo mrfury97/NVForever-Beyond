@@ -388,6 +388,8 @@ pub(super) enum SliderKey {
     ShaftsScale,
     ShaftsLength,
     ShaftsSourceRadius,
+    FidelityStage,
+    DaylightTint,
     TonemapExposure,
     TonemapContrast,
     TonemapHighlights,
@@ -570,6 +572,8 @@ impl SliderKey {
             Self::ShaftsScale => (SHAFTS_SCALE_RANGE.0, SHAFTS_SCALE_RANGE.1, 0.05, false),
             Self::ShaftsLength => (SHAFTS_LENGTH_RANGE.0, SHAFTS_LENGTH_RANGE.1, 0.05, false),
             Self::ShaftsSourceRadius => (SHAFTS_SOURCE_RADIUS_RANGE.0, SHAFTS_SOURCE_RADIUS_RANGE.1, 0.02, false),
+            Self::FidelityStage => (0.0, 3.0, 1.0, true),
+            Self::DaylightTint => (0.0, 1.0, 0.01, false),
             Self::TonemapExposure => (EXPOSURE_RANGE.0, EXPOSURE_RANGE.1, 0.05, false),
             Self::TonemapContrast => (CONTRAST_RANGE.0, CONTRAST_RANGE.1, 0.05, false),
             Self::TonemapHighlights => (HIGHLIGHTS_RANGE.0, HIGHLIGHTS_RANGE.1, 0.05, false),
@@ -768,6 +772,8 @@ impl SliderKey {
             Self::ShaftsScale => vp.shafts_strength,
             Self::ShaftsLength => cfg.shafts.length,
             Self::ShaftsSourceRadius => cfg.shafts.source_radius,
+            Self::FidelityStage => vp.fidelity_stage as f32,
+            Self::DaylightTint => vp.daylight_tint,
             Self::TonemapExposure => vp.exposure,
             Self::TonemapContrast => vp.contrast,
             Self::TonemapHighlights => vp.highlights,
@@ -997,6 +1003,14 @@ impl SliderKey {
                 vp.enabled = true;
                 vp.shafts_strength = clamped;
             }
+            Self::FidelityStage => {
+                vp.enabled = true;
+                vp.fidelity_stage = clamped.round() as u32;
+            }
+            Self::DaylightTint => {
+                vp.enabled = true;
+                vp.daylight_tint = clamped;
+            }
             Self::TonemapExposure => {
                 vp.enabled = true;
                 vp.exposure = clamped;
@@ -1192,6 +1206,8 @@ impl SliderKey {
                 | Self::PresetFogDensity
                 | Self::DesertHazeScale
                 | Self::ShaftsScale
+                | Self::FidelityStage
+                | Self::DaylightTint
                 | Self::TonemapExposure
                 | Self::TonemapContrast
                 | Self::TonemapHighlights
@@ -1250,6 +1266,7 @@ impl SliderKey {
                 let total_min = (v.clamp(0.0, 23.999) * 60.0).round() as u32;
                 format!("{:02}:{:02}", (total_min / 60) % 24, total_min % 60)
             }
+            Self::FidelityStage => ["Off", "Light", "+ Bounce", "+ Surfaces"][v.round().clamp(0.0, 3.0) as usize].into(),
             Self::CloudSteps => format!("{:.0}", v.round()),
             Self::LightShadowMaxLights | Self::LightShadowDraws => {
                 let n = v.round() as u32;
@@ -3783,6 +3800,8 @@ fn slider_label(skey: SliderKey) -> &'static str {
         SliderKey::ShaftsScale => "Light shafts / air scale",
         SliderKey::ShaftsLength => "Sun shafts ray length",
         SliderKey::ShaftsSourceRadius => "Sun shafts disc radius",
+        SliderKey::FidelityStage => "Physical fidelity",
+        SliderKey::DaylightTint => "Daylight weather tint",
         SliderKey::TonemapExposure => "Exposure (EV)",
         SliderKey::TonemapContrast => "Contrast",
         SliderKey::TonemapHighlights => "Highlight roll-off",
@@ -4222,6 +4241,10 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
                 RowSpec::Choice { label: "LUT file", key: ChoiceKey::LutFile, restart: false },
                 slider_row(SliderKey::LutStrength),
                 RowSpec::Note("Place .cube files under <NVForever home>\\Tonemapping\\."),
+                RowSpec::SubHeader("Physical fidelity"),
+                slider_row(SliderKey::FidelityStage),
+                slider_row(SliderKey::DaylightTint),
+                RowSpec::Note("Requires Physical PBR. Each step includes the previous one."),
                 RowSpec::SubHeader("Global Color Grading"),
                 slider_row(SliderKey::TonemapExposure),
                 slider_row(SliderKey::TonemapContrast),

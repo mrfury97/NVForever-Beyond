@@ -118,6 +118,7 @@ pub struct SkylightingTuning {
     pub world_pbr_strength: f32,
     /// Phase M2 grass & tree foliage waxy specular cuticle strength (0.0..=1.5, default 1.0).
     pub foliage_specular_strength: f32,
+    pub fidelity_stage: u32,
 }
 
 impl Default for SkylightingTuning {
@@ -134,6 +135,7 @@ impl Default for SkylightingTuning {
             world_pbr_enabled: true,
             world_pbr_strength: DEFAULT_WORLD_PBR_STRENGTH,
             foliage_specular_strength: DEFAULT_FOLIAGE_SPECULAR_STRENGTH,
+            fidelity_stage: 0,
         }
     }
 }
@@ -854,7 +856,7 @@ fn prepare_skylighting(
                 0.0,
             ],
             extra: [1.0, 1.0 / SKY_OCC_SIZE as f32, normal_relief, cavity_str],
-            material_pop: [world_pbr_str, foliage_spec_str, 1.0, 0.0],
+            material_pop: [world_pbr_str, foliage_spec_str, 1.0, extracted.tuning.fidelity_stage as f32],
         };
         queue.write_buffer(&gpu.sample_uniform, 0, as_bytes(&u));
         return;
@@ -996,7 +998,7 @@ fn prepare_skylighting(
             if gpu.map_populated || (gpu.need_update && filter_ready) { 1.0 } else { 0.0 },
         ],
         extra: [1.0, 1.0 / SKY_OCC_SIZE as f32, normal_relief, cavity_str],
-        material_pop: [world_pbr_str, foliage_spec_str, 1.0, 0.0],
+        material_pop: [world_pbr_str, foliage_spec_str, 1.0, extracted.tuning.fidelity_stage as f32],
     };
     queue.write_buffer(&gpu.sample_uniform, 0, as_bytes(&sample_u));
 }

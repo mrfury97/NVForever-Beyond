@@ -126,7 +126,7 @@ import bevy_pbr::{
 // in the skin pipelines that split their light (nif_material.rs `skin_split_applies`).
 @if(!PREPASS_PIPELINE && NVF_SKIN_SSS && NVF_SKIN_SPLIT) import nvforever::sss::{nvf_skin_split_post, nvf_skin_split_spec, nvf_skin_split_fogged};
 @if(NVF_PHYSICAL_PBR && NVF_SKYLIGHTING && !PREPASS_PIPELINE && !PIPBOY_SCREEN && !REFRACT && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) import nvforever::skylighting_sample::{
-    nvf_normal_relief_strength, nvf_cavity_strength, nvf_world_pbr_strength,
+    nvf_normal_relief_strength, nvf_cavity_strength, nvf_world_pbr_strength, nvf_fidelity_stage,
 };
 @if(NVF_PHYSICAL_PBR && !PREPASS_PIPELINE && !PIPBOY_SCREEN && !REFRACT && VERTEX_UVS_A && VERTEX_TANGENTS && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !NVF_OUTFIT && !BLEND_MULTIPLY) import bevy_pbr::render::pbr_functions::calculate_tbn_mikktspace;
 
@@ -1557,6 +1557,28 @@ fn nif_fragment(
                         }
                     }
                 }
+                @if(NVF_SKYLIGHTING) if nvf_fidelity_stage() >= 3.0 {
+                    // Work only on synthesized surfaces. Require both warm colour and
+                    // weak reflection evidence for oxide. Preserve chrome and brass.
+                    let oxide = smoothstep(0.13, 0.44, warm) * smoothstep(0.12, 0.40, sat)
+                        * (1.0 - smoothstep(0.30, 0.70, spec_m));
+                    let exposed = smoothstep(0.36, 0.72, spec_m) * (1.0 - oxide);
+                    if mat_class < 2.5 {
+                        let dirt = select(0.0, oxide, mat_class > 1.5);
+                        metal_tgt *= 1.0 - dirt;
+                        // Remove the synthetic metal albedo lift where oxidation
+                        // breaks up the coating. Preserve authored alpha and paint.
+                        let coated = pbr_input.material.base_color;
+                        pbr_input.material.base_color = vec4<f32>(
+                            mix(coated.rgb, rgb * 0.78, dirt * pbr_w), coated.a);
+                        r_tgt = mix(max(0.23, r_tgt - exposed * 0.10), 0.91, dirt);
+                        f0_refl = mix(f0_refl, 0.36, dirt);
+                    } else if mat_class < 4.5 {
+                        // Integrated normal variation carries relief. Avoid reading
+                        // every bright painted stripe as polished material.
+                        r_tgt = mix(r_tgt, 0.91, 0.45 * (1.0 - exposed));
+                    }
+                }
                 r_cal = mix(r_cal, r_tgt, pbr_w);
                 pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(f0_refl), pbr_w);
                 pbr_input.material.metallic = mix(pbr_input.material.metallic, metal_tgt, pbr_w);
@@ -1584,7 +1606,11 @@ fn nif_fragment(
             }
             @if(!NVF_FOLIAGE_SSS) {
                 if is_unauthored_lit {
-                    r_cal = clamp(r_cal + 0.12 * (1.0 - m_cav_eff) - 0.08 * m_ridge * min(m_cav_str, 1.2), 0.14, 0.98);
+                    var ridge_polish = 0.08;
+                    @if(NVF_SKYLIGHTING) if nvf_fidelity_stage() >= 3.0 && world_synthesized {
+                        ridge_polish *= mix(0.16, 1.0, smoothstep(0.48, 0.78, 1.0 - r_cal));
+                    }
+                    r_cal = clamp(r_cal + 0.12 * (1.0 - m_cav_eff) - ridge_polish * m_ridge * min(m_cav_str, 1.2), 0.14, 0.98);
                 }
             }
             let var_cap = select(0.10, 0.18, is_dry_unauthored);

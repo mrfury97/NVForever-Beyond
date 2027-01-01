@@ -72,7 +72,7 @@ import bevy_pbr::{
 };
 @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) import nvf_assets::terrain_macro::terrain_macro_apply;
 @if(NVF_PHYSICAL_PBR && NVF_SKYLIGHTING && !SURFACE_BAKE) import nvforever::skylighting_sample::{
-    nvf_normal_relief_strength, nvf_cavity_strength,
+    nvf_normal_relief_strength, nvf_cavity_strength, nvf_fidelity_stage,
 };
 @if(VISIBILITY_RANGE_DITHER) import bevy_pbr::render::pbr_functions::visibility_range_dither;
 @if(BINDLESS) import bevy_render::bindless::{bindless_textures_2d, bindless_samplers_filtering};
@@ -1406,8 +1406,17 @@ fn fragment(
         let t_cav_eff = select(mix(1.0, t_cav_raw, t_cav_str), pow(max(t_cav_raw, 1e-4), t_cav_str), t_cav_str > 1.0);
         pbr_input.diffuse_occlusion *= mix(0.55, 1.0, t_cav_eff);
         pbr_input.specular_occlusion *= mix(0.35, 1.0, t_cav_eff);
+        var ridge_polish = 0.10;
+        @if(NVF_SKYLIGHTING) if nvf_fidelity_stage() >= 3.0 {
+            // Dry ridges should not glint solely because the source texel is bright.
+            ridge_polish *= 0.28;
+            // Local height contrast uses the already filtered relief signal.
+            // Fade with the source relief rather than adding screen-space noise.
+            let relief = clamp(t_ridge_h - t_crevice_h, -1.0, 1.0);
+            pbr_input.material.base_color = vec4(tm.albedo * (1.0 + 0.12 * relief), 1.0);
+        }
         pbr_input.material.perceptual_roughness = clamp(
-            tm.roughness + 0.12 * (1.0 - t_cav_eff) - 0.10 * t_ridge_h * min(t_cav_str, 1.2),
+            tm.roughness + 0.12 * (1.0 - t_cav_eff) - ridge_polish * t_ridge_h * min(t_cav_str, 1.2),
             0.58,
             0.96,
         );
